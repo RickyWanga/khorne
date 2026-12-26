@@ -1,0 +1,141 @@
+/// How a program on this machine finds the gateway that serves an agent, and gets in: one line of
+/// JSON to the gateway's control socket, one line back. Hermes documents this as its public contract
+/// for local clients ("Local control socket" in gateway-internals.md).
+namespace hermes
+
+/// Where a gateway listens, and what opens it. The ticket opens it once, within half a minute; it must
+/// not be logged.
+pub struct Door { pub host: str, pub port: u16, pub path: str, pub protocol: str, pub ticket: str }
+
+@derive(std.Eq, std.Show)
+pub enum Shut {
+    /// No gateway runs for this agent.
+    Absent
+    /// One runs but does not let anyone in now, such as while it starts or an update runs.
+    Refused { why: str }
+    /// What answers is not what the contract says.
+    Odd { why: str }
+}
+
+/// The longest answer the contract allows.
+const MOST_ANSWER: u64 = 524_288
+
+@derive(std.Json)
+priv struct Inquiry<P> { protocol: u64 = 1, id: u64 = 1, verb: str, params: P }
+
+@derive(std.Json)
+priv struct Resolve { home: str }
+
+@derive(std.Json)
+priv struct Admit { profile_id: str, instance_id: str, purpose: str = "interactive" }
+
+@derive(std.Json)
+priv struct Answer {
+    ok: bool
+    @std.Json(raw: true) result: str = "null"
+    error: Option<str>
+}
+
+@derive(std.Json)
+priv struct Resolved { attachable: bool = false, state: str = "", message: Option<str>, endpoint: Option<Endpoint> }
+
+@derive(std.Json)
+priv struct Endpoint {
+    profile_id: str
+    instance_id: str
+    ws_url: str
+    ws_protocol: str
+    ticket_protocol_prefix: str
+}
+
+@derive(std.Json)
+priv struct Ticket { ticket: str, profile_id: str, instance_id: str }
+
+/// The gateway for the agent whose folder is `home`. `root` is Hermes' own folder, whose gateway may
+/// serve all agents.
+pub fn knock(home: str, root: str) -> Door needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Shut } {
+    for place in places(home, root) {
+        let answer: Resolved = match try ask<Resolve, Resolved>(place, "resolve-profile", Resolve { home: home.clone() }) {
+            .Ok(r) => r.clone()
+            // Left over from a gateway that is gone.
+            .Err(.Absent) => continue
+            .Err(e) => fail e.clone()
+        }
+        if answer.state == "absent" { continue }
+        let .Some(e) = answer.endpoint else { fail .Refused { why: answer.message ?? "the gateway is ${answer.state}" } }
+        if !answer.attachable { fail .Refused { why: answer.message ?? "the gateway is ${answer.state}" } }
+        let t: Ticket = ask(place, "session-ticket", Admit { profile_id: e.profile_id.clone(), instance_id: e.instance_id.clone() })?
+        if t.profile_id != e.profile_id || t.instance_id != e.instance_id { fail .Odd { why: "the ticket is for another agent" } }
+        let (host, port, path) = address(e.ws_url) ?? fail .Odd { why: "the gateway's address is not on this machine" }
+        return Door { host, port, path, protocol: e.ws_protocol.clone(), ticket: "${e.ticket_protocol_prefix}${t.ticket}" }
+    }
+    fail .Absent
+}
+
+/// The control sockets to try, in order: the agent's own, then the one of `root`.
+priv fn places(home: str, root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new()
+    if socket_in(home) is .Some(s) { out.push(s) }
+    if root != home && socket_in(root) is .Some(s) { out.push(s) }
+    out
+}
+
+/// The socket in `home`, or the one its pointer file names when the path would have been too long.
+priv fn socket_in(home: str) -> Option<str> needs { std.sys.Fs } {
+    let direct = std.path.join(home, "gateway.sock")
+    if std.sys.Fs.exists(direct) ?? false { return if is_private(direct) { .Some(direct) } else { .None } }
+    let pointer = std.path.join(home, "gateway.sock.path")
+    if !is_private(pointer) { return .None }
+    let target = (try std.sys.Fs.read_text(pointer)).ok() ?? return .None
+    let to = target.trim()
+    if to.starts_with("/") && to.ends_with("/control.sock") && is_private(to) { .Some(to) } else { .None }
+}
+
+/// Whether only its owner may use `path`. Whose it is, is asked from the kernel once connected.
+priv fn is_private(path: str) -> bool needs { std.sys.Fs } {
+    let s = (try std.sys.Fs.stat(path)).ok() ?? return false
+    s.mode & 0o077 == 0
+}
+
+/// One question to the socket at `place`.
+priv fn ask<P: std.Json, R: std.Json>(place: str, verb: str, move params: P) -> R needs { std.sys.Net, std.sys.Unix } fails { Shut } {
+    let line = try { exchange(place, "${std.json.encode(Inquiry<P> { verb: verb.clone(), params })}\n")? } catch {
+        std.sys.IoError { kind, .. } => match kind {
+            .NotFound | .Other { .. } => fail .Absent
+            _ => fail .Refused { why: "$kind" }
+        }
+        Shut.Absent => fail .Absent
+        Shut.Refused { why } => fail .Refused { why }
+        Shut.Odd { why } => fail .Odd { why }
+    }
+    let a: Answer = std.json.decode(line) ?? fail .Odd { why: "its answer to $verb is no JSON" }
+    if !a.ok { fail .Refused { why: a.error ?? "it refuses $verb" } }
+    std.json.decode(a.result) ?? fail .Odd { why: "its answer to $verb has another shape" }
+}
+
+priv fn exchange(place: str, line: str) -> str needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError, Shut } {
+    let fd = std.sys.Unix.connect(place)?
+    defer std.sys.Net.close_quiet(move fd)
+    if Option.Some(std.sys.Unix.peer(fd)?.uid()) != std.os.current_euid() { fail .Odd { why: "another user's program answers for the gateway" } }
+    std.sys.Net.send(fd, line)?
+    let got = std.bytes.Bytes.new()
+    while got.len() < MOST_ANSWER {
+        if std.sys.Net.recv(fd, mut got)? == 0 { break }
+        if got.view_of()[got.len() - 1] == '\n' { break }
+    }
+    got.to_str() ?? fail .Odd { why: "its answer is no text" }
+}
+
+/// Host, port and path of a `ws://` address, which must be on this machine.
+pub fn address(url: str) -> Option<(str, u16, str)> {
+    if !url.starts_with("ws://") { return .None }
+    let rest = url[5..url.len()].clone()
+    let slash = (try rest.find("/")).ok() ?? rest.len()
+    let colon = (try rest.find(":")).ok() ?? return .None
+    if colon > slash { return .None }
+    let host = rest[0..colon].clone()
+    if host != "127.0.0.1" && host != "localhost" { return .None }
+    let port = (try rest[colon + 1..slash].clone().parse_u64()).ok() ?? return .None
+    if port == 0 || port > 65535 { return .None }
+    .Some((host, port.to_u16(), if slash < rest.len() { rest[slash..rest.len()].clone() } else { "/" }))
+}

@@ -1,0 +1,111 @@
+/// What the sidebar lists, as plain text.
+namespace hermes
+
+/// Saturday, 26 December 2026, 19:00 on the wall, one hour east of Greenwich.
+const NOW: i64 = 20813 * DAY + 19 * 3600
+const EAST: i64 = 3600
+
+/// A chat last used `days` and `hours` ago.
+priv fn chat(id: str, days: i64, hours: i64) -> Chat {
+    let local = NOW - days * DAY - hours * 3600
+    Chat { id: id.clone(), title: "Chat $id", source: "desktop", at: local - EAST, local }
+}
+
+priv fn agent(name: str) -> Agent { Agent { name: name.clone(), title: spoken(name), home: "/h/$name" } }
+
+priv fn book() -> Book {
+    let b = Book { now: NOW }
+    let _ = b.meet([agent("hermes"), agent("scribe")])
+    b.shelves[0].chats = [
+        chat("a", 0, 1), chat("b", 1, 0), chat("c", 3, 0), chat("d", 20, 0), chat("e", 40, 0), chat("f", 400, 0)
+        Chat { pinned: true, ..chat("p", 90, 0) }, Chat { source: "cron", ..chat("s", 0, 2) }
+        Chat { doing: .Working { since: NOW - EAST - 48 }, ..chat("w", 0, 0) }
+    ]
+    b.shelves[1].chats = [chat("x", 0, 3), Chat { doing: .Waiting { since: NOW - EAST - 300 }, ..chat("q", 0, 0) }]
+    b
+}
+
+/// `lines` as somebody would read them.
+priv fn read(b: Book) -> str {
+    let out = ""
+    for l in b.lines() {
+        match l {
+            .Head { text, count, open, .. } => out.push(if count > 0 { "# $text $count${if open { "" } else { " +" }}\n" } else { "# $text\n" })
+            .Row { at, note, .. } => out.push("${b.chat(at).title}${if note.len() > 0 { " | $note" } else { "" }}\n")
+        }
+    }
+    out
+}
+
+test "one agent: every chat once, under what it has in common with others" {
+    let b = book()
+    b.spot = .One { shelf: 0 }
+    assert read(b) == "# Working 1\nChat w | 48s\n# Pinned 1\nChat p\n# Today\nChat a | 18:00\n# Yesterday\nChat b | 19:00\n# Last 7 days\nChat c | Wed\n# Earlier in December\nChat d | 6 Dec\n# November\nChat e | 16 Nov\n# November 2025\nChat f | Nov 2025\n# Scheduled runs 1 +\n"
+}
+
+test "all agents: one list in one order, who needs somebody first" {
+    let b = book()
+    let t = read(b)
+    assert t.starts_with("# Needs you 1\nChat q | 5m\n# Working 1\nChat w | 48s\n# Pinned 1\n")
+    assert t.contains("# Today\nChat a | 18:00\nChat x | 16:00\n# Yesterday\n")
+}
+
+test "groups fold, scheduled runs open" {
+    let b = book()
+    b.spot = .One { shelf: 0 }
+    b.pins = false
+    b.scheduled = true
+    let t = read(b)
+    assert t.contains("# Pinned 1 +\n# Today")
+    assert t.ends_with("# Scheduled runs 1\nChat s | 17:00\n")
+}
+
+test "a pinned chat that asks something is only where it needs somebody" {
+    let b = book()
+    b.spot = .One { shelf: 0 }
+    b.shelves[0].chats[6].doing = .Waiting { since: 0 }
+    let t = read(b)
+    assert t.starts_with("# Needs you 1\nChat p\n# Working 1\n")
+    assert !t.contains("Pinned")
+}
+
+test "searching finds words in any order, without accents, and tells of other agents" {
+    let b = book()
+    b.spot = .One { shelf: 0 }
+    b.shelves[0].chats[3].title = "Perché il backup è lento"
+    b.query = "LENTO perche"
+    assert read(b) == "# Found 1\nPerché il backup è lento | 6 Dec\n"
+    b.query = "chat x"
+    assert read(b) == "# Nothing found\n" && b.found_elsewhere() == 1
+}
+
+test "stepping follows the list and stops at its ends" {
+    let b = book()
+    b.spot = .One { shelf: 0 }
+    let first = b.step(.None, 1) ?? At { shelf: 9, chat: 9 }
+    assert b.chat(first).id == "w"
+    let next = b.step(.Some(first), 1) ?? first
+    assert b.chat(next).id == "p"
+    assert b.step(.Some(first), -1) == .Some(first)
+}
+
+test "agents that come and go keep their chats and the place" {
+    let b = book()
+    b.spot = .One { shelf: 1 }
+    let new = b.meet([agent("forge"), agent("scribe"), agent("hermes")])
+    assert new.len() == 1 && new[0].name == "forge"
+    assert b.spot == .One { shelf: 1 } && b.shelves[1].chats.len() == 2
+    let _ = b.meet([agent("hermes")])
+    assert b.spot == .All && b.shelves[0].chats.len() == 9
+}
+
+test "badges count what an agent wants to be noticed for" {
+    let b = book()
+    assert b.shelves[0].badge() == Badge { working: 1 }
+    assert b.shelves[1].badge() == Badge { waiting: 1 }
+    assert b.shelves[0].count() == 8
+}
+
+test "short words for how long" {
+    assert lasting(-3) == "0s" && lasting(59) == "59s" && lasting(3599) == "59m" && lasting(7200) == "2h" && lasting(3 * DAY) == "3d"
+}

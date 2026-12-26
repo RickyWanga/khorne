@@ -1,0 +1,174 @@
+/// The first page: all agents side by side, and below them what wants to be seen. What is on it is decided
+/// in `hermes.Book.first_page`.
+namespace khorne
+
+const CARD: f32 = 116.0
+const CARD_LOW: f32 = 62.0
+const BIT: f32 = 38.0
+const ASK: f32 = 62.0
+/// The light over the page, as far above its top as this.
+const LIGHT: f32 = -34.0
+/// How many days the bars of a card go back.
+const DAYS: u64 = 14
+
+/// Whether the first page is shown: all agents are looked at, and no chat is open.
+fn State.at_home(s: State) -> bool { s.desk.book.spot is .All && s.desk.book.shelves.len() > 1 && !(s.desk.thread is .Some(t) && (t.entries.len() > 0 || t.chat.len() > 0)) }
+
+fn home(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let b = s.desk.book
+    let width = s.column()
+    let wide = s.inner() - s.left() - s.beside()
+    let n = std.num.min(b.shelves.len(), 12)
+    let per = std.num.clamp(((width + 12.0) / 184.0).to_u64(), 1, std.num.min(n, 4))
+    let rows = (n + per - 1) / per
+    // What is left for the lines below the cards, above the message.
+    let tall = s.h - 2.0 * s.frame.margin() - 54.0 - 128.0
+    let high = if rows > 1 || tall < 480.0 { CARD_LOW } else { CARD }
+    let room = tall - 92.0 - rows.to_f32() * (high + 12.0) - 10.0
+    let bits = b.first_page(std.num.max(room / BIT, 0.0).to_u64())
+    let used: f32 = 0.0
+    v.stack("home", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        glow(mut v, "light", wide, 440.0, wide / 2.0, LIGHT, 470.0, k.red, 0.2)
+        v.row("center", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.col("page", ui.Box { w: .Fixed { pt: width }, h: .Fill, pad: side(0.0, 14.0, 0.0, 0.0) }) { mut v =>
+                v.text("hello", hermes.good_day(b.now), v.style(words(28.0, STRONG, k.text)))
+                v.row("sum", ui.Box { h: .Fixed { pt: 40.0 }, pad: side(0.0, 3.0, 0.0, 0.0) }) { mut v => v.text("text", b.summary(), v.style(words(BODY, PLAIN, k.muted))) }
+                v.col("agents", ui.Box { gap: 12.0 }) { mut v =>
+                    for r in 0..rows {
+                        v.row("r$r", ui.Box { gap: 12.0 }) { mut v =>
+                            for i in r * per..std.num.min(r * per + per, n) { agent_card(mut v, s, i, (width - 12.0 * (per - 1).to_f32()) / per.to_f32(), high, k) }
+                        }
+                    }
+                }
+                v.col("bits", ui.Box { pad: side(0.0, 6.0, 0.0, 0.0) }) { mut v =>
+                    for i in 0..bits.len() {
+                        used += if bits[i] is .Chat { part: .Asks, .. } { ASK } else { BIT }
+                        if used > room { break }
+                        bit(mut v, s, bits[i], i, k)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same light where it reaches behind the title bar.
+fn home_light(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let wide = s.inner() - s.left() - s.beside()
+    glow(mut v, "light", wide, 54.0, wide / 2.0, 54.0 + LIGHT, 470.0, k.red, 0.2)
+}
+
+/// One agent: who, how it is, and how much was done with it lately. The one that was picked gets the
+/// message that is being written.
+priv fn agent_card(mut v: ui.View<Msg>, s: State, shelf: u64, width: f32, high: f32, k: Ink) {
+    let b = s.desk.book
+    let x = b.shelves[shelf]
+    let how = b.standing(shelf)
+    let on = s.desk.host() == shelf
+    let color = match how.mood { .Asking => k.brass, .Working | .Done => k.glow, .Away | .Resting => k.faint }
+    v.stack(x.agent.name, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: high }, style: v.style(ui.Style {
+        gradient: if on { fade(ui.Color.mix_srgb(k.raised, k.red, 0.2), k.raised, true) } else { fade(k.raised, k.raised, true) }, hover_bg: .Some(k.hover)
+        border: .Some(if on { ui.Color.mix_srgb(k.line, k.red, 0.85) } else { k.line }), hover_border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.85)), border_w: 1.0, radius: 14.0, clip_children: true
+    }) }) { mut v =>
+        v.on_click(.Address { agent: x.agent.name.clone() })
+        v.col("inside", ui.Box { h: .Fill, pad: side(14.0, 13.0, 14.0, 12.0) }) { mut v =>
+            v.row("who", ui.Box { gap: 11.0, align: .Center }) { mut v =>
+                v.stack("face", ui.Box { style: v.style(ui.Style { opacity: if how.mood is .Away { 0.4 } else { 1.0 } }), ..square(36.0) }) { mut v => face(mut v, "face", s, x.agent, 36.0, 11.0, k) }
+                v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                    label(mut v, "name", hermes.short_name(x.agent.title), words(BODY + 0.5, MEDIUM, k.text))
+                    v.row("how", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        match how.mood {
+                            .Working => pulse(mut v, "mark", 7.0, color)
+                            .Asking | .Done => dot(mut v, "mark", 6.0, color)
+                            .Away => spinner(mut v, "mark", 9.0, color)
+                            .Resting => {}
+                        }
+                        label(mut v, "text", how.text, words(SMALL, PLAIN, color))
+                    }
+                }
+            }
+            if high > CARD_LOW {
+                v.space()
+                bars(mut v, b.days(shelf, DAYS), width - 28.0, k)
+                v.row("about", ui.Box { h: .Fixed { pt: 18.0 }, align: .End }) { mut v =>
+                    v.text("count", if x.count() == 1 { "1 chat" } else { "${x.count()} chats" }, v.style(words(TINY, PLAIN, k.faint)))
+                    v.space()
+                    v.text("since", "past 2 weeks", v.style(words(TINY, PLAIN, k.faint)))
+                }
+            }
+        }
+    }
+}
+
+/// A bar for each day, today's in red.
+priv fn bars(mut v: ui.View<Msg>, days: Vec<u64>, width: f32, k: Ink) {
+    let most: u64 = 1
+    for n in days { most = std.num.max(most, n) }
+    let gap: f32 = 3.0
+    let each = (width - gap * (days.len() - 1).to_f32()) / days.len().to_f32()
+    v.row("bars", ui.Box { h: .Fixed { pt: 24.0 }, align: .End, gap }) { mut v =>
+        for i in 0..days.len() {
+            let high = if days[i] == 0 { 2.0f32 } else { 4.0 + 20.0 * days[i].to_f32() / most.to_f32() }
+            let color = if i + 1 == days.len() && days[i] > 0 { k.red } else if days[i] > 0 { ui.Color.mix_srgb(k.line, k.red, 0.42) } else { k.line }
+            v.rect("d$i", ui.Box { w: .Fixed { pt: each }, h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(color), radius: 1.5 }) })
+        }
+    }
+}
+
+priv fn bit(mut v: ui.View<Msg>, s: State, b: hermes.Bit, i: u64, k: Ink) {
+    match b {
+        .Head { part, text, more } => v.row("h$i", ui.Box { h: .Fixed { pt: BIT }, align: .End, gap: 8.0, pad: side(0.0, 0.0, 0.0, 9.0) }) { mut v =>
+            v.text("text", text, v.style(words(SMALL, MEDIUM, match part { .Asks => k.brass, .Works | .News => k.glow, .Next | .Recent => k.faint })))
+            if more > 0 { v.text("more", if part is .Next { "$more more" } else { "$more more in the list" }, v.style(words(SMALL, PLAIN, k.faint))) }
+        }
+        .Chat { at, part, note } => chat_bit(mut v, s, at, part, note, k)
+        .Job { shelf, n, note } => job_bit(mut v, s, shelf, n, note, k)
+    }
+}
+
+priv fn bit_style(mut v: ui.View<Msg>, k: Ink) -> ui.StyleId { v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 10.0, pad: side(10.0, 0.0, 10.0, 0.0) }) }
+
+priv fn chat_bit(mut v: ui.View<Msg>, s: State, at: hermes.At, part: hermes.Part, note: str, k: Ink) {
+    let b = s.desk.book
+    let c = b.chat(at)
+    let a = b.shelves[at.shelf].agent
+    let who = b.who(at)
+    let want = b.shelves[at.shelf].want(c.id)
+    v.row("${a.name}/${c.id}", ui.Box { h: .Fixed { pt: if part is .Asks { ASK } else { BIT } }, pad: ui.Insets.xy(0.0, 1.0) }) { mut v => v.row("row", ui.Box { h: .Fill, align: .Center, gap: 11.0, style: if part is .Asks { v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.bg, k.brass, 0.08)), hover_bg: .Some(ui.Color.mix_srgb(k.bg, k.brass, 0.13)), border: .Some(ui.Color.mix_srgb(k.bg, k.brass, 0.34)), border_w: 1.0, radius: 12.0, pad: side(10.0, 0.0, 10.0, 0.0) }) } else { bit_style(mut v, k) } }) { mut v =>
+        v.on_click(.Look { who: who.clone() })
+        face(mut v, "face", s, a, 22.0, 7.0, k)
+        if part is .Asks {
+            v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+                label(mut v, "title", c.title, words(BODY, MEDIUM, k.text))
+                if want is .Some(q) { label(mut v, "asks", hermes.first_line(if q.command.len() > 0 { q.command } else { q.text }, 160), words(TINY + 0.5, if q.command.len() > 0 { ui.FACE_MONO } else { PLAIN }, k.brass)) } else { label(mut v, "asks", "Has a question for you", words(SMALL, PLAIN, k.brass)) }
+            }
+            if want is .Some(q) {
+                let yes = q.choices.find(|x| x == "once") ?? "once"
+                v.button_box("yes", "Allow once", .Fixed { pt: 92.0 }, .Fixed { pt: 30.0 }, v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.side, k.brass, 0.78)), hover_bg: .Some(k.brass), radius: 8.0, text_align: .Some(.Center), ..words(SMALL, STRONG, k.rail) }), .Settle { who: who.clone(), question: q.id.clone(), choice: yes })
+                v.button_box("no", "Don't allow", .Fixed { pt: 92.0 }, .Fixed { pt: 30.0 }, v.style(ui.Style { bg: .Some(k.raised), hover_bg: .Some(k.line), radius: 8.0, text_align: .Some(.Center), ..words(SMALL, MEDIUM, k.text) }), .Settle { who: who.clone(), question: q.id.clone(), choice: "deny" })
+            } else { v.text("note", note, v.style(words(SMALL, PLAIN, k.faint))) }
+        } else {
+            // The title takes what it needs, up to half of the line, and what was said the rest.
+            let need = std.num.min(v.measure_text(hermes.without_emoji(c.title), font(BODY, if part is .News { MEDIUM } else { PLAIN })) + 3.0, s.column() * 0.5)
+            v.text_box("title", hermes.without_emoji(c.title), .Fixed { pt: need }, .Fixed { pt: BODY * 1.45 }, v.style(words(BODY, if part is .News { MEDIUM } else { PLAIN }, k.text)))
+            if part is .Works { v.stack("light", ui.Box { h: .Fixed { pt: 3.0 } }) { mut v => running(mut v, "run", std.num.max(s.column() - need - 120.0, 40.0), k.red) } } else { label(mut v, "reply", hermes.first_line(hermes.bare(if c.reply.len() > 0 { c.reply } else { c.ask }), 160), words(BODY - 1.0, PLAIN, k.faint)) }
+            v.text("note", note, v.style(words(SMALL, PLAIN, k.faint)))
+        }
+    } }
+}
+
+/// Something planned. A click shows how it went the last time.
+priv fn job_bit(mut v: ui.View<Msg>, s: State, shelf: u64, n: u64, note: str, k: Ink) {
+    let x = s.desk.book.shelves[shelf]
+    let j = x.jobs[n]
+    let last: Option<u64> = .None
+    for i in 0..x.chats.len() { if x.chats[i].is_scheduled() && x.chats[i].title == j.name && (last is .Some(l) && x.chats[l].at < x.chats[i].at || last.is_none()) { last = .Some(i) } }
+    v.row("${x.agent.name}/job/${j.id}", ui.Box { h: .Fixed { pt: BIT }, pad: ui.Insets.xy(0.0, 1.0) }) { mut v => v.row("row", ui.Box { h: .Fill, align: .Center, gap: 11.0, style: bit_style(mut v, k) }) { mut v =>
+        if last is .Some(i) { v.on_click(.Look { who: s.desk.book.who(hermes.At { shelf, chat: i }) }) }
+        face(mut v, "face", s, x.agent, 22.0, 7.0, k)
+        v.text("name", hermes.first_line(hermes.without_emoji(j.name), 60), v.style(words(BODY, PLAIN, k.muted)))
+        label(mut v, "trouble", if j.trouble.len() > 0 { "Failed the last time: ${j.trouble}" } else { "" }, words(SMALL, PLAIN, k.trouble))
+        icon(mut v, "clock", .Clock, 13.0, k.faint)
+        v.text("note", note, v.style(words(SMALL, PLAIN, k.faint)))
+    } }
+}

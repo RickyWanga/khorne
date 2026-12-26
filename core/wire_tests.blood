@@ -1,0 +1,220 @@
+/// The protocol against what a real gateway said: `testdata/` was recorded from `tools/sandbox.py`.
+namespace hermes
+
+/// Feeds `lines` to a new connection of the main agent.
+priv fn heard(lines: str) -> Vec<Event> {
+    let l = Link.new("test", true)
+    let said: Vec<Event> = Vec.new()
+    for line in lines.split("\n") { if line.len() > 0 { l.hear(line, 1, mut said) } }
+    said
+}
+
+test "a gateway on this machine is taken, any other is not" {
+    assert address("ws://127.0.0.1:41909/api/ws") == .Some(("127.0.0.1", 41909, "/api/ws"))
+    assert address("ws://10.0.0.7:41909/api/ws").is_none()
+    assert address("wss://127.0.0.1:41909/api/ws").is_none()
+    assert address("ws://127.0.0.1:0/api/ws").is_none()
+}
+
+test "the ticket travels as a second protocol, and only there" {
+    let d = Door { host: "127.0.0.1", port: 1, path: "/api/ws", protocol: "hermes-gateway-v1", ticket: "hermes-gateway-ticket.abc" }
+    let r = greeting("GET /api/ws HTTP/1.1\r\nHost: x\r\nSec-WebSocket-Protocol: hermes-gateway-v1\r\n\r\n", d)
+    assert r == "GET /api/ws HTTP/1.1\r\nHost: x\r\nSec-WebSocket-Protocol: hermes-gateway-v1, hermes-gateway-ticket.abc\r\n\r\n"
+}
+
+test "names are spoken, long titles cut between characters" {
+    assert spoken("lumiverse-agent") == "Lumiverse Agent"
+    assert spoken("roleplay") == "Roleplay"
+    assert first_line("\n  perché no?  \nmore", 6) == "perché…"
+    assert first_line("short", 40) == "short"
+}
+
+test "the first questions, and a merged list of chats" {
+    let l = Link.new("test", true)
+    l.greet(1)
+    // describe 1, agents 2, live 3, doings 4, stored 5
+    assert l.out.len() == 6
+    let said: Vec<Event> = Vec.new()
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessions\":[{\"session_id\":\"a\",\"title\":\"\",\"preview\":\"Why is\\nit\",\"source\":\"local\",\"running\":true,\"last_active_at\":20.5}],\"scope\":\"live\"}}", 2, mut said)
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"sessions\":[{\"session_id\":\"a\",\"title\":\"old\"},{\"session_id\":\"b\",\"title\":\"Backup\",\"source\":\"cron\",\"started_at\":10,\"pinned\":true}],\"next_cursor\":null}}", 2, mut said)
+    let .Chats(all) = said[1] else { assert false; return }
+    assert all.len() == 2
+    assert all[0].title == "Why is" && all[0].live && all[0].doing == .Working { since: 0 } && all[0].at == 20
+    assert all[1].is_scheduled() && all[1].pinned && !all[1].live
+}
+
+test "a pin is tried again with the revision the refusal names, once" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Pin { chat: "a", on: true })
+    assert l.out[0].contains("\"expected_revision\":0")
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":4001,\"message\":\"revision_conflict\",\"data\":{\"revision\":7}}}", 1, mut said)
+    assert l.out.len() == 2 && l.out[1].contains("\"expected_revision\":7")
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":4001,\"message\":\"revision_conflict\",\"data\":{\"revision\":8}}}", 1, mut said)
+    assert l.out.len() == 2
+    assert said[0] == .Pinned { chat: "a", on: false }
+}
+
+test "saying something in a chat that is not loaded loads it first" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Say { chat: "old", text: "hi", attached: false })
+    assert l.out.len() == 1 && l.out[0].contains("session.resume") && l.out[0].contains("\"omit_messages\":true")
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"session_id\":\"new\",\"execution_generation\":3}}", 1, mut said)
+    assert l.out.len() == 2 && l.out[1].contains("prompt.submit") && l.out[1].contains("\"session_id\":\"new\"")
+}
+
+test "a gateway that says nothing is asked, then given up" {
+    let l = Link.new("test", false)
+    l.hear("{}", 0, mut Vec.new<Event>())
+    assert l.tick(REST_NS - 1) && l.out.len() == 0 && l.due() == REST_NS
+    assert l.tick(REST_NS) && l.out.len() == 1 && l.out[0].contains("session.active_list")
+    // It is not asked twice for the same.
+    assert l.tick(2 * REST_NS) && l.out.len() == 1
+    assert !l.tick(SILENCE_NS)
+}
+
+test "a chat somebody else works in is noticed" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let _ = l.tick(REST_NS)
+    l.hear(reply(1, "\"sessions\":[{\"id\":\"b\",\"status\":\"working\",\"turn_started_at\":7.5}]"), REST_NS, mut said)
+    assert said == [Event.Doings([("b", Doing.Working { since: 7 })])] && l.out[1].contains("\"scope\":\"live\"")
+}
+
+priv fn more(t: str) -> Event { .Turn { chat: "a", generation: 1, step: .More { text: t.clone() } } }
+
+test "pieces of a reply that follow each other become one" {
+    let e = joined([more("a"), more("b"), .Up, more("c")])
+    assert e == [more("ab"), Event.Up, more("c")]
+}
+
+test "what a terminal prints is made fit for a screen" {
+    assert printable("a\tb\n12345\tc") == "a   b\n12345   c"
+    assert printable("\x1b[1;31mred\x1b[0m è \x1b]0;title\x07done\r\n") == "red è done\n"
+    assert printable("cut \x1b[") == "cut " && printable("\x1b") == ""
+}
+
+test "an agent among agents need not be called one" {
+    assert short_name("Lumiverse Agent") == "Lumiverse" && short_name("Agent") == "Agent" && short_name("Hermes") == "Hermes"
+}
+
+test "a waiting chat is asked once what it waits for, and answered with the right generation" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let doings: fn(u64) -> str = { n => "{\"jsonrpc\":\"2.0\",\"id\":$n,\"result\":{\"sessions\":[{\"id\":\"b\",\"status\":\"waiting\",\"turn_started_at\":7.5}]}}" }
+    l.greet(1)
+    // describe 1, live 2, doings 3, stored 4, jobs 5
+    l.hear(doings(3), 1, mut said)
+    let waits = [o.clone() for o in l.out if o.contains("approval.pending")]
+    assert waits.len() == 1
+    let id = l.next
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"approvals\":[{\"request_id\":\"q\",\"command\":\"rm x\",\"description\":\"delete\",\"choices\":[\"once\",\"deny\"]}]}}", 1, mut said)
+    let .Wants { question: .Some(q), .. } = said[said.len() - 1] else { assert false; return }
+    assert q.id == "q" && q.approval && q.command == "rm x"
+    l.tell(.Settle { chat: "b", question: "q", choice: "deny" })
+    let id = l.next
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"session_id\":\"b\",\"subscription_id\":\"s1\",\"execution_generation\":4,\"prompts\":[{\"kind\":\"approval\",\"prompt_id\":\"q\",\"execution_generation\":4,\"choices\":[]}]}}", 1, mut said)
+    let n = l.out.len()
+    assert l.out[n - 2].contains("approval.respond") && l.out[n - 2].contains("\"execution_generation\":4") && l.out[n - 2].contains("\"choice\":\"deny\"")
+    assert l.out[n - 1].contains("session.detach") && l.out[n - 1].contains("\"subscription_id\":\"s1\"")
+}
+
+priv fn reply(id: u64, rest: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$rest}}" }
+
+test "a question that is gone is not answered, and what it wants now is asked for" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Settle { chat: "b", question: "q", choice: "once" })
+    l.hear(reply(1, "\"session_id\":\"b\",\"subscription_id\":\"s1\",\"execution_generation\":4,\"prompts\":[{\"kind\":\"approval\",\"prompt_id\":\"other\",\"execution_generation\":4,\"choices\":[]}]"), 1, mut said)
+    assert !l.out.any(|o| o.contains("approval.respond"))
+    assert l.out.any(|o| o.contains("session.active_list")) && l.out[l.out.len() - 1].contains("session.detach")
+}
+
+test "a chat is left with the name the gateway gave the attachment, whenever that comes" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    // Left before the answer was there.
+    l.tell(.Open { chat: "a", live: true })
+    l.tell(.Leave { chat: "a" })
+    assert l.out.len() == 1
+    l.hear(reply(1, "\"session_id\":\"a\",\"subscription_id\":\"s1\""), 1, mut said)
+    assert l.out.len() == 2 && l.out[1].contains("session.detach") && l.out[1].contains("\"subscription_id\":\"s1\"")
+    // One that is looked at stays attached, whatever else is done with it.
+    l.tell(.Open { chat: "a", live: true })
+    l.hear(reply(3, "\"session_id\":\"a\",\"subscription_id\":\"s2\""), 1, mut said)
+    l.tell(.Change { chat: "a", what: .Branch })
+    l.hear(reply(4, "\"session_id\":\"a\",\"subscription_id\":\"s2\",\"revision\":1,\"execution_generation\":1"), 1, mut said)
+    assert l.out[4].contains("session.mutate")
+    l.hear(reply(6, "\"branched_session_id\":\"c\""), 1, mut said)
+    let detached: fn(Link) -> u64 = { l => [o.clone() for o in l.out if o.contains("session.detach")].len() }
+    assert detached(l) == 1
+    l.tell(.Leave { chat: "a" })
+    assert detached(l) == 2 && l.out[l.out.len() - 1].contains("\"subscription_id\":\"s2\"")
+    // There is nothing to leave twice.
+    l.tell(.Leave { chat: "a" })
+    assert detached(l) == 2
+}
+
+test "a chat the gateway calls by another name is one chat" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Say { chat: "tip", text: "hi", attached: false })
+    l.hear(reply(1, "\"session_id\":\"root\",\"subscription_id\":\"s1\",\"execution_generation\":3"), 1, mut said)
+    assert said[0] == Event.Moved { chat: "tip", to: "root" }
+    // describe 4, live 5, doings 6, stored 7
+    l.greet(1)
+    l.hear(reply(7, "\"sessions\":[{\"session_id\":\"tip\",\"title\":\"Old\"}]"), 1, mut said)
+    let .Chats(all) = said[said.len() - 1] else { assert false; return }
+    assert all.len() == 1 && all[0].id == "root" && all[0].title == "Old"
+    l.tell(.Leave { chat: "root" })
+    assert l.out[l.out.len() - 1].contains("\"subscription_id\":\"s1\"")
+}
+
+priv fn frame(seq: u64, kind: str, payload: str) -> str { "{\"type\":\"$kind\",\"session_id\":\"a\",\"execution_generation\":3,\"seq\":$seq,\"payload\":{$payload}}" }
+
+priv fn pushed(f: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":$f}" }
+
+test "a turn under way is read from its beginning, and nothing is lost or said twice meanwhile" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Open { chat: "a", live: true })
+    l.hear(reply(1, "\"session_id\":\"a\",\"subscription_id\":\"s1\",\"running\":true,\"turn_started_at\":40.5,\"execution_generation\":3,\"last_sequence\":4,\"replay_epoch\":\"e\""), 1, mut said)
+    assert said.len() == 1 && l.out[1].contains("session.events.since") && l.out[1].contains("\"last_seen\":0") && l.out[1].contains("\"replay_epoch\":\"e\"")
+    // These come before the answer: one that will be in it, and one that will not.
+    l.hear(pushed(frame(5, "message.delta", "\"text\":\"five \",\"offset\":10")), 1, mut said)
+    l.hear(pushed(frame(6, "message.delta", "\"text\":\"six \",\"offset\":15")), 1, mut said)
+    assert said.len() == 1
+    let events: Vec<str> = [frame(1, "message.start", "\"user_text\":\"count\""), frame(2, "message.delta", "\"text\":\"two \",\"offset\":0"), frame(3, "tool.progress", ""), frame(4, "message.delta", "\"text\":\"four \",\"offset\":4"), frame(5, "message.delta", "\"text\":\"five \",\"offset\":10")]
+    l.hear(reply(2, "\"events\":[${std.text.join(events, ",")}],\"latest_seq\":5,\"truncated\":false"), 1, mut said)
+    assert said[1] == Event.Caught { chat: "a", generation: 3, asked: .Some("count"), steps: [.More { text: "two " }, .More { text: "four " }] }
+    assert said[2] == Event.Turn { chat: "a", generation: 3, step: .More { text: "five " } } && said[3] == Event.Turn { chat: "a", generation: 3, step: .More { text: "six " } } && said.len() == 4
+    l.hear(pushed(frame(7, "message.delta", "\"text\":\"seven\"")), 1, mut said)
+    assert said.len() == 5
+}
+
+test "when the beginning of a turn is gone, what came meanwhile is still told" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Open { chat: "a", live: true })
+    l.hear(reply(1, "\"session_id\":\"a\",\"running\":true,\"execution_generation\":3,\"last_sequence\":900,\"replay_epoch\":\"e\""), 1, mut said)
+    assert l.out[1].contains("\"last_seen\":420")
+    l.hear(pushed(frame(901, "message.delta", "\"text\":\"more\"")), 1, mut said)
+    l.hear(reply(2, "\"events\":[],\"latest_seq\":901,\"truncated\":true"), 1, mut said)
+    assert said.len() == 2 && said[1] == Event.Turn { chat: "a", generation: 3, step: .More { text: "more" } }
+    // And with a part of it, the first piece says that something is missing.
+    l.tell(.Open { chat: "a", live: true })
+    l.hear(reply(3, "\"session_id\":\"a\",\"running\":true,\"execution_generation\":3,\"last_sequence\":902,\"replay_epoch\":\"e\""), 1, mut said)
+    l.hear(reply(4, "\"events\":[${frame(902, "message.delta", "\"text\":\"tail\",\"offset\":4000")}],\"latest_seq\":902"), 1, mut said)
+    assert said[said.len() - 1] == Event.Caught { chat: "a", generation: 3, asked: .None, steps: [.More { text: "… " }, .More { text: "tail" }] }
+}
+
+test "what is planned is read with its time" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.greet(1)
+    // describe 1, live 2, doings 3, stored 4, jobs 5
+    assert l.out[4].contains("cron.manage") && l.out[4].contains("\"action\":\"list\"")
+    l.hear(reply(5, "\"jobs\":[{\"job_id\":\"a\",\"name\":\"Letter\",\"next_run_at\":\"1970-01-02T01:00:00+01:00\",\"enabled\":true},{\"job_id\":\"b\",\"name\":\"Paused\",\"next_run_at\":null,\"enabled\":false},{\"job_id\":\"c\",\"name\":\"\",\"prompt_preview\":\"Look at the disks\",\"next_run_at\":null,\"last_status\":\"error\",\"last_error\":\"no model\"}]"), 1, mut said)
+    assert said == [Event.Jobs([Job { id: "a", name: "Letter", at: 86400, local: 86400 }, Job { id: "c", name: "Look at the disks", at: 0, local: 0, trouble: "no model" }])]
+}

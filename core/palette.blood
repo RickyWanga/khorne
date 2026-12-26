@@ -1,0 +1,158 @@
+/// Everything by its name: what `Ctrl K` finds.
+namespace hermes
+
+/// What happens when something is picked.
+@derive(std.Eq, std.Show)
+pub enum Act {
+    Look { who: Who }
+    /// Opens a chat where message number `row` is.
+    Read { who: Who, row: u64 }
+    Go { spot: Spot }
+    Begin { shelf: u64 }
+    Stop
+    /// Pins the open chat, or takes the pin out.
+    Pin { who: Who }
+    Scheduled
+    List
+    /// Shows this beside the chat.
+    Beside { side: Side }
+    /// Has the open chat work with another model.
+    Fit { fit: Fit }
+    /// Lists the models.
+    Models
+    /// Lists the keys.
+    Help
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Sort { Chat, Agent, Action, Said }
+
+@derive(std.Eq, std.Show)
+pub struct Find {
+    pub act: Act
+    pub sort: Sort
+    pub title: str
+    pub about: str
+    /// The keys that do the same.
+    pub keys: str = ""
+}
+
+/// The most that is listed; whoever wants more types another letter.
+const MOST_FOUND: u64 = 40
+
+/// What `query` finds, best first. With nothing typed: the chats used last, then all there is to do.
+pub fn Desk.find(d: Desk, query: str, narrow: bool) -> Vec<Find> {
+    let words = [w.clone() for w in folded(query).split(" ") if w.len() > 0]
+    let out: Vec<(u64, Find)> = Vec.new()
+    let open = d.current()
+    let chats: Vec<At> = Vec.new()
+    for s in 0..d.book.shelves.len() { for c in 0..d.book.shelves[s].chats.len() { chats.push(At { shelf: s, chat: c }) } }
+    chats.sort_by { (x: At, y: At) -> Ordering => d.book.chat(y).at.cmp(d.book.chat(x).at) }
+    let recent: u64 = 0
+    for at in chats {
+        let c = d.book.chat(at)
+        if words.len() == 0 && (recent == 6 || c.is_scheduled() || open == .Some(at)) { continue }
+        let agent = d.book.shelves[at.shelf].agent.title.clone()
+        let score = worth(words, c.title, agent)
+        if score == 0 { continue }
+        recent += 1
+        // Runs nobody typed are seldom what is looked for.
+        out.push((score * 4 + if c.is_scheduled() { 0 } else { 2 }, Find { act: .Look { who: d.book.who(at) }, sort: .Chat, title: c.title.clone(), about: agent }))
+    }
+    let doings = d.doings(narrow)
+    for f in move doings {
+        let score = worth(words, f.title, f.about)
+        if score > 0 { out.push((score * 4 + 1, move f)) }
+    }
+    // Sorting keeps the order of what is worth the same, which is by time.
+    if words.len() > 0 { out.sort_by { (x: (u64, Find), y: (u64, Find)) -> Ordering => y.0.cmp(x.0) } }
+    if out.len() > MOST_FOUND { out.truncate(MOST_FOUND) }
+    [f.1.clone() for f in out]
+}
+
+/// Puts messages that were found among what is called alike: after the best of that, before the rest. Each chat
+/// is there once, and only if it is in the lists.
+pub fn Desk.with_said(d: Desk, move finds: Vec<Find>, hits: Vec<Hit>) -> Vec<Find> {
+    let there: Vec<Who> = Vec.new()
+    let first: u64 = 5
+    for i in 0..std.num.min(finds.len(), first) { if finds[i].act is .Look { who } { there.push(who.clone()) } }
+    let said: Vec<Find> = Vec.new()
+    for h in hits {
+        let at = d.book.find(h.agent, h.chat) ?? d.book.find(h.agent, h.owner) ?? continue
+        let who = d.book.who(at)
+        if there.contains(who) { continue }
+        there.push(who.clone())
+        said.push(Find { act: .Read { who, row: h.row }, sort: .Said, title: d.book.chat(at).title.clone(), about: h.text.clone() })
+    }
+    let out: Vec<Find> = Vec.new()
+    let n: u64 = 0
+    for f in move finds {
+        if n == first { for x in said { out.push(x.clone()) } }
+        n += 1
+        if n > first && f.act is .Look { who } && there.contains(who) { continue }
+        out.push(move f)
+    }
+    if n <= first { for x in move said { out.push(move x) } }
+    out
+}
+
+/// The folders the messages of all agents are in.
+pub fn Desk.homes(d: Desk) -> Vec<(str, str)> { [(x.agent.name.clone(), x.agent.home.clone()) for x in d.book.shelves if x.agent.home.len() > 0] }
+
+/// The models `query` finds, each once for everybody who offers it. The one in use comes first.
+pub fn Desk.find_models(d: Desk, query: str) -> Vec<Find> {
+    let words = [w.clone() for w in folded(query).split(" ") if w.len() > 0]
+    let shelf = if d.thread is .Some(t) { d.book.shelf(t.agent) ?? 0 } else { d.host() }
+    if shelf >= d.book.shelves.len() { return Vec.new() }
+    let (model, provider) = d.in_use(shelf)
+    let out: Vec<(u64, Find)> = Vec.new()
+    for s in d.book.shelves[shelf].supplies {
+        for m in s.models {
+            let score = worth(words, m, s.name)
+            if score == 0 { continue }
+            let now = m == model && (provider.len() == 0 || provider == s.slug)
+            out.push((score * 2 + if now { 1 } else { 0 }, Find { act: .Fit { fit: Fit { model: m.clone(), provider: s.slug.clone() } }, sort: .Chat, title: m.clone(), about: s.name.clone(), keys: if now { "In use" } else { "" } }))
+        }
+    }
+    out.sort_by { (x: (u64, Find), y: (u64, Find)) -> Ordering => y.0.cmp(x.0) }
+    if out.len() > 200 { out.truncate(200) }
+    [f.1.clone() for f in out]
+}
+
+/// The model of the open chat or, where nothing was said about that, of the agent; and who offers it.
+pub fn Desk.in_use(d: Desk, shelf: u64) -> (str, str) {
+    let own = d.book.shelves[shelf].own
+    if d.thread is .Some(t) && t.model.len() > 0 { return (t.model.clone(), t.provider.clone()) }
+    if own.model.len() > 0 { (own.model.clone(), own.provider.clone()) } else { (d.book.shelves[shelf].agent.model.clone(), "") }
+}
+
+/// All there is to do now.
+priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
+    let out: Vec<Find> = Vec.new()
+    if d.thread is .Some(t) && t.running { out.push(Find { act: .Stop, sort: .Action, title: "Stop this turn", about: "", keys: "Esc" }) }
+    let host = d.host()
+    for i in 0..d.book.shelves.len() { out.push(Find { act: .Begin { shelf: i }, sort: .Action, title: "New chat with ${d.book.shelves[i].agent.title}", about: "", keys: if i == host { "Ctrl N" } else { "" } }) }
+    if d.current() is .Some(at) { out.push(Find { act: .Pin { who: d.book.who(at) }, sort: .Action, title: if d.book.chat(at).pinned { "Unpin this chat" } else { "Pin this chat" }, about: "" }) }
+    for i in 0..d.book.shelves.len() { out.push(Find { act: .Go { spot: .One { shelf: i } }, sort: .Agent, title: d.book.shelves[i].agent.title.clone(), about: "Show the chats", keys: if i < 9 { "Ctrl ${i + 1}" } else { "" } }) }
+    if d.book.shelves.len() > 1 { out.push(Find { act: .Go { spot: .All }, sort: .Agent, title: "All agents", about: "Show the chats", keys: "Ctrl 0" }) }
+    if d.book.shelves.any(|s| s.chats.any(|c| c.is_scheduled())) { out.push(Find { act: .Scheduled, sort: .Action, title: if d.book.scheduled { "Fold the scheduled runs" } else { "Show the scheduled runs" }, about: "" }) }
+    if host < d.book.shelves.len() { out.push(Find { act: .Models, sort: .Action, title: "Choose another model", about: d.in_use(host).0, keys: "Ctrl M" }) }
+    for (side, title) in [(Side.Changes, "Show what was changed"), (Side.Files, "Show the files of this folder"), (Side.Terminal, "Open a terminal here")] { out.push(Find { act: .Beside { side }, sort: .Action, title: title.clone(), about: "" }) }
+    out.push(Find { act: .Help, sort: .Action, title: "Show all keys", about: "", keys: "F1" })
+    out.push(Find { act: .List, sort: .Action, title: if narrow { "Show the list of chats" } else { "Hide the list of chats" }, about: "", keys: "Ctrl B" })
+    out
+}
+
+/// How well `words` fit: 0 when one of them is nowhere. A word counts most where a word starts.
+priv fn worth(words: Vec<str>, title: str, about: str) -> u64 {
+    if words.len() == 0 { return 1 }
+    let t = folded(title)
+    let a = folded(about)
+    let sum: u64 = 0
+    for w in words {
+        let here: u64 = if t.starts_with(w) { 6 } else if t.contains(" $w") { 5 } else if t.contains(w) { 3 } else if a.starts_with(w) || a.contains(" $w") { 2 } else { 0 }
+        if here == 0 { return 0 }
+        sum += here
+    }
+    sum
+}

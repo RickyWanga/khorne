@@ -1,0 +1,37 @@
+/// What programs answer, and what is made of it.
+namespace hermes
+
+test "what git says about files" {
+    let files = changed_files(" M src/a.rs\0?? new file.md\0D  gone.txt\0R  b.rs\0old.rs\0UU both.c\0", "3\t1\tsrc/a.rs\0-\t-\tpicture.png\0")
+    assert [f.path.clone() for f in files] == ["src/a.rs", "new file.md", "gone.txt", "b.rs", "both.c"]
+    assert [f.mark for f in files] == ['M', 'A', 'D', 'R', 'U']
+    assert files[0].added == 3 && files[0].removed == 1 && files[2].removed == 0
+    assert changed_files("", "").len() == 0
+}
+
+test "a diff begins with its first change" {
+    assert without_head("diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n") == "@@ -1 +1 @@\n-a\n+b\n"
+    assert without_head("Binary files differ") == "Binary files differ"
+}
+
+test "how many pages" {
+    assert pages_in("Title:  x\nPages:          12\nEncrypted: no\n") == 12 && pages_in("") == 1
+}
+
+/// `rows` of two pixels each, every row in one shade.
+priv fn stripes(rows: Vec<u8>) -> image.Image {
+    let pixels: Vec<u8> = Vec.new()
+    for r in rows { for _ in 0..2 { for v in [r, r, r, 255u8] { pixels.push(v) } } }
+    image.Image { w: 2, h: rows.len().to_u32(), pixels }
+}
+
+test "the empty end of a page is cut off, but not all of it" {
+    let p = stripes(Vec.filled(100, 9u8))
+    cut_below(mut p)
+    assert p.h == 100
+    let rows: Vec<u8> = Vec.filled(100, 0u8)
+    rows[10] = 7
+    let q = stripes(rows)
+    cut_below(mut q)
+    assert q.h == 35 && q.pixels.len() == 35 * 8
+}

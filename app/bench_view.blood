@@ -1,0 +1,368 @@
+/// What stands beside the chat: what was changed, the files of its folder, a terminal, or one file.
+namespace khorne
+
+fn bench_id() -> ui.Id { inside().child("bench") }
+fn page_id() -> ui.Id { bench_id().child("body").child("page") }
+fn leaf_field() -> ui.Id { bench_id().child("find").child("box").child("field") }
+
+fn bench(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let b = s.bench
+    v.col("bench", ui.Box { w: .Fixed { pt: s.beside() }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.side), clip_children: true }) }) { mut v =>
+        tabs(mut v, s, k)
+        handle(mut v, s)
+        if b.has_doc() { title_bar(mut v, s, k) } else if b.side is .Files { finder(mut v, s, k) }
+        v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if b.doc is .Some(d) { document(mut v, s, d, k) } else if b.reading.len() > 0 { waiting(mut v, k) } else if b.side is .Terminal { terminal_view(mut v, s, k) } else { strips(mut v, s, k) }
+            if !(b.side is .Terminal) || b.has_doc() { scrollbar(mut v, s.page, k) }
+        }
+        if b.has_doc() { v.on_input { move e => over_text(move e, s, true) } }
+        v.on_input { move e => browsed(e) }
+    }
+}
+
+/// The wheel over what is beside the chat. Wide tables go sideways, too.
+fn browsed(e: ui.InputEvent) -> ui.Reply<Msg> {
+    let .Wheel { dx, dy, precise } = e.kind else { return .Pass }
+    let much: f32 = if precise { 1.0 } else { 3.0 }
+    if std.f32.abs(dx) > std.f32.abs(dy) || e.mods.shift { .Send(.Pan { by: (if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }) * much }) } else { .Send(.Browse { by: dy * much, ease: !precise }) }
+}
+
+/// The line between it and the chat, which can be moved.
+fn seam(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if !s.bench.open { return }
+    placed(mut v, "seam", s.inner() - s.beside() - 4.0, 0.0) { mut v =>
+        v.row("grip", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fill, justify: .Center }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed { pt: if s.taken.is_some() { 2.0 } else { 1.0 } }, h: .Fill, style: v.style(ui.Style { bg: .Some(if s.taken.is_some() { k.red } else { ui.Color.mix_srgb(k.line, k.rail, 0.2) }), hover_bg: .Some(k.red), inherit_hover: true }) })
+        }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Send(.Grasp { x: .Some(e.rect.x + e.x) })
+            .Move => if s.taken.is_some() { .Send(.Widen { x: e.rect.x + e.x }) } else if s.edges != 4 { .Send(.Edge { edges: 4 }) } else { .Pass }
+            .Leave => if s.taken.is_none() { .Send(.Edge { edges: 0 }) } else { .Pass }
+            .Up { .. } | .Cancel => .Send(.Grasp { x: .None })
+            _ => .Pass
+        } }
+    }
+}
+
+priv fn tabs(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let b = s.bench
+    let n = s.wrote.len()
+    v.row("tabs", ui.Box { h: .Fixed { pt: 54.0 }, align: .Center, gap: 4.0, pad: side(14.0, 0.0, 12.0, 0.0) }) { mut v =>
+        for (key, side_of, name) in [("changes", hermes.Side.Changes, "Changes"), ("files", hermes.Side.Files, "Files"), ("terminal", hermes.Side.Terminal, "Terminal")] {
+            let on = b.side == side_of
+            v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 9.0 }) }) { mut v =>
+                v.on_click(.Side { to: side_of })
+                if on {
+                    v.rect("pick", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(ui.Color.mix_srgb(k.side, k.red, 0.42), ui.Color.mix_srgb(k.side, k.red, 0.2), true), radius: 9.0, animate: true }) })
+                    v.shared("side")
+                }
+                v.row("inside", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(12.0, 0.0, 12.0, 0.0) }) { mut v =>
+                    v.text("name", name, v.style(words(BODY - 0.5, MEDIUM, if on { k.text } else { k.muted })))
+                    if side_of is .Changes && n > 0 { v.text("n", "$n", v.style(words(SMALL, PLAIN, if on { k.text } else { k.faint }))) }
+                }
+            }
+        }
+        v.space()
+        window_buttons(mut v, s.frame, k)
+    }
+}
+
+/// A round button with a picture on it and nothing else.
+fn plain_button(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color, move m: Msg, k: Ink) {
+    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 8.0 }), ..square(28.0) }) { mut v =>
+        v.on_click(move m)
+        icon(mut v, "icon", i, pt, color)
+    }
+}
+
+/// The name of the file, the way back, and what can be done with it.
+priv fn title_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let b = s.bench
+    let path = b.path()
+    v.row("title", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 8.0, pad: side(10.0, 0.0, 12.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.side, k.rail, 0.35)) }) }) { mut v =>
+        plain_button(mut v, "back", .Back, 15.0, k.muted, .Back, k)
+        file_icon(mut v, "icon", path, 16.0, k)
+        v.text("name", hermes.leaf_name(path), v.style(words(BODY, MEDIUM, k.text)))
+        label(mut v, "folder", short_folder(home_as_tilde(hermes.above(path), s.home)), words(SMALL, PLAIN, k.faint))
+        if b.doc is .Some(d) {
+            let two = d.kind is .Markdown | .Table | .Web || (d.kind is .Picture && d.lang.len() > 0)
+            if b.diff.len() > 0 { choice(mut v, "differs", ["Diff", "File"], if b.differs { 0 } else { 1 }, [.Differs { on: true }, .Differs { on: false }], k) } else if two {
+                choice(mut v, "source", ["Page", "Source"], if b.source { 1 } else { 0 }, [.Source { on: false }, .Source { on: true }], k)
+            }
+            if d.text.len() > 0 { copy_icon(mut v, s, "doc:$path", if b.differs && b.diff.len() > 0 { b.diff } else { d.text }, k) }
+        }
+        plain_button(mut v, "open", .Jump, 14.0, k.muted, .Launch { path }, k)
+    }
+}
+
+/// Two ways to see the same, side by side.
+priv fn choice(mut v: ui.View<Msg>, key: str, names: [str], on: u64, msgs: [Msg], k: Ink) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, style: v.style(ui.Style { bg: .Some(k.rail), radius: 8.0, pad: ui.Insets.all(2.0) }) }) { mut v =>
+        for i in 0..names.len {
+            v.stack("c$i", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                v.on_click(msgs[i].clone())
+                if i == on {
+                    v.rect("pick", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.picked), radius: 6.0, animate: true }) })
+                    v.shared(key)
+                }
+                v.row("inside", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: side(9.0, 0.0, 9.0, 0.0) }) { mut v => v.text("name", names[i], v.style(words(TINY, MEDIUM, if i == on { k.text } else { k.faint }))) }
+            }
+        }
+    }
+}
+
+priv fn copy_icon(mut v: ui.View<Msg>, s: State, name: str, text: str, k: Ink) {
+    let done = s.copied == name
+    plain_button(mut v, "copy", if done { .Done } else { .Copy }, 14.0, if done { k.brass } else { k.muted }, .CopyText { key: name.clone(), text: text.clone() }, k)
+}
+
+fn home_as_tilde(path: str, home: str) -> str { if home.len() > 1 && (path == home || path.starts_with("$home/")) { "~${path[home.len()..path.len()]}" } else { path.clone() } }
+
+/// What a file is, at a glance.
+fn file_icon(mut v: ui.View<Msg>, key: str, path: str, pt: f32, k: Ink) {
+    let (kind, lang) = hermes.kind_of(path)
+    let color = match kind {
+        .Picture => ui.Color.from_rgb(0xe08aa0, 1.0)
+        .Paper => k.glow
+        .Web => ui.Color.from_rgb(0xffa36b, 1.0)
+        .Markdown => k.brass
+        .Table => ui.Color.from_rgb(0x9ccf8f, 1.0)
+        .Text => if lang.len() > 0 { ui.Color.from_rgb(0xffc9c2, 1.0) } else { k.muted }
+        .Other => k.faint
+    }
+    icon(mut v, key, if kind is .Picture { .Picture } else { .File }, pt, color)
+}
+
+// Where files are picked
+
+priv fn finder(mut v: ui.View<Msg>, s: State, k: Ink) {
+    v.row("find", ui.Box { h: .Fixed { pt: 46.0 }, align: .Center, gap: 6.0, pad: side(12.0, 0.0, 10.0, 8.0) }) { mut v =>
+        v.stack("box", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
+            v.field("field", "Find a file in ${hermes.leaf_name(s.bench.folder)}", s.bench.query, ui.FieldSpec {
+                style: v.style(ui.Style { bg: .Some(k.rail.with_alpha(0.7)), border: .Some(k.line), border_w: 1.0, radius: 10.0, pad: side(33.0, 7.0, 10.0, 7.0), caret_ink: .Some(k.glow), ..words(BODY, PLAIN, if s.bench.query.len() > 0 { k.text } else { k.faint }) })
+            }) { move t => .SeekFile { text: t } }
+            v.on_key(.Escape, ui.Mods {}, .SeekFile { text: "" })
+            v.on_key(.Enter, ui.Mods {}, if s.leaves.len() > 0 && !s.leaves[0].is_folder { .Show { path: s.leaves[0].path.clone(), diff: "" } } else { .Nothing })
+            v.row("icon", ui.Box { h: .Fill, w: .Fixed { pt: 32.0 }, align: .Center, pad: side(11.0, 0.0, 0.0, 0.0) }) { mut v => icon(mut v, "icon", .Search, 14.0, k.faint) }
+        }
+        plain_button(mut v, "hidden", .Eye, 16.0, if s.bench.hidden { k.glow } else { k.faint }, .Hidden, k)
+    }
+}
+
+priv fn waiting(mut v: ui.View<Msg>, k: Ink) {
+    v.row("wait", ui.Box { h: .Fixed { pt: 120.0 }, align: .Center, justify: .Center }) { mut v => spinner(mut v, "spinner", 16.0, k.glow) }
+}
+
+priv fn strips(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let at = gliding(s.page, s.eased_page, v.spring("glide", s.eased_page, ui.motion.LEAD))
+    v.list("page", ui.Box { h: .Fill }, at) { mut v =>
+        for n in at.first..std.num.min(at.end, s.strips.len()) {
+            let h = strip_height(s.strips[n])
+            match s.strips[n] {
+                .Head { text, about } => v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, align: .End, gap: 8.0, pad: side(20.0, 0.0, 20.0, 8.0) }) { mut v =>
+                    v.text("text", text, v.style(words(SMALL, MEDIUM, k.glow)))
+                    label(mut v, "about", about, words(SMALL, PLAIN, k.faint))
+                }
+                .Wrote { n: i } => if i < s.wrote.len() { wrote(mut v, s, n, s.wrote[i], k) }
+                .Changed { n: i } => if i < s.bench.files.len() { changed(mut v, s, n, i, s.bench.files[i], k) }
+                .Leaf { n: i } => if i < s.leaves.len() { leaf(mut v, s, n, s.leaves[i], k) }
+                .Nothing { text } => v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, align: .Center, pad: side(20.0, 0.0, 20.0, 0.0) }) { mut v => v.text_box("text", text, .Fill, .Hug, v.style(words(BODY, PLAIN, k.faint))) }
+            }
+        }
+    }
+}
+
+/// How much was added and taken away.
+fn churned(mut v: ui.View<Msg>, added: u64, removed: u64) {
+    if added > 0 { v.text("added", "+$added", v.style(words(SMALL, MEDIUM, ui.Color.from_rgb(0x9ccf8f, 1.0)))) }
+    if removed > 0 { v.text("removed", "−$removed", v.style(words(SMALL, MEDIUM, ui.Color.from_rgb(0xff7a86, 1.0)))) }
+}
+
+priv fn strip_row(mut v: ui.View<Msg>, n: u64, h: f32, move m: Msg, k: Ink, body: |mut ui.View<Msg>| -> ()) {
+    v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, pad: ui.Insets.xy(8.0, 1.0) }) { mut v =>
+        v.row("row", ui.Box { h: .Fill, align: .Center, gap: 9.0, style: v.style(ui.Style { bg: .Some(k.side), hover_bg: .Some(k.hover), radius: 9.0 }), pad: side(12.0, 0.0, 12.0, 0.0) }) { mut v =>
+            v.on_click(move m)
+            body(mut v)
+        }
+    }
+}
+
+priv fn wrote(mut v: ui.View<Msg>, s: State, n: u64, t: hermes.Touched, k: Ink) {
+    strip_row(mut v, n, strip_height(.Wrote { n: 0 }), .Show { path: t.path.clone(), diff: t.diff.clone() }, k) { mut v =>
+        file_icon(mut v, "icon", t.path, 18.0, k)
+        v.col("words", ui.Box { gap: 0.0 }) { mut v =>
+            label(mut v, "name", hermes.leaf_name(t.path), words(BODY, MEDIUM, k.text))
+            label(mut v, "folder", home_as_tilde(hermes.above(t.path), s.home), words(TINY, PLAIN, k.faint))
+        }
+        if t.is_new { v.text("new", "New", v.style(words(TINY, MEDIUM, k.brass))) }
+        churned(mut v, t.added, t.removed)
+    }
+}
+
+/// The letter git has for what happened to a file, and its color.
+priv fn mark_of(mark: u8, k: Ink) -> (str, ui.Color) {
+    match mark {
+        'A' => ("A", ui.Color.from_rgb(0x9ccf8f, 1.0))
+        'D' => ("D", ui.Color.from_rgb(0xff7a86, 1.0))
+        'R' => ("R", ui.Color.from_rgb(0xe0bdb8, 1.0))
+        'U' => ("!", k.trouble)
+        _ => ("M", k.brass)
+    }
+}
+
+priv fn changed(mut v: ui.View<Msg>, s: State, n: u64, i: u64, f: hermes.Changed, k: Ink) {
+    let (letter, color) = mark_of(f.mark, k)
+    strip_row(mut v, n, strip_height(.Changed { n: 0 }), .ShowChanged { n: i }, k) { mut v =>
+        v.text_box("mark", letter, .Fixed { pt: 14.0 }, .Fixed { pt: 17.0 }, v.style(words(SMALL, STRONG, color)))
+        v.text("name", hermes.leaf_name(f.path), v.style(words(BODY, PLAIN, k.text)))
+        label(mut v, "folder", hermes.above(f.path), words(SMALL, PLAIN, k.faint))
+        churned(mut v, f.added, f.removed)
+    }
+}
+
+priv fn leaf(mut v: ui.View<Msg>, s: State, n: u64, l: hermes.Leaf, k: Ink) {
+    let mark = s.bench.mark(l.path)
+    let color = if mark != 0 { mark_of(mark, k).1 } else if l.name.starts_with(".") { k.faint } else if l.is_folder { k.text } else { k.muted }
+    strip_row(mut v, n, strip_height(.Leaf { n: 0 }), if l.is_folder { .Unfold { folder: l.path.clone() } } else { .Show { path: l.path.clone(), diff: "" } }, k) { mut v =>
+        if l.depth > 0 { v.spacer("in", .Fixed { pt: l.depth.to_f32() * 14.0 - 9.0 }, .Fill) }
+        if l.is_folder {
+            icon(mut v, "fold", if l.open { .Open } else { .Shut }, 12.0, k.faint)
+            icon(mut v, "icon", .Folder, 15.0, k.red)
+        } else {
+            v.spacer("fold", .Fixed { pt: 12.0 }, .Fill)
+            file_icon(mut v, "icon", l.path, 15.0, k)
+        }
+        label(mut v, "name", l.name, words(BODY - 0.5, PLAIN, color))
+        if mark != 0 && !l.is_folder { v.text("mark", mark_of(mark, k).0, v.style(words(TINY, STRONG, color))) }
+    }
+}
+
+// The file itself
+
+priv fn document(mut v: ui.View<Msg>, s: State, d: hermes.Doc, k: Ink) {
+    let x = s.sheet
+    let width = s.beside()
+    let at = gliding(s.page, s.eased_page, v.spring("glide", s.eased_page, ui.motion.LEAD))
+    v.list("page", ui.Box { h: .Fill }, at) { mut v =>
+        for n in at.first..std.num.min(at.end, x.rows(d)) {
+            if x.lines.len() > 0 { code_line(mut v, s, x, n, width, k, true) } else if x.cells.len() > 0 { record(mut v, x, n, s.pan, k) } else if x.paras.len() > 0 {
+                let p = x.paras[n]
+                let left = p.depth.to_f32() * 20.0 + if p.quoted { 14.0 } else { 0.0 }
+                let above: f32 = if n == 0 { 16.0 } else if p.tight { 4.0 } else if p.kind is .Heading { .. } { 22.0 } else { 12.0 }
+                v.col_at("row", n, ui.Box { pad: side(22.0 + left, above, 22.0, if n + 1 == x.paras.len() { 40.0 } else { 0.0 }) }) { mut v => para(mut v, s, p, "doc/$n", width - 44.0 - left, k.text, k, .Some((true, n, 0))) }
+            } else { picture_row(mut v, s, d, n, width, k) }
+        }
+    }
+    if d.cut { placed(mut v, "cut", 14.0, 0.0) { mut v => v.text("text", "Only the beginning is shown", v.style(ui.Style { bg: .Some(k.raised), radius: 8.0, pad: ui.Insets.xy(10.0, 4.0), ..words(TINY, MEDIUM, k.brass) })) } }
+}
+
+/// How much room the numbers of its lines take.
+fn Sheet.gutter(x: Sheet, advance: f32) -> f32 {
+    let last = std.num.max(if x.numbers.len() > 0 { x.numbers[x.numbers.len() - 1] } else { 0 }, 99)
+    "$last".len().to_f32() * advance + 26.0
+}
+
+/// One line of code or of a diff, broken where it is too long.
+fn code_line(mut v: ui.View<Msg>, s: State, x: Sheet, n: u64, width: f32, k: Ink, can_mark: bool) {
+    let f = font(CODE, ui.FACE_MONO)
+    let advance = v.measure_text("MMMMMMMMMM", f) / 10.0
+    let gutter = x.gutter(advance)
+    let text = x.lines[n]
+    let sign: u8 = if x.signs.len() > n { x.signs[n] } else { 0 }
+    if sign == '@' {
+        v.row_at("row", n, ui.Box { h: .Fixed { pt: if n == 0 { 10.0 } else { 34.0 } }, align: .Center, pad: side(gutter, 0.0, 16.0, 0.0), gap: 10.0 }) { mut v =>
+            if n > 0 {
+                v.text("text", text, v.style(words(TINY, PLAIN, k.faint)))
+                v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) })
+            }
+        }
+        return
+    }
+    let parts = hermes.visual(text, std.num.max(width - gutter - 22.0, 40.0), |t| std.text.str_width(t).to_f32() * advance)
+    let top: f32 = if n == 0 && sign == 0 { 12.0 } else { 0.0 }
+    let bottom: f32 = if n + 1 == x.lines.len() { 40.0 } else { 0.0 }
+    v.col_at("row", n, ui.Box { pad: side(0.0, top, 0.0, bottom) }) { mut v => v.stack("line", ui.Box { h: .Fixed { pt: parts.len().to_f32() * CODE_LINE } }) { mut v =>
+        if sign == '+' || sign == '-' {
+            let tint = if sign == '+' { ui.Color.from_rgb(0x57a55a, 1.0) } else { k.red }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, width, parts.len().to_f32() * CODE_LINE), fill: tint.with_alpha(if sign == '+' { 0.05 } else { 0.07 }) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 3.0, parts.len().to_f32() * CODE_LINE), fill: tint })
+        }
+        let number = if x.numbers.len() > n && x.numbers[n] > 0 { "${x.numbers[n]}" } else { "" }
+        if number.len() > 0 { line(mut v, number, gutter - 14.0 - number.len().to_f32() * advance, 0.0, gutter, CODE_LINE, f, k.faint.with_alpha(0.65)) }
+        for i in 0..parts.len() {
+            let (a, b) = parts[i]
+            let y = i.to_f32() * CODE_LINE
+            if can_mark && s.marked(true, n, 0, i, b - a) is .Some((m, z)) { mark_code(mut v, text[a..b], m, z, gutter, y, advance, k) }
+            if x.tones.len() <= n || x.tones[n].len() == 0 {
+                line(mut v, text[a..b].clone(), gutter, y, width, CODE_LINE, f, k.text)
+                continue
+            }
+            for p in x.tones[n] {
+                let (from, to) = (std.num.max(p.start, a), std.num.min(p.end, b))
+                if from < to && !(p.tone is .Space) { line(mut v, text[from..to].clone(), gutter + std.text.str_width(text[a..from]).to_f32() * advance, y, (to - from).to_f32() * advance + 6.0, CODE_LINE, f, tone(p.tone, k)) }
+            }
+        }
+    } }
+}
+
+/// How wide a column is whose longest text has `n` characters.
+priv fn column(n: u64) -> f32 { n.to_f32() * 7.3 + 12.0 }
+
+/// How far a table can go to the side in a place `room` wide.
+fn Sheet.beyond(x: Sheet, room: f32) -> f32 {
+    let all: f32 = 36.0
+    for w in x.widths { all += column(w) + 14.0 }
+    std.num.max(all - room, 0.0)
+}
+
+/// A line of a table.
+priv fn record(mut v: ui.View<Msg>, x: Sheet, n: u64, pan: f32, k: Ink) {
+    let r = x.cells[n]
+    let head = n == 0
+    v.stack_at("row", n, ui.Box { h: .Fixed { pt: CELL }, style: v.style(ui.Style { bg: .Some(if head { ui.Color.mix_srgb(k.raised, k.red, 0.1) } else if n % 2 == 0 { ui.Color.mix_srgb(k.side, k.raised, 0.6) } else { k.side }), clip_children: true }) }) { mut v =>
+        let left = 18.0 - pan
+        for i in 0..std.num.min(x.widths.len(), r.len()) {
+            let w = column(x.widths[i])
+            let f = font(BODY - 1.0, if head { MEDIUM } else { PLAIN })
+            let shown = r[i].trim()
+            let at = if x.right[i] { left + std.num.max(w - v.measure_text(shown, f) - 12.0, 0.0) } else { left }
+            line(mut v, shown, at, (CELL - LINE) / 2.0, w + if x.right[i] { 12.0 } else { 0.0 }, LINE, f, if head { k.muted } else { k.text })
+            left += w + 14.0
+        }
+    }
+}
+
+/// A picture, a page, or why there is none.
+priv fn picture_row(mut v: ui.View<Msg>, s: State, d: hermes.Doc, n: u64, width: f32, k: Ink) {
+    let paper = d.kind is .Paper
+    let room = width - if d.kind is .Web { 0.0 } else { 32.0 }
+    v.col_at("row", n, ui.Box { align: .Center, gap: 10.0, pad: if d.kind is .Web { side(0.0, 0.0, 0.0, 20.0) } else { side(16.0, 14.0, 16.0, if n + 1 == std.num.max(d.pages, 1) { 40.0 } else { 0.0 }) } }) { mut v =>
+        if d.kind is .Other { return nothing_to_show(mut v, d, k) }
+        let .Some(p) = s.photo(d.path, n) else {
+            v.row("wait", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: if paper { room * 1.414 } else { 220.0 } }, align: .Center, justify: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.side, k.raised, 0.5)), radius: 10.0 }) }) { mut v =>
+                spinner(mut v, "spinner", 16.0, k.glow)
+                v.text("text", if d.kind is .Web { "A browser draws this page…" } else if paper { "Page ${n + 1}" } else { "Reading…" }, v.style(words(SMALL, PLAIN, k.faint)))
+            }
+            return
+        }
+        if p.why.len() > 0 { return v.text_box("why", p.why, .Fill, .Hug, v.style(ui.Style { pad: side(6.0, 20.0, 6.0, 0.0), ..words(BODY, PLAIN, k.muted) })) }
+        let size = fitted(p, room, paper || d.kind is .Web)
+        v.stack("frame", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(if paper || d.kind is .Web { k.white } else { ui.Color.mix_srgb(k.side, k.raised, 0.7) }), radius: if d.kind is .Web { 0.0 } else { 8.0 }, clip_children: true }) }) { mut v => v.image("picture", size, p.id) }
+        if d.kind is .Picture { v.text("about", "${p.full.0} × ${p.full.1}, ${hermes.weight(d.size)}", v.style(words(SMALL, PLAIN, k.faint))) }
+        if paper && d.pages > 1 { v.text("about", "${n + 1} of ${d.pages}", v.style(words(TINY, PLAIN, k.faint))) }
+    }
+}
+
+/// How big a picture is drawn in a place `room` wide: never bigger than it is, unless `fill` asks for it.
+fn fitted(p: Photo, room: f32, fill: bool) -> ui.Size {
+    let w = if fill { room } else { std.num.min(room, p.w) }
+    ui.Size { w, h: if p.w > 0.0 { w * p.h / p.w } else { 0.0 } }
+}
+
+priv fn nothing_to_show(mut v: ui.View<Msg>, d: hermes.Doc, k: Ink) {
+    v.col("nothing", ui.Box { align: .Center, gap: 14.0, pad: side(10.0, 60.0, 10.0, 0.0) }) { mut v =>
+        file_icon(mut v, "icon", d.path, 40.0, k)
+        v.text("why", if d.why.len() > 0 { d.why } else { "${hermes.weight(d.size)}, nothing khorne can show" }, v.style(words(BODY, PLAIN, k.muted)))
+        if d.why != "There is no such file" { v.button_styled("open", "Open with another program", v.style(ui.Style { bg: .Some(k.red), hover_bg: .Some(ui.Color.mix_srgb(k.red, k.white, 0.14)), radius: 9.0, pad: ui.Insets.xy(14.0, 8.0), ..words(BODY, MEDIUM, k.white) }), .Launch { path: d.path.clone() }) }
+    }
+}

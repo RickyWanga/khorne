@@ -1,0 +1,23 @@
+/// Formulas as text.
+namespace hermes
+
+test "formulas read like what was meant" {
+    assert spelled("A = \\pi r^2") == "A = π r²"
+    assert spelled("\\sum_{i=1}^{n} x_i \\le \\frac{a}{b}") == "∑ᵢ₌₁ⁿ xᵢ ≤ a/b"
+    assert spelled("\\frac{a+b}{2}") == "(a+b)/2" && spelled("\\sqrt{x+1}") == "√(x+1)" && spelled("e^{i\\pi}") == "e^(iπ)"
+    assert spelled("\\mathbb{R} \\to \\text{all of it}") == "R → all of it" && spelled("a \\times b") == "a × b"
+}
+
+test "money, shells and code are no formulas" {
+    assert with_formulas("It costs $$5 to $$10.") == "It costs $$5 to $$10."
+    assert with_formulas("echo `$$HOME$$`, $$PATH and $$HOME") == "echo `$$HOME$$`, $$PATH and $$HOME"
+    assert with_formulas("The area is $$\\pi r^2$$.") == "The area is `\u{1}π r²`."
+    let p = paragraphs(with_formulas("So $$x_1$$:\n\n$$$$a = b$$$$"))
+    assert p.len() == 2 && p[0].words.any(|w| w.text == "x₁" && w.look.italic && !w.look.code) && p[1].words[0].text == "a = b"
+}
+
+test "a callout says what it is" {
+    let p = paragraphs("> [!WARNING]\n> Full.\n\n> plain")
+    assert p[0].callout == "warning" && p[0].words.any(|w| w.text.contains("Full")) && !p[0].words.any(|w| w.text.contains("[!"))
+    assert p[1].quoted && p[1].callout == ""
+}

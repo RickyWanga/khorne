@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Uses khorne like a person would, on a GNOME compositor nobody sees.
+
+    tools/sandbox.py start          first: the disposable Hermes it is tried on
+    tools/robot.py [SCENARIO...]    all of them when none is named; pictures go to build/robot/
+
+KHORNE_BIN names another program to try than build/khorne.
+
+Each scenario runs build/khorne on `mutter --headless` with a D-Bus of its own, a few at the same time. It
+moves the pointer, types, looks at the screen and asks the sandbox's gateway what has arrived. Your
+desktop and your Hermes are not touched. Needs mutter, PyGObject, GStreamer's PipeWire source and
+ImageMagick.
+"""
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "build" / "robot"
+HOME = ROOT / "build" / "sandbox" / ".hermes"
+SIZE = (1500, 960)
+DISPLAY = f"khorne-robot-{os.getpid()}"
+KEYS = {"Enter": 0xFF0D, "Escape": 0xFF1B, "Ctrl": 0xFFE3, "Alt": 0xFFE9, "Shift": 0xFFE1, "Left": 0xFF51, "Up": 0xFF52, "Right": 0xFF53, "Down": 0xFF54,
+        "PageUp": 0xFF55, "PageDown": 0xFF56, "Home": 0xFF50, "End": 0xFF57, "Backspace": 0xFF08, "Tab": 0xFF09, "F1": 0xFFBE}
+
+
+class Screen:
+    """The compositor: its picture, and a hand on its mouse and keyboard."""
+
+    def __init__(self, name):
+        import gi
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gio, GLib, Gst
+        self.Gio, self.GLib, self.Gst = Gio, GLib, Gst
+        self.name = name
+        env = {**os.environ, "GSETTINGS_BACKEND": "memory"}
+        for gone in ("DISPLAY", "WAYLAND_DISPLAY"):
+            env.pop(gone, None)
+        self.mutter = subprocess.Popen(["mutter", "--headless", "--wayland", "--no-x11", "--wayland-display", DISPLAY, "--virtual-monitor", f"{SIZE[0]}x{SIZE[1]}"],
+                                       env=env, stdout=open(OUT / f"{name}.mutter.log", "wb"), stderr=subprocess.STDOUT)
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.wait(lambda: self.owned("org.gnome.Mutter.RemoteDesktop") and self.owned("org.gnome.Mutter.ScreenCast"), 15, "the compositor")
+        self.hand = self.call("RemoteDesktop", "/org/gnome/Mutter/RemoteDesktop", "", "CreateSession").unpack()[0]
+        ident = self.bus.call_sync("org.gnome.Mutter.RemoteDesktop", self.hand, "org.freedesktop.DBus.Properties", "Get",
+                                   GLib.Variant("(ss)", ("org.gnome.Mutter.RemoteDesktop.Session", "SessionId")), None, 0, 5000).unpack()[0]
+        eye = self.call("ScreenCast", "/org/gnome/Mutter/ScreenCast", "", "CreateSession", GLib.Variant("(a{sv})", ({"remote-desktop-session-id": GLib.Variant("s", ident)},))).unpack()[0]
+        self.stream = self.call("ScreenCast", eye, ".Session", "RecordMonitor", GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", 1)}))).unpack()[0]
+        node = []
+        self.bus.signal_subscribe("org.gnome.Mutter.ScreenCast", "org.gnome.Mutter.ScreenCast.Stream", "PipeWireStreamAdded", self.stream, None, 0, lambda *a: node.append(a[5].unpack()[0]))
+        self.call("RemoteDesktop", self.hand, ".Session", "Start")
+        self.wait(lambda: node, 10, "the picture")
+        Gst.init(None)
+        self.pipe = Gst.parse_launch(f"pipewiresrc path={node[0]} always-copy=true keepalive-time=200 ! videoconvert ! video/x-raw,format=RGBA ! appsink name=s max-buffers=1 drop=true")
+        self.pipe.set_state(Gst.State.PLAYING)
+        # The mouse and the keyboard come into being with their first use, which no program gets to see.
+        self.key("Shift")
+        self.move(5, 5)
+
+    def owned(self, name):
+        return self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", self.GLib.Variant("(s)", (name,)), None, 0, 2000).unpack()[0]
+
+    def call(self, part, path, more, method, args=None):
+        return self.bus.call_sync(f"org.gnome.Mutter.{part}", path, f"org.gnome.Mutter.{part}{more}", method, args, None, 0, 5000)
+
+    def wait(self, done, seconds, what):
+        end = time.time() + seconds
+        while time.time() < end:
+            while self.GLib.MainContext.default().iteration(False):
+                pass
+            try:
+                if done():
+                    return
+            except self.GLib.Error:
+                pass
+            time.sleep(0.03)
+        raise SystemExit(f"waited {seconds} s for {what}")
+
+    def tell(self, method, kind, *args):
+        self.call("RemoteDesktop", self.hand, ".Session", method, self.GLib.Variant(kind, args))
+
+    def move(self, x, y):
+        self.tell("NotifyPointerMotionAbsolute", "(sdd)", self.stream, float(x), float(y))
+        time.sleep(0.05)
+
+    def click(self, x, y, times=1, button=0x110):
+        self.move(x, y)
+        for _ in range(times):
+            self.tell("NotifyPointerButton", "(ib)", button, True)
+            time.sleep(0.03)
+            self.tell("NotifyPointerButton", "(ib)", button, False)
+            time.sleep(0.05)
+        time.sleep(0.15)
+
+    def drag(self, x, y, to_x, to_y):
+        self.move(x, y)
+        self.tell("NotifyPointerButton", "(ib)", 0x110, True)
+        time.sleep(0.15)
+        for i in range(1, 11):
+            self.move(x + (to_x - x) * i / 10, y + (to_y - y) * i / 10)
+        self.tell("NotifyPointerButton", "(ib)", 0x110, False)
+        time.sleep(0.3)
+
+    def wheel(self, notches):
+        for _ in range(abs(notches)):
+            self.tell("NotifyPointerAxisDiscrete", "(ui)", 0, 1 if notches > 0 else -1)
+            time.sleep(0.03)
+        time.sleep(0.2)
+
+    def swipe(self, points, seconds=0.25):
+        """Two fingers on a touchpad: `points` in all, downwards, and then they are lifted at full speed."""
+        n = max(int(seconds * 90), 2)
+        for i in range(n):
+            self.tell("NotifyPointerAxis", "(ddu)", 0.0, points / n, 4)
+            time.sleep(seconds / n)
+        self.tell("NotifyPointerAxis", "(ddu)", 0.0, 0.0, 4 | 1)
+
+    def hold(self, *names):
+        for n in names:
+            self.tell("NotifyKeyboardKeysym", "(ub)", KEYS.get(n) or ord(n), True)
+
+    def let_go(self, *names):
+        for n in names:
+            self.tell("NotifyKeyboardKeysym", "(ub)", KEYS.get(n) or ord(n), False)
+
+    def key(self, *names, pause=0.12):
+        self.hold(*names)
+        time.sleep(min(0.03, pause))
+        self.let_go(*reversed(names))
+        time.sleep(pause)
+
+    def write(self, text):
+        for c in text:
+            self.key(c, pause=0.012)
+        time.sleep(0.1)
+
+    def look(self):
+        """The screen as it is: width, height and its pixels, four bytes each."""
+        sample = self.pipe.get_by_name("s").emit("try-pull-sample", 2 * self.Gst.SECOND)
+        if sample is None:
+            raise SystemExit("the screen shows nothing")
+        s, buf = sample.get_caps().get_structure(0), sample.get_buffer()
+        return s.get_value("width"), s.get_value("height"), buf.extract_dup(0, buf.get_size())
+
+    def pixel(self, x, y):
+        w, _, data = self.look()
+        return tuple(data[(y * w + x) * 4:(y * w + x) * 4 + 3])
+
+    def shot(self, name, settle=0.6):
+        """A picture of the whole screen, as build/robot/SCENARIO-NAME.png."""
+        time.sleep(settle)
+        w, h, data = self.look()
+        path = OUT / f"{self.name}-{name}.png"
+        subprocess.run(["magick", "-size", f"{w}x{h}", "-depth", "8", "rgba:-", "-alpha", "off", str(path)], input=data, check=True)
+        return path
+
+    @contextlib.contextmanager
+    def khorne(self, *args, **more):
+        """The program, on this screen. It is an error when it ends by itself."""
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
+        # Its home is the sandbox's, so that no picture shows what is in yours.
+        env.update({"WAYLAND_DISPLAY": DISPLAY, "HERMES_HOME": str(HOME), "HOME": str(HOME.parent)} | {k: v for k, v in more.items() if k != "remember"})
+        log = OUT / f"{self.name}.log"
+        self.tell_file = OUT / f"{self.name}.told"
+        self.tell_file.unlink(missing_ok=True)
+        # What it remembers is each scenario's own, and forgotten unless it is asked to go on with it.
+        memory = OUT / f"{self.name}.state"
+        if not more.pop("remember", False):
+            shutil.rmtree(memory, ignore_errors=True)
+        env["XDG_STATE_HOME"] = str(memory)
+        app = subprocess.Popen([os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne")), "--tell", str(self.tell_file), *args], env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT)
+        try:
+            # The rail is as good as black, and nothing else on this screen is.
+            began = time.time()
+            while sum(self.pixel(172, 700)) > 40:
+                if time.time() - began > 15 or app.poll() is not None:
+                    raise SystemExit(f"  NO  no window: {log.read_text()[-2000:]}")
+            print(f"  ok  the window is there after {time.time() - began:.2f} s")
+            # Then come the agents' pictures and their chats, each when it is ready.
+            while env["HERMES_HOME"] == str(HOME) and not (self.told().get("chats") and ("--demo" in args or (self.told().get("faces") == 3 and self.told().get("agents") == 3))) and time.time() - began < 8:
+                time.sleep(0.02)
+            print(f"  ok  the chats are there after {time.time() - began:.2f} s")
+            time.sleep(0.2)
+            yield app
+            if app.poll() is not None and app.returncode != 0:
+                raise SystemExit(f"  NO  khorne ended with {app.returncode}: {log.read_text()[-2000:]}")
+        except (SystemExit, AssertionError):
+            self.shot("failed", 0)
+            raise
+        finally:
+            app.terminate()
+            app.wait(10)
+
+    def cover(self):
+        """Another window in front of everything, which has the keys. End it to go back."""
+        env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
+        return subprocess.Popen(["zenity", "--info", "--text", "Somebody else's window"], env={**env, "WAYLAND_DISPLAY": DISPLAY, "GDK_BACKEND": "wayland", "GSETTINGS_BACKEND": "memory", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"}, stderr=subprocess.DEVNULL)
+
+    def listen(self):
+        """Takes the place of the desktop's notifications. What is told gathers in the list it gives back."""
+        told = []
+        node = self.Gio.DBusNodeInfo.new_for_xml("""<node><interface name="org.freedesktop.Notifications">
+            <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+            <arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
+            <method name="GetServerInformation"><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/></method>
+            <method name="GetCapabilities"><arg type="as" direction="out"/></method></interface></node>""")
+
+        def heard(_bus, _sender, _path, _interface, method, args, reply):
+            if method == "Notify":
+                name, _, _, title, text, _, hints, _ = args.unpack()
+                told.append((title, text, hints.get("urgency")))
+                reply.return_value(self.GLib.Variant("(u)", (len(told),)))
+            elif method == "GetCapabilities":
+                reply.return_value(self.GLib.Variant("(as)", (["body"],)))
+            else:
+                reply.return_value(self.GLib.Variant("(ssss)", ("robot", "khorne", "1", "1.2")))
+        self.bus.register_object("/org/freedesktop/Notifications", node.interfaces[0], heard, None, None)
+        self.Gio.bus_own_name_on_connection(self.bus, "org.freedesktop.Notifications", 0, None, None)
+        return told
+
+    def pump(self):
+        """Lets what came over D-Bus be heard."""
+        while self.GLib.MainContext.default().iteration(False):
+            pass
+
+    def told(self):
+        """What khorne says is on its window, by name."""
+        def value(x):
+            return {"true": True, "false": False}.get(x, json.loads(x) if x[:1] == '"' or x.lstrip("-").isdigit() else x)
+        with contextlib.suppress(FileNotFoundError):
+            return {k: value(v) for k, _, v in (line.partition(" ") for line in self.tell_file.read_text().split("\n")) if k}
+        return {}
+
+    def sees(self, what, seconds=5, **want):
+        """Waits until the window shows what is wanted: a value, or one that passes a test."""
+        fits = lambda t: all(w(t.get(k)) if callable(w) else t.get(k) == w for k, w in want.items())
+        end = time.time() + seconds
+        while not fits(self.told()):
+            if time.time() > end:
+                raise SystemExit(f"  NO  {what}: { {k: self.told().get(k) for k in want} }")
+            time.sleep(0.05)
+        print(f"  ok  {what}")
+        return self.told()
+
+    def close(self):
+        self.pipe.set_state(self.Gst.State.NULL)
+        self.mutter.terminate()
+        self.mutter.wait(10)
+
+
+def gateway(agent, *calls):
+    """Asks the sandbox's gateway, as khorne does: [(method, params)] to [result]."""
+    import websockets
+    home = str(HOME / "profiles" / agent if agent else HOME)
+
+    def ask(verb, params):
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(str(HOME / "gateway.sock"))
+        s.sendall((json.dumps({"protocol": 1, "id": 1, "verb": verb, "params": params}) + "\n").encode())
+        return json.loads(s.makefile().readline())["result"]
+
+    async def run():
+        e = ask("resolve-profile", {"home": home})["endpoint"]
+        t = ask("session-ticket", {"profile_id": e["profile_id"], "instance_id": e["instance_id"], "purpose": "interactive"})["ticket"]
+        out = []
+        async with websockets.connect(e["ws_url"], subprotocols=[e["ws_protocol"], e["ticket_protocol_prefix"] + t], origin=None, max_size=2**26) as ws:
+            for i, (method, params) in enumerate(calls):
+                await ws.send(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}))
+                while True:
+                    f = json.loads(await asyncio.wait_for(ws.recv(), 20))
+                    if f.get("id") == i and "method" not in f:
+                        out.append(f.get("result", f.get("error")))
+                        break
+        return out
+    return asyncio.run(run())
+
+
+def chats(agent=""):
+    live, stored = gateway(agent, ("session.list", {"scope": "live", "picker": True}), ("session.list", {"scope": "stored", "picker": True}))
+    return {c["session_id"]: c for c in stored["sessions"] + live["sessions"]}
+
+
+def until(what, done, seconds=20):
+    end = time.time() + seconds
+    while time.time() < end:
+        got = done()
+        if got:
+            print(f"  ok  {what}")
+            return got
+        time.sleep(0.25)
+    raise SystemExit(f"  NO  {what}")
+
+
+def play(name):
+    """One scenario, on a screen of its own."""
+    import robot_scenarios
+    screen = Screen(name)
+    os.environ["KHORNE_SCREEN"] = DISPLAY
+    try:
+        getattr(robot_scenarios, name)(screen)
+    finally:
+        screen.close()
+
+
+def main(names):
+    OUT.mkdir(parents=True, exist_ok=True)
+    import robot_scenarios
+    names = names or robot_scenarios.ALL
+    began = time.time()
+
+    def run(name):
+        done = subprocess.run(["dbus-run-session", "--", sys.executable, "-u", __file__, name], env={**os.environ, "KHORNE_ROBOT": "1", "GIO_USE_VFS": "local"},
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return name, done.returncode, done.stdout
+    failed = 0
+    # Each takes a compositor and a window: a few at a time. Those that would disturb the others come last.
+    alone = [n for n in names if n in robot_scenarios.ALONE]
+    with ThreadPoolExecutor(6) as pool:
+        for name, code, said in (*pool.map(run, [n for n in names if n not in alone]), *map(run, alone)):
+            failed += code != 0
+            print(f"{name}: {'ok' if code == 0 else 'FAILED'}\n{said.rstrip()}", flush=True)
+    print(f"{len(names) - failed} of {len(names)} in {time.time() - began:.1f} s")
+    return failed != 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT / "tools"))
+    sys.exit(play(sys.argv[1]) if os.environ.get("KHORNE_ROBOT") == "1" else main(sys.argv[1:]))

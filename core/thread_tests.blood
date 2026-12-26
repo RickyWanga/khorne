@@ -1,0 +1,154 @@
+/// Conversations a real gateway had, as the window shows them. `testdata/` was recorded from
+/// `tools/sandbox.py`; the tests are run from the root of the repository.
+namespace hermes
+
+/// A chat after everything in `testdata/$name.jsonl`, and all it showed on the way.
+priv fn replayed(name: str, asked: str) -> Thread needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let t = Thread.new("default", "chat-0", "Test")
+    t.say(asked, 100)
+    let l = Link.new("test", false)
+    for line in std.sys.Fs.read_text("core/testdata/$name.jsonl")?.split("\n") {
+        if line.len() == 0 { continue }
+        let said: Vec<Event> = Vec.new()
+        l.hear(line, 1, mut said)
+        for e in said { if e is .Turn { generation, step, .. } { t.step(generation, step, 101) } }
+    }
+    t
+}
+
+/// Its rows, one line each.
+priv fn shown(t: Thread) -> Vec<str> {
+    [match t.entries[r.first].item {
+        .User { text } => "you: $text"
+        .Agent { text } => "it: ${first_line(text, 24)}"
+        .Thought { .. } | .Tool { .. } => "steps: ${t.summary(r).text}${if t.summary(r).about.len() > 0 { " | ${t.summary(r).about}" } else { "" }}"
+        .Note { text } => "note: $text"
+        .Trouble { text } => "trouble: ${first_line(text, 60)}"
+        .Answer { command, text } => "$command: ${first_line(text, 60)}"
+    } for r in t.rows()]
+}
+
+test "a plain answer arrives in pieces and is one entry" {
+    provide { std.sys.Host } {
+        let t = replayed("plain", "Why is the log so big?")?
+        // The gateway reports the message as somebody else's here, as it was not sent by this link.
+        assert shown(t)[0] == "you: Why is the log so big?"
+        assert shown(t)[shown(t).len() - 1] == "it: Here is what I found:"
+        let .Agent { text } = t.entries[t.entries.len() - 1].item else { assert false; return }
+        assert text.starts_with("Here is what I found:\n\n1. **The log grew**") && text.ends_with("Nothing else needs a change.")
+        assert !t.running && t.doing == "" && t.generation == 1
+    }
+}
+
+test "tools between two messages are one row" {
+    provide { std.sys.Host } {
+        let t = replayed("tools", "Take a look around")?
+        let rows = shown(t)
+        assert rows[rows.len() - 3] == "it: Let me look."
+        assert rows[rows.len() - 2] == "steps: Terminal ×2"
+        assert rows[rows.len() - 1] == "it: Done. Here is what I fou…"
+        let s = t.summary(t.rows()[rows.len() - 2])
+        assert !s.running && s.failed == 0 && s.millis > 0
+    }
+}
+
+test "a question comes and goes" {
+    provide { std.sys.Host } {
+        let l = Link.new("test", false)
+        let t = Thread.new("default", "chat-0", "Test")
+        let most: u64 = 0
+        for line in std.sys.Fs.read_text("core/testdata/approve.jsonl")?.split("\n") {
+            let said: Vec<Event> = Vec.new()
+            l.hear(line, 1, mut said)
+            for e in said { if e is .Turn { generation, step, .. } { t.step(generation, step, 101) } }
+            if t.questions.len() > most {
+                most = t.questions.len()
+                let q = t.questions[0]
+                assert q.approval && q.command == "rm -r -- /sandbox/junk" && q.choices.contains("once") && q.choices.contains("deny")
+                assert t.doing == "Waiting for you"
+            }
+        }
+        assert most == 1 && t.questions.len() == 0
+    }
+}
+
+test "a turn that fails says why" {
+    provide { std.sys.Host } {
+        let t = replayed("fail", "please fail now")?
+        let rows = shown(t)
+        assert rows[rows.len() - 1].starts_with("trouble: ") && !t.running
+    }
+}
+
+test "somebody else's message appears once, ours is not repeated" {
+    let t = Thread.new("a", "c", "")
+    t.say("hi", 5)
+    assert t.running && t.doing == "Sending" && t.since == 5
+    t.step(1, .Heard { text: "hi", ours: true }, 6)
+    t.step(1, .Started, 6)
+    assert shown(t) == ["you: hi"] && t.since == 6 && t.attached
+    t.step(1, .Heard { text: "from the phone", ours: false }, 7)
+    assert shown(t) == ["you: hi", "you: from the phone"]
+}
+
+test "a reply whose beginning was missed is put right at its end" {
+    let t = Thread.new("a", "c", "")
+    t.step(3, .More { text: "the end." }, 1)
+    t.step(3, .Ended { text: "From the start to the end.", trouble: .None }, 1)
+    assert shown(t) == ["it: From the start to the en…"]
+    // The same once more, as after a reply that was closed by a tool.
+    t.step(3, .Ended { text: "From the start to the end.", trouble: .None }, 1)
+    assert t.entries.len() == 1
+}
+
+test "earlier messages go before the others, which keep their keys" {
+    let t = Thread.new("a", "c", "")
+    t.open(Opening { chat: "c", items: [.User { text: "two" }], older: .Some("x") }, 1)
+    let key = t.entries[0].key
+    t.earlier([.User { text: "zero" }, .Agent { text: "one" }], .None)
+    assert shown(t) == ["you: zero", "it: one", "you: two"] && t.entries[2].key == key && t.older.is_none()
+}
+
+test "many tools are named, not listed" {
+    let t = Thread.new("a", "c", "")
+    for n in ["session_search", "session_search", "terminal", "read_file", "skill_view", "web"] { t.step(1, .ToolStarted { id: "$n${t.entries.len()}", name: n.clone(), about: "x" }, 1) }
+    let s = t.summary(t.rows()[0])
+    assert s.text == "Session Search ×2, Terminal, Read File, 2 more" && s.about == "" && s.running
+    assert took(0) == "" && took(240) == "240 ms" && took(4270) == "4.2 s" && took(200_000) == "3 min"
+}
+
+test "what could not be sent stops the wait for it" {
+    let t = Thread.new("a", "c", "")
+    t.say("hi", 5)
+    t.fail("Not sent: Hermes is restarting")
+    assert !t.running && t.problem.starts_with("Not sent")
+}
+
+test "a turn that is joined late shows all of it" {
+    let t = Thread.new("a", "c", "")
+    t.open(Opening { chat: "c", items: [.User { text: "before" }, .Agent { text: "yes" }, .User { text: "look" }, .Agent { text: "Let me look." }], running: true, since: 40, generation: 2, attached: true }, 50)
+    assert t.since == 40
+    let steps: Vec<Step> = [.More { text: "Let me " }, .More { text: "look." }, .Said { text: "Let me look." }, .ToolStarted { id: "1", name: "terminal", about: "ls" }, .ToolEnded { id: "1", name: "terminal", about: "ls", failed: false, millis: 5, result: "x" }, .More { text: "It is " }]
+    t.catch_up(2, .Some("look"), steps, 50)
+    assert shown(t) == ["you: before", "it: yes", "you: look", "it: Let me look.", "steps: Terminal | ls", "it: It is"] && t.running
+    t.step(2, .More { text: "fine." }, 51)
+    assert shown(t)[5] == "it: It is fine."
+}
+
+test "of a turn too long to be read again only the end is added" {
+    let t = Thread.new("a", "c", "")
+    t.open(Opening { chat: "c", items: [.User { text: "look" }, .Agent { text: "Let me look." }, .Tool { id: "1", name: "terminal", about: "ls", state: .Done, millis: 0, result: "" }], running: true, generation: 2, attached: true }, 50)
+    let steps: Vec<Step> = [.ToolStarted { id: "2", name: "web", about: "x" }, .ToolStarted { id: "1", name: "terminal", about: "ls" }, .ToolEnded { id: "1", name: "terminal", about: "ls", failed: false, millis: 5, result: "x" }, .More { text: "… the end" }]
+    t.catch_up(2, .None, steps, 50)
+    assert shown(t) == ["you: look", "it: Let me look.", "steps: Terminal, Web", "it: … the end"]
+    // One that is over has everything already.
+    t.step(2, .Ended { text: "All of it to the end", trouble: .None }, 51)
+    t.catch_up(2, .None, steps, 52)
+    assert shown(t)[3] == "it: All of it to the end" && t.entries.len() == 5
+}
+
+test "a message is found by its number, or the one before it" {
+    let t = Thread.new("a", "c", "")
+    t.open(Opening { chat: "c", items: [.User { text: "one", row: 10 }, .Tool { id: "1", name: "web", about: "", state: .Done, millis: 0, result: "" }, .Agent { text: "two", row: 14 }, .User { text: "three", row: 20 }] }, 1)
+    assert t.row_of(14) == (Option<u64>.Some(2), 10) && t.row_of(17) == (Option<u64>.Some(2), 10) && t.row_of(20) == (Option<u64>.Some(3), 10) && t.row_of(3) == (Option<u64>.None, 10)
+}

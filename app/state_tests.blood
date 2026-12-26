@@ -1,0 +1,105 @@
+/// What the window does with what it is told, tried without a window.
+namespace khorne
+
+priv fn some_chat(id: str, at: i64) -> hermes.Chat { hermes.Chat { id: id.clone(), title: "Chat $id", source: "gui", at, local: at } }
+
+priv fn of(id: str) -> hermes.Who { hermes.Who { agent: "default", chat: id.clone() } }
+
+/// A window with one agent and its chats.
+priv fn state_with(chats: Vec<hermes.Chat>) -> State {
+    let s = State {}
+    s.desk.time = 1000
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }])] })
+    s.now_has(chats)
+    let _ = s.desk.take_requests()
+    s
+}
+
+/// The agent's chats are these from now on.
+priv fn State.now_has(mut s: State, chats: Vec<hermes.Chat>) {
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Chats(chats.clone())] })
+    s.arrange()
+}
+
+/// What was asked to change since the last call: chat and change.
+priv fn State.changes(mut s: State) -> Vec<(str, hermes.Change)> {
+    let out: Vec<(str, hermes.Change)> = Vec.new()
+    for r in s.desk.take_requests() { if r is .Tell { order: .Change { chat, what, .. }, .. } { out.push((chat.clone(), what.clone())) } }
+    out
+}
+
+test "a menu stays with its chat when the list moves below it" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Menu { menu: .Some(Menu { about: .Chat { who: of("a") }, x: 0.0, y: 0.0 }) })
+    // Another chat comes first now, and the two have changed places.
+    s.now_has([some_chat("c", 300), some_chat("b", 250), some_chat("a", 200)])
+    let archive = s.choices(.Chat { who: of("a") }).find_index(|c| c.text == "Archive") ?? 99
+    s.on(.Chosen { msg: archive })
+    assert s.changes() == [("a", hermes.Change.Archive)]
+    assert s.desk.book.at(of("a")).is_none() && s.desk.book.at(of("b")).is_some() && s.desk.book.at(of("c")).is_some()
+}
+
+test "yes deletes the chat that was shown, or none when it is gone" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Doubt { what: .Some(.Delete { who: of("b") }) })
+    s.now_has([some_chat("b", 400), some_chat("a", 200)])
+    s.on(.Sure)
+    assert s.changes() == [("b", hermes.Change.Delete)]
+    s.on(.Doubt { what: .Some(.Delete { who: of("a") }) })
+    s.now_has([some_chat("c", 500)])
+    s.on(.Sure)
+    assert s.changes().len() == 0 && s.desk.book.at(of("c")).is_some()
+}
+
+test "the palette opens what it shows" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Palette)
+    s.on(.Finding { text: "chat b" })
+    // It is picked before the change was drawn.
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Chats([some_chat("c", 300), some_chat("a", 200), some_chat("b", 100)])] })
+    s.on(.Take { n: 0 })
+    let .Some(t) = s.desk.thread else { assert false; return }
+    assert t.chat == "b" && s.palette.is_none()
+}
+
+test "what was typed waits in its chat" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.on(.Write { text: "for a" })
+    s.on(.Look { who: of("b") })
+    assert s.draft.text == "" && s.has_draft("default", "a") && !s.has_draft("default", "b")
+    s.on(.Write { text: "for b" })
+    s.on(.Look { who: of("a") })
+    assert s.draft.text == "for a"
+    s.on(.Begin)
+    assert s.draft.text == ""
+    s.on(.Look { who: of("b") })
+    assert s.draft.text == "for b"
+}
+
+test "what was typed before there is a chat goes with whichever is begun" {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Write { text: "a thought" })
+    s.on(.Begin)
+    assert s.draft.text == "a thought"
+    s.on(.Look { who: of("a") })
+    assert s.draft.text == ""
+    s.on(.Begin)
+    assert s.draft.text == "a thought"
+}
+
+test "a message being written anew does not lose the one before it" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items: [.User { text: "old words", row: 3 }], attached: true })] })
+    s.on(.Write { text: "half" })
+    let .Some(t) = s.desk.thread else { assert false; return }
+    let key = t.entries[0].key
+    s.on(.Edit { key: .Some(key) })
+    assert s.draft.text == "old words"
+    s.on(.Look { who: of("b") })
+    assert s.draft.text == "" && s.editing.is_none()
+    s.on(.Look { who: of("a") })
+    assert s.draft.text == "half"
+}

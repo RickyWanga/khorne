@@ -1,0 +1,97 @@
+/// `Ctrl K`: everything by its name, in the middle of the window.
+namespace khorne
+
+fn palette_field() -> ui.Id { ui.key("root").child("frame").child("window").child("palette").child("card").child("box").child("top").child("field") }
+
+const PALETTE: f32 = 620.0
+const FIND: f32 = 44.0
+const SAID: f32 = 56.0
+/// How many lines are shown at once.
+const FINDS: u64 = 9
+
+fn palette(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(p) = s.palette else { return }
+    v.stack("palette", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(k.rail.with_alpha(0.66)) }) }) { mut v =>
+        v.on_click(.Leave)
+        let wide = std.num.min(PALETTE, s.w - 2.0 * s.frame.margin() - 40.0)
+        let x = (s.w - 2.0 * s.frame.margin() - wide) / 2.0
+        v.col("card", ui.Box { w: .Fixed { pt: wide + x }, pad: side(x, std.num.max(s.h * 0.13, 24.0), 0.0, 0.0) }) { mut v =>
+            v.col("box", ui.Box { style: v.style(ui.Style {
+                bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.5)), border_w: 1.0, radius: 16.0, clip_children: true
+                shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8
+            }) }) { mut v =>
+                // A click on the card is not one beside it.
+                v.on_click(.Nothing)
+                v.stack("top", ui.Box { h: .Fixed { pt: 56.0 } }) { mut v =>
+                    v.field("field", if p.models { "Choose a model" } else { "Find a chat, a message, an agent, or something to do" }, p.query, ui.FieldSpec {
+                        h: .Fixed { pt: 56.0 }
+                        style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(50.0, 16.0, 20.0, 16.0), caret_ink: .Some(k.glow), ..words(17.0, PLAIN, if p.query.len() > 0 { k.text } else { k.faint }) })
+                    }) { move t => .Finding { text: t } }
+                    v.on_key(.Escape, ui.Mods {}, .Leave)
+                    v.on_key(.Enter, ui.Mods {}, .Take { n: p.pick })
+                    v.on_key(.Down, ui.Mods {}, .Next { by: 1 })
+                    v.on_key(.Up, ui.Mods {}, .Next { by: -1 })
+                    v.row("icon", ui.Box { h: .Fill, w: .Fixed { pt: 50.0 }, align: .Center, pad: side(20.0, 0.0, 0.0, 0.0) }) { mut v => icon(mut v, "icon", .Search, 18.0, k.glow) }
+                }
+                v.rect("under", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) })
+                finds(mut v, s, p, wide - 16.0, k)
+            }
+            v.on_input { move e => if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(.Lean { by: dy * 1.1 }) } else { .Pass } }
+        }
+    }
+}
+
+/// What was said, with the words that were searched for lit up.
+priv fn said_line(mut v: ui.View<Msg>, text: str, width: f32, k: Ink) {
+    v.row("said", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let parts = hermes.marked_pieces(hermes.without_emoji(text))
+        let used: f32 = 0.0
+        for i in 0..parts.len() {
+            let (part, on) = parts[i]
+            let f = font(SMALL + 0.5, if on { MEDIUM } else { PLAIN })
+            let w = v.measure_text(part, f)
+            if used >= width { break }
+            v.text_box("p$i", part, .Fixed { pt: std.num.min(w + 0.5, width - used) }, .Fixed { pt: 18.0 }, v.style(words(SMALL + 0.5, if on { MEDIUM } else { PLAIN }, if on { k.glow } else { k.muted })))
+            used += w
+        }
+    }
+}
+
+priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
+    let n = p.finds.len()
+    if n == 0 { return v.text("none", "Nothing was found", v.style(ui.Style { pad: ui.Insets.xy(22.0, 20.0), ..words(BODY, PLAIN, k.faint) })) }
+    // The lines around the one that is picked.
+    let most = std.num.clamp(((s.h * 0.87 - 2.0 * s.frame.margin() - 110.0) / SAID).to_u64(), 3, FINDS)
+    let first = if p.pick >= most { p.pick + 1 - most } else { 0 }
+    v.col("finds", ui.Box { pad: ui.Insets.all(8.0) }) { mut v =>
+        for i in first..std.num.min(n, first + most) {
+            let f = p.finds[i]
+            let on = i == p.pick
+            let said = f.sort is .Said
+            if said && (i == first || !(p.finds[i - 1].sort is .Said)) { v.row("messages", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, pad: side(12.0, 4.0, 12.0, 0.0) }) { mut v => v.text("text", "In what was said", v.style(words(SMALL, MEDIUM, k.faint))) } }
+            v.stack("f$i", ui.Box { h: .Fixed { pt: if said { SAID } else { FIND } }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 10.0 }) }) { mut v =>
+                v.on_click(.Take { n: i })
+                if on {
+                    v.rect("pick", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(ui.Color.mix_srgb(k.raised, k.red, 0.42), ui.Color.mix_srgb(k.raised, k.red, 0.12), false), radius: 10.0, animate: true }) })
+                    v.shared("find")
+                }
+                v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: side(12.0, 0.0, 12.0, 0.0) }) { mut v =>
+                    let shelf: Option<u64> = match f.act { .Look { who } | .Read { who, .. } => s.desk.book.shelf(who.agent), .Begin { shelf } => .Some(shelf), .Go { spot: .One { shelf } } => .Some(shelf), _ => .None }
+                    if shelf is .Some(x) { face(mut v, "face", s, s.desk.book.shelves[x].agent, 24.0, 7.0, k) } else {
+                        v.row("face", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.hover), radius: 7.0 }), ..square(24.0) }) { mut v =>
+                            icon(mut v, "icon", match f.act { .Fit { .. } | .Models => .Spark, .Stop => .Stop, .Pin { .. } => .Pin, .Scheduled => .Clock, .Go { .. } => .Everyone, _ => .Panel }, 14.0, k.muted)
+                        }
+                    }
+                    if said {
+                        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                            label(mut v, "title", f.title, words(BODY, if on { MEDIUM } else { PLAIN }, k.text))
+                            said_line(mut v, f.about, width - 24.0 - 36.0 - if on { 58.0 } else { 0.0 }, k)
+                        }
+                    } else { label(mut v, "title", f.title, words(BODY, if on { MEDIUM } else { PLAIN }, k.text)) }
+                    if f.sort is .Chat { v.text("about", f.about, v.style(words(SMALL, PLAIN, k.faint))) }
+                    if f.keys == "In use" { icon(mut v, "used", .Done, 15.0, k.glow) } else if f.keys.len() > 0 { keycaps(mut v, "keys", f.keys, k) } else if on { keycap(mut v, "enter", "Enter", k) }
+                }
+            }
+        }
+    }
+}

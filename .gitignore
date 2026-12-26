@@ -1,0 +1,6 @@
+# Blood's own packages, fetched by tools/vendor-ui.sh
+/pkg/
+# Programs, pictures and the sandbox
+/build/
+/.blood/
+__pycache__/

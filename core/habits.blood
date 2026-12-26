@@ -1,0 +1,55 @@
+/// What khorne remembers from one time to the next: how the window was, and what was going on. It is a small
+/// file of its own; what was said stays with Hermes.
+namespace hermes
+
+@derive(std.Eq, std.Json)
+pub struct Habits {
+    /// How big the window was when it did not fill the screen, in points at a zoom of 100 percent.
+    pub w: u64 = 1240
+    pub h: u64 = 820
+    pub full: bool = false
+    pub zoom: u64 = 100
+    /// The list of chats is hidden.
+    pub narrow: bool = false
+    /// How wide what stands beside the chat is.
+    pub beside: u64 = 520
+    /// When khorne was last open, in seconds since 1970, and what was being worked on then: `agent/chat`.
+    pub left: i64 = 0
+    pub undone: Vec<str> = Vec.new()
+}
+
+/// How big everything can be drawn, in percent.
+pub const ZOOMS: [u64; 7] = [80, 90, 100, 110, 125, 140, 160]
+
+/// The next zoom up or down.
+pub fn zoomed(now: u64, up: bool) -> u64 {
+    let best = now
+    for z in ZOOMS {
+        if up && z > now { return z }
+        if !up && z < now { best = z }
+    }
+    best
+}
+
+/// Reads them. What is missing, or makes no sense, is as it was meant to be.
+pub fn habits_of(text: str) -> Habits {
+    let h = (try std.json.decode<Habits>(text)).ok() ?? Habits {}
+    h.w = std.num.clamp(h.w, 640, 8000)
+    h.h = std.num.clamp(h.h, 420, 8000)
+    h.beside = std.num.clamp(h.beside, 300, 4000)
+    let known = false
+    for z in ZOOMS { if z == h.zoom { known = true } }
+    if !known { h.zoom = 100 }
+    h
+}
+
+pub fn habits_at(path: str) -> Habits needs { std.sys.Fs } { habits_of((try std.sys.Fs.read_text(path)).ok() ?? "{}") }
+
+/// Writes them, whole or not at all.
+pub fn Habits.keep(h: Habits, path: str) -> bool needs { std.sys.Fs } {
+    let folder = above(path)
+    // The folders of this kind are made by whoever comes first.
+    for f in [above(folder), folder.clone()] { let _ = try std.sys.Fs.create_dir_mode(f, 448) }
+    let next = "$path.new"
+    (try std.sys.write_text(next, std.json.encode_pretty(h))).is_ok() && (try std.sys.Fs.rename(next, path)).is_ok()
+}

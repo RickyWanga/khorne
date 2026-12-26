@@ -1,0 +1,280 @@
+/// Keeps a connection to each agent's gateway: a task per agent, so that whoever shows them never waits.
+/// A task sleeps until its gateway or the window has something for it.
+namespace hermes
+
+@derive(std.Eq)
+pub enum Request {
+    /// Connects to `agent`, whose folder is `home`, and stays connected. The gateway of the `main` one
+    /// is asked which others there are.
+    Meet { agent: str, home: str, main: bool }
+    Tell { agent: str, order: Order }
+}
+
+@derive(std.Eq)
+pub struct Heard { pub agent: str, pub events: Vec<Event> }
+
+/// What the tasks have to know of this computer.
+pub struct Place {
+    /// Hermes' own folder.
+    pub root: str
+    /// The `hermes` command, which starts a gateway.
+    pub command: str
+    /// Makes this run's names different from those of any other.
+    pub nonce: str
+    /// A folder for things needed for a moment only. It is made when there is something to put in.
+    pub scratch: str
+}
+
+/// The longest wait before trying a gateway again.
+const MOST_WAIT_NS: u64 = 3 * SECOND
+/// The biggest message taken; a long chat is one message.
+const MOST_MESSAGE: u64 = 268_435_456
+const READ: u64 = 262_144
+
+priv linear struct Duty { agent: str, home: str, main: bool, inbox: std.sync.Channel<Order> }
+
+priv fn drop_duty(move j: Duty) {
+    let Duty { inbox, .. } = move j
+    std.sync.Channel.release(move inbox)
+}
+
+priv linear struct Worker { agent: str, inbox: std.sync.Sink<Order>, task: std.tasks.Task<(), std.tasks.NoError> }
+
+/// Does what `requests` say until they are closed.
+pub fn hub(requests: std.sync.Channel<Request>, out: std.sync.Sink<Heard>, place: Place)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, std.tasks.Tasks }
+{
+    // A task gets what it owns through here.
+    let jobs: std.sync.Channel<Duty> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move jobs) { move j => drop_duty(move j) }
+    scope {
+        let workers: Vec<Worker> = Vec.new_linear()
+        while (try requests.recv()) is .Ok(r) {
+            match r {
+                .Meet { agent, home, main } => {
+                    let inbox: std.sync.Channel<Order> = std.sync.Channel.unbounded()
+                    let sink = inbox.sink()
+                    match move jobs.send(Duty { agent: agent.clone(), home: home.clone(), main, inbox: move inbox }) {
+                        .Ok(_) => {}
+                        .Err(.Full { item }) | .Err(.Closed { item }) => drop_duty(move item)
+                    }
+                    let task = fork { if (try jobs.recv()) is .Ok(j) { work(move j, out, place) } }
+                    workers.push_linear(Worker { agent: agent.clone(), inbox: move sink, task: move task })
+                }
+                .Tell { agent, order } => for i in 0..workers.len_linear() { if workers[i].agent == agent { let _ = workers[i].inbox.send(order.clone()) } }
+            }
+        }
+        (move workers).drain_with { move w =>
+            let Worker { inbox, task, .. } = move w
+            std.sync.Sink.release(move inbox)
+            std.tasks.Task.cancel(move task)
+        }
+    }
+}
+
+/// Why a connection ended.
+priv enum End {
+    /// The window is gone.
+    Quit
+    Lost { why: str }
+}
+
+priv fn work(move j: Duty, out: std.sync.Sink<Heard>, place: Place)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix }
+{
+    let Duty { agent, home, main, inbox } = move j
+    defer std.sync.Channel.release(move inbox)
+    let slot = std.sync.IoSlot.new()
+    // One for the whole life of the task: a channel whose last receiver is gone is closed.
+    let orders = inbox.with_receiver(|r| slot.chan(r))
+    let wait_ns: u64 = SECOND / 4
+    // Orders that came while there was no connection.
+    let later: Vec<Order> = Vec.new()
+    let launch = false
+    loop {
+        if launch {
+            launch = false
+            if start_gateway(agent, main, place) is .Some(why) { let _ = out.send(Heard { agent: agent.clone(), events: [.Down { why, absent: true }] }) }
+        }
+        let (why, absent): (str, bool) = match try knock(home, place.root) {
+            .Ok(door) => match try follow(door, Link.new(place.nonce, main), mut slot, orders, mut later, agent, out) {
+                .Ok(.Quit) => break
+                .Ok(.Lost { why }) => {
+                    // It was there, so it may be back soon.
+                    wait_ns = SECOND / 4
+                    (why.clone(), false)
+                }
+                .Err(e) => ("${e.kind.message()}", false)
+            }
+            .Err(.Absent) => ("Hermes is not running", true)
+            .Err(.Refused { why }) => (why.clone(), false)
+            .Err(.Odd { why }) => (why.clone(), false)
+        }
+        if out.send(Heard { agent: agent.clone(), events: [.Down { why, absent }] }) is .Err(_) { break }
+        // Until it is time to try again, or somebody wants it now.
+        let until = std.sync.wait_clock_ns() + wait_ns
+        wait_ns = std.num.min(wait_ns * 2, MOST_WAIT_NS)
+        let quit = loop {
+            let woken = try { std.sync.wait_any(mut slot, [orders.source()], .Some(until))? } catch {
+                std.sys.IoError { .. } => break true
+                std.tasks.Cancelled { .. } => break true
+            }
+            if woken.is_none() { break false }
+            match move slot.chan_recv(orders) {
+                .Ok(.Knock) => break false
+                .Ok(.Launch) => {
+                    launch = true
+                    wait_ns = SECOND / 4
+                    break false
+                }
+                // What is read is asked for again once there is a connection; what is said must not get lost.
+                .Ok(o) => later.push(o)
+                .Err(.Closed) => break true
+                .Err(.Empty) => {}
+            }
+        }
+        if quit { break }
+    }
+    let _ = slot.remove_chan(move orders)
+    let _ = (try std.sync.IoSlot.close(move slot)).ok()
+}
+
+/// Has the `hermes` command start the agent's gateway, and says what went wrong.
+priv fn start_gateway(agent: str, main: bool, place: Place) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command(place.command)
+    c.args = if main { ["gateway", "ensure", "--json", "--timeout", "60"] } else { ["-p", agent.clone(), "gateway", "ensure", "--json", "--timeout", "60"] }
+    c.timeout_ns = 75 * SECOND
+    match try std.sys.Process.run_status(c) {
+        .Ok(o) => if o.status is .Code { code: 0 } { .None } else {
+            let said = first_line(o.stderr, 200)
+            .Some(if said.len() > 0 { "Hermes did not start: $said" } else { "Hermes did not start" })
+        }
+        .Err(e) => .Some("Could not run ${place.command}: ${e.kind.message()}")
+    }
+}
+
+/// Four bytes that make a frame unlike the one before, as WebSocket wants it.
+priv fn mask() -> [u8; 4] needs { std.sys.Random } {
+    let b = (try std.sys.Random.bytes(4)).ok() ?? [7u8, 77u8, 177u8, 17u8]
+    [b[0], b[1], b[2], b[3]]
+}
+
+/// The request that opens the WebSocket. The gateway wants its ticket as a second protocol, and the client
+/// in `http` knows only one, so it is put in afterwards.
+fn greeting(request: str, door: Door) -> str {
+    request.replace("\r\nSec-WebSocket-Protocol: ${door.protocol}\r\n", "\r\nSec-WebSocket-Protocol: ${door.protocol}, ${door.ticket}\r\n")
+}
+
+/// Talks to the gateway behind `door` until one side ends it.
+priv fn follow(door: Door, move l: Link, mut slot: std.sync.IoSlot, orders: std.sync.ChanSource<Order>, mut later: Vec<Order>, agent: str, out: std.sync.Sink<Heard>) -> End
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random }
+    fails { std.sys.IoError }
+{
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(door.port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
+    defer std.sys.Net.close_quiet(move fd)
+    let request = std.bytes.Bytes.new()
+    let nonce: [u8; 16] = [0u8; 16]
+    let random = (try std.sys.Random.bytes(16)).ok() ?? return .Lost { why: "this computer has no random numbers" }
+    for i in 0..16u64 { nonce[i] = random[i] }
+    let limits = http.WsClientConfig { max_frame_bytes: MOST_MESSAGE, max_message_bytes: MOST_MESSAGE }
+    let ws = match try http.WsClient.connect_into("${door.host}:${door.port}", door.path, nonce, [], .Some(door.protocol.clone()), limits, mut request) {
+        .Ok(w) => move w
+        .Err(_) => return .Lost { why: "the gateway's address is odd" }
+    }
+    std.sys.Net.send(fd, greeting(request.to_str() ?? "", door))?
+    let socket = slot.io(fd.borrow(), std.sys.Interest.of(.Readable))?
+    let end = try talk(fd, mut ws, move l, mut slot, socket, orders, mut later, agent, out)
+    let _ = slot.remove(socket)?
+    end?
+}
+
+priv fn talk(fd: std.os.Fd, mut ws: http.WsClient, move l: Link, mut slot: std.sync.IoSlot, socket: std.sync.WaitSource, orders: std.sync.ChanSource<Order>, mut later: Vec<Order>, agent: str, out: std.sync.Sink<Heard>) -> End
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random }
+    fails { std.sys.IoError }
+{
+    let open = false
+    let began = std.sync.wait_clock_ns()
+    let buf = std.bytes.Bytes.new()
+    loop {
+        // What is there to be sent goes first.
+        if open {
+            for text in std.mem.take(mut l.out) { if (try ws.send_text(text, mask())).is_err() { return .Lost { why: "the connection is broken" } } }
+        }
+        while ws.has_pending_reply() { let _ = ws.encode_next_reply(mask()) }
+        while ws.has_tx() {
+            let n = ws.tx_view().len()
+            std.sys.Net.send(fd, ws.tx_view())?
+            ws.consume_tx(n)
+        }
+        let woken = try { std.sync.wait_any(mut slot, [socket, orders.source()], .Some(if open { l.due() } else { began + 10 * SECOND }))? } catch {
+            std.tasks.Cancelled { .. } => return .Quit
+            _ => ?
+        }
+        let said: Vec<Event> = Vec.new()
+        match woken {
+            .None => if !open { return .Lost { why: "Hermes does not answer" } }
+            .Some(0) => {
+                buf.clear()
+                let got: Vec<http.WsEvent> = Vec.new()
+                if std.sys.Net.recv_upto(fd, mut buf, READ)? == 0 { ws.on_eof(mut got) } else if (try ws.receive(buf.view_of(), mut got)) is .Err(e) {
+                    return .Lost { why: if e is .BadUpgrade { status, .. } { "Hermes does not let khorne in ($status)" } else { "Hermes says something that is not understood" } }
+                }
+                for e in got {
+                    match e {
+                        .Opened { .. } => {
+                            open = true
+                            l.greet(std.sync.wait_clock_ns())
+                            for o in std.mem.take(mut later) { l.tell(o) }
+                            said.push(.Up)
+                        }
+                        .Message(.Text(text)) => l.hear(text, std.sync.wait_clock_ns(), mut said)
+                        .Closed(_) => {
+                            let _ = out.send(Heard { agent: agent.clone(), events: said })
+                            return .Lost { why: "Hermes closed the connection" }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            .Some(_) => loop {
+                let next = slot.chan_recv(orders)
+                if next is .Err(.Closed) { return .Quit }
+                let .Ok(o) = move next else { break }
+                if open { l.tell(o) } else { later.push(move o) }
+            }
+        }
+        if open && !l.tick(std.sync.wait_clock_ns()) { return .Lost { why: "Hermes does not answer anymore" } }
+        for e in mut said {
+            if e is .Chats(all) { e = .Chats(on_the_wall(all)) }
+            if e is .Jobs(all) { e = .Jobs(by_the_clock(all)) }
+        }
+        if said.len() > 0 && out.send(Heard { agent: agent.clone(), events: joined(move said) }) is .Err(_) { return .Quit }
+    }
+}
+
+/// The chats with the local time of their last message.
+priv fn on_the_wall(all: Vec<Chat>) -> Vec<Chat> needs { std.sys.Clock } { [Chat { local: local_time(c.at), ..c.clone() } for c in all] }
+
+priv fn by_the_clock(all: Vec<Job>) -> Vec<Job> needs { std.sys.Clock } { [Job { local: local_time(j.at), ..j.clone() } for j in all] }
+
+/// `at`, in seconds since 1970, as the clock on the wall shows it.
+pub fn local_time(at: i64) -> i64 needs { std.sys.Clock } {
+    at + ((try std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 })).ok() ?? 0)
+}
+
+/// The same with pieces of one reply that follow each other made one.
+pub fn joined(move events: Vec<Event>) -> Vec<Event> {
+    let out: Vec<Event> = Vec.new()
+    for e in move events {
+        if e is .Turn { chat, generation, step: .More { text } } && out.len() > 0 {
+            let n = out.len() - 1
+            if out[n] is .Turn { chat: c, generation: g, step: .More { text: before } } && c == chat && g == generation {
+                let all = "$before$text"
+                out[n] = .Turn { chat: chat.clone(), generation, step: .More { text: move all } }
+                continue
+            }
+        }
+        out.push(move e)
+    }
+    out
+}

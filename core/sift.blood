@@ -1,0 +1,72 @@
+/// Finds words in everything that was ever said. Hermes keeps an index for that in the database of each
+/// agent, which its gateway does not offer to search, so it is read here: with Python, which Hermes needs
+/// anyway, and only for reading.
+namespace hermes
+
+/// A message that has the words. The first letter of each is after a `\x01` in `text`, its end before a `\x02`.
+@derive(std.Eq, std.Show)
+pub struct Hit {
+    pub agent: str
+    pub chat: str
+    /// Another name the chat may be known by.
+    pub owner: str
+    /// The number of the message, 0 when it is not in the chat as it is now.
+    pub row: u64
+    pub mine: bool
+    pub text: str
+    pub at: i64
+}
+
+/// Takes the words, and `agent=folder` for each agent. The newest message of each chat is said, as JSON.
+const SIFT: str = "import json, sqlite3, sys, time, urllib.parse\nwords = ''.join(c if c.isalnum() else ' ' for c in sys.argv[1]).split()\nask = 'content : (' + ' '.join('\"' + w + '\"*' for w in words) + ')'\nuntil = time.monotonic() + 1.5\nout = []\nfor pair in sys.argv[2:] if words else []:\n    agent, _, home = pair.partition('=')\n    try:\n        db = sqlite3.connect('file:' + urllib.parse.quote(home) + '/state.db?mode=ro', uri=True, timeout=0.3)\n        db.set_progress_handler(lambda: time.monotonic() > until, 20000)\n        seen = set()\n        for sid, role, text, at, row in db.execute(\"\"\"\n            select m.session_id, m.role, snippet(messages_fts, 0, char(1), char(2), '\\u2026', 18), m.timestamp, m.id\n            from messages_fts join messages m on m.id = messages_fts.rowid\n            where messages_fts match ? and m.role in ('user', 'assistant') and m.active = 1 and coalesce(m.display_kind, '') != 'hidden'\n            order by messages_fts.rowid desc limit 400\"\"\", (ask,)):\n            chat = sid\n            for _ in range(30):\n                later = db.execute(\"select c.id from sessions c join sessions p on p.id = c.parent_session_id where p.id = ? and p.end_reason = 'compression' order by c.started_at desc limit 1\", (chat,)).fetchone()\n                if not later:\n                    break\n                chat = later[0]\n            if chat not in seen:\n                seen.add(chat)\n                owner = db.execute('select chat_id from sessions where id = ?', (chat,)).fetchone()\n                out.append({'agent': agent, 'chat': chat, 'owner': (owner and owner[0]) or '', 'row': row if chat == sid else 0, 'mine': role == 'user', 'text': text or '', 'at': at or 0})\n            if len(seen) == 20:\n                break\n    except sqlite3.Error:\n        pass\nout.sort(key=lambda h: -h['at'])\nprint(json.dumps(out[:30]))\n"
+
+/// What `python3` is to be called with.
+fn sift_args(query: str, homes: Vec<(str, str)>) -> Vec<str> {
+    let args: Vec<str> = ["-I", "-c", SIFT.clone(), query.clone()]
+    for (agent, home) in homes { args.push("$agent=$home") }
+    args
+}
+
+fn hits_of(said: str) -> Vec<Hit> {
+    let out: Vec<Hit> = Vec.new()
+    let _ = try {
+        let rows = std.json.Cursor.new(said)
+        while rows.next_elem()? is .Some(x) {
+            out.push(Hit {
+                agent: x.str_or("agent", "")?, chat: x.str_or("chat", "")?, owner: x.str_or("owner", "")?, row: x.u64_or("row", 0)?
+                mine: x.bool_or("mine", false)?, text: first_line(bare_marks(x.str_or("text", "")?), 240), at: (x.opt_f64("at")? ?? 0.0).to_i64()
+            })
+        }
+    } catch { std.json.Bad { .. } => () }
+    out
+}
+
+/// A piece of a message as one line, without the signs of Markdown; the marks stay.
+priv fn bare_marks(text: str) -> str {
+    let out = ""
+    let gap = false
+    for c in text.chars() {
+        // `*`, `_`, `#`, `|`, `>` and the backtick are seldom meant as such.
+        if c <= 32 && c != 1 && c != 2 { gap = out.len() > 0 } else if !(c is 0x2a | 0x23 | 0x7c | 0x3e | 0x60) {
+            if gap { out.push(" ") }
+            gap = false
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// `text` in pieces, and which of them were looked for.
+pub fn marked_pieces(text: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = Vec.new()
+    let on = false
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != 1 && text.byte(i) != 2 { continue }
+        if i > from { out.push((text[from..i].clone(), on)) }
+        on = text.byte(i) == 1
+        from = i + 1
+    }
+    if from < text.len() { out.push((text[from..text.len()].clone(), on)) }
+    out
+}

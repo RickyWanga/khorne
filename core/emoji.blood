@@ -1,0 +1,95 @@
+/// Finds emoji in text, as they are pictures rather than letters.
+namespace hermes
+
+/// Characters that are emoji by themselves, in pairs of first and last.
+const EMOJI: [(u32, u32); 47] = [
+    (0x231a, 0x231b), (0x23e9, 0x23ec), (0x23f0, 0x23f0), (0x23f3, 0x23f3), (0x25fd, 0x25fe), (0x2614, 0x2615), (0x2648, 0x2653), (0x267f, 0x267f), (0x2693, 0x2693), (0x26a1, 0x26a1)
+    (0x26aa, 0x26ab), (0x26bd, 0x26be), (0x26c4, 0x26c5), (0x26ce, 0x26ce), (0x26d4, 0x26d4), (0x26ea, 0x26ea), (0x26f2, 0x26f3), (0x26f5, 0x26f5), (0x26fa, 0x26fa), (0x26fd, 0x26fd)
+    (0x2705, 0x2705), (0x270a, 0x270b), (0x2728, 0x2728), (0x274c, 0x274c), (0x274e, 0x274e), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27b0, 0x27b0), (0x27bf, 0x27bf)
+    (0x2b1b, 0x2b1c), (0x2b50, 0x2b50), (0x2b55, 0x2b55), (0x1f004, 0x1f004), (0x1f0cf, 0x1f0cf), (0x1f18e, 0x1f18e), (0x1f191, 0x1f19a), (0x1f1e6, 0x1f1ff), (0x1f201, 0x1f202), (0x1f21a, 0x1f21a)
+    (0x1f22f, 0x1f22f), (0x1f232, 0x1f23a), (0x1f250, 0x1f251), (0x1f300, 0x1f64f), (0x1f680, 0x1f6ff), (0x1f7e0, 0x1f7eb), (0x1f90c, 0x1faff)
+]
+
+const JOINER: u32 = 0x200d
+const IN_COLOR: u32 = 0xfe0f
+
+priv fn is_emoji(c: u32) -> bool {
+    if c < 0x231a { return false }
+    for (a, b) in EMOJI { if c >= a && c <= b { return true } }
+    false
+}
+
+/// The character at byte `i`, and where the next one begins.
+priv fn at_byte(s: str, i: u64) -> (u32, u64) {
+    let b = s.byte(i).to_u32()
+    let n: u64 = if b < 0x80 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
+    if i + n > s.len() { return (0xfffd, s.len()) }
+    let c: u32 = if n == 1 { b } else if n == 2 { b & 0x1f } else if n == 3 { b & 0x0f } else { b & 0x07 }
+    for k in 1..n { c = (c << 6) | (s.byte(i + k).to_u32() & 0x3f) }
+    (c, i + n)
+}
+
+/// Where the emoji that begins at byte `i` is over; `i` when there is none.
+fn emoji_end(s: str, i: u64) -> u64 {
+    let (c, next) = at_byte(s, i)
+    let colored = next < s.len() && at_byte(s, next).0 == IN_COLOR
+    // A digit, `#` or `*`, then a mark for color, and a box around it.
+    if (c >= 0x30 && c <= 0x39) || c == 0x23 || c == 0x2a {
+        if !colored { return i }
+        let (_, after) = at_byte(s, next)
+        if after < s.len() && at_byte(s, after).0 == 0x20e3 { return at_byte(s, after).1 }
+        return i
+    }
+    if !is_emoji(c) && !(colored && c >= 0xa9) { return i }
+    let end = next
+    // Two letters make a flag.
+    if c >= 0x1f1e6 && c <= 0x1f1ff && end < s.len() {
+        let (d, after) = at_byte(s, end)
+        if d >= 0x1f1e6 && d <= 0x1f1ff { return after }
+    }
+    while end < s.len() {
+        let (d, after) = at_byte(s, end)
+        if d == IN_COLOR || (d >= 0x1f3fb && d <= 0x1f3ff) || (d >= 0xe0020 && d <= 0xe007f) { end = after } else if d == JOINER && after < s.len() { end = at_byte(s, after).1 } else { break }
+    }
+    end
+}
+
+/// `text` in parts that are one emoji each, or none.
+pub fn in_parts(text: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = Vec.new()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        // Most text has none of it.
+        if text.byte(i) < 0x80 && !(i + 1 < text.len() && text.byte(i + 1) == 0xef) {
+            i += 1
+            continue
+        }
+        let end = emoji_end(text, i)
+        if end == i {
+            i = at_byte(text, i).1
+            continue
+        }
+        if i > from { out.push((text[from..i].clone(), false)) }
+        out.push((text[i..end].clone(), true))
+        i = end
+        from = end
+    }
+    if from < text.len() { out.push((text[from..text.len()].clone(), false)) }
+    out
+}
+
+/// Whether there could be emoji in it; quick to tell.
+pub fn may_have_emoji(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) >= 0xe2 { return true } }
+    false
+}
+
+/// `text` without emoji, for where only letters can be drawn; as it is when nothing else would be left.
+pub fn without_emoji(text: str) -> str {
+    if !may_have_emoji(text) { return text.clone() }
+    let out = ""
+    for (part, emoji) in in_parts(text) { if !emoji { out.push(part) } }
+    let t = out.replace("  ", " ").trim()
+    if t.len() > 0 { t } else { text.clone() }
+}

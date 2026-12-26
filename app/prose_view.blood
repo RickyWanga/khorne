@@ -1,0 +1,300 @@
+/// Markdown on the screen. The words of a line are drawn next to each other by hand, since the toolkit's
+/// own text has one look per piece. After agentblood (MIT, see NOTICES.md).
+namespace khorne
+
+/// One line of text in one look. `x` is where it starts.
+fn line(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, f: ui.Font, color: ui.Color) {
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, h), color, font: f })
+}
+
+/// The most lines of code that are drawn; a tool may well print a million.
+const MOST_LINES: u64 = 400
+
+/// The color of a piece of code.
+fn tone(t: syntax.Tone, k: Ink) -> ui.Color {
+    match t {
+        .Keyword | .Operator => k.glow
+        .StringLit => k.brass
+        .Number | .Constant => ui.Color.from_rgb(0xffa36b, 1.0)
+        .Comment | .Info => k.faint
+        .Function | .Type => ui.Color.from_rgb(0xffc9c2, 1.0)
+        .Property | .Parameter => ui.Color.from_rgb(0xe0bdb8, 1.0)
+        .Punctuation => k.muted
+        .Addition => ui.Color.from_rgb(0x9ccf8f, 1.0)
+        .Deletion => k.glow
+        .Plain | .Space | .Variable => k.text
+    }
+}
+
+/// Code in its box. With a `name` it has a line above with its language and a button to copy it.
+fn code_block(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str, lang: str, width: f32, most: u64, k: Ink, here: Option<(bool, u64, u64)> = .None) {
+    let f = font(CODE, ui.FACE_MONO)
+    let advance = v.measure_text("MMMMMMMMMM", f) / 10.0
+    let lines = hermes.visual(text, width - 28.0, |x| std.text.str_width(x).to_f32() * advance)
+    let n = std.num.min(lines.len(), most)
+    let head: f32 = if name.len() > 0 { 32.0 } else { 0.0 }
+    v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(k.rail), border: .Some(k.line), border_w: 1.0, radius: 10.0, clip_children: true }) }) { mut v =>
+        if name.len() > 0 {
+            v.row("head", ui.Box { h: .Fixed { pt: head }, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.rail, k.raised, 0.7)), pad: side(14.0, 0.0, 6.0, 0.0) }) }) { mut v =>
+                label(mut v, "lang", if lang.len() > 0 { lang } else { "text" }, words(TINY, MEDIUM, k.faint))
+                copy_button(mut v, s, name, text, 7.0, k)
+            }
+        }
+        v.stack("code", ui.Box { h: .Fixed { pt: n.to_f32() * CODE_LINE + 20.0 } }) { mut v =>
+            let lexer = syntax.start(lang)
+            let colored = lang.len() > 0
+            // A line that was broken goes on in the colors it began with.
+            let spans: Vec<syntax.Span> = Vec.new()
+            let start: u64 = 0
+            for i in 0..n {
+                let (a, b) = lines[i]
+                let y = 10.0 + i.to_f32() * CODE_LINE
+                if here is .Some((beside, block, para)) && s.marked(beside, block, para, i, b - a) is .Some((m, z)) { mark_code(mut v, text[a..b], m, z, 14.0, y, advance, k) }
+                if !colored {
+                    line(mut v, text[a..b].clone(), 14.0, y, width - 14.0, CODE_LINE, f, k.text)
+                    continue
+                }
+                if i == 0 || text.byte(a - 1) == '\n' {
+                    start = a
+                    spans.clear()
+                    let end = (try text.find_from("\n", a)).ok() ?? text.len()
+                    syntax.lex_line(mut lexer, text[a..end].clone(), mut spans)
+                }
+                if lang == "diff" && b > a && (text.byte(a) == '+' || text.byte(a) == '-') {
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, width, CODE_LINE), fill: tone(if text.byte(a) == '+' { .Addition } else { .Deletion }, k).with_alpha(0.05) })
+                }
+                for p in spans {
+                    let (x, z) = (std.num.max(start + p.start, a), std.num.min(start + p.end, b))
+                    if x < z && !(p.tone is .Space) { line(mut v, text[x..z].clone(), 14.0 + std.text.str_width(text[a..x]).to_f32() * advance, y, (z - x).to_f32() * advance + 6.0, CODE_LINE, f, tone(p.tone, k)) }
+                }
+            }
+        }
+    }
+    if lines.len() > n { v.text("more", "${lines.len() - n} more lines", v.style(ui.Style { pad: side(14.0, 4.0, 0.0, 0.0), ..words(SMALL, PLAIN, k.faint) })) }
+}
+
+/// Marks bytes `m` to `z` of a line of code.
+fn mark_code(mut v: ui.View<Msg>, text: str, m: u64, z: u64, left: f32, y: f32, advance: f32, k: Ink) {
+    let x = std.text.str_width(text[0..std.num.min(m, text.len())]).to_f32() * advance
+    let to = std.text.str_width(text[0..std.num.min(z, text.len())]).to_f32() * advance + if z > text.len() { 5.0 } else { 0.0 }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + x, y, to - x, CODE_LINE), fill: k.select })
+}
+
+/// Copies `text`, and says so for a moment.
+fn copy_button(mut v: ui.View<Msg>, s: State, name: str, text: str, left: f32, k: Ink) {
+    let done = s.copied == name
+    v.row("copy", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 7.0, pad: side(left, 0.0, 9.0, 0.0) }) }) { mut v =>
+        v.on_click(.CopyText { key: name.clone(), text: text.clone() })
+        icon(mut v, "icon", if done { .Done } else { .Copy }, 13.0, if done { k.brass } else { k.faint })
+        v.text("text", if done { "Copied" } else { "Copy" }, v.style(words(TINY, MEDIUM, if done { k.brass } else { k.faint })))
+    }
+}
+
+/// Which text it is, for what is selected.
+@derive(std.Copy)
+struct Where { beside: bool, block: u64 }
+
+/// How big a paragraph is written: its letters, its lines, and whether it is a heading.
+fn para_size(p: hermes.Para) -> (f32, f32, bool) {
+    let strong = p.kind is .Heading { .. }
+    let pt = if p.kind is .Heading { level } { if level == 1 { 21.0 } else if level == 2 { 18.0 } else { 15.5 } } else { BODY }
+    (pt, if strong { pt * 1.4 } else { LINE }, strong)
+}
+
+/// Draws `text` as Markdown, `width` wide. Its code can be copied when it has a `name`, and it can be selected
+/// when it is somewhere.
+fn prose(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str, width: f32, color: ui.Color, k: Ink, here: Option<Where> = .None) {
+    v.col(key, ui.Box {}) { mut v =>
+        let ps = hermes.paragraphs(text)
+        for i in 0..ps.len() {
+            let p = ps[i]
+            let above: f32 = if i == 0 { 0.0 } else if p.tight { 4.0 } else if p.kind is .Heading { .. } { 20.0 } else { 12.0 }
+            let left = p.depth.to_f32() * 20.0 + if p.quoted { 14.0 } else { 0.0 }
+            if p.callout.len() > 0 && (i == 0 || ps[i - 1].callout != p.callout) {
+                v.row("kind$i", ui.Box { h: .Fixed { pt: above + 22.0 }, align: .End, gap: 7.0, pad: side(0.0, 0.0, 0.0, 3.0) }) { mut v =>
+                    v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(callout_color(p.callout, k)), radius: 4.0 }), ..square(8.0) })
+                    v.text("name", hermes.spoken(p.callout), v.style(words(SMALL, STRONG, callout_color(p.callout, k))))
+                }
+                above = 0.0
+            }
+            v.col_ix(i, ui.Box { pad: side(left, above, 0.0, 0.0) }) { mut v => para(mut v, s, p, if name.len() > 0 { "$name/$i" } else { "" }, width - left, color, k, if here is .Some(w) { .Some((w.beside, w.block, i)) } else { .None }) }
+        }
+    }
+}
+
+fn callout_color(kind: str, k: Ink) -> ui.Color {
+    match kind {
+        "tip" => ui.Color.from_rgb(0x9ccf8f, 1.0)
+        "important" => ui.Color.from_rgb(0xd9a5f0, 1.0)
+        "warning" => k.brass
+        "caution" => k.trouble
+        _ => ui.Color.from_rgb(0x8fb8e8, 1.0)
+    }
+}
+
+/// How wide a piece of text is.
+fn wide(mut v: ui.View<Msg>, text: str, look: hermes.Look, pt: f32) -> f32 { if look.emoji { emoji_width(pt) } else { v.measure_text(text, font_of(look, pt)) } }
+
+/// How wide `text` gets when it may be `most` wide.
+fn prose_width(mut v: ui.View<Msg>, text: str, most: f32) -> f32 { widest(text, most, |x, look| wide(mut v, x, look, BODY)) }
+
+fn widest(text: str, most: f32, measure: (str, hermes.Look) -> f32) -> f32 {
+    let most_wide: f32 = 0.0
+    for p in hermes.paragraphs(text) {
+        if !(p.kind is .Text) { return most }
+        for l in hermes.broken(p.words, most, measure) { for q in l { most_wide = std.num.max(most_wide, q.x + q.w + if q.look.code { 6.0 } else { 0.0 }) } }
+        if p.depth > 0 { most_wide = std.num.max(most_wide, most * 0.5) }
+    }
+    std.num.min(most_wide + 1.0, most)
+}
+
+fn para(mut v: ui.View<Msg>, s: State, p: hermes.Para, name: str, width: f32, color: ui.Color, k: Ink, here: Option<(bool, u64, u64)>) {
+    match p.kind {
+        .Rule => v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) })
+        .Code => code_block(mut v, s, "code", name, p.code, p.lang, width, MOST_LINES, k, here)
+        .Table => table(mut v, s, p, width, k)
+        .Picture => shown_picture(mut v, s, p.code, width, k)
+        .Text | .Heading { .. } => {
+            let (pt, high, strong) = para_size(p)
+            let lines = hermes.broken(p.words, width, |x, look| wide(mut v, x, if strong { hermes.Look { bold: true, ..look } } else { look }, pt))
+            let marks: Vec<(u64, f32, f32)> = Vec.new()
+            if here is .Some((beside, block, n)) && s.mark.is_some() {
+                for i in 0..lines.len() {
+                    let len = line_text(lines[i]).len()
+                    let .Some((a, b)) = s.marked(beside, block, n, i, len) else { continue }
+                    let x = x_of(lines[i], std.num.min(a, len), |t, look| wide(mut v, t, if strong { hermes.Look { bold: true, ..look } } else { look }, pt))
+                    let z = x_of(lines[i], std.num.min(b, len), |t, look| wide(mut v, t, if strong { hermes.Look { bold: true, ..look } } else { look }, pt))
+                    marks.push((i, x, z + if b > len { 5.0 } else { 0.0 }))
+                }
+            }
+            v.stack("text", ui.Box { h: .Fixed { pt: lines.len().to_f32() * high } }) { mut v =>
+                if p.mark.len() > 0 { line(mut v, p.mark, -18.0, 0.0, 18.0, high, font(pt, PLAIN), k.glow) }
+                if p.quoted { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-14.0, 0.0, 3.0, lines.len().to_f32() * high), fill: if p.callout.len() > 0 { callout_color(p.callout, k) } else { k.red.with_alpha(0.6) }, radius: 1.5 }) }
+                for (i, x, z) in marks { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, i.to_f32() * high, z - x, high), fill: k.select }) }
+                for i in 0..lines.len() { spoken_line(mut v, lines[i], 0.0, i.to_f32() * high, high, pt, strong, color, k) }
+                for i in 0..lines.len() { over_line(mut v, s, lines[i], "$i", 0.0, i.to_f32() * high, high, pt, k) }
+            }
+        }
+    }
+}
+
+/// One line of words in all their looks.
+priv fn spoken_line(mut v: ui.View<Msg>, pieces: Vec<hermes.Piece>, left: f32, y: f32, high: f32, pt: f32, strong: bool, color: ui.Color, k: Ink) {
+    // Code gets a little room on both sides, which moves the rest of the line.
+    let shift = left
+    for q in pieces {
+        if q.look.code { shift += 3.0 }
+        // Its picture is laid over the line.
+        if q.look.emoji { continue }
+        let x = q.x + shift
+        let f = font_of(if strong { hermes.Look { bold: true, ..q.look } } else { q.look }, pt)
+        if q.look.code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 4.0, y + 2.0, q.w + 8.0, high - 4.0), fill: ui.Color.mix_srgb(k.raised, k.red, 0.12), radius: 5.0 }) }
+        let c = if q.look.link { k.glow } else if q.look.gone { k.faint } else if q.look.code { ui.Color.from_rgb(0xffc9c2, 1.0) } else { color }
+        // Rounding must not cut the last letter.
+        line(mut v, q.text, x, y, q.w + 4.0, high, f, c)
+        if q.look.gone || q.look.link { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, if q.look.gone { y + high * 0.52 } else { y + high * 0.82 }, q.w, 1.0), fill: c.with_alpha(0.7) }) }
+        if q.look.code { shift += 3.0 }
+    }
+}
+
+/// What in a line is more than letters: emoji, and what can be opened, which are links and code that is the
+/// name of a file.
+priv fn over_line(mut v: ui.View<Msg>, s: State, pieces: Vec<hermes.Piece>, n: str, left: f32, y: f32, high: f32, pt: f32, k: Ink) {
+    let shift = left
+    for i in 0..pieces.len() {
+        let q = pieces[i]
+        if q.look.emoji {
+            if s.emoji.find_index(|e| e.0 == q.text) is .Some(at) && !s.emoji[at].1.is_none() {
+                let size = pt * 1.16
+                placed(mut v, "emoji$n-$i", q.x + shift + (q.w - size) / 2.0, y + (high - size) / 2.0) { mut v => v.image("picture", ui.Size { w: size, h: size }, s.emoji[at].1) }
+            }
+            continue
+        }
+        if q.look.code { shift += 3.0 }
+        let to = if q.link is .Some(l) { l.clone() } else if q.look.code && hermes.is_path(q.text) { q.text.clone() } else { "" }
+        if to.len() > 0 {
+            placed(mut v, "door$n-$i", q.x + shift - 4.0, y + 1.0) { mut v =>
+                v.row("door", ui.Box { w: .Fixed { pt: q.w + 8.0 }, h: .Fixed { pt: high - 2.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.glow.with_alpha(0.12)), border: .Some(ui.Color.clear()), hover_border: .Some(k.glow.with_alpha(0.55)), border_w: 1.0, radius: 5.0 }) }) { mut v => v.on_click(.Follow { link: to.clone() }) }
+            }
+        }
+        if q.look.code { shift += 3.0 }
+    }
+}
+
+/// A picture within the chat. It opens beside it.
+priv fn shown_picture(mut v: ui.View<Msg>, s: State, name: str, width: f32, k: Ink) {
+    let path = s.place_of(name)
+    let web = hermes.kind_of(path).0 is .Web
+    let .Some(p) = s.photo(path, 0) else {
+        v.row("wait", ui.Box { w: .Fixed { pt: std.num.min(width, 320.0) }, h: .Fixed { pt: 160.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.bg, k.raised, 0.7)), radius: 12.0 }) }) { mut v => spinner(mut v, "spinner", 16.0, k.glow) }
+        return
+    }
+    if p.why.len() > 0 {
+        v.row("missing", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, align: .Center, gap: 9.0, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.bg, k.raised, 0.7)), hover_bg: .Some(k.raised), border: .Some(k.line), border_w: 1.0, radius: 10.0 }), pad: side(12.0, 0.0, 14.0, 0.0) }) { mut v =>
+            v.on_click(.Follow { link: name.clone() })
+            file_icon(mut v, "icon", path, 15.0, k)
+            v.text("name", hermes.leaf_name(path), v.style(words(BODY - 1.0, MEDIUM, k.text)))
+        }
+        return
+    }
+    let size = fitted(p, width, web)
+    // Higher than this it would push everything else away.
+    let most: f32 = 420.0
+    let shown = if size.h > most && !web { ui.Size { w: size.w * most / size.h, h: most } } else { size }
+    v.stack("picture", ui.Box { w: .Fixed { pt: shown.w }, h: .Fixed { pt: std.num.min(shown.h, 620.0) }, style: v.style(ui.Style { radius: 12.0, clip_children: true, border: .Some(k.line), hover_border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.8)), border_w: 1.0 }) }) { mut v =>
+        v.on_click(.Follow { link: name.clone() })
+        v.image("picture", shown, p.id)
+    }
+}
+
+priv fn headed(head: bool, l: hermes.Look) -> hermes.Look { hermes.Look { bold: head || l.bold, ..l } }
+
+priv fn cell(mut v: ui.View<Msg>, text: Vec<hermes.Words>, width: f32, head: bool) -> Vec<Vec<hermes.Piece>> {
+    hermes.broken(text, width, |x, l| wide(mut v, x, headed(head, l), BODY))
+}
+
+/// A table with lines between its rows. Columns are as wide as they want to be, or share what there is.
+priv fn table(mut v: ui.View<Msg>, s: State, p: hermes.Para, width: f32, k: Ink) {
+    let n = p.right.len()
+    if n == 0 { return }
+    let gap: f32 = 26.0
+    let widths: Vec<f32> = Vec.filled(n, 20.0)
+    for r in 0..p.rows.len() { for c in 0..n {
+        let w: f32 = 0.0
+        for x in p.rows[r][c] { w += wide(mut v, x.text, headed(r == 0, x.look), BODY) + if x.look.code { 6.0 } else { 0.0 } }
+        widths[c] = std.num.max(widths[c], w + 1.0)
+    } }
+    let sum: f32 = 0.0
+    for w in widths { sum += w }
+    let room = width - 28.0 - gap * (n - 1).to_f32()
+    if sum > room { for c in 0..n { widths[c] = std.num.max(widths[c] * room / sum, 30.0) } }
+    v.col("table", ui.Box { w: .Fixed { pt: std.num.min(sum, room) + 28.0 + gap * (n - 1).to_f32() }, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.bg, k.raised, 0.55)), border: .Some(k.line), border_w: 1.0, radius: 10.0, clip_children: true }) }) { mut v =>
+        for r in 0..p.rows.len() {
+            let cells: Vec<Vec<Vec<hermes.Piece>>> = Vec.new()
+            for c in 0..n { cells.push(cell(mut v, p.rows[r][c], widths[c], r == 0)) }
+            let most: u64 = 1
+            for c in cells { most = std.num.max(most, c.len()) }
+            if r > 0 { v.rect("l$r", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
+            v.stack("r$r", ui.Box { h: .Fixed { pt: most.to_f32() * LINE + 14.0 }, style: v.style(ui.Style { bg: .Some(if r == 0 { ui.Color.mix_srgb(k.raised, k.red, 0.07) } else { ui.Color.clear() }) }) }) { mut v =>
+                let x: f32 = 14.0
+                for c in 0..n {
+                    for i in 0..cells[c].len() {
+                        let end: f32 = 0.0
+                        for q in cells[c][i] { end = std.num.max(end, q.x + q.w) }
+                        spoken_line(mut v, cells[c][i], if p.right[c] { x + widths[c] - end } else { x }, 7.0 + i.to_f32() * LINE, LINE, BODY, r == 0, if r == 0 { k.muted } else { k.text }, k)
+                    }
+                    x += widths[c] + gap
+                }
+                x = 14.0
+                for c in 0..n {
+                    for i in 0..cells[c].len() {
+                        let end: f32 = 0.0
+                        for q in cells[c][i] { end = std.num.max(end, q.x + q.w) }
+                        over_line(mut v, s, cells[c][i], "$c-$i", if p.right[c] { x + widths[c] - end } else { x }, 7.0 + i.to_f32() * LINE, LINE, BODY, k)
+                    }
+                    x += widths[c] + gap
+                }
+            }
+        }
+    }
+}

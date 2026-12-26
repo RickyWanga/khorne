@@ -1,0 +1,29 @@
+/// The search through what was said, on a database like Hermes' own.
+namespace hermes
+
+test "what was found is read with its marks" {
+    let hits = hits_of("[{\"agent\":\"default\",\"chat\":\"a\",\"owner\":\"\",\"row\":7,\"mine\":true,\"text\":\"\\u2026the **\\u0001log\\u0002**\\n\\ngrew\",\"at\":12.5}]")
+    assert hits == [Hit { agent: "default", chat: "a", owner: "", row: 7, mine: true, text: "…the \x01log\x02 grew", at: 12 }]
+    assert marked_pieces(hits[0].text) == [("…the ", false), ("log", true), (" grew", false)]
+    assert hits_of("nonsense").len() == 0 && marked_pieces("plain") == [("plain", false)]
+}
+
+test "words are found in what was said, not in what tools did, and a chat is found once" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let home = "$folder/khorne-sift-test-${std.sys.Clock.wall().ns}"
+        std.sys.Fs.create_dir_mode(home, 448)?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let make = "import sqlite3,sys\ndb=sqlite3.connect(sys.argv[1]+'/state.db')\ndb.executescript(\"\"\"create table sessions(id text, parent_session_id text, end_reason text, started_at real, chat_id text);create table messages(id integer primary key, session_id text, role text, content text, timestamp real, active int, display_kind text);create virtual table messages_fts using fts5(content, content='messages', content_rowid='id');insert into sessions values('old',null,'compression',1,''),('new','old',null,2,'owner'),('b',null,null,3,'');insert into messages values(1,'old','user','the backup is slow',1,1,null),(2,'b','assistant','Backups **ran**',5,1,null),(3,'b','tool','backup',6,1,null),(4,'b','user','backup again',7,0,null);insert into messages_fts(messages_fts) values('rebuild');\"\"\")\ndb.commit()"
+        let c = std.sys.command("python3")
+        c.args = ["-I", "-c", make, home.clone()]
+        let o = std.sys.Process.run_status(c)?
+        assert o.status is .Code { code: 0 }
+        c.args = sift_args("backup", [("default", home.clone()), ("none", "/nowhere")])
+        let hits = hits_of(std.sys.Process.run_status(c)?.stdout)
+        assert hits.len() == 2
+        assert hits[0].chat == "b" && hits[0].row == 2 && !hits[0].mine && hits[0].text == "\x01Backups\x02 ran"
+        // It is told by the name the chat has now.
+        assert hits[1].chat == "new" && hits[1].owner == "owner" && hits[1].row == 0 && hits[1].mine
+    }
+}

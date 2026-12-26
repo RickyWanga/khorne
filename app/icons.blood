@@ -1,0 +1,213 @@
+/// Small pictures drawn with a pen of one width, on a field of 16 by 16.
+namespace khorne
+
+@derive(std.Copy, std.Eq)
+enum Icon { Plus, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Everyone, Panel, Again, Copy, Done, Down, Jump, Steps, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, Spark, More }
+
+fn icon(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color) { icon_styled(mut v, key, i, pt, color, ui.StyleId.none()) }
+
+fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color, style: ui.StyleId) {
+    let k = pt / 16.0
+    let pen = ui.canvas.StrokeStyle { width: 1.5 * std.num.max(k, 0.8), ink: color }
+    v.canvas_static_styled(key, ui.Size { w: pt, h: pt }, style) { mut c =>
+        match i {
+            .Plus => {
+                c.line(at(8.0, 3.0, k), at(8.0, 13.0, k), pen)
+                c.line(at(3.0, 8.0, k), at(13.0, 8.0, k), pen)
+            }
+            .Search => {
+                c.arc(at(7.0, 7.0, k), 4.2 * k, 0.0, 6.2832, pen)
+                c.line(at(10.1, 10.1, k), at(13.4, 13.4, k), pen)
+            }
+            .Pin => {
+                c.line(at(5.2, 2.6, k), at(10.8, 2.6, k), pen)
+                c.line(at(6.2, 2.6, k), at(6.2, 7.0, k), pen)
+                c.line(at(9.8, 2.6, k), at(9.8, 7.0, k), pen)
+                c.line(at(6.2, 7.0, k), at(4.0, 9.6, k), pen)
+                c.line(at(9.8, 7.0, k), at(12.0, 9.6, k), pen)
+                c.line(at(4.0, 9.6, k), at(12.0, 9.6, k), pen)
+                c.line(at(8.0, 9.6, k), at(8.0, 13.8, k), pen)
+            }
+            .Open => {
+                c.line(at(4.0, 6.2, k), at(8.0, 10.2, k), pen)
+                c.line(at(8.0, 10.2, k), at(12.0, 6.2, k), pen)
+            }
+            .Shut => {
+                c.line(at(6.2, 4.0, k), at(10.2, 8.0, k), pen)
+                c.line(at(10.2, 8.0, k), at(6.2, 12.0, k), pen)
+            }
+            .Close => {
+                c.line(at(4.2, 4.2, k), at(11.8, 11.8, k), pen)
+                c.line(at(11.8, 4.2, k), at(4.2, 11.8, k), pen)
+            }
+            .Less => c.line(at(4.0, 8.4, k), at(12.0, 8.4, k), pen)
+            .Larger => box(mut c, 4.2, 4.2, 11.8, 11.8, k, pen)
+            .Smaller => {
+                box(mut c, 3.6, 6.0, 10.0, 12.4, k, pen)
+                c.line(at(6.2, 3.6, k), at(12.4, 3.6, k), pen)
+                c.line(at(12.4, 3.6, k), at(12.4, 9.8, k), pen)
+            }
+            .Copy => {
+                box(mut c, 5.8, 5.8, 13.0, 13.0, k, pen)
+                c.line(at(3.0, 10.2, k), at(3.0, 3.0, k), pen)
+                c.line(at(3.0, 3.0, k), at(10.2, 3.0, k), pen)
+            }
+            .Done => {
+                c.line(at(3.4, 8.4, k), at(6.6, 11.6, k), pen)
+                c.line(at(6.6, 11.6, k), at(12.8, 4.8, k), pen)
+            }
+            .Down => {
+                c.line(at(8.0, 3.2, k), at(8.0, 12.6, k), pen)
+                c.line(at(4.0, 8.8, k), at(8.0, 12.8, k), pen)
+                c.line(at(12.0, 8.8, k), at(8.0, 12.8, k), pen)
+            }
+            .Jump => {
+                c.line(at(4.0, 12.0, k), at(12.0, 4.0, k), pen)
+                c.line(at(6.0, 4.0, k), at(12.0, 4.0, k), pen)
+                c.line(at(12.0, 4.0, k), at(12.0, 10.0, k), pen)
+            }
+            .Steps => for y in [4.0f32, 8.0, 12.0] {
+                c.arc(at(3.6, y, k), 0.7 * k, 0.0, 6.2832, pen)
+                c.line(at(6.6, y, k), at(13.0, y, k), pen)
+            }
+            .Send => {
+                c.line(at(8.0, 13.0, k), at(8.0, 3.4, k), pen)
+                c.line(at(3.8, 7.4, k), at(8.0, 3.2, k), pen)
+                c.line(at(12.2, 7.4, k), at(8.0, 3.2, k), pen)
+            }
+            .Stop => for y in 0..8u64 { c.line(at(4.4, 4.5 + y.to_f32(), k), at(11.6, 4.5 + y.to_f32(), k), ui.canvas.StrokeStyle { width: 1.3 * k, ..pen }) }
+            .Clock => {
+                c.arc(at(8.0, 8.0, k), 5.4 * k, 0.0, 6.2832, pen)
+                c.line(at(8.0, 4.8, k), at(8.0, 8.2, k), pen)
+                c.line(at(8.0, 8.2, k), at(10.4, 9.6, k), pen)
+            }
+            .Everyone => for x in 0..2u64 { for y in 0..2u64 {
+                c.arc(at(4.9 + 6.2 * x.to_f32(), 4.9 + 6.2 * y.to_f32(), k), 2.0 * k, 0.0, 6.2832, pen)
+            } }
+            .Panel => {
+                c.line(at(2.6, 3.4, k), at(13.4, 3.4, k), pen)
+                c.line(at(2.6, 12.6, k), at(13.4, 12.6, k), pen)
+                c.line(at(2.6, 3.4, k), at(2.6, 12.6, k), pen)
+                c.line(at(13.4, 3.4, k), at(13.4, 12.6, k), pen)
+                c.line(at(6.4, 3.4, k), at(6.4, 12.6, k), pen)
+            }
+            .Beside => {
+                box(mut c, 2.6, 3.4, 13.4, 12.6, k, pen)
+                c.line(at(9.6, 3.4, k), at(9.6, 12.6, k), pen)
+            }
+            .Back => {
+                c.line(at(9.8, 4.0, k), at(5.8, 8.0, k), pen)
+                c.line(at(5.8, 8.0, k), at(9.8, 12.0, k), pen)
+            }
+            .File => {
+                c.line(at(4.0, 2.4, k), at(9.2, 2.4, k), pen)
+                c.line(at(9.2, 2.4, k), at(12.2, 5.4, k), pen)
+                c.line(at(12.2, 5.4, k), at(12.2, 13.6, k), pen)
+                c.line(at(12.2, 13.6, k), at(4.0, 13.6, k), pen)
+                c.line(at(4.0, 13.6, k), at(4.0, 2.4, k), pen)
+                c.line(at(9.2, 2.8, k), at(9.2, 5.6, k), pen)
+                c.line(at(9.2, 5.6, k), at(12.0, 5.6, k), pen)
+            }
+            .Picture => {
+                box(mut c, 2.6, 3.4, 13.4, 12.6, k, pen)
+                c.line(at(3.2, 11.4, k), at(6.4, 7.8, k), pen)
+                c.line(at(6.4, 7.8, k), at(9.0, 10.6, k), pen)
+                c.line(at(9.0, 10.6, k), at(10.6, 9.0, k), pen)
+                c.line(at(10.6, 9.0, k), at(12.8, 11.2, k), pen)
+                c.arc(at(10.4, 6.2, k), 0.7 * k, 0.0, 6.2832, pen)
+            }
+            .Folder => {
+                c.line(at(2.4, 4.0, k), at(6.4, 4.0, k), pen)
+                c.line(at(6.4, 4.0, k), at(7.8, 5.6, k), pen)
+                c.line(at(7.8, 5.6, k), at(13.6, 5.6, k), pen)
+                c.line(at(13.6, 5.6, k), at(13.6, 12.6, k), pen)
+                c.line(at(13.6, 12.6, k), at(2.4, 12.6, k), pen)
+                c.line(at(2.4, 12.6, k), at(2.4, 4.0, k), pen)
+            }
+            .Eye => {
+                c.arc(at(8.0, 13.6, k), 8.0 * k, 3.93, 5.5, pen)
+                c.arc(at(8.0, 2.4, k), 8.0 * k, 0.785, 2.356, pen)
+                c.arc(at(8.0, 8.0, k), 1.7 * k, 0.0, 6.2832, pen)
+            }
+            .More => for x in [3.4f32, 8.0, 12.6] { c.arc(at(x, 8.0, k), 0.8 * k, 0.0, 6.2832, pen) }
+            .Spark => {
+                c.line(at(8.0, 2.4, k), at(8.0, 13.6, k), pen)
+                c.line(at(2.4, 8.0, k), at(13.6, 8.0, k), pen)
+                c.line(at(5.0, 5.0, k), at(11.0, 11.0, k), pen)
+                c.line(at(11.0, 5.0, k), at(5.0, 11.0, k), pen)
+            }
+            .Pen => {
+                c.line(at(3.4, 12.6, k), at(4.2, 9.6, k), pen)
+                c.line(at(4.2, 9.6, k), at(10.6, 3.2, k), pen)
+                c.line(at(10.6, 3.2, k), at(12.8, 5.4, k), pen)
+                c.line(at(12.8, 5.4, k), at(6.4, 11.8, k), pen)
+                c.line(at(6.4, 11.8, k), at(3.4, 12.6, k), pen)
+            }
+            .Branch => {
+                c.arc(at(4.6, 4.0, k), 1.5 * k, 0.0, 6.2832, pen)
+                c.arc(at(4.6, 12.0, k), 1.5 * k, 0.0, 6.2832, pen)
+                c.arc(at(11.6, 5.6, k), 1.5 * k, 0.0, 6.2832, pen)
+                c.line(at(4.6, 5.6, k), at(4.6, 10.4, k), pen)
+                c.line(at(4.6, 9.4, k), at(8.6, 9.4, k), pen)
+                c.line(at(8.6, 9.4, k), at(11.2, 7.1, k), pen)
+            }
+            .Box => {
+                box(mut c, 2.6, 3.2, 13.4, 6.0, k, pen)
+                c.line(at(3.6, 6.2, k), at(3.6, 12.8, k), pen)
+                c.line(at(3.6, 12.8, k), at(12.4, 12.8, k), pen)
+                c.line(at(12.4, 12.8, k), at(12.4, 6.2, k), pen)
+                c.line(at(6.6, 8.8, k), at(9.4, 8.8, k), pen)
+            }
+            .Bin => {
+                c.line(at(3.0, 4.6, k), at(13.0, 4.6, k), pen)
+                c.line(at(6.4, 4.4, k), at(6.4, 2.8, k), pen)
+                c.line(at(6.4, 2.8, k), at(9.6, 2.8, k), pen)
+                c.line(at(9.6, 2.8, k), at(9.6, 4.4, k), pen)
+                c.line(at(4.4, 4.8, k), at(5.0, 13.2, k), pen)
+                c.line(at(5.0, 13.2, k), at(11.0, 13.2, k), pen)
+                c.line(at(11.0, 13.2, k), at(11.6, 4.8, k), pen)
+            }
+            .Again => {
+                c.arc(at(8.0, 8.0, k), 5.0 * k, 0.6, 5.6, pen)
+                c.line(at(12.0, 2.6, k), at(12.0, 5.4, k), pen)
+                c.line(at(12.0, 5.4, k), at(9.2, 5.4, k), pen)
+            }
+        }
+    }
+}
+
+priv fn box(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, k: f32, pen: ui.canvas.StrokeStyle) {
+    c.line(at(x0, y0, k), at(x1, y0, k), pen)
+    c.line(at(x1, y0, k), at(x1, y1, k), pen)
+    c.line(at(x1, y1, k), at(x0, y1, k), pen)
+    c.line(at(x0, y1, k), at(x0, y0, k), pen)
+}
+
+priv fn at(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: x * k, y: y * k } }
+
+/// A dot that is alive.
+fn pulse(mut v: ui.View<Msg>, key: str, pt: f32, color: ui.Color) {
+    let r = pt / 4.0
+    v.canvas(key, ui.Size { w: pt, h: pt }) { mut c, _t =>
+        c.arc(ui.canvas.Pt { x: pt / 2.0, y: pt / 2.0 }, r, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 2.0 * r, ink: color, drift: .Breathe { period_ns: 1_600_000_000, low: 0.35 } })
+    }
+}
+
+fn dot(mut v: ui.View<Msg>, key: str, pt: f32, color: ui.Color) {
+    v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(color), radius: pt / 2.0 }), ..square(pt) })
+}
+
+/// A light that runs along a line: something is going on.
+fn running(mut v: ui.View<Msg>, key: str, w: f32, color: ui.Color) {
+    v.canvas(key, ui.Size { w, h: 2.0 }) { mut c, _t =>
+        c.line(ui.canvas.Pt { x: 0.0, y: 1.0 }, ui.canvas.Pt { x: w, y: 1.0 }, ui.canvas.StrokeStyle { width: 1.6, ink: color.with_alpha(0.16) })
+        c.line(ui.canvas.Pt { x: 0.0, y: 1.0 }, ui.canvas.Pt { x: w, y: 1.0 }, ui.canvas.StrokeStyle { width: 1.6, ink: color, s0: 0.0, s1: 0.32, tail_feather_px: 60.0, drift: .Slide { period_ns: 1_900_000_000 } })
+    }
+}
+
+/// Something is on its way.
+fn spinner(mut v: ui.View<Msg>, key: str, pt: f32, color: ui.Color) {
+    v.canvas(key, ui.Size { w: pt, h: pt }) { mut c, _t =>
+        c.arc(ui.canvas.Pt { x: pt / 2.0, y: pt / 2.0 }, pt / 2.0 - 1.5, 0.0, 4.2, ui.canvas.StrokeStyle { width: 1.6, ink: color, drift: .Spin { rad_per_s: 5.0 } })
+    }
+}

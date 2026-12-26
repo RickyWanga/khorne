@@ -1,0 +1,290 @@
+/// Terminals: shells of this computer in the folder of a chat. They run on while another chat is looked
+/// at. What their programs write is understood by `vt` and drawn by `ui.terminal`, both Blood's own.
+namespace khorne
+
+/// What a terminal is told.
+@derive(std.Eq)
+pub enum Stroke {
+    Begin { id: u64, folder: str, rows: u64, cols: u64 }
+    Type { id: u64, bytes: Vec<u8> }
+    Size { id: u64, rows: u64, cols: u64 }
+    End { id: u64 }
+}
+
+/// What it says.
+@derive(std.Eq)
+pub enum Echo {
+    Out { id: u64, bytes: Vec<u8> }
+    /// Its shell has ended.
+    Over { id: u64 }
+}
+
+@derive(std.Eq)
+priv enum Push { Bytes(Vec<u8>), Size { rows: u64, cols: u64 }, Quit }
+
+priv linear struct Post { id: u64, folder: str, rows: u64, cols: u64, inbox: std.sync.Channel<Push> }
+
+priv fn drop_post(move p: Post) {
+    let Post { inbox, .. } = move p
+    std.sync.Channel.release(move inbox)
+}
+
+priv linear struct Keeper { id: u64, inbox: std.sync.Sink<Push>, task: std.tasks.Task<(), std.tasks.NoError> }
+
+/// Runs a task for each terminal until `strokes` are closed. `shell` is the program in them.
+fn terminals(strokes: std.sync.Channel<Stroke>, out: std.sync.Sink<Echo>, shell: str) needs { std.sys.Poll, pty.PtySys, std.os.Libc, std.tasks.Tasks } {
+    let posts: std.sync.Channel<Post> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move posts) { move p => drop_post(move p) }
+    scope {
+        let keepers: Vec<Keeper> = Vec.new_linear()
+        while (try strokes.recv()) is .Ok(s) {
+            let (to, push): (u64, Push) = match s {
+                .Begin { id, folder, rows, cols } => {
+                    let inbox: std.sync.Channel<Push> = std.sync.Channel.unbounded()
+                    let sink = inbox.sink()
+                    match move posts.send(Post { id, folder: folder.clone(), rows, cols, inbox: move inbox }) {
+                        .Ok(_) => {}
+                        .Err(.Full { item }) | .Err(.Closed { item }) => drop_post(move item)
+                    }
+                    let task = fork { if (try posts.recv()) is .Ok(p) { tend(move p, out, shell) } }
+                    keepers.push_linear(Keeper { id, inbox: move sink, task: move task })
+                    continue
+                }
+                .Type { id, bytes } => (id, .Bytes(bytes.clone()))
+                .Size { id, rows, cols } => (id, .Size { rows, cols })
+                .End { id } => (id, .Quit)
+            }
+            for i in 0..keepers.len_linear() { if keepers[i].id == to { let _ = keepers[i].inbox.send(push.clone()) } }
+        }
+        (move keepers).drain_with { move k =>
+            let Keeper { inbox, task, .. } = move k
+            std.sync.Sink.release(move inbox)
+            std.tasks.Task.cancel(move task)
+        }
+    }
+}
+
+/// Keeps one shell: what is typed goes in, what it writes comes out.
+priv fn tend(move p: Post, out: std.sync.Sink<Echo>, shell: str) needs { std.sys.Poll, pty.PtySys, std.os.Libc } {
+    let Post { id, folder, rows, cols, inbox } = move p
+    defer std.sync.Channel.release(move inbox)
+    match move (try ui.terminal.LocalSession.spawn_with_env(shell, [], folder, vt.GridSize.new(rows, cols), [("TERM_PROGRAM", "khorne")])) {
+        .Err(e) => { let _ = out.send(.Out { id, bytes: std.bytes.of_str("\x1b[31m$shell cannot be started in $folder: ${e.kind.message()}\x1b[0m\r\n").view_of().to_vec() }) }
+        .Ok(t) => {
+            let shell_side = move t
+            let slot = std.sync.IoSlot.new()
+            let orders = inbox.with_receiver(|r| slot.chan(r))
+            // Only lent for waiting; the session closes it.
+            let fd = std.os.from_raw(shell_side.wait_handle().as_raw_fd() ?? -1)
+            let _ = try pump(mut shell_side, mut slot, fd, orders, id, out)
+            let _ = slot.remove_chan(move orders)
+            let _ = (try std.sync.IoSlot.close(move slot)).ok()
+            let _ = std.os.into_raw(move fd)
+            let _ = shell_side.kill_and_close()
+        }
+    }
+    let _ = out.send(.Over { id })
+}
+
+priv fn pump(mut t: ui.terminal.LocalSession, mut slot: std.sync.IoSlot, fd: std.os.Fd, orders: std.sync.ChanSource<Push>, id: u64, out: std.sync.Sink<Echo>)
+    needs { std.sys.Poll, pty.PtySys, std.os.Libc } fails { std.sys.IoError }
+{
+    let screen = slot.io(fd.borrow(), std.sys.Interest.of(.Readable))?
+    let buf = std.bytes.Bytes.new()
+    loop {
+        // What did not fit is tried again soon.
+        let until: Option<u64> = if t.has_pending_tx() { .Some(std.sync.wait_clock_ns() + 10_000_000) } else { .None }
+        let woken = try { std.sync.wait_any(mut slot, [screen, orders.source()], until)? } catch {
+            std.tasks.Cancelled { .. } => break
+            _ => break
+        }
+        match woken {
+            .None => { let _ = t.flush_tx()? }
+            .Some(0) => {
+                buf.clear()
+                let over = false
+                // A program that writes without end must not keep the keys waiting.
+                while buf.len() < 262_144 {
+                    match t.poll_read(mut buf)? {
+                        .Ready(_) => {}
+                        .Pending => break
+                        .Eof => {
+                            over = true
+                            break
+                        }
+                    }
+                }
+                if buf.len() > 0 && out.send(.Out { id, bytes: buf.view_of().to_vec() }) is .Err(_) { break }
+                if over { break }
+            }
+            .Some(_) => {
+                let quit = loop {
+                    match move slot.chan_recv(orders) {
+                        .Ok(.Bytes(b)) => { let _ = t.send(b.view_of())? }
+                        .Ok(.Size { rows, cols }) => t.resize(vt.GridSize.new(rows, cols), .None)?
+                        .Ok(.Quit) | .Err(.Closed) => break true
+                        .Err(.Empty) => break false
+                    }
+                }
+                if quit { break }
+            }
+        }
+    }
+    let _ = slot.remove(screen)?
+}
+
+// In the window
+
+pub struct Term {
+    pub id: u64
+    pub folder: str
+    pub pane: ui.terminal.PaneState
+    pub over: bool = false
+}
+
+fn pane_id() -> ui.Id { bench_id().child("body").child("pane") }
+
+/// The terminal of the folder the panel is about.
+pub fn State.term(s: State) -> Option<u64> { s.terms.find_index(|t| t.folder == s.bench.folder) }
+
+/// Starts a shell in the folder, unless one runs there.
+fn State.want_term(mut s: State) {
+    if !s.bench.open || !(s.bench.side is .Terminal) || s.bench.has_doc() || s.bench.folder.len() == 0 || s.cell_w <= 0.0 { return }
+    if s.term() is .Some(i) {
+        if !s.terms[i].over { return }
+        // It ended and was looked at; another one takes its place when a key is pressed.
+        return
+    }
+    s.start_term()
+}
+
+fn State.start_term(mut s: State) {
+    let folder = s.bench.folder.clone()
+    s.terms.retain(|t| t.folder != folder)
+    s.begun += 1
+    let pane = ui.terminal.PaneState.new(24, 80, .Dark)
+    pane.set_custom_theme(blood_theme(), .Dark)
+    pane.set_metrics(ui.terminal.CellMetrics { cell_w: s.cell_w, cell_h: CODE_LINE, ascent: 13.0, descent: 4.0, pad_x: 14.0, pad_y: 10.0 }, CODE)
+    s.strokes.push(.Begin { id: s.begun, folder: folder.clone(), rows: 24, cols: 80 })
+    s.terms.push(Term { id: s.begun, folder, pane })
+    s.pane_w = 0.0
+    s.aim = .Term
+}
+
+/// Takes what a terminal has said.
+fn State.hear_term(mut s: State, e: Echo) {
+    match e {
+        .Out { id, bytes } => if s.terms.find_index(|t| t.id == id) is .Some(i) {
+            let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+            s.terms[i].pane.feed(bytes.view_of(), std.sync.wait_clock_ns(), mut actions)
+            s.do_term(i, move actions)
+        }
+        .Over { id } => if s.terms.find_index(|t| t.id == id) is .Some(i) { s.terms[i].over = true }
+    }
+}
+
+/// Gives a key, a click or a new size to the terminal on the screen.
+fn State.strike(mut s: State, input: ui.terminal.PaneInput, now: u64) {
+    let .Some(i) = s.term() else { return }
+    if s.terms[i].over {
+        if input is .Key(_) | .Commit { .. } { s.start_term() }
+        return
+    }
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+    s.terms[i].pane.handle_input(input, now, mut actions)
+    s.do_term(i, move actions)
+}
+
+fn State.tick_term(mut s: State, now: u64) {
+    let .Some(i) = s.term() else { return }
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+    s.terms[i].pane.tick(now, mut actions)
+    s.do_term(i, move actions)
+}
+
+priv fn State.do_term(mut s: State, i: u64, move actions: Vec<ui.terminal.PaneAction>) {
+    let id = s.terms[i].id
+    for a in move actions {
+        match a {
+            .SendBytes(b) => s.strokes.push(.Type { id, bytes: b.view_of().to_vec() })
+            .ResizePty { size, .. } => s.strokes.push(.Size { id, rows: size.rows, cols: size.cols })
+            .CopyText(text) => s.clip = .Some(.Write(text.clone()))
+            .RequestPaste => s.clip = .Some(.Read)
+            .OpenLink(target) => s.follow_target(target)
+            _ => {}
+        }
+    }
+}
+
+priv fn State.follow_target(mut s: State, t: ui.terminal.LinkTarget) {
+    match t {
+        .Url(url) => s.on(.Follow { link: url.clone() })
+        .File { path, .. } => s.on(.Follow { link: path.clone() })
+    }
+}
+
+/// Black, and the sixteen colors of a terminal so that they go with it.
+priv fn blood_theme() -> ui.terminal.Theme {
+    ui.terminal.Theme {
+        fg: srgb(0xe9dedc), bg: srgb(0x0a0607), cursor: srgb(0xff5565), cursor_text: srgb(0x0a0607), selection_bg: srgb(0xd3122e), selection_alpha: 0.4
+        match_bg: srgb(0x5c4718), active_match_bg: srgb(0xa87b2b), link_color: srgb(0xff7a86)
+        ansi: [
+            srgb(0x2a1b1d), srgb(0xe5384f), srgb(0x9ccf8f), srgb(0xdfae55), srgb(0x8fa8e0), srgb(0xd98ab5), srgb(0x86c5bd), srgb(0xd8c9c7)
+            srgb(0x7d6869), srgb(0xff6b7a), srgb(0xb9e3ad), srgb(0xf2cb7d), srgb(0xb0c4f2), srgb(0xf0abcf), srgb(0xa9e0d8), srgb(0xf7efed)
+        ]
+    }
+}
+
+priv fn srgb(rgb: u32) -> ui.terminal.Srgb { ui.terminal.Srgb { r: (rgb >> 16 & 0xff).to_u8(), g: (rgb >> 8 & 0xff).to_u8(), b: (rgb & 0xff).to_u8() } }
+
+fn terminal_view(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(i) = s.term() else { return }
+    let t = s.terms[i]
+    let m = t.pane.metrics
+    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0607, 1.0)), clip_children: true }) }) { mut v => ui.terminal.view_pane(t.pane, mut v) }
+    v.on_input { move e => struck(move e, m.cell_w, m.cell_h, m.pad_x, m.pad_y) }
+    if t.over {
+        v.col("over", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(0.0, 0.0, 0.0, 18.0) }) { mut v => v.text("text", "The shell has ended. Any key starts another.", v.style(ui.Style { bg: .Some(k.raised), radius: 9.0, pad: ui.Insets.xy(13.0, 7.0), ..words(SMALL, MEDIUM, k.muted) })) }
+    }
+}
+
+priv fn vt_mods(m: ui.Mods) -> vt.KeyMods { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.cmd, super_key: m.ctrl } }
+
+/// What a key or click means to a terminal.
+priv fn struck(move e: ui.InputEvent, cw: f32, ch: f32, px: f32, py: f32) -> ui.Reply<Msg> {
+    let mods = vt_mods(e.mods)
+    let col = (std.num.max(e.x - px, 0.0) / cw).to_u64()
+    let row = (std.num.max(e.y - py, 0.0) / ch).to_u64()
+    let input: ui.terminal.PaneInput = match e.kind {
+        .Focus => .Focus(true)
+        .Blur => .Focus(false)
+        .Text { text } => .Commit { text: text.clone(), composed: false }
+        .Down { button, clicks } => .PointerDown { button: vt_button(button), col, row, x_pt: e.x, y_pt: e.y, clicks: if clicks == 2 { .Double } else if clicks >= 3 { .Triple } else { .Single }, mods }
+        .Up { button } => .PointerUp { button: vt_button(button), col, row, x_pt: e.x, y_pt: e.y, mods }
+        .Move => .PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods }
+        .Wheel { dy, precise, .. } => .Scroll { delta_lines: (if precise { dy / ch } else { dy * 3.0 / ch }).to_i64(), mods, col, row, x_pt: e.x, y_pt: e.y }
+        .Key { key, repeat } => {
+            // With Shift, Ctrl is khorne's: the shell has none of these.
+            if e.mods.cmd && e.mods.shift {
+                match key {
+                    .Char { ch: 'c' } | .Char { ch: 'C' } => return .Send(.Strike { input: .Copy, at: e.time_ns })
+                    .Char { ch: 'v' } | .Char { ch: 'V' } => return .Send(.Paste)
+                    _ => return .Pass
+                }
+            }
+            let named: vt.Key = match key {
+                .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Backspace => .Backspace, .Insert => .Insert, .Delete => .Delete
+                .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown, .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down
+                .F { n } => .F(n)
+                .Space => if e.mods.cmd || e.mods.opt { .Char(32) } else { return .Send(.Strike { input: .Commit { text: " ", composed: false, repeat }, at: e.time_ns }) }
+                .Char { ch } => .Char(ch)
+                .Hotkey { .. } => return .Pass
+            }
+            .Key(vt.KeyEvent { key: named, mods, action: if repeat { .Repeat } else { .Press } })
+        }
+        _ => return .Pass
+    }
+    .Send(.Strike { input, at: e.time_ns })
+}
+
+priv fn vt_button(b: ui.Button) -> vt.MouseButton { match b { .Left => .Left, .Right => .Right, .Middle => .Middle } }

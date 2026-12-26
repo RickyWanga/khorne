@@ -1,0 +1,401 @@
+// From agentblood, https://github.com/phil65/agentblood (MIT, see NOTICES.md).
+
+/// Markdown as paragraphs of styled words, and those broken into lines. How wide a text is, is asked
+/// from whoever draws it.
+namespace hermes
+
+/// How a piece of text looks.
+@derive(std.Copy, std.Eq, std.Hash, std.Show)
+pub struct Look { pub image: bool = false, pub emoji: bool = false, pub bold: bool = false, pub italic: bool = false, pub code: bool = false, pub link: bool = false, pub gone: bool = false }
+
+@derive(std.Eq)
+pub struct Words { pub text: str, pub look: Look = Look {}, pub link: Option<str> = .None }
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum ParaKind {
+    Text
+    Heading { level: u64 }
+    /// Shown as it is, in a fixed width.
+    Code
+    Rule
+    /// Its cells are in [[Para.rows]], the head first.
+    Table
+    /// A picture on a line of its own; [[Para.code]] says where it is.
+    Picture
+}
+
+@derive(std.Eq)
+pub struct Para {
+    pub kind: ParaKind
+    /// How many lists it is in.
+    pub depth: u64 = 0
+    pub quoted: bool = false
+    /// What a quote is when it is none: `note`, `tip`, `important`, `warning` or `caution`.
+    pub callout: str = ""
+    /// What stands before the first line of a list item, such as `•` or `3.`.
+    pub mark: str = ""
+    /// Closer to the one before.
+    pub tight: bool = false
+    /// For everything but code.
+    pub words: Vec<Words> = Vec.new()
+    /// For code.
+    pub code: str = ""
+    /// What the code is written in, as the author named it; empty when that is unknown.
+    pub lang: str = ""
+    /// For a table: rows of cells.
+    pub rows: Vec<Vec<Vec<Words>>> = Vec.new()
+    /// For a table: which columns stand to the right.
+    pub right: Vec<bool> = Vec.new()
+}
+
+@derive(std.Copy)
+priv struct List { ordered: bool, next: u64, tight: bool }
+
+priv struct Reader {
+    out: Vec<Para> = Vec.new()
+    lists: Vec<List> = Vec.new()
+    quotes: u64 = 0
+    callout: str = ""
+    mark: str = ""
+}
+
+/// `text` as paragraphs. Unfinished Markdown, as in a message that still grows, is fine.
+pub fn paragraphs(text: str) -> Vec<Para> {
+    let r = Reader {}
+    md.parse_events(text, .Gfm) { batch, mut inlines => for e in batch.events { r.block(batch, mut inlines, e) } }
+    r.out
+}
+
+/// `text` the way somebody typed it, for [[paragraphs]]: where they began a new line, there is one.
+pub fn typed(text: str) -> str {
+    let out: Vec<str> = Vec.new()
+    let lines = text.split("\n")
+    let code = false
+    for i in 0..lines.len() {
+        if lines[i].trim().starts_with("```") { code = !code }
+        let broken = !code && i + 1 < lines.len() && lines[i].trim().len() > 0 && lines[i + 1].trim().len() > 0
+        out.push(if broken { "${lines[i].trim_end()}  " } else { lines[i].clone() })
+    }
+    std.text.join(out, "\n")
+}
+
+/// What somebody wrote, without what Hermes has put into it: the files it was told to read, and the names of
+/// pictures that came with it, which are answered apart.
+pub fn as_written(text: str) -> (str, Vec<str>) {
+    let end = (try text.find("\n\n--- Attached Context ---")).ok() ?? text.len()
+    let pictures: Vec<str> = Vec.new()
+    let out: Vec<str> = Vec.new()
+    let written = text[0..end].clone()
+    for l in written.split("\n") { if l.starts_with("@image:") { pictures.push(l[7..l.len()].trim()) } else { out.push(l.clone()) } }
+    (std.text.join(out, "\n").trim(), pictures)
+}
+
+/// What somebody wrote as a line for lists: files by their names alone, pictures not at all.
+pub fn gist(text: str, most: u64) -> str {
+    if !text.contains("@image:") && !text.contains("@file:") { return first_line(text, most) }
+    let out = ""
+    let pictures: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let image = text[i..text.len()].starts_with("@image:")
+        if !image && !text[i..text.len()].starts_with("@file:") {
+            let from = i
+            i += 1
+            while i < text.len() && !text.is_char_boundary(i) { i += 1 }
+            out.push(text[from..i])
+            continue
+        }
+        i += if image { 7 } else { 6 }
+        // It stands in quotes when there are spaces in it.
+        let quoted = i < text.len() && text.byte(i) == '"'
+        if quoted { i += 1 }
+        let from = i
+        while i < text.len() && (if quoted { text.byte(i) != '"' } else { text.byte(i) > ' ' }) { i += 1 }
+        if image { pictures += 1 } else { out.push(leaf_name(text[from..i].clone()).clone()) }
+        if quoted && i < text.len() { i += 1 }
+    }
+    let line = first_line(out, most)
+    if line.len() > 0 || pictures == 0 { return line }
+    if pictures == 1 { "A picture" } else { "$pictures pictures" }
+}
+
+/// Turns Hermes' own ways to hand over a file into Markdown, a picture or a link: `MEDIA:/path/to/it`, and
+/// `::preview{file="page.html"}` for a small page within the chat.
+pub fn with_media(text: str) -> str {
+    if !text.contains("MEDIA:") && !text.contains("::preview{") { return text.clone() }
+    let out: Vec<str> = Vec.new()
+    for l in text.split("\n") {
+        if l.trim().starts_with("::preview{") && l.contains("file=\"") {
+            let from = ((try l.find("file=\"")).ok() ?? 0) + 6
+            let path = l[from..(try l.find_from("\"", from)).ok() ?? l.len()].clone()
+            out.push("\n![${leaf_name(path)}](<$path>)\n")
+            continue
+        }
+        let at = (try l.find("MEDIA:")).ok() ?? {
+            out.push(l.clone())
+            continue
+        }
+        let before = l[0..if at > 0 && (l.byte(at - 1) == '`' || l.byte(at - 1) == '"') { at - 1 } else { at }].trim_end().clone()
+        let rest = l[at + 6..l.len()].clone()
+        let quote: u8 = if at > 0 && (l.byte(at - 1) == '`' || l.byte(at - 1) == '"') { l.byte(at - 1) } else if rest.starts_with("\"") || rest.starts_with("`") { rest.byte(0) } else { 0 }
+        if rest.len() > 0 && rest.byte(0) == quote { rest = rest[1..rest.len()].clone() }
+        let end: u64 = 0
+        while end < rest.len() && (if quote != 0 { rest.byte(end) != quote } else { rest.byte(end) > ' ' }) { end += 1 }
+        let path = rest[0..end].clone()
+        if !path.starts_with("/") && !path.starts_with("~") {
+            out.push(l.clone())
+            continue
+        }
+        let after = rest[std.num.min(end + if quote != 0 { 1 } else { 0 }, rest.len())..rest.len()].trim()
+        if before.len() > 0 { out.push(before) }
+        out.push("")
+        out.push("${if kind_of(path).0 is .Picture { "!" } else { "" }}[${leaf_name(path)}](<$path>)")
+        out.push("")
+        if after.len() > 0 { out.push(after) }
+    }
+    std.text.join(out, "\n")
+}
+
+/// `text` without its Markdown, in one line, for where there is room for a glance only.
+pub fn bare(text: str) -> str {
+    let out: Vec<str> = Vec.new()
+    for p in paragraphs(text) {
+        let words = [w.text.clone() for w in p.words]
+        for r in p.rows { for c in r { for w in c { words.push("${w.text} ") } } }
+        let line = "${if p.mark == "•" { "" } else { p.mark }} ${std.text.join(words, "")}${if p.kind is .Code { p.code } else { "" }}".replace("\n", " ").trim()
+        if line.len() > 0 { out.push(line) }
+    }
+    // What was cut off in the middle has marks without an end.
+    without_emoji(std.text.join(out, " ").replace("**", "").replace("`", ""))
+}
+
+priv fn decoded(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+
+priv fn Reader.block(mut r: Reader, batch: md.Batch, mut inlines: md.Inlines, e: md.Block) {
+    match e {
+        .Quote { count } => r.quotes += count
+        .EndQuote { count } => {
+            r.quotes -= std.num.min(count, r.quotes)
+            if r.quotes == 0 { r.callout = "" }
+        }
+        .Item { kind, position, task } => {
+            if position is .First { fit } {
+                r.lists.push(List { ordered: kind is .Ordered { .. }, next: if kind is .Ordered { start } { start } else { 0 }, tight: fit is .Tight })
+            }
+            if r.lists.len() == 0 { return }
+            let i = r.lists.len() - 1
+            r.mark = match task {
+                .Unchecked => "☐"
+                .Checked => "☑"
+                .None => if r.lists[i].ordered { "${r.lists[i].next}." } else { "•" }
+            }
+            r.lists[i].next = r.lists[i].next.saturating_add(1)
+        }
+        .EndItem => {}
+        .EndList { count, .. } => for _ in 0..count { let _ = (try r.lists.pop()).ok() }
+        .Heading { level, text } => r.put(.Heading { level }, words(mut inlines, text.slice(batch.text), false))
+        .Para { text, .. } => {
+            let all = words(mut inlines, text.slice(batch.text), false)
+            if r.quotes > 0 && r.callout.len() == 0 { r.callout = take_callout(mut all) }
+            if all.len() > 0 { r.put(.Text, all) }
+        }
+        .Rule => r.put(.Rule, Vec.new())
+        .Code { info, text } => r.code(decoded(text.slice(batch.text)), first_word(decoded(info.slice(batch.text))))
+        .Raw { text } => r.code(decoded(text.slice(batch.text)), "html")
+        .Table { text, layout } => {
+            let columns = batch.columns[layout.start..layout.end]
+            r.add(Para { kind: .Table, rows: cells(mut inlines, text.slice(batch.text), columns.len), right: [c.align is .Right for c in columns] })
+        }
+    }
+}
+
+priv fn Reader.add(mut r: Reader, move p: Para) {
+    p.depth = r.lists.len()
+    p.quoted = r.quotes > 0
+    p.callout = r.callout.clone()
+    p.mark = std.mem.take(mut r.mark)
+    p.tight = r.lists.len() > 0 && r.lists[r.lists.len() - 1].tight && r.out.len() > 0
+    r.out.push(p)
+}
+
+priv fn Reader.put(mut r: Reader, kind: ParaKind, move w: Vec<Words>) {
+    if w.any(|x| x.look.image && x.link is .Some(to) && !to.contains("://")) && !w.any(|x| !x.look.image && x.text.trim().len() > 0) {
+        let last = ""
+        for x in w {
+            if x.link is .Some(to) && to != last {
+                last = to.clone()
+                r.add(Para { kind: .Picture, code: to.clone(), words: [x.clone()] })
+            }
+        }
+        return
+    }
+    r.add(Para { kind, words: w })
+}
+
+/// What comes before the first blank or comma.
+pub fn first_word(s: str) -> str {
+    let t = s.trim()
+    t[0..std.text.find_byte_from(t, 0, |b| b == ' ' || b == '\t' || b == ',' || b == '\n') ?? t.len()].clone()
+}
+
+priv fn Reader.code(mut r: Reader, move text: str, move lang: str) {
+    r.add(Para { kind: .Code, code: text.trim_end().clone(), lang })
+}
+
+/// Takes `[!NOTE]` or its like from the start of a quote, and says which it was.
+priv fn take_callout(mut all: Vec<Words>) -> str {
+    let start = std.text.join([w.text.clone() for w in all], "")
+    for kind in ["note", "tip", "important", "warning", "caution"] {
+        let sign = "[!${kind.upper()}]"
+        if !start.starts_with(sign) { continue }
+        let left = sign.len()
+        while left > 0 && all.len() > 0 {
+            let n = std.num.min(left, all[0].text.len())
+            left -= n
+            all[0].text = all[0].text[n..all[0].text.len()].trim_start()
+            if all[0].text.len() == 0 { all.drop_front(1) }
+        }
+        while all.len() > 0 && all[0].text.trim().len() == 0 { all.drop_front(1) }
+        return kind.clone()
+    }
+    ""
+}
+
+priv fn words(mut inlines: md.Inlines, text: [u8], cell: bool) -> Vec<Words> {
+    let out: Vec<Words> = Vec.new()
+    let look = Look {}
+    let link: Option<str> = .None
+    if cell { inlines.parse_cell(text) { i => take(mut out, mut look, mut link, i) } } else {
+        inlines.parse(text) { i => take(mut out, mut look, mut link, i) }
+    }
+    out
+}
+
+priv fn take(mut out: Vec<Words>, mut look: Look, mut link: Option<str>, i: md.Inline) {
+    match i {
+        .Text { text } | .Html { text } => {
+            let t = decoded(text)
+            if may_have_emoji(t) { for (part, emoji) in in_parts(t) { out.push(Words { text: part.clone(), look: Look { emoji, ..look }, link: link.clone() }) } } else { out.push(Words { text: t, look, link: link.clone() }) }
+        }
+        .Code { text } => {
+            let t = decoded(text)
+            if t.starts_with(FORMULA) { out.push(Words { text: t[1..t.len()].clone(), look: Look { italic: true, ..look }, link: link.clone() }) } else { out.push(Words { text: t, look: Look { code: true, ..look }, link: link.clone() }) }
+        }
+        .Autolink { text, .. } => out.push(Words { text: decoded(text), look: Look { link: true, ..look }, link: .Some(decoded(text)) })
+        .Open { tag } | .Close { tag } => {
+            let on = i is .Open { .. }
+            match tag { .Em => look.italic = on, .Strong => look.bold = on, .Del => look.gone = on }
+        }
+        .Link { dest, .. } | .Image { dest, .. } => {
+            look.link = true
+            look.image = i is .Image { .. }
+            link = .Some(decoded(dest))
+            // One without a name is called what its file is.
+            if i is .Image { .. } { out.push(Words { text: "", look, link: link.clone() }) }
+        }
+        .EndLink | .EndImage => {
+            look.link = false
+            look.image = false
+            link = .None
+        }
+        .Break { kind } => out.push(Words { text: if kind is .Hard { "\n" } else { " " }, look })
+    }
+}
+
+/// The cells of a table, without the line of dashes.
+priv fn cells(mut inlines: md.Inlines, text: [u8], n: u64) -> Vec<Vec<Vec<Words>>> {
+    let out: Vec<Vec<Vec<Words>>> = Vec.new()
+    let k: u64 = 0
+    for line in decoded(text).split("\n") {
+        k += 1
+        if k == 2 || line.trim_view().len() == 0 { continue }
+        let spans: Vec<md.Span> = Vec.new()
+        let bytes = std.bytes.of_str(line)
+        md.split_table_row(bytes.view_of(), mut spans)
+        let row: Vec<Vec<Words>> = Vec.new()
+        for s in spans { if row.len() < n { row.push(words(mut inlines, s.slice(bytes.view_of()), true)) } }
+        while row.len() < n { row.push(Vec.new()) }
+        out.push(row)
+    }
+    out
+}
+
+/// Text in one look at its place in a line.
+@derive(std.Eq)
+pub struct Piece { pub x: f32, pub w: f32, pub text: str, pub look: Look, pub link: Option<str> }
+
+/// Breaks `words` into lines no wider than `width`; a word that is wider is cut.
+pub fn broken(words: Vec<Words>, width: f32, measure: (str, Look) -> f32) -> Vec<Vec<Piece>> {
+    let lines: Vec<Vec<Piece>> = Vec.new()
+    let line: Vec<Piece> = Vec.new()
+    let x: f32 = 0.0
+    // Blanks wait for the next word, so that no line starts or ends with them.
+    let gap = Words { text: "" }
+    let gap_w: f32 = 0.0
+    for w in words {
+        let i: u64 = 0
+        while i < w.text.len() {
+            if w.text.byte(i) == '\n' {
+                lines.push(std.mem.take(mut line))
+                x = 0.0
+                gap.text = ""
+                gap_w = 0.0
+                i += 1
+                continue
+            }
+            let blank = w.text.byte(i) == ' '
+            let j = i
+            while j < w.text.len() && w.text.byte(j) != '\n' && (w.text.byte(j) == ' ') == blank { j += 1 }
+            let part = w.text[i..j].clone()
+            i = j
+            let size = measure(part, w.look)
+            if blank {
+                if x > 0.0 && gap.text.len() == 0 {
+                    gap = Words { text: move part, look: w.look, link: w.link.clone() }
+                    gap_w = size
+                }
+                continue
+            }
+            if x > 0.0 && x + gap_w + size > width {
+                lines.push(std.mem.take(mut line))
+                x = 0.0
+            } else if gap.text.len() > 0 { put(mut line, mut x, gap.text, gap_w, gap) }
+            gap.text = ""
+            gap_w = 0.0
+            while size > width && part.len() > 1 {
+                let end = fitting(part, width, w.look, measure)
+                let head = part[0..end].clone()
+                put(mut line, mut x, head, measure(head, w.look), w)
+                lines.push(std.mem.take(mut line))
+                x = 0.0
+                part = part[end..part.len()].clone()
+                size = measure(part, w.look)
+            }
+            if part.len() > 0 { put(mut line, mut x, part, size, w) }
+        }
+    }
+    if line.len() > 0 || lines.len() == 0 { lines.push(line) }
+    lines
+}
+
+priv fn put(mut line: Vec<Piece>, mut x: f32, text: str, w: f32, from: Words) {
+    let n = line.len()
+    if n > 0 && line[n - 1].look == from.look && line[n - 1].link == from.link && !from.look.emoji {
+        line[n - 1].text.push(text)
+        line[n - 1].w += w
+    } else { line.push(Piece { x, w, text: text.clone(), look: from.look, link: from.link.clone() }) }
+    x += w
+}
+
+/// How many bytes of `s` fit into `width`; at least one character.
+priv fn fitting(s: str, width: f32, look: Look, measure: (str, Look) -> f32) -> u64 {
+    let ends: Vec<u64> = Vec.new()
+    for i in 1..s.len() + 1 { if i == s.len() || s.byte(i) & 0xc0 != 0x80 { ends.push(i) } }
+    let lo: u64 = 0
+    let hi = ends.len() - 1
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if measure(s[0..ends[mid]].clone(), look) <= width { lo = mid } else { hi = mid - 1 }
+    }
+    ends[lo]
+}

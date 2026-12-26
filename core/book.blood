@@ -1,0 +1,288 @@
+/// What the sidebar shows, and why it is easy to read:
+///
+/// - One agent at a time. Agents are places to go to, on a rail; the list beside it belongs to the one
+///   that was picked. "All" is a place too.
+/// - One list. Every chat is in it once: where it needs somebody, where it is pinned, or under its date.
+/// - A heading says what its rows have in common, so that a row only has to say what is its own.
+namespace hermes
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Reach {
+    /// Nothing was heard yet.
+    Coming
+    Up
+    /// Its gateway is being started.
+    Starting
+    Down { absent: bool }
+}
+
+/// An agent and its chats.
+@derive(std.Eq)
+pub struct Shelf {
+    pub agent: Agent
+    pub reach: Reach = .Coming
+    /// Why it cannot be reached.
+    pub why: str = ""
+    /// When it went away, in seconds since 1970; 0 while it is there.
+    pub gone: i64 = 0
+    pub chats: Vec<Chat> = Vec.new()
+    /// Whether [[Shelf.chats]] was ever filled.
+    pub read: bool = false
+    /// Chats that were answered while nobody looked.
+    pub news: Vec<str> = Vec.new()
+    /// Whose models it can use, and what it works with by itself.
+    pub supplies: Vec<Supply> = Vec.new()
+    pub own: Fit = Fit {}
+    /// What can be typed after a `/`.
+    pub commands: Vec<Command> = Vec.new()
+    /// What its chats wait for, as far as it is known.
+    pub wants: Vec<(str, Question)> = Vec.new()
+    /// What it does by itself, and when.
+    pub jobs: Vec<Job> = Vec.new()
+}
+
+/// Whether it was there before and is not now.
+pub fn Shelf.is_away(s: Shelf) -> bool { s.read && !(s.reach is .Up) }
+
+/// Whether it went away for so long that it will hardly come back by itself. A restart takes a few seconds.
+pub fn Shelf.is_lost(s: Shelf, now: i64) -> bool { s.is_away() && s.reach is .Down { absent: true } && s.gone > 0 && now - s.gone > 15 }
+
+pub fn Shelf.want(s: Shelf, chat: str) -> Option<Question> { if s.wants.find_index(|w| w.0 == chat) is .Some(i) { .Some(s.wants[i].1.clone()) } else { .None } }
+
+/// Where the sidebar is.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Spot { All, One { shelf: u64 } }
+
+/// A chat's place in a [[Book]]. It may be another chat's after the next event: see [[Who]].
+@derive(std.Copy, std.Eq, std.Show)
+pub struct At { pub shelf: u64, pub chat: u64 }
+
+/// A chat by its names, which stay its own however the lists change. Whatever outlives a moment, as a
+/// menu or a click does, knows chats by these.
+@derive(std.Eq, std.Show)
+pub struct Who { pub agent: str, pub chat: str }
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Heading { Waiting, Working, Pinned, Dated, Scheduled, Found }
+
+/// How much of a chat its line shows.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Shape {
+    /// Its title.
+    Plain
+    /// And what is going on.
+    Busy
+    /// And what it asks, with the answers.
+    Card
+}
+
+/// One line of the sidebar.
+@derive(std.Eq)
+pub enum Line {
+    Head { kind: Heading, text: str, count: u64, open: bool }
+    Row { at: At, note: str, shape: Shape }
+}
+
+pub struct Book {
+    pub shelves: Vec<Shelf> = Vec.new()
+    pub spot: Spot = .All
+    pub query: str = ""
+    /// Whether the runs nobody typed are listed.
+    pub scheduled: bool = false
+    pub pins: bool = true
+    /// The time on the wall, in seconds since 1970.
+    pub now: i64 = 0
+}
+
+pub fn Book.shelf(b: Book, name: str) -> Option<u64> { b.shelves.find_index(|s| s.agent.name == name) }
+
+pub fn Book.chat(b: Book, at: At) -> view Chat { b.shelves[at.shelf].chats[at.chat] }
+
+pub fn Book.who(b: Book, at: At) -> Who { Who { agent: b.shelves[at.shelf].agent.name.clone(), chat: b.chat(at).id.clone() } }
+
+/// Where a chat is now; `.None` once it is gone.
+pub fn Book.at(b: Book, who: Who) -> Option<At> { b.find(who.agent, who.chat) }
+
+pub fn Book.find(b: Book, agent: str, chat: str) -> Option<At> {
+    let shelf = b.shelf(agent) ?? return .None
+    let i = b.shelves[shelf].chats.find_index(|c| c.id == chat) ?? return .None
+    .Some(At { shelf, chat: i })
+}
+
+/// Takes the agents there are, and says which are new. What is known of the others stays.
+pub fn Book.meet(mut b: Book, all: Vec<Agent>) -> Vec<Agent> {
+    let new: Vec<Agent> = Vec.new()
+    let was: Option<str> = if b.spot is .One { shelf } { .Some(b.shelves[shelf].agent.name.clone()) } else { .None }
+    let old = std.mem.take(mut b.shelves)
+    for a in all {
+        if old.find_index(|s| s.agent.name == a.name) is .Some(i) { b.shelves.push(Shelf { agent: a.clone(), ..old[i].clone() }) } else {
+            b.shelves.push(Shelf { agent: a.clone() })
+            new.push(a.clone())
+        }
+    }
+    if was is .Some(name) { b.spot = if b.shelf(name) is .Some(i) { .One { shelf: i } } else { .All } }
+    new
+}
+
+/// What an agent wants to be noticed for.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Badge { pub waiting: u64 = 0, pub working: u64 = 0, pub news: u64 = 0 }
+
+pub fn Shelf.badge(s: Shelf) -> Badge {
+    Badge { waiting: s.chats.count(|c| c.doing is .Waiting { .. }), working: s.chats.count(|c| c.doing is .Working { .. }), news: s.news.len() }
+}
+
+/// How many chats somebody typed in.
+pub fn Shelf.count(s: Shelf) -> u64 { s.chats.count(|c| !c.is_scheduled()) }
+
+/// Whether the sidebar is where chats of `shelf` are listed.
+priv fn Book.shows(b: Book, shelf: u64) -> bool { match b.spot { .All => true, .One { shelf: s } => s == shelf } }
+
+/// The whole list, top to bottom.
+pub fn Book.lines(b: Book) -> Vec<Line> {
+    let all: Vec<At> = Vec.new()
+    for s in 0..b.shelves.len() { if b.shows(s) { for c in 0..b.shelves[s].chats.len() { all.push(At { shelf: s, chat: c }) } } }
+    b.newest_first(mut all)
+    if b.query.trim().len() > 0 { return b.found(all) }
+    let out: Vec<Line> = Vec.new()
+    b.group(mut out, .Waiting, "Needs you", all, true) { c => c.doing is .Waiting { .. } }
+    b.group(mut out, .Working, "Working", all, true) { c => c.doing is .Working { .. } && !c.pinned }
+    b.group(mut out, .Pinned, "Pinned", all, b.pins) { c => c.pinned && !(c.doing is .Waiting { .. }) }
+    let last = ""
+    for at in all {
+        let c = b.chat(at)
+        if c.pinned || c.is_scheduled() || !(c.doing is .Idle) { continue }
+        let title = day_group(c.local, b.now)
+        if title != last {
+            out.push(.Head { kind: .Dated, text: title.clone(), count: 0, open: true })
+            last = title
+        }
+        out.push(.Row { at, note: b.note(at, .Dated), shape: .Plain })
+    }
+    b.group(mut out, .Scheduled, "Scheduled runs", all, b.scheduled) { c => c.is_scheduled() && !c.pinned && c.doing is .Idle }
+    out
+}
+
+/// The chats of `all` that `belongs` says yes to, under one heading; nothing when there are none.
+priv fn Book.group(b: Book, mut out: Vec<Line>, kind: Heading, text: str, all: Vec<At>, open: bool, belongs: Chat -> bool) {
+    let rows = [at for at in all if belongs(b.chat(at))]
+    if rows.len() == 0 { return }
+    out.push(.Head { kind, text: text.clone(), count: rows.len(), open })
+    if open { for at in rows { out.push(.Row { at, note: b.note(at, kind), shape: b.shape(at) }) } }
+}
+
+priv fn Book.found(b: Book, all: Vec<At>) -> Vec<Line> {
+    let words = folded(b.query).split(" ")
+    let rows = [at for at in all if matches(b.chat(at).title, words)]
+    let out: Vec<Line> = [.Head { kind: .Found, text: if rows.len() == 0 { "Nothing found" } else { "Found" }, count: rows.len(), open: true }]
+    for at in rows { out.push(.Row { at, note: b.note(at, .Found), shape: .Plain }) }
+    out
+}
+
+/// How many chats of the other agents a search would find.
+pub fn Book.found_elsewhere(b: Book) -> u64 {
+    if b.query.trim().len() == 0 { return 0 }
+    let words = folded(b.query).split(" ")
+    let n: u64 = 0
+    for s in 0..b.shelves.len() { if !b.shows(s) { n += b.shelves[s].chats.count(|c| matches(c.title, words)) } }
+    n
+}
+
+priv fn matches(title: str, words: Vec<str>) -> bool {
+    let t = folded(title)
+    !words.any(|w| w.len() > 0 && !t.contains(w))
+}
+
+priv fn Book.shape(b: Book, at: At) -> Shape {
+    let c = b.chat(at)
+    match c.doing {
+        .Idle => .Plain
+        .Working { .. } => .Busy
+        .Waiting { .. } => if b.shelves[at.shelf].want(c.id).is_some() { .Card } else { .Busy }
+    }
+}
+
+/// What a row says besides its title: only what its heading leaves open.
+priv fn Book.note(b: Book, at: At, under: Heading) -> str {
+    let c = b.chat(at)
+    match c.doing {
+        .Working { since } | .Waiting { since } => if since > 0 { return lasting(b.real_now(c) - since) } else { return "" }
+        .Idle => {}
+    }
+    match under {
+        .Pinned | .Waiting | .Working => ""
+        .Dated | .Found | .Scheduled => {
+            let days = b.now / DAY - c.local / DAY
+            if days <= 1 && under is .Dated { clock(c.local) } else if days <= 0 { clock(c.local) } else if days < 7 { weekday(c.local) } else { short_date(c.local, b.now) }
+        }
+    }
+}
+
+/// [[Book.now]] in the time that [[Chat.at]] is in.
+fn Book.real_now(b: Book, c: Chat) -> i64 { b.now - if c.at > 0 && c.local > 0 { c.local - c.at } else { 0 } }
+
+/// The chat `by` rows after `from` in the list, or its first one.
+pub fn Book.step(b: Book, from: Option<At>, by: i64) -> Option<At> {
+    let rows: Vec<At> = Vec.new()
+    for l in b.lines() { if l is .Row { at, .. } { rows.push(at) } }
+    if rows.len() == 0 { return .None }
+    let .Some(f) = from else { return .Some(rows[0]) }
+    let .Some(i) = rows.find_index(|r| r == f) else { return .Some(rows[0]) }
+    .Some(rows[std.num.clamp(i.to_i64() + by, 0, rows.len().to_i64() - 1).to_u64()])
+}
+
+const DAY: i64 = 86400
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+priv fn date_of(local: i64) -> std.time.Date { std.time.civil_from_days(std.num.clamp(local / DAY, 0, 100_000)) }
+
+/// What a chat of `local` is listed under when it is `now`.
+pub fn day_group(local: i64, now: i64) -> str {
+    let days = now / DAY - local / DAY
+    if days <= 0 { return "Today" }
+    if days == 1 { return "Yesterday" }
+    if days < 7 { return "Last 7 days" }
+    let d = date_of(local)
+    let t = date_of(now)
+    let month = MONTHS[(d.month - 1).to_u64()].clone()
+    if d.year != t.year { "$month ${d.year}" } else if d.month == t.month { "Earlier in $month" } else { month }
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `09:05`.
+pub fn clock(local: i64) -> str { "${two(local % DAY / 3600)}:${two(local % 3600 / 60)}" }
+
+fn weekday(local: i64) -> str { std.time.weekday_short(std.time.weekday(date_of(local))) }
+
+/// `12 Nov`, with the year when it is not this one.
+fn short_date(local: i64, now: i64) -> str {
+    let d = date_of(local)
+    let month = MONTHS[(d.month - 1).to_u64()][0..3].clone()
+    if d.year == date_of(now).year { "${d.day.to_u64()} $month" } else { "$month ${d.year}" }
+}
+
+/// `48s`, `5m`, `2h`, `3d`.
+pub fn lasting(seconds: i64) -> str {
+    let s = std.num.max(seconds, 0)
+    if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m" } else if s < DAY { "${s / 3600}h" } else { "${s / DAY}d" }
+}
+
+/// Small letters without accents, so that `perche` finds `Perché`.
+pub fn folded(s: str) -> str {
+    let out = ""
+    for c in s.lower().chars() {
+        let to: str = match c {
+            0xe0 | 0xe1 | 0xe2 | 0xe3 | 0xe4 | 0xe5 => "a"
+            0xe8 | 0xe9 | 0xea | 0xeb => "e"
+            0xec | 0xed | 0xee | 0xef => "i"
+            0xf2 | 0xf3 | 0xf4 | 0xf5 | 0xf6 => "o"
+            0xf9 | 0xfa | 0xfb | 0xfc => "u"
+            0xe7 => "c"
+            0xf1 => "n"
+            _ => ""
+        }
+        if to.len() > 0 { out.push(to) } else { std.text.push_char(mut out, c) }
+    }
+    out
+}

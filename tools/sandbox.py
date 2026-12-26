@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""A disposable Hermes to try khorne on: the real gateway, with made-up agents and a made-up model.
+
+    tools/sandbox.py start     start it (build/sandbox/.hermes), then return
+    tools/sandbox.py stop      stop it and delete it
+    tools/sandbox.py bounce    stop its gateway, wait a moment, and start it again
+    tools/sandbox.py serve     what `start` runs in the background
+
+It shares nothing with your own Hermes: it has its own HOME and HERMES_HOME, an empty environment
+and a model on this machine that answers from a script (see `reply`). Nothing leaves the computer.
+"""
+import json
+import os
+import shutil
+import signal
+import sqlite3
+import struct
+import subprocess
+import sys
+import threading
+import time
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BOX = ROOT / "build" / "sandbox"
+HOME = BOX / ".hermes"
+REAL = Path(os.environ.get("HERMES_REAL_HOME", Path.home() / ".hermes"))
+AGENTS = {"": (0xB0, 0x12, 0x2A), "scribe": (0xC9, 0x9A, 0x3C), "forge": (0x4A, 0x6C, 0x8C)}
+
+ANSWER = """Here is what I found:
+
+1. **The log grew** because nothing rotated it.
+2. `journalctl` keeps *its own* copy, so the file is a duplicate.
+
+```sh
+sudo systemctl restart logrotate.timer
+```
+
+| Service | Before | After |
+|---|--:|--:|
+| gateway | 4.1 GB | 12 MB |
+
+Nothing else needs a change."""
+
+
+STORY = " ".join(f"This is sentence {n} of a story that takes its time." for n in range(1, 200))
+
+EVERYTHING = """# One of each
+
+A paragraph with **bold**, *slanted*, ~~gone~~, `code` and [a link](https://example.org), long enough to be broken into more than one line on any window.
+
+## A list in a list
+
+- First
+  - Second, inside, with `code in it` and enough words to need a second line when the window is narrow
+    1. Third
+    2. Fourth
+- [x] Done
+- [ ] Not done
+
+> Somebody said this, and it takes
+> two lines to say.
+
+```python
+def greet(name: str) -> str:
+    \"\"\"Says hello.\"\"\"
+    return f"Hello, {name}!"  # with a comment that goes on for so long that it does not fit into one line of the box
+```
+
+```diff
+--- a/notes.txt
++++ b/notes.txt
+@@ -1,2 +1,2 @@
+-The old line
++The new line
+ The same line
+```
+
+| Left | Middle | Right |
+|:--|:-:|--:|
+| a | b | 1 |
+| a longer cell with `code` | **bold** | 12 345 |
+
+---
+
+Perché no? 日本語も大丈夫。 Это тоже. 🎉 ✅ done, ⚠️ careful, 👨‍👩‍👧 👍🏽 🇮🇹 1️⃣
+
+> [!WARNING]
+> The disk is nearly full. ⚠️
+
+The area is $A = \\pi r^2$, and $\\sum_{i=1}^{n} x_i \\le \\frac{a}{b}$.
+
+averyveryverylongwordthatdoesnotfitintooneline_averyveryverylongwordthatdoesnotfitintooneline_averyveryverylongword"""
+
+
+REPORT = """# Disk report
+
+| Disk | Used | Free |
+|:--|--:|--:|
+| fast | 412 GB | 88 GB |
+| big | 3.1 TB | 0.9 TB |
+
+- The fast one needs room **soon**.
+- See `check.py` for how this was measured.
+
+```python
+print("hello")
+```
+"""
+
+CHART = """<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+<rect width="640" height="360" fill="#160c0e"/>
+<g fill="#d3122e"><rect x="80" y="60" width="90" height="240"/><rect x="230" y="140" width="90" height="160"/><rect x="380" y="200" width="90" height="100"/></g>
+<text x="80" y="40" fill="#f3eae8" font-family="sans-serif" font-size="22">Used space</text>
+</svg>
+"""
+
+CHECK = """import shutil
+
+
+def used(path):
+    \"\"\"How full the disk of `path` is, from 0 to 1.\"\"\"
+    total, used, _ = shutil.disk_usage(path)
+    return used / total
+
+
+if __name__ == "__main__":
+    print(f"{used('/'):.0%}")
+"""
+
+
+def make(name, done):
+    """Writes a few files into the folder `name`, one after the other, and changes one of them."""
+    work = BOX / "work" / name
+    steps = [
+        [("write_file", {"path": str(work / "check.py"), "content": CHECK})],
+        [("write_file", {"path": str(work / "report.md"), "content": REPORT}), ("write_file", {"path": str(work / "chart.svg"), "content": CHART})],
+        [("patch", {"mode": "replace", "path": str(work / "check.py"), "old_string": "    print(f\"{used('/'):.0%}\")", "new_string": "    for disk in (\"/\", \"/home\"):\n        print(f\"{disk}: {used(disk):.0%}\")"})],
+    ]
+    if done >= 4:
+        return f"The report is in `{work}/report.md`, with a chart in [chart.svg]({work}/chart.svg).\n\n![Used space]({work}/chart.svg)\n\nRun `check.py` to measure again. The style follows [PEP 8](https://peps.python.org/pep-0008/).", []
+    return ["I'll measure first.", "Now the report.", "One more disk to check."][min(done, 2)] if done != 2 else "", steps[{0: 0, 1: 1, 3: 2}.get(done, 1)]
+
+
+def reply(messages):
+    """What the model says to the last thing it was told: (text, tool calls)."""
+    last = messages[-1] if messages else {}
+    asked = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "") or ""
+    if isinstance(asked, list):
+        asked = " ".join(p.get("text", "") for p in asked if isinstance(p, dict))
+    if "show" in asked:
+        if last.get("role") == "tool":
+            return "There it is, on the right.", []
+        return "", [("desktop_preview", {"action": "open", "url": asked.split()[-1]})]
+    if "make" in asked:
+        return make(asked.split()[-1], sum(m.get("role") == "tool" for m in messages[max(i for i, m in enumerate(messages) if m.get("role") == "user"):]))
+    if last.get("role") == "tool":
+        return "Done. " + ANSWER, []
+    if "story" in asked:
+        return STORY, []
+    if "everything" in asked:
+        return EVERYTHING, []
+    if "choose" in asked:
+        return "One thing first.", [("clarify", {"questions": [{"question": "Which **disk** should I check?", "choices": ["The fast one", "The big one", "Both"]}]})]
+    if "remove" in asked:
+        return "I need to delete a folder for that.", [("terminal", {"command": f"rm -r -- {BOX}/junk"})]
+    if "look" in asked:
+        return "Let me look.", [("terminal", {"command": "echo one"}), ("terminal", {"command": "echo two"})]
+    if "fail" in asked:
+        return None, []
+    return ANSWER, []
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"data": [{"id": "made-up-1"}]}')
+
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        text, calls = reply(asked.get("messages", []))
+        if text is None:
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"error": {"message": "the made-up model refuses this"}}')
+            return
+        tools = [{"index": i, "id": f"call-{time.time_ns()}-{i}", "type": "function",
+                  "function": {"name": n, "arguments": json.dumps(a)}} for i, (n, a) in enumerate(calls)]
+        usage = {"prompt_tokens": 1200, "completion_tokens": 80, "total_tokens": 1280}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream" if asked.get("stream") else "application/json")
+        self.end_headers()
+        finish = "tool_calls" if tools else "stop"
+        if not asked.get("stream"):
+            message = {"role": "assistant", "content": text, **({"tool_calls": tools} if tools else {})}
+            self.wfile.write(json.dumps({"id": "x", "object": "chat.completion", "created": 1, "model": "made-up-1",
+                                         "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage}).encode())
+            return
+        slow = 0.1 if text is STORY else 0.03
+        parts = [{"role": "assistant", "content": text[i:i + 12]} for i in range(0, len(text), 12)]
+        if tools:
+            parts.append({"tool_calls": tools})
+        for delta, end in [(p, None) for p in parts] + [({}, finish)]:
+            frame = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "made-up-1",
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": end}]}
+            if end:
+                frame["usage"] = usage
+            try:
+                self.wfile.write(f"data: {json.dumps(frame)}\n\n".encode())
+                self.wfile.flush()
+            except OSError:
+                return
+            time.sleep(slow)
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def picture(path, color):
+    """A 160 by 160 PNG: a disc in `color` on black."""
+    rows = b""
+    for y in range(160):
+        rows += b"\0"
+        for x in range(160):
+            d = ((x - 79.5) ** 2 + (y - 79.5) ** 2) ** 0.5
+            k = max(0.25, 1.0 - d / 110)
+            rows += bytes([*(int(c * k) for c in color), 255])
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 160, 160, 8, 6, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+# Chats from before: agent, how many hours ago, title, pinned.
+BEFORE = [
+    ("", 2, "Why did the backup take four hours", 0), ("", 5, "Rename the photos from Lisbon by date", 1), ("", 9, "Draft the reply to the landlord", 0),
+    ("", 26, "Compare the two heat pump offers", 0), ("", 30, "Router drops the guest network at night", 0), ("", 33, "Everything Markdown can do", 0),
+    ("", 60, "Plan the attic insulation", 1), ("", 84, "Translate the lease into Italian, and keep the numbers of the paragraphs", 0), ("", 120, "Which receipts are still missing", 0),
+    ("", 150, "The long one", 0), ("", 200, "Weekly shopping from what is in the fridge", 0), ("", 300, "Fix the failing test in the parser", 0), ("", 420, "Summarize the energy bill", 0),
+    ("", 700, "Reading list for the winter", 0), ("", 760, "Perché la caldaia fa rumore", 0), ("", 900, "Explain the tax letter", 0), ("", 1500, "Bike route along the river", 0),
+    ("", 1900, "Compare phone plans", 0), ("", 7000, "Garden plan for spring", 0),
+    ("scribe", 3, "Minutes of the club meeting", 0), ("scribe", 50, "Letter to the city", 1), ("scribe", 90, "The garden, chapter two", 0), ("scribe", 800, "Titles for the garden story", 0),
+    ("forge", 6, "Release notes for the parser", 0), ("forge", 28, "Why is the build slow", 0), ("forge", 330, "Move the tests to the new runner", 0),
+]
+
+
+def remember():
+    """Writes [[BEFORE]] where Hermes keeps its chats."""
+    for name in AGENTS:
+        path = (HOME / "profiles" / name if name else HOME) / "state.db"
+        db = sqlite3.connect(path, timeout=20)
+        for i, (agent, hours, title, pinned) in enumerate(BEFORE):
+            if agent != name:
+                continue
+            at, ident = time.time() - hours * 3600, f"made-up-{i}"
+            said = [(title + "?", EVERYTHING if title.startswith("Everything") else ANSWER)] * (60 if title == "The long one" else 2)
+            db.execute("insert into sessions (id, source, model, started_at, last_activity_at, message_count, title, cwd, profile_name, pinned) values (?,?,?,?,?,?,?,?,?,?)",
+                       (ident, "cli", "made-up-1", at - 600, at, 2 * len(said), title, str(BOX), name or "default", pinned))
+            for n, (ask, answer) in enumerate(said):
+                when = at - 2 * (len(said) - n)
+                for role, text in (("user", ask if n == 0 else f"And number {n + 1}?"), ("assistant", answer)):
+                    db.execute("insert into messages (session_id, role, content, timestamp) values (?,?,?,?)", (ident, role, text, when))
+        db.commit()
+        db.close()
+
+
+def python():
+    """The interpreter Hermes installed for itself. Its `hermes` command refuses a home it does not know."""
+    found = sorted(REAL.glob("installs/*/environments/*/venv/bin/python"), key=lambda p: p.parent.parent.stat().st_mtime)
+    if not found:
+        sys.exit(f"no Hermes is installed in {REAL}")
+    return str(found[-1])
+
+
+def environment():
+    return {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TZ": os.environ.get("TZ", "Europe/Rome"), "HOME": str(BOX),
+            "HERMES_HOME": str(HOME), "HERMES_DISABLE_LAZY_INSTALLS": "1", "OPENAI_API_KEY": "made-up", "TERMINAL_ENV": "local",
+            "PYTHONPATH": str(REAL / "hermes-agent"), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def serve():
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{model.server_port}/v1"
+    (BOX / "junk").mkdir(parents=True, exist_ok=True)
+    (BOX / "work").mkdir(parents=True, exist_ok=True)
+    for name, color in AGENTS.items():
+        home = HOME / "profiles" / name if name else HOME
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (home / "config.yaml").write_text(
+            f"model:\n  default: made-up-1\n  provider: custom\n  base_url: {url}\n"
+            "approvals:\n  mode: manual\n  timeout: 120\nstreaming:\n  enabled: true\n"
+            "auxiliary:\n  title_generation:\n    enabled: false\n")
+        picture(home / "assets" / "avatar.png", color)
+    launch = lambda: subprocess.Popen([python(), "-m", "hermes_cli.main", "gateway", "run", "--quiet"], env=environment(), cwd=BOX, start_new_session=True,
+                                      stdin=subprocess.DEVNULL, stdout=open(BOX / "gateway.log", "ab"), stderr=subprocess.STDOUT)
+    again = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGHUP, lambda *_: again.set())
+    gateway = launch()
+    try:
+        while gateway.poll() is None:
+            time.sleep(0.2)
+            if again.is_set():
+                end(gateway)
+                time.sleep(2)
+                gateway = launch()
+                again.clear()
+    finally:
+        end(gateway)
+
+
+def end(gateway):
+    if gateway.poll() is None:
+        os.killpg(gateway.pid, signal.SIGTERM)
+        try:
+            gateway.wait(15)
+        except subprocess.TimeoutExpired:
+            os.killpg(gateway.pid, signal.SIGKILL)
+
+
+def bounce():
+    was = (HOME / "gateway.pid").read_text()
+    os.kill(int((BOX / "pid").read_text()), signal.SIGHUP)
+    for _ in range(300):
+        time.sleep(0.2)
+        if (HOME / "gateway.pid").exists() and (HOME / "gateway.pid").read_text() != was and (HOME / "gateway.sock").exists():
+            return time.sleep(1)
+    sys.exit("the gateway did not come back")
+
+
+def stop():
+    try:
+        pid = int((BOX / "pid").read_text())
+        os.kill(pid, signal.SIGTERM)
+        # Until it is gone it goes on writing.
+        for _ in range(100):
+            os.kill(pid, 0)
+            time.sleep(0.1)
+    except (OSError, ValueError):
+        pass
+    # A gateway that somebody else has started here, as khorne may. It has to say itself that it is this one's.
+    try:
+        pid = json.loads((HOME / "gateway.pid").read_text())["pid"]
+        if f"HERMES_HOME={HOME}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(100):
+                os.kill(pid, 0)
+                time.sleep(0.1)
+    except (OSError, ValueError, KeyError):
+        pass
+    # Only what this script made: never follow the variable anywhere else.
+    for _ in range(20):
+        if BOX.exists() and BOX.parent == ROOT / "build":
+            shutil.rmtree(BOX, ignore_errors=True)
+            time.sleep(0.1)
+
+
+def start():
+    stop()
+    BOX.mkdir(parents=True, mode=0o700)
+    child = subprocess.Popen([sys.executable, __file__, "serve"], start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=open(BOX / "serve.log", "ab"), stderr=subprocess.STDOUT)
+    (BOX / "pid").write_text(str(child.pid))
+    began = time.time()
+    while time.time() - began < 60:
+        if all((HOME / place / "state.db").exists() for place in (".", *(f"profiles/{a}" for a in AGENTS if a))) and ((HOME / "gateway.sock").exists() or (HOME / "gateway.sock.path").exists()):
+            time.sleep(1)
+            remember()
+            print(f"ready after {time.time() - began:.1f} s: HERMES_HOME={HOME}")
+            return
+        if child.poll() is not None:
+            break
+        time.sleep(0.2)
+    sys.exit(f"it did not start; see {BOX}/gateway.log and {BOX}/serve.log")
+
+
+if __name__ == "__main__":
+    {"start": start, "stop": stop, "serve": serve, "bounce": bounce}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

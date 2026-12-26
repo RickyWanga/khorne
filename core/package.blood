@@ -1,0 +1,14 @@
+/// `hermes`: everything about talking to a Hermes gateway, and what the window shows of it, that
+/// needs no window.
+Package {
+    name: "hermes"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Db, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "fuzzy", source: .Blood }
+    ]
+}

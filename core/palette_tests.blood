@@ -1,0 +1,48 @@
+/// What `Ctrl K` finds.
+namespace hermes
+
+priv fn titles(d: Desk, query: str) -> Vec<str> { [f.title.clone() for f in d.find(query, false)] }
+
+test "with nothing typed: the last chats of all agents, then what can be done" {
+    let d = demo("chat")
+    let t = titles(d, "")
+    // The open chat is not offered.
+    assert !t.contains("Why did the backup take four hours")
+    assert t[0] == "Sort the scanned documents into folders" && t[1] == "Free some space on the server"
+    assert t.contains("Index the letters of 1974") && t[6] == "New chat with Hermes"
+    assert t.contains("Night Watch") && t.contains("Hide the list of chats")
+}
+
+test "words in any order, best where a word starts" {
+    let d = demo("chat")
+    let t = titles(d, "photo rename")
+    assert t == ["Rename the photos from Lisbon by date"]
+    let p = titles(d, "plan")
+    assert p[0] == "Plan the attic insulation" && p.contains("Garden plan for spring")
+}
+
+test "an agent's name finds its chats, itself, and a new chat with it" {
+    let d = demo("chat")
+    let t = titles(d, "archiv")
+    assert t.contains("Archivist") && t.contains("New chat with Archivist") && t.contains("Who is in the wedding picture")
+    assert titles(d, "zzz").len() == 0
+}
+
+test "what is offered fits what is going on" {
+    let d = demo("question")
+    assert titles(d, "stop") == ["Stop this turn"]
+    assert titles(demo("chat"), "stop").len() == 0
+    assert titles(d, "pin")[0] == "Pin this chat"
+}
+
+test "what was said is found after the best names, each chat once" {
+    let d = Desk {}
+    d.start("/h")
+    let names = ["Backup", "Disks", "Backup two", "Other"]
+    d.hear(Heard { agent: "default", events: [.Up, .Chats([Chat { id: names[i].lower(), title: names[i].clone(), at: 10 - i.to_i64() } for i in 0..4u64])] })
+    let hit: fn(str, str, u64) -> Hit = { chat, owner, row => Hit { agent: "default", chat: chat.clone(), owner: owner.clone(), row, mine: false, text: "the \x01backup\x02", at: 1 } }
+    let all = d.with_said(d.find("backup", false), [hit("disks", "", 7), hit("backup", "", 8), hit("rotated", "other", 9), hit("archived", "", 1)])
+    assert [f.title.clone() for f in all] == ["Backup", "Backup two", "Disks", "Other"]
+    assert all[2].act == Act.Read { who: Who { agent: "default", chat: "disks" }, row: 7 } && all[2].sort is .Said && all[3].act is .Read { row: 9, .. }
+    assert d.homes() == [("default", "/h")]
+}

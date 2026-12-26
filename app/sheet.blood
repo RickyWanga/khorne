@@ -1,0 +1,215 @@
+/// Makes ready what is drawn beside the chat, so that drawing it is quick however long it is.
+namespace khorne
+
+/// The most lines that get colors; more would be felt.
+const MOST_COLORED: u64 = 30_000
+const MOST_RECORDS: u64 = 5000
+
+/// A line of what one picks files from.
+@derive(std.Eq)
+pub enum Strip {
+    Head { text: str, about: str }
+    /// A file written in this chat.
+    Wrote { n: u64 }
+    /// One the repository says is changed.
+    Changed { n: u64 }
+    Leaf { n: u64 }
+    Nothing { text: str }
+}
+
+fn strip_height(x: Strip) -> f32 { match x { .Head { .. } => 42.0, .Wrote { .. } => 48.0, .Changed { .. } => 34.0, .Leaf { .. } => 28.0, .Nothing { .. } => 74.0 } }
+
+/// Fills [[State.sheet]] or [[State.strips]] when they are to show something else than before.
+fn State.prepare(mut s: State) {
+    if !s.bench.open { return }
+    if s.bench.doc is .Some(d) {
+        let differs = s.bench.differs && s.bench.diff.len() > 0
+        let of = "${d.path}|${d.modified}|${d.pages}|${s.bench.source}|$differs ${if differs { s.bench.diff.len() } else { 0 }}"
+        if of == s.sheet.of { return s.want_pages(d) }
+        let same = s.sheet.of.starts_with("${d.path}|")
+        if s.mark is .Some(m) && m.beside { s.mark = .None }
+        let at = s.page.offset()
+        s.sheet = if differs { of_diff(s.bench.diff, d.lang) } else { of_file(d, s.bench.source) }
+        s.sheet.of = of
+        if s.sheet.paras.len() > 0 { s.want_emoji(d.text) }
+        s.strips.clear()
+        let n = s.sheet.rows(d)
+        let guess = s.sheet.guess()
+        s.page = ui.VList.from(n + 8, 0, Vec.filled(n, ui.engine.units(guess)), Vec.filled(n, false), 600.0, 300.0)
+        // It was only written anew.
+        if same { let _ = s.page.scroll_to(at) }
+        return s.want_pages(d)
+    }
+    if s.bench.reading.len() > 0 { return }
+    let strips = s.make_strips()
+    if strips == s.strips && s.sheet.of.len() == 0 { return }
+    let at = if s.sheet.of.len() == 0 { s.page.offset() } else { 0 }
+    s.sheet = Sheet {}
+    s.strips = strips
+    s.page = ui.VList.from(s.strips.len() + 8, 0, [ui.engine.units(strip_height(x)) for x in s.strips], [false for _ in s.strips], 600.0, 200.0)
+    let _ = s.page.scroll_to(at)
+}
+
+/// What there is to pick from.
+priv fn State.make_strips(mut s: State) -> Vec<Strip> {
+    let out: Vec<Strip> = Vec.new()
+    match s.bench.side {
+        .Changes => {
+            s.wrote = if s.desk.thread is .Some(t) { t.touched() } else { Vec.new() }
+            if s.wrote.len() > 0 {
+                out.push(.Head { text: "In this chat", about: if s.wrote.len() == 1 { "1 file" } else { "${s.wrote.len()} files" } })
+                for n in 0..s.wrote.len() { out.push(.Wrote { n }) }
+            }
+            if s.bench.root.len() > 0 {
+                out.push(.Head { text: "In ${hermes.leaf_name(s.bench.root)}", about: s.bench.branch.clone() })
+                for n in 0..s.bench.files.len() { out.push(.Changed { n }) }
+                if s.bench.files.len() == 0 { out.push(.Nothing { text: "Everything is committed" }) }
+            }
+            if out.len() == 0 { out.push(.Nothing { text: "Files that are written or changed in this chat show up here." }) }
+        }
+        .Files => {
+            s.leaves = s.bench.leaves()
+            for n in 0..s.leaves.len() { out.push(.Leaf { n }) }
+            if s.leaves.len() == 0 && s.bench.is_listed() { out.push(.Nothing { text: if s.bench.query.trim().len() > 0 { "No file is called that" } else { "This folder is empty" } }) }
+        }
+        .Terminal => {}
+    }
+    out
+}
+
+/// Asks for the pages that are in sight and were never drawn.
+priv fn State.want_pages(mut s: State, d: hermes.Doc) {
+    if !(d.kind is .Paper) || s.bench.source { return }
+    let at = s.page.shown()
+    for n in at.first..std.num.min(at.end, std.num.max(d.pages, 1)) {
+        if s.photo(d.path, n).is_none() { s.want(d.path, .Paper, n) }
+    }
+}
+
+/// Asks for a picture, once.
+fn State.want(mut s: State, path: str, kind: hermes.Kind, page: u64) {
+    if s.asked.any(|a| a.0 == path && a.1 == page) { return }
+    s.asked.push((path.clone(), page))
+    s.bench.errands.push(.Draw { path: path.clone(), kind, page, wide: 0 })
+}
+
+/// How many rows it has.
+fn Sheet.rows(x: Sheet, d: hermes.Doc) -> u64 {
+    if x.lines.len() > 0 { return x.lines.len() }
+    if x.paras.len() > 0 { return x.paras.len() }
+    if x.cells.len() > 0 { return x.cells.len() }
+    if d.kind is .Paper { std.num.max(d.pages, 1) } else { 1 }
+}
+
+priv fn Sheet.guess(x: Sheet) -> f32 { if x.lines.len() > 0 { CODE_LINE } else if x.cells.len() > 0 { CELL } else { 60.0 } }
+
+const CELL: f32 = 30.0
+
+priv fn of_file(d: hermes.Doc, source: bool) -> Sheet {
+    if !source {
+        match d.kind {
+            .Markdown => return Sheet { paras: hermes.paragraphs(hermes.with_formulas(hermes.with_media(d.text))) }
+            .Table => return of_table(d)
+            .Picture | .Paper | .Web | .Other => return Sheet {}
+            .Text => {}
+        }
+    }
+    let x = Sheet { lines: d.text.split("\n") }
+    // A file ends with a line break, which begins no line.
+    if x.lines.len() > 1 && x.lines[x.lines.len() - 1].len() == 0 { let _ = (try x.lines.pop()).ok() }
+    x.numbers = [n + 1 for n in 0..x.lines.len()]
+    let lang = if d.lang.len() == 0 && d.kind is .Markdown { "generic" } else { d.lang }
+    if lang.len() > 0 && x.lines.len() <= MOST_COLORED {
+        let lexer = syntax.start(lang)
+        for l in x.lines {
+            let spans: Vec<syntax.Span> = Vec.new()
+            syntax.lex_line(mut lexer, l, mut spans)
+            x.tones.push(spans)
+        }
+    }
+    x
+}
+
+/// Lines of a diff, colored as the code they are. Their sign is kept apart.
+fn of_diff(diff: str, lang: str) -> Sheet {
+    let x = Sheet {}
+    let lexer = syntax.start(if lang.len() > 0 { lang } else { "text" })
+    let next: u64 = 0
+    for l in diff.split("\n") {
+        if l.starts_with("@@") {
+            next = first_new_line(l)
+            x.lines.push(if next > 1 { "Line $next" } else { "" })
+            x.signs.push('@')
+            x.numbers.push(0)
+            x.tones.push(Vec.new())
+            lexer.reset()
+            continue
+        }
+        if l.len() == 0 && x.lines.len() == 0 || l.starts_with("\\") { continue }
+        let sign: u8 = if l.len() == 0 { ' ' } else { l.byte(0) }
+        let text = if l.len() == 0 { "" } else { l[1..l.len()].clone() }
+        let spans: Vec<syntax.Span> = Vec.new()
+        syntax.lex_line(mut lexer, text, mut spans)
+        x.lines.push(text)
+        x.signs.push(sign)
+        x.tones.push(spans)
+        x.numbers.push(if sign == '-' { 0 } else { next })
+        if sign != '-' { next += 1 }
+    }
+    x
+}
+
+/// `@@ -8,4 +12,5 @@` begins at line 12.
+fn first_new_line(head: str) -> u64 {
+    let at = (try head.find("+")).ok() ?? return 1
+    let n: u64 = 0
+    let i = at + 1
+    while i < head.len() && head.byte(i) >= '0' && head.byte(i) <= '9' {
+        n = n * 10 + (head.byte(i) - '0').to_u64()
+        i += 1
+    }
+    n
+}
+
+priv fn of_table(d: hermes.Doc) -> Sheet {
+    let x = Sheet {}
+    let bytes = std.bytes.of_str(d.text)
+    let tab = hermes.ending(d.path) == "tsv"
+    let options = if tab { csv.Options.tsv() } else { csv.Options { delimiter: if semicolons(d.text) { ';' } else { ',' }, ..csv.Options.rfc4180() } }
+    let cur = csv.Cursor.new(csv.bom_len(bytes.view_of()), 1)
+    let rec = csv.OwnedRecord.new()
+    let _ = try {
+        while cur.next_record(bytes.view_of(), options, mut rec)? is .Some(_) {
+            if x.cells.len() >= MOST_RECORDS { break }
+            let row: Vec<str> = Vec.new()
+            for i in 0..rec.len() {
+                let text = std.text.from_utf8_lossy(rec.field(i)).replace("\n", " ")
+                while x.widths.len() <= i { x.widths.push(3) }
+                x.widths[i] = std.num.clamp(std.text.str_width(text), x.widths[i], 44)
+                row.push(text)
+            }
+            x.cells.push(row)
+        }
+    }
+    if x.cells.len() == 0 { return Sheet { lines: d.text.split("\n") } }
+    // A column of numbers stands to the right.
+    for i in 0..x.widths.len() { x.right.push(x.cells.len() > 1 && !x.cells[1..x.cells.len()].any(|r| i < r.len() && !is_number(r[i]))) }
+    x
+}
+
+/// Whether the first line has more semicolons than commas, as spreadsheets write it in much of Europe.
+priv fn semicolons(text: str) -> bool {
+    let line = text.split("\n")[0].clone()
+    line.split(";").len() > line.split(",").len()
+}
+
+fn is_number(s: str) -> bool {
+    let t = s.trim()
+    if t.len() == 0 { return true }
+    let digits = false
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c >= '0' && c <= '9' { digits = true } else if !(c == '.' || c == ',' || c == '-' || c == '+' || c == ' ' || c == '%') { return false }
+    }
+    digits
+}

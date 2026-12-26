@@ -1,0 +1,103 @@
+/// What stands beside the chat.
+namespace hermes
+
+priv fn at_home() -> Bench {
+    let b = Bench {}
+    b.settle_in("/home/me/work")
+    b.toggle()
+    let _ = b.take_errands()
+    b
+}
+
+test "it asks for what is on the screen, and for nothing while it is closed" {
+    let b = Bench {}
+    b.settle_in("/a")
+    assert b.take_errands().len() == 0
+    b.toggle()
+    assert b.take_errands() == [Errand.Compare { folder: "/a" }]
+    b.turn_to(.Files)
+    assert b.take_errands() == [Errand.List { folder: "/a" }]
+    b.settle_in("/b")
+    assert b.take_errands() == [Errand.List { folder: "/b" }]
+    b.toggle()
+    assert b.take_errands() == [Errand.Rest]
+}
+
+test "the tree grows where it is opened, and hides what begins with a dot" {
+    let b = at_home()
+    b.hear(.Listed { folder: "/home/me/work", nodes: [Node { name: "src", is_folder: true }, Node { name: ".git", is_folder: true }, Node { name: "a.md", is_folder: false }], why: "" })
+    assert b.leaves().len() == 2 && b.leaves()[0].is_folder && !b.leaves()[0].open
+    b.fold("/home/me/work/src")
+    assert b.take_errands() == [Errand.List { folder: "/home/me/work/src" }]
+    b.hear(.Listed { folder: "/home/me/work/src", nodes: [Node { name: "main.rs", is_folder: false }], why: "" })
+    let l = b.leaves()
+    assert l.len() == 3 && l[1].path == "/home/me/work/src/main.rs" && l[1].depth == 1
+    b.hidden = true
+    assert b.leaves().len() == 4
+    b.fold("/home/me/work/src")
+    assert b.leaves().len() == 3
+}
+
+test "a file is read, shown and put away, with a way back to the one before" {
+    let b = at_home()
+    b.look("/home/me/work/a.md", "")
+    assert b.has_doc() && b.path() == "/home/me/work/a.md" && b.take_errands() == [Errand.Read { path: "/home/me/work/a.md" }]
+    // What was asked for before does not get in the way.
+    b.hear(.Read(Doc { path: "/other" }))
+    assert b.doc.is_none()
+    b.hear(.Read(Doc { path: "/home/me/work/a.md", kind: .Markdown, text: "# A" }))
+    assert b.doc.is_some() && b.reading == ""
+    b.look("/home/me/work/b.png", "")
+    let _ = b.take_errands()
+    b.hear(.Read(Doc { path: "/home/me/work/b.png", kind: .Picture }))
+    assert b.take_errands() == [Errand.Draw { path: "/home/me/work/b.png", kind: .Picture, page: 0, wide: 520 }]
+    b.step_back()
+    assert b.path() == "/home/me/work/a.md"
+    b.step_back()
+    assert !b.has_doc()
+}
+
+test "it changes by itself while it is open" {
+    let b = at_home()
+    b.look("/x/a.txt", "")
+    b.hear(.Read(Doc { path: "/x/a.txt", text: "one" }))
+    b.hear(.Read(Doc { path: "/x/a.txt", text: "two" }))
+    let .Some(d) = b.doc else { assert false; return }
+    assert d.text == "two"
+    b.close()
+    b.hear(.Read(Doc { path: "/x/a.txt", text: "three" }))
+    assert b.doc.is_none()
+}
+
+test "a changed file of the repository is shown as its difference" {
+    let b = at_home()
+    b.hear(.Compared { folder: "/home/me/work", root: "/home/me/work", branch: "main", files: [Changed { path: "src/a.rs", mark: 'M', added: 3, removed: 1 }] })
+    assert b.mark("/home/me/work/src/a.rs") == 'M' && b.mark("/home/me/work/b") == 0
+    b.compare(b.files[0].clone())
+    b.hear(.Differs { root: "/home/me/work", path: "src/a.rs", diff: "@@ -1 +1 @@\n-a\n+b" })
+    assert b.differs && b.diff.contains("+b")
+}
+
+priv fn wrote(id: str, path: str, diff: str) -> Step {
+    .ToolEnded { id: id.clone(), name: "write_file", about: path.clone(), failed: false, millis: 1, result: "", files: [path.clone()], diff: diff.clone() }
+}
+
+test "what was written in a chat, the last first, and added up" {
+    let t = Thread.new("a", "c", "t")
+    t.step(1, wrote("1", "/w/a.py", "@@ -0,0 +1,2 @@\n+one\n+two"), 0)
+    t.step(1, wrote("2", "/w/b.md", "@@ -0,0 +1,1 @@\n+b"), 0)
+    t.step(1, wrote("3", "/w/a.py", "@@ -1,2 +1,2 @@\n one\n-two\n+three"), 0)
+    let all = t.touched()
+    assert all.len() == 2 && all[0].path == "/w/a.py" && all[0].added == 3 && all[0].removed == 1 && all[0].is_new
+    assert all[1].path == "/w/b.md"
+}
+
+test "paths" {
+    assert full_path("~/a.txt", "/w", "/home/me") == "/home/me/a.txt" && full_path("./b/c", "/w", "/h") == "/w/b/c" && full_path("/x", "/w", "/h") == "/x"
+    assert full_path("file:///x/y.md", "/w", "/h") == "/x/y.md"
+    assert leaf_name("/a/b.tar.gz") == "b.tar.gz" && ending("/a/B.PNG") == "png" && ending("/a.b/c") == "" && ending(".env") == ""
+    assert above("/a/b/c") == "/a/b" && above("/a") == "/" && above("a") == ""
+    assert is_path("src/main.rs") && is_path("report.md") && is_path("/srv/thumbnails") && is_path("~/x/y")
+    assert !is_path("journalctl") && !is_path("and/or") && !is_path("https://x.y/z.md") && !is_path("rm -r /x") && !is_path("a.b.c()")
+    assert weight(999) == "999 bytes" && weight(4100) == "4.1 KB" && weight(212_000_000_000) == "212 GB"
+}

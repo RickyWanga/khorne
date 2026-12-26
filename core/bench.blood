@@ -1,0 +1,451 @@
+/// What stands beside the chat: what was changed, the folder it works in, a terminal, or one file.
+/// No drawing and no input or output: what the computer is to be asked waits in [[Bench.errands]].
+namespace hermes
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Side { Changes, Files, Terminal }
+
+/// How a file is shown.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Kind {
+    /// Lines, with their numbers.
+    Text
+    Markdown
+    Picture
+    /// Pages of paper, one picture each.
+    Paper
+    /// A page of the web, as a browser shows it.
+    Web
+    Table
+    /// Nothing khorne can show.
+    Other
+}
+
+/// The file that is looked at.
+@derive(std.Eq)
+pub struct Doc {
+    pub path: str
+    pub kind: Kind = .Text
+    /// What it is written in, by the name `syntax` knows.
+    pub lang: str = ""
+    pub text: str = ""
+    pub size: u64 = 0
+    /// When it was last changed, in nanoseconds since 1970.
+    pub modified: i64 = 0
+    /// There is more of it than is shown.
+    pub cut: bool = false
+    pub pages: u64 = 0
+    /// Why it cannot be shown.
+    pub why: str = ""
+}
+
+/// An entry of a folder.
+@derive(std.Eq)
+pub struct Node { pub name: str, pub is_folder: bool }
+
+/// What a repository says of a file.
+@derive(std.Eq)
+pub struct Changed {
+    /// Below the root of the repository.
+    pub path: str
+    /// `M` changed, `A` new, `D` gone, `R` moved, `U` in conflict.
+    pub mark: u8
+    pub added: u64 = 0
+    pub removed: u64 = 0
+}
+
+/// What is asked of the computer.
+@derive(std.Eq)
+pub enum Errand {
+    /// Reads what is in a folder.
+    List { folder: str }
+    /// Reads a file, and again whenever it changes until another one is wanted.
+    Read { path: str }
+    /// No file is looked at anymore.
+    Rest
+    /// Draws a file, or one page of it. A page of the web is made for a window `wide` points wide.
+    Draw { path: str, kind: Kind, page: u64, wide: u64 }
+    /// What differs from the last commit of the repository `folder` is in.
+    Compare { folder: str }
+    Diff { root: str, file: Changed }
+    /// The files below `folder` whose path fits.
+    Seek { folder: str, query: str }
+    /// Has the computer open it with the program it has for that.
+    Launch { path: str }
+    /// Reads a picture that is to go with a message.
+    Enclose { path: str }
+    /// Lets somebody choose files.
+    Choose { folder: str }
+    /// Keeps the picture that was copied last.
+    Paste
+    /// Finds words in what was said with these agents: their names and folders.
+    Sift { query: str, homes: Vec<(str, str)> }
+    /// Tells whoever is at the computer something, wherever they are on it.
+    Tell { title: str, text: str, urgent: bool }
+}
+
+/// What came of it.
+@derive(std.Eq)
+pub enum Fetched {
+    Listed { folder: str, nodes: Vec<Node>, why: str }
+    Read(Doc)
+    /// `w` by `h` pixels of four bytes. `full` is how big it really is.
+    Drawn { path: str, page: u64, w: u32, h: u32, full: (u32, u32), pages: u64, pixels: Vec<u8> }
+    NotDrawn { path: str, page: u64, why: str }
+    /// `root` is empty when `folder` is in no repository.
+    Compared { folder: str, root: str, branch: str, files: Vec<Changed> }
+    Differs { root: str, path: str, diff: str }
+    Sought { folder: str, query: str, paths: Vec<str> }
+    Sifted { query: str, hits: Vec<Hit> }
+    Enclosed(Enclosed)
+    /// Files that were chosen to go with a message.
+    Chosen { paths: Vec<str> }
+    /// Something did not work that nothing on the screen would tell.
+    Failed { why: str }
+}
+
+/// A line of the tree of files.
+@derive(std.Eq)
+pub struct Leaf { pub path: str, pub name: str, pub depth: u64, pub is_folder: bool, pub open: bool }
+
+pub struct Bench {
+    pub open: bool = false
+    /// How wide it is, in points.
+    pub wide: u64 = 520
+    pub side: Side = .Changes
+    /// What it is about: the folder of the open chat.
+    pub folder: str = ""
+    pub doc: Option<Doc> = .None
+    /// The file is on its way.
+    pub reading: str = ""
+    /// It is shown as it is written rather than as it looks.
+    pub source: bool = false
+    /// What was changed in it, and whether that is shown rather than the file.
+    pub diff: str = ""
+    pub differs: bool = false
+    /// Files looked at before this one, newest last.
+    priv back: Vec<str> = Vec.new()
+
+    priv listed: Vec<(str, Vec<Node>)> = Vec.new()
+    priv unfolded: Vec<str> = Vec.new()
+    /// Files whose names begin with a dot are shown.
+    pub hidden: bool = false
+    pub query: str = ""
+    pub found: Vec<str> = Vec.new()
+
+    pub root: str = ""
+    pub branch: str = ""
+    pub files: Vec<Changed> = Vec.new()
+
+    pub errands: Vec<Errand> = Vec.new()
+}
+
+pub fn Bench.new() -> Bench { Bench {} }
+
+pub fn Bench.take_errands(mut b: Bench) -> Vec<Errand> { std.mem.take(mut b.errands) }
+
+/// Shows or hides it.
+pub fn Bench.toggle(mut b: Bench) {
+    b.open = !b.open
+    if b.open { b.refresh() } else { b.errands.push(.Rest) }
+}
+
+pub fn Bench.turn_to(mut b: Bench, side: Side) {
+    b.side = side
+    b.close()
+    b.open = true
+    b.refresh()
+}
+
+/// Is about another folder from now on.
+pub fn Bench.settle_in(mut b: Bench, folder: str) {
+    if b.folder == folder { return }
+    b.folder = folder.clone()
+    b.query = ""
+    b.found.clear()
+    b.root = ""
+    b.branch = ""
+    b.files.clear()
+    b.listed.clear()
+    b.unfolded.clear()
+    if b.open { b.refresh() }
+}
+
+/// Asks anew for what is on the screen.
+pub fn Bench.refresh(mut b: Bench) {
+    if b.folder.len() == 0 { return }
+    match b.side {
+        .Changes => b.errands.push(.Compare { folder: b.folder.clone() })
+        .Files => {
+            b.errands.push(.List { folder: b.folder.clone() })
+            for f in b.unfolded { b.errands.push(.List { folder: f.clone() }) }
+        }
+        .Terminal => {}
+    }
+}
+
+/// `path` as it is from the root of the computer; `~` is `home`.
+pub fn full_path(path: str, folder: str, home: str) -> str {
+    let p = if path.starts_with("file://") { path[7..path.len()].clone() } else { path.clone() }
+    if p == "~" || p.starts_with("~/") { return "$home${p[1..p.len()]}" }
+    if p.starts_with("/") { return p }
+    let rest = if p.starts_with("./") { p[2..p.len()].clone() } else { p }
+    if folder.ends_with("/") { "$folder$rest" } else { "$folder/$rest" }
+}
+
+/// Opens a file. What was changed in it is shown first when that is known.
+pub fn Bench.look(mut b: Bench, path: str, diff: str) {
+    if b.doc is .Some(d) && d.path != path {
+        b.back.retain(|x| x != d.path)
+        b.back.push(d.path.clone())
+        if b.back.len() > 30 { b.back.drop_front(1) }
+    }
+    if b.doc is .Some(d) && d.path == path {} else { b.doc = .None }
+    b.open = true
+    b.source = false
+    b.reading = path.clone()
+    b.diff = diff.clone()
+    // A picture says more than what was changed in it.
+    b.differs = diff.len() > 0 && kind_of(path).0 is .Text | .Markdown | .Table
+    b.errands.push(.Read { path: path.clone() })
+}
+
+/// Opens a file the repository says is changed.
+pub fn Bench.compare(mut b: Bench, file: Changed) {
+    let path = "${b.root}/${file.path}"
+    b.look(path, "")
+    b.differs = true
+    b.errands.push(.Diff { root: b.root.clone(), file: file.clone() })
+}
+
+/// Goes back to the file before, or to where files are chosen.
+pub fn Bench.step_back(mut b: Bench) {
+    if (try b.back.pop()).ok() is .Some(path) {
+        b.doc = .None
+        b.look(path, "")
+        return
+    }
+    b.close()
+}
+
+/// Puts the file away.
+pub fn Bench.close(mut b: Bench) {
+    if b.doc.is_none() && b.reading.len() == 0 { return }
+    b.doc = .None
+    b.reading = ""
+    b.diff = ""
+    b.differs = false
+    b.back.clear()
+    b.errands.push(.Rest)
+}
+
+/// Whether a file is on the screen or on its way there.
+pub fn Bench.has_doc(b: Bench) -> bool { b.doc.is_some() || b.reading.len() > 0 }
+
+/// Opens or folds a folder of the tree.
+pub fn Bench.fold(mut b: Bench, folder: str) {
+    if b.unfolded.contains(folder) { b.unfolded.retain(|f| f != folder && !f.starts_with("$folder/")) } else {
+        b.unfolded.push(folder.clone())
+        b.errands.push(.List { folder: folder.clone() })
+    }
+}
+
+pub fn Bench.seek(mut b: Bench, query: str) {
+    b.query = query.clone()
+    if query.trim().len() == 0 { b.found.clear() } else { b.errands.push(.Seek { folder: b.folder.clone(), query: query.clone() }) }
+}
+
+pub fn Bench.hear(mut b: Bench, f: Fetched) {
+    match f {
+        .Listed { folder, nodes, .. } => {
+            if b.listed.find_index(|l| l.0 == folder) is .Some(i) { b.listed[i].1 = nodes.clone() } else { b.listed.push((folder.clone(), nodes.clone())) }
+        }
+        .Read(d) => {
+            let known = b.doc is .Some(x) && x.path == d.path
+            if b.reading != d.path && !known { return }
+            b.reading = ""
+            // It is drawn again when it has changed.
+            if d.kind is .Picture | .Paper | .Web { b.errands.push(.Draw { path: d.path.clone(), kind: d.kind, page: 0, wide: b.wide }) }
+            b.doc = .Some(d.clone())
+        }
+        .Compared { folder, root, branch, files } => if folder == b.folder {
+            b.root = root.clone()
+            b.branch = branch.clone()
+            b.files = files.clone()
+        }
+        .Differs { root, path, diff } => if b.path() == "$root/$path" {
+            b.diff = diff.clone()
+            if diff.len() == 0 { b.differs = false }
+        }
+        .Sought { folder, query, paths } => if folder == b.folder && query == b.query { b.found = paths.clone() }
+        .Drawn { path, pages, .. } => {
+            let .Some(d) = std.mem.take(mut b.doc) else { return }
+            if d.path == path { d.pages = pages }
+            b.doc = .Some(move d)
+        }
+        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } => {}
+    }
+}
+
+/// The path of the file that is looked at, or on its way.
+pub fn Bench.path(b: Bench) -> str { if b.reading.len() > 0 { b.reading.clone() } else if b.doc is .Some(d) { d.path.clone() } else { "" } }
+
+/// The tree of files, top to bottom.
+pub fn Bench.leaves(b: Bench) -> Vec<Leaf> {
+    let out: Vec<Leaf> = Vec.new()
+    if b.query.trim().len() > 0 {
+        for p in b.found { out.push(Leaf { path: "${b.folder}/$p", name: p.clone(), depth: 0, is_folder: false, open: false }) }
+        return out
+    }
+    b.grow(mut out, b.folder, 0)
+    out
+}
+
+priv fn Bench.grow(b: Bench, mut out: Vec<Leaf>, folder: str, depth: u64) {
+    if depth > 24 { return }
+    let .Some(i) = b.listed.find_index(|l| l.0 == folder) else { return }
+    for n in b.listed[i].1 {
+        if n.name.starts_with(".") && !b.hidden { continue }
+        let path = if folder == "/" { "/${n.name}" } else { "$folder/${n.name}" }
+        let open = n.is_folder && b.unfolded.contains(path)
+        out.push(Leaf { path: path.clone(), name: n.name.clone(), depth, is_folder: n.is_folder, open })
+        if open { b.grow(mut out, path, depth + 1) }
+    }
+}
+
+/// Whether the folder was read already.
+pub fn Bench.is_listed(b: Bench) -> bool { b.listed.any(|l| l.0 == b.folder) }
+
+/// What the repository says of a file, by its full path.
+pub fn Bench.mark(b: Bench, path: str) -> u8 {
+    if b.root.len() == 0 { return 0 }
+    if b.files.find_index(|f| "${b.root}/${f.path}" == path) is .Some(i) { b.files[i].mark } else { 0 }
+}
+
+// What the agent did in the chat
+
+/// A file that was written or changed in a chat.
+@derive(std.Eq, std.Show)
+pub struct Touched {
+    pub path: str
+    pub added: u64
+    pub removed: u64
+    /// All its changes, oldest first.
+    pub diff: str
+    pub is_new: bool
+}
+
+/// How many lines a diff adds and takes away.
+pub fn churn(diff: str) -> (u64, u64) {
+    let (added, removed): (u64, u64) = (0, 0)
+    for l in diff.split("\n") {
+        if l.starts_with("+") && !l.starts_with("+++ ") { added += 1 }
+        if l.starts_with("-") && !l.starts_with("--- ") { removed += 1 }
+    }
+    (added, removed)
+}
+
+/// The files an agent wrote in the chat, the last one first.
+pub fn Thread.touched(t: Thread) -> Vec<Touched> {
+    let out: Vec<Touched> = Vec.new()
+    for e in t.entries {
+        if e.item is .Tool { files, diff, state: .Done, .. } {
+            for path in files {
+                // A change to several files comes as one diff; which part is whose is not told.
+                let (added, removed) = churn(diff)
+                if out.find_index(|x| x.path == path) is .Some(i) {
+                    let had = out[i].clone()
+                    out.retain(|x| x.path != path)
+                    out.push(Touched { added: had.added + added, removed: had.removed + removed, diff: "${had.diff}\n$diff", is_new: had.is_new, path: path.clone() })
+                } else { out.push(Touched { path: path.clone(), added, removed, diff: diff.clone(), is_new: diff.contains("@@ -0,0 ") }) }
+            }
+        }
+    }
+    out.reverse()
+    out
+}
+
+// What a name says about a file
+
+/// The last part of a path.
+pub fn leaf_name(path: str) -> str {
+    let parts = [p.clone() for p in path.split("/") if p.len() > 0]
+    if parts.len() == 0 { path.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+/// The path without its last part.
+pub fn above(path: str) -> str {
+    let i = path.len()
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == '/' { return if i == 0 { "/" } else { path[0..i].clone() } }
+    }
+    ""
+}
+
+/// What comes after the last dot of the name, in small letters.
+pub fn ending(path: str) -> str {
+    let name = leaf_name(path).lower()
+    let i = name.len()
+    while i > 1 {
+        i -= 1
+        if name.byte(i) == '.' { return name[i + 1..name.len()].clone() }
+    }
+    ""
+}
+
+/// How a file is shown and what it is written in, by its name alone.
+pub fn kind_of(path: str) -> (Kind, str) {
+    let name = leaf_name(path).lower()
+    match name {
+        "dockerfile" | "containerfile" | "makefile" | "justfile" | "pkgbuild" | ".bashrc" | ".zshrc" | ".profile" => return (.Text, "shell")
+        ".gitignore" | ".dockerignore" | ".env" | ".editorconfig" | "caddyfile" => return (.Text, "yaml")
+        _ => {}
+    }
+    match ending(path) {
+        "md" | "markdown" | "mdx" => (.Markdown, "")
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "qoi" | "ppm" => (.Picture, "")
+        "svg" => (.Picture, "generic")
+        "pdf" => (.Paper, "")
+        "html" | "htm" | "xhtml" => (.Web, "generic")
+        "csv" | "tsv" => (.Table, "")
+        "rs" => (.Text, "rust")
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "vue" | "svelte" => (.Text, "typescript")
+        "py" | "pyi" => (.Text, "python")
+        "sh" | "bash" | "zsh" | "fish" => (.Text, "shell")
+        "json" | "jsonc" | "jsonl" | "ipynb" | "webmanifest" => (.Text, "json")
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "m" | "mm" => (.Text, "c")
+        "sql" => (.Text, "sql")
+        "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "env" | "service" | "timer" | "desktop" | "properties" | "lock" => (.Text, "yaml")
+        "diff" | "patch" => (.Text, "diff")
+        "swift" => (.Text, "swift")
+        "kt" | "kts" => (.Text, "kotlin")
+        "blood" => (.Text, "blood")
+        "go" | "java" | "php" | "rb" | "lua" | "css" | "scss" | "less" | "xml" | "nix" | "zig" | "cs" | "dart" | "scala" | "ex" | "exs" | "hs" | "ml" | "r" | "jl" | "tf" | "proto" | "graphql" | "qml" | "gradle" | "cmake" | "wgsl" | "glsl" => (.Text, "generic")
+        "zip" | "gz" | "xz" | "zst" | "7z" | "rar" | "tar" | "iso" | "mp4" | "mkv" | "webm" | "mov" | "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "epub" | "sqlite" | "db" | "so" | "o" | "a" | "exe" | "deb" | "rpm" | "appimage" | "ttf" | "otf" | "woff" | "woff2" | "ico" | "gguf" | "safetensors" => (.Other, "")
+        _ => (.Text, "")
+    }
+}
+
+/// Whether words of a message may be the name of a file: worth trying when somebody clicks on them.
+pub fn is_path(s: str) -> bool {
+    if s.len() < 3 || s.len() > 400 || s.contains("\n") || s.contains("://") || s.contains("*") { return false }
+    if s.starts_with("-") || s.ends_with("/") || s.contains("  ") || s.contains("$") || s.contains("|") { return false }
+    let known = kind_of(s) != (Kind.Text, "") || ending(s) == "txt" || ending(s) == "log"
+    if s.starts_with("/") || s.starts_with("~/") || s.starts_with("./") { return !s.contains(" ") || known }
+    known && !s.contains(" ")
+}
+
+/// `212 GB`, `4.1 MB`, `12 KB`.
+pub fn weight(bytes: u64) -> str {
+    let units: [str; 5] = ["bytes", "KB", "MB", "GB", "TB"]
+    let n = bytes.to_f64()
+    let i: u64 = 0
+    while n >= 1000.0 && i < 4 {
+        n = n / 1000.0
+        i += 1
+    }
+    if i == 0 { return "$bytes ${units[0]}" }
+    let tenths = (n * 10.0 + 0.5).to_u64()
+    if tenths < 100 { "${tenths / 10}.${tenths % 10} ${units[i]}" } else { "${tenths / 10} ${units[i]}" }
+}

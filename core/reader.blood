@@ -1,0 +1,403 @@
+/// Does what the viewer asks of the computer, one thing after the other in a task of its own, so that the
+/// window never waits for a disk or a program.
+namespace hermes
+
+/// How often the file on the screen is looked at for changes.
+const WATCH_NS: u64 = SECOND * 7 / 10
+/// The most of a file that is shown.
+const MOST_TEXT: u64 = 2_000_000
+const MOST_PICTURE: u64 = 80_000_000
+const MOST_ENCLOSED: u64 = 15_000_000
+/// The longest side of a picture that is kept; more than that no screen shows here.
+const MOST_SIDE: u32 = 2400
+/// The most files a search goes through.
+const MOST_FILES: u64 = 40_000
+
+/// What `errands` ask for, until they are closed.
+pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, place: Place) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    // The file that is looked at, and when it was last changed.
+    let watched: Option<(str, i64)> = .None
+    // The files below the folder that was searched last.
+    let index: (str, Vec<str>) = ("", Vec.new())
+    let waiting: Vec<Errand> = Vec.new()
+    let made = false
+    let pasted: u64 = 0
+    loop {
+        if waiting.len() == 0 {
+            let got = errands.recv_timeout(WATCH_NS)
+            match got {
+                .Ok(e) => waiting.push(e.clone())
+                .Err(.Timeout) => {
+                    if watched is .Some((path, was)) {
+                        let now = changed_at(path)
+                        if now != 0 && now != was {
+                            let _ = out.send(.Read(read_doc(path)))
+                            watched = .Some((path.clone(), now))
+                        }
+                    }
+                    continue
+                }
+                .Err(.Closed) => break
+            }
+        }
+        while errands.try_recv() is .Ok(e) { waiting.push(move e) }
+        let e = waiting[0].clone()
+        waiting.drop_front(1)
+        // Who types on has forgotten what they typed before.
+        if e is .Seek { .. } && waiting.any(|x| x is .Seek { .. }) { continue }
+        if e is .Sift { .. } && waiting.any(|x| x is .Sift { .. }) { continue }
+        if e is .Draw { .. } | .Read { .. } && waiting.any(|x| x is .Read { .. } | .Rest) { continue }
+        let answer: Fetched = match e {
+            .List { folder } => list(folder)
+            .Read { path } => {
+                let d = read_doc(path)
+                watched = .Some((path.clone(), d.modified))
+                .Read(d)
+            }
+            .Rest => {
+                watched = .None
+                continue
+            }
+            .Draw { path, kind, page, wide } => {
+                if !made && !(kind is .Picture) {
+                    made = true
+                    let _ = try std.sys.Fs.create_dir_mode(place.scratch, 448)
+                }
+                draw_file(path, kind, page, wide, place)
+            }
+            .Compare { folder } => compare(folder)
+            .Diff { root, file } => .Differs { root: root.clone(), path: file.path.clone(), diff: difference(root, file) }
+            .Seek { folder, query } => {
+                if index.0 != folder { index = (folder.clone(), files_below(folder)) }
+                let m = fuzzy.Matcher.new(.Smart)
+                let best = m.rank_lines(query, index.1, 200, .Fuzzy)
+                .Sought { folder: folder.clone(), query: query.clone(), paths: [index.1[r.index].clone() for r in best] }
+            }
+            .Sift { query, homes } => .Sifted { query: query.clone(), hits: hits_of(ran("python3", sift_args(query, homes), 5) ?? "[]") }
+            .Enclose { path } => match try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) {
+                .Ok(s) if s.kind is .File && s.len <= MOST_ENCLOSED => if (try std.sys.Fs.read(path)).ok() is .Some(bytes) { .Enclosed(Enclosed { path: path.clone(), data: std.enc.base64_str(bytes.view_of(), .Standard) }) } else { .Failed { why: "${leaf_name(path)} cannot be read" } }
+                .Ok(s) => .Failed { why: "${leaf_name(path)} is too big to go with a message (${weight(s.len)})" }
+                .Err(_) => .Failed { why: "${leaf_name(path)} is not there" }
+            }
+            .Choose { folder } => {
+                let said = ran("zenity", ["--file-selection", "--multiple", "--separator=\n", "--title=Files for the message", "--filename=$folder/"], 3600) ?? continue
+                .Chosen { paths: [p.clone() for p in said.split("\n") if p.trim().len() > 0] }
+            }
+            .Paste => {
+                let types = ran("wl-paste", ["--list-types"], 5) ?? continue
+                if !types.contains("image/png") { continue }
+                let .Some(png) = ran_bytes("wl-paste", ["--type", "image/png"], 20) else { continue }
+                let _ = try std.sys.Fs.create_dir_mode(place.scratch, 448)
+                made = true
+                pasted += 1
+                let path = "${place.scratch}/pasted-$pasted.png"
+                if (try std.sys.Fs.write(path, png.clone())).is_err() { continue }
+                .Enclosed(Enclosed { path, data: std.enc.base64_str(png.view_of(), .Standard) })
+            }
+            .Tell { title, text, urgent } => {
+                let _ = ran("notify-send", ["--app-name=khorne", "--icon=khorne", if urgent { "--urgency=critical" } else { "--urgency=normal" }, "--", title.clone(), text.clone()], 10)
+                continue
+            }
+            .Launch { path } => {
+                // It is let go of, as some of these programs run for as long as their window is open.
+                if ran("setsid", ["-f", "xdg-open", path.clone()], 10).is_some() { continue }
+                .Failed { why: "Could not open ${leaf_name(path)} with another program" }
+            }
+        }
+        // It may be about other files by now.
+        if e is .List { .. } | .Compare { .. } { index = ("", Vec.new()) }
+        if out.send(answer) is .Err(_) { break }
+    }
+    if made { let _ = try std.sys.Fs.remove_tree(place.scratch) }
+}
+
+/// When a file was last changed, 0 when it is not there.
+priv fn changed_at(path: str) -> i64 needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() is .Some(s) { s.modified.ns } else { 0 }
+}
+
+/// What `program` says, when it is there and ends well.
+priv fn ran(program: str, args: Vec<str>, seconds: u64) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.timeout_ns = seconds * SECOND
+    let .Some(o) = (try std.sys.Process.run_status(c)).ok() else { return .None }
+    if o.status is .Code { code: 0 } { .Some(o.stdout.clone()) } else { .None }
+}
+
+/// The same for a program that answers with a file.
+priv fn ran_bytes(program: str, args: Vec<str>, seconds: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.timeout_ns = seconds * SECOND
+    let .Some(o) = (try std.sys.run_bytes(c, MOST_PICTURE)).ok() else { return .None }
+    if o.status is .Code { code: 0 } && !o.truncated && o.stdout.len() > 0 { .Some(o.stdout.clone()) } else { .None }
+}
+
+// Folders
+
+priv fn list(folder: str) -> Fetched needs { std.sys.Fs } {
+    let folders: Vec<Node> = Vec.new()
+    let files: Vec<Node> = Vec.new()
+    let entries: Vec<std.sys.DirEntry> = match try std.sys.Fs.list(folder) {
+        .Ok(all) => all.clone()
+        .Err(e) => return .Listed { folder: folder.clone(), nodes: Vec.new(), why: e.kind.message() }
+    }
+    for e in entries {
+        let is_folder = match e.kind {
+            .Dir => true
+            .Symlink => if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$folder/${e.name}"))).ok() is .Some(s) { s.kind is .Dir } else { false }
+            _ => false
+        }
+        if is_folder { folders.push(Node { name: e.name.clone(), is_folder }) } else { files.push(Node { name: e.name.clone(), is_folder }) }
+    }
+    folders.sort_by { (a: Node, b: Node) -> Ordering => folded(a.name).cmp(folded(b.name)) }
+    files.sort_by { (a: Node, b: Node) -> Ordering => folded(a.name).cmp(folded(b.name)) }
+    for f in move files { folders.push(move f) }
+    .Listed { folder: folder.clone(), nodes: folders, why: "" }
+}
+
+/// Names of folders that are full of what nobody looks for.
+priv fn is_dull(name: str) -> bool { name.starts_with(".") || name is "node_modules" | "target" | "__pycache__" | "venv" | "site-packages" | "dist-packages" }
+
+/// The files below `folder`, by their path from there. A repository knows them best.
+priv fn files_below(folder: str) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if ran("git", ["-C", folder.clone(), "ls-files", "-z", "--cached", "--others", "--exclude-standard"], 10) is .Some(all) {
+        let paths = [p.clone() for p in all.split("\0") if p.len() > 0]
+        if paths.len() > MOST_FILES { paths.truncate(MOST_FILES) }
+        // A folder the repository ignores has files all the same.
+        if paths.len() > 0 { return paths }
+    }
+    let out: Vec<str> = Vec.new()
+    let begun = std.sync.wait_clock_ns()
+    let todo: Vec<str> = [""]
+    let next: u64 = 0
+    // The nearest folders first, so that what is cut off is what lies deep.
+    while next < todo.len() && out.len() < MOST_FILES && std.sync.wait_clock_ns() - begun < 2 * SECOND {
+        let below = todo[next].clone()
+        next += 1
+        let .Some(entries) = (try std.sys.Fs.list("$folder/$below")).ok() else { continue }
+        for e in entries {
+            let path = if below.len() == 0 { e.name.clone() } else { "$below/${e.name}" }
+            if e.kind is .Dir { if !is_dull(e.name) { todo.push(path) } } else if !e.name.starts_with(".") { out.push(path) }
+        }
+    }
+    out
+}
+
+// Files
+
+fn read_doc(path: str) -> Doc needs { std.sys.Fs } {
+    let (kind, lang) = kind_of(path)
+    let d = Doc { path: path.clone(), kind, lang: lang.clone() }
+    let s = match try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) {
+        .Ok(x) => x
+        .Err(e) => {
+            d.kind = .Other
+            d.why = if e.kind is .NotFound { "There is no such file" } else { e.kind.message() }
+            return d
+        }
+    }
+    d.size = s.len
+    d.modified = s.modified.ns
+    if !(s.kind is .File) {
+        d.kind = .Other
+        d.why = if s.kind is .Dir { "This is a folder" } else { "This is not a file" }
+        return d
+    }
+    if kind is .Other | .Paper || (kind is .Picture && lang.len() == 0) { return d }
+    match try start_of(path, MOST_TEXT) {
+        .Ok(bytes) => {
+            let probe = std.num.min(bytes.len(), 8000)
+            for i in 0..probe { if bytes.byte(i) == 0 {
+                d.kind = .Other
+                return d
+            } }
+            d.cut = s.len > MOST_TEXT
+            d.text = printable(std.text.from_utf8_lossy(bytes.view_of()))
+        }
+        .Err(e) => {
+            d.kind = .Other
+            d.why = e.kind.message()
+        }
+    }
+    d
+}
+
+priv fn start_of(path: str, most: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let into = std.bytes.Bytes.new()
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+    let got = try {
+        while into.len() < most { if std.sys.Fs.read_some_max(fd, mut into, most - into.len())? == 0 { break } }
+    }
+    std.sys.Fs.close(move fd)?
+    got?
+    into
+}
+
+// Pictures
+
+/// Why there is no picture.
+priv struct Blank { why: str }
+
+priv fn blank(why: str) -> Blank { Blank { why: why.clone() } }
+
+priv fn draw_file(path: str, kind: Kind, page: u64, wide: u64, place: Place) -> Fetched needs { std.sys.Fs, std.sys.Process } {
+    match try drawn(path, kind, page, wide, place) {
+        .Ok(f) => move f
+        .Err(b) => .NotDrawn { path: path.clone(), page, why: b.why.clone() }
+    }
+}
+
+priv fn drawn(path: str, kind: Kind, page: u64, wide: u64, place: Place) -> Fetched needs { std.sys.Fs, std.sys.Process } fails { Blank } {
+    let pages: u64 = 1
+    let file: Vec<u8> = Vec.new()
+    match kind {
+        .Paper => {
+            if ran("pdfinfo", [path.clone()], 20) is .Some(about) { pages = pages_in(about) }
+            let n = "${page + 1}"
+            let .Some(png) = ran_bytes("pdftoppm", ["-png", "-r", "120", "-f", n.clone(), "-l", n, path.clone()], 40) else { fail blank("This page cannot be drawn. It takes pdftoppm, which is part of poppler.") }
+            file = png
+        }
+        .Web => {
+            let .Some(png) = web_page(path, std.num.clamp(wide, 480, 1600), place) else { fail blank("Drawing a page of the web takes Chrome, Chromium or Brave.") }
+            file = png
+        }
+        _ => if ending(path) == "svg" {
+            let .Some(png) = ran_bytes("rsvg-convert", ["--format", "png", "--keep-aspect-ratio", "--width", "1600", path.clone()], 20) else { fail blank("This drawing cannot be shown. It takes rsvg-convert, which is part of librsvg.") }
+            file = png
+        } else {
+            let .Some(s) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() else { fail blank("There is no such file") }
+            if s.len > MOST_PICTURE { fail blank("It is too big to be shown here (${weight(s.len)})") }
+            let .Some(bytes) = (try std.sys.Fs.read(path)).ok() else { fail blank("It cannot be read") }
+            file = bytes
+        }
+    }
+    let p = match try image.decode(file.view_of(), image.Caps.default()) {
+        .Ok(x) => move x
+        .Err(_) => fail blank("This is not a picture khorne can read")
+    }
+    let full = (p.w, p.h)
+    if kind is .Web { cut_below(mut p) }
+    // A page of the web is as long as it is.
+    let longest = if kind is .Web { p.w } else { std.num.max(p.w, p.h) }
+    if longest > MOST_SIDE {
+        let w = std.num.max(p.w.to_u64() * MOST_SIDE.to_u64() / longest.to_u64(), 1).to_u32()
+        let h = std.num.max(p.h.to_u64() * MOST_SIDE.to_u64() / longest.to_u64(), 1).to_u32()
+        if (try image.resample(p, w, h, .Bilinear)).ok() is .Some(small) { p = small }
+    }
+    .Drawn { path: path.clone(), page, w: p.w, h: p.h, full, pages, pixels: std.mem.take(mut p.pixels) }
+}
+
+/// What `pdfinfo` says about how many pages there are.
+fn pages_in(about: str) -> u64 {
+    for l in about.split("\n") { if l.starts_with("Pages:") { return (try l[6..l.len()].trim().parse_u64()).ok() ?? 1 } }
+    1
+}
+
+/// Draws an HTML file with a browser that nobody sees, in a profile of its own.
+priv fn web_page(path: str, wide: u64, place: Place) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process } {
+    let shot = "${place.scratch}/page.png"
+    for browser in ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave", "brave-browser", "microsoft-edge-stable"] {
+        let _ = try std.sys.Fs.remove(shot)
+        let c = std.sys.command(browser)
+        c.args = ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--window-size=$wide,4000", "--force-device-scale-factor=1.5", "--virtual-time-budget=4000", "--user-data-dir=${place.scratch}/browser", "--screenshot=$shot", "file://$path"]
+        c.stdout = .Null
+        c.stderr = .Null
+        c.timeout_ns = 25 * SECOND
+        let _ = try std.sys.Process.run_status(c)
+        if (try std.sys.Fs.read(shot)).ok() is .Some(png) && png.len() > 0 { return .Some(png.clone()) }
+    }
+    .None
+}
+
+/// Leaves out what is empty at the end of a page: rows that are all like the last one.
+fn cut_below(mut p: image.Image) {
+    let row = p.w.to_u64() * 4
+    let h = p.h.to_u64()
+    if row == 0 || h == 0 || p.pixels.len() < row * h { return }
+    let keep = h
+    let first = (h - 1) * row
+    let empty = loop {
+        if keep == 0 { break true }
+        let at = (keep - 1) * row
+        let same = true
+        let x: u64 = 0
+        while x < row {
+            if p.pixels[at + x] != p.pixels[first + x % 4] {
+                same = false
+                break
+            }
+            x += 1
+        }
+        if !same { break false }
+        keep -= 1
+    }
+    if empty { return }
+    // With a little room, as there is above.
+    keep = std.num.min(keep + 24, h)
+    p.pixels.truncate(keep * row)
+    p.h = keep.to_u32()
+}
+
+// Repositories
+
+priv fn git(folder: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    // Looking must not get in the way of who works in it.
+    let all: Vec<str> = ["--no-optional-locks", "-c", "core.quotepath=off", "-C", folder.clone()]
+    for a in args { all.push(a.clone()) }
+    ran("git", all, 20)
+}
+
+priv fn compare(folder: str) -> Fetched needs { std.sys.Process } {
+    let .Some(root) = git(folder, ["rev-parse", "--show-toplevel"]) else { return .Compared { folder: folder.clone(), root: "", branch: "", files: Vec.new() } }
+    let root = root.trim()
+    let branch = (git(root, ["symbolic-ref", "--short", "-q", "HEAD"]) ?? "").trim()
+    if branch.len() == 0 { branch = (git(root, ["rev-parse", "--short", "HEAD"]) ?? "").trim() }
+    let files = changed_files(git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]) ?? "", git(root, ["diff", "HEAD", "--numstat", "-z", "--no-renames"]) ?? "")
+    .Compared { folder: folder.clone(), root, branch, files }
+}
+
+/// Puts together what `git status` and `git diff --numstat` say, both with `-z`.
+fn changed_files(status: str, numbers: str) -> Vec<Changed> {
+    let out: Vec<Changed> = Vec.new()
+    let parts = status.split("\0")
+    let i: u64 = 0
+    while i < parts.len() {
+        let p = parts[i]
+        i += 1
+        if p.len() < 4 { continue }
+        let (x, y) = (p.byte(0), p.byte(1))
+        // Where it came from follows as a part of its own.
+        if x == 'R' || x == 'C' { i += 1 }
+        let mark: u8 = if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') { 'U' } else if x == '?' || x == 'A' { 'A' } else if x == 'R' { 'R' } else if x == 'D' || y == 'D' { 'D' } else { 'M' }
+        out.push(Changed { path: p[3..p.len()].clone(), mark })
+    }
+    for n in numbers.split("\0") {
+        let f = n.split("\t")
+        if f.len() != 3 { continue }
+        if out.find_index(|c| c.path == f[2]) is .Some(at) {
+            out[at].added = (try f[0].parse_u64()).ok() ?? 0
+            out[at].removed = (try f[1].parse_u64()).ok() ?? 0
+        }
+    }
+    out
+}
+
+priv fn difference(root: str, file: Changed) -> str needs { std.sys.Fs, std.sys.Process } {
+    let said = git(root, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--", file.path.clone()]) ?? ""
+    if said.len() > 0 { return printable(without_head(said)) }
+    // What git does not know yet is new as a whole.
+    let d = read_doc("$root/${file.path}")
+    if d.text.len() == 0 { return "" }
+    let lines = d.text.trim_end().split("\n")
+    let out: Vec<str> = ["@@ -0,0 +1,${lines.len()} @@"]
+    for l in lines { out.push("+$l") }
+    std.text.join(out, "\n")
+}
+
+/// A diff without what git says before its first change.
+fn without_head(diff: str) -> str {
+    let at = (try diff.find("\n@@ ")).ok() ?? return diff.clone()
+    diff[at + 1..diff.len()].clone()
+}

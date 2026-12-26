@@ -1,0 +1,1171 @@
+/// What the window knows, and how a message changes it. No drawing and no input or output: what needs
+/// the outside is left in [[State]] for the loop in `main.blood`.
+namespace khorne
+
+@derive(std.Eq)
+pub enum Msg {
+    Nothing
+    Quit
+    Tick
+    Resized { w: f32, h: f32 }
+
+    // The sidebar
+    Go { spot: hermes.Spot }
+    Turn { by: i64 }
+    Look { who: hermes.Who }
+    Step { by: i64 }
+    Begin
+    /// The next chat is with this agent.
+    Address { agent: str }
+    Pin { who: hermes.Who }
+    Group { kind: hermes.Heading }
+    Search { text: str }
+    Seek
+    Unseek
+    Pick
+    /// Moves the list. With `ease` it glides there, as a wheel jumps; a touchpad is already smooth.
+    Roll { by: f32, ease: bool }
+    Reach { shelf: u64 }
+    Panel
+    /// The pointer went to another chat, or to none.
+    Hover { who: Option<hermes.Who> }
+    /// The light on a message that was searched for goes out.
+    Dim { key: u64 }
+    /// It has rested there; `turn` says whether it still does.
+    Peek { turn: u64 }
+    /// Answers what a chat asks. `question` is the one that was read.
+    Settle { who: hermes.Who, question: str, choice: str }
+
+    // Beside the chat
+    Beside
+    Side { to: hermes.Side }
+    /// Opens a file, by its full path. `diff` is what is known to have changed in it.
+    Show { path: str, diff: str }
+    ShowChanged { n: u64 }
+    Unfold { folder: str }
+    SeekFile { text: str }
+    Hidden
+    Back
+    Source { on: bool }
+    Differs { on: bool }
+    Browse { by: f32, ease: bool }
+    Pan { by: f32 }
+    /// The pointer took the edge of it, or let go.
+    Grasp { x: Option<f32> }
+    Widen { x: f32 }
+    /// Something in a message was clicked: a file or a page of the web.
+    Follow { link: str }
+    Launch { path: str }
+    /// A key or a click for the terminal; `at` is when, by the clock of the window.
+    Strike { input: ui.terminal.PaneInput, at: u64 }
+
+    // Menus and questions
+    Menu { menu: Option<Menu> }
+    Chosen { msg: u64 }
+    Doubt { what: Option<Doubt> }
+    /// Yes to it.
+    Sure
+    Change { who: hermes.Who, what: hermes.Change }
+    Fit { fit: hermes.Fit }
+
+    // Everything by its name
+    Help
+    Zoom { up: bool }
+    /// The few words about it go away.
+    Untoast { turn: u64 }
+    Palette
+    Models
+    Finding { text: str }
+    /// Looks through what was said, when nothing was typed since.
+    Sift { turn: u64 }
+    Next { by: i64 }
+    /// The wheel over what was found.
+    Lean { by: f32 }
+    Take { n: u64 }
+    Leave
+
+    // The window
+    /// The title bar was pressed at a point of it, or let go.
+    Hold { at: Option<(f32, f32)> }
+    Window { op: u64 }
+    Edge { edges: u64 }
+    Ctrl { on: bool }
+
+    // Selecting text
+    Touch { of: Touch }
+    Loose
+
+    // The chat
+    Scroll { by: f32, ease: bool }
+    Fold { key: u64 }
+    Latest
+    /// Puts `text` on the clipboard; `key` says where that is shown.
+    CopyText { key: str, text: str }
+    Copied { turn: u64 }
+    Earlier
+    Choose { question: str, choice: str }
+    Stop
+    Dismiss
+
+    /// Leaves whatever is open besides the chat, the last first.
+    Away
+    /// Puts a message back to be written anew; `.None` leaves it as it was.
+    Edit { key: Option<u64> }
+
+    // The message being written
+    Attach
+    /// Takes the picture `n` out again.
+    Detach { n: u64 }
+    /// Takes suggestion `n`; the keys walk through them.
+    Accept { n: u64 }
+    Suggest { by: i64 }
+    Hush
+    Write { text: str }
+    Erase { back: hermes.Move }
+    Move { to: hermes.Move, select: bool }
+    Place { at: u64, select: bool }
+    SelectAll
+    Undo
+    Redo
+    Copy { cut: bool }
+    Paste
+    Submit
+    Focus { on: bool }
+}
+
+/// What the clipboard is wanted for.
+@derive(std.Eq)
+pub enum Clip { Read, Write(str), Marked }
+
+/// Where the keys are to go, once it is drawn.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Aim { Stay, Writer, Search, Palette, Leaf, Term, Doubt, Menu, Help }
+
+/// A picture on the graphics card.
+@derive(std.Eq)
+pub struct Photo {
+    pub path: str
+    pub page: u64
+    pub id: ui.ImageId
+    pub w: f32
+    pub h: f32
+    /// How big it is in its file.
+    pub full: (u32, u32)
+    /// Why there is none.
+    pub why: str = ""
+}
+
+/// The file that is looked at, made ready for drawing. Which part is filled is up to what it is.
+pub struct Sheet {
+    /// What it was made from: path, time, way of showing.
+    pub of: str = ""
+    pub lines: Vec<str> = Vec.new()
+    pub tones: Vec<Vec<syntax.Span>> = Vec.new()
+    /// The number of each line, 0 for none.
+    pub numbers: Vec<u64> = Vec.new()
+    pub paras: Vec<hermes.Para> = Vec.new()
+    pub cells: Vec<Vec<str>> = Vec.new()
+    /// The longest text of each column, in characters, and which columns stand to the right.
+    pub widths: Vec<u64> = Vec.new()
+    pub right: Vec<bool> = Vec.new()
+    /// For a diff: what begins each line, `@` for a jump.
+    pub signs: Vec<u8> = Vec.new()
+}
+
+pub struct Palette {
+    pub query: str = ""
+    pub finds: Vec<hermes.Find> = Vec.new()
+    pub pick: u64 = 0
+    pub models: bool = false
+    /// Messages that have the words, and the words they were searched for with.
+    pub hits: Vec<hermes.Hit> = Vec.new()
+    pub sifted: str = ""
+}
+
+/// A message that is to be gone to once it is there.
+pub struct Goal {
+    pub who: hermes.Who
+    pub row: u64
+    /// How often more of the chat was read for it.
+    pub tries: u64 = 0
+    /// The row it is in, once that is known. The list settles for a few frames.
+    pub key: Option<u64> = .None
+    pub frames: u64 = 0
+}
+
+pub struct State {
+    pub desk: hermes.Desk = hermes.Desk.new()
+    /// The sidebar's lines, made anew by [[State.arrange]].
+    pub lines: Vec<hermes.Line> = Vec.new()
+    pub shelf: ui.VList = empty_list()
+    pub draft: hermes.Draft = hermes.Draft.new()
+    pub list: ui.VList = empty_list()
+    /// Stays at the newest message.
+    pub follow: bool = true
+    /// Rows whose steps are shown.
+    pub unfolded: Set<u64> = Set.new()
+    pub faces: Vec<(str, ui.ImageId)> = Vec.new()
+    /// The list of chats is hidden; the agents stay.
+    pub narrow: bool = false
+    pub focused: bool = false
+    pub aim: Aim = .Writer
+    /// Where the keys went last.
+    pub was: Aim = .Writer
+    pub clip: Option<Clip> = .None
+    pub mark: Option<Mark> = .None
+    /// The mouse is held while something is selected.
+    pub pulling: bool = false
+    pub touches: Vec<Touch> = Vec.new()
+    pub menu: Option<Menu> = .None
+    pub doubt: Option<Doubt> = .None
+    pub hints: Option<Hints> = .None
+    /// A word nobody wants suggestions for.
+    pub hushed: Option<str> = .None
+    /// Pictures that go with the message.
+    pub enclosed: Vec<hermes.Enclosed> = Vec.new()
+    /// The message that is written anew, and what was being written before.
+    pub editing: Option<u64> = .None
+    priv set_aside: str = ""
+    /// Agents that were asked what they can do.
+    priv explored: Vec<str> = Vec.new()
+    pub frame: Frame = Frame {}
+    pub bench: hermes.Bench = hermes.Bench.new()
+    pub bench_w: f32 = 520.0
+    /// The rows of what is in it: of a file, or of the list one is picked from.
+    pub page: ui.VList = empty_list()
+    pub sheet: Sheet = Sheet {}
+    pub strips: Vec<Strip> = Vec.new()
+    pub leaves: Vec<hermes.Leaf> = Vec.new()
+    pub wrote: Vec<hermes.Touched> = Vec.new()
+    /// How far a wide table is moved to the left.
+    pub pan: f32 = 0.0
+    pub terms: Vec<Term> = Vec.new()
+    pub strokes: Vec<Stroke> = Vec.new()
+    /// How wide a letter of the terminal is; 0 until it was measured.
+    pub cell_w: f32 = 0.0
+    pub pane_w: f32 = 0.0
+    pub pane_h: f32 = 0.0
+    priv begun: u64 = 0
+    pub photos: Vec<Photo> = Vec.new()
+    /// Emoji on the graphics card, and those that are to get there.
+    pub emoji: Vec<(str, ui.ImageId)> = Vec.new()
+    pub new_emoji: Vec<str> = Vec.new()
+    /// Pictures that were asked for: path and page.
+    pub asked: Vec<(str, u64)> = Vec.new()
+    /// How far right of the pointer the edge of it is, while it is held.
+    pub taken: Option<f32> = .None
+    /// The list of chats lies over the chat, where there is no room for it beside.
+    pub drawer: bool = false
+    pub home: str = ""
+    /// The state of the open chat its pictures were last looked for in.
+    priv scanned: Option<(str, u64)> = .None
+    /// What the window is to do; see `OP_*`.
+    pub ops: Vec<u64> = Vec.new()
+    /// The edges the pointer is at.
+    pub edges: u64 = 0
+    pub ctrl: bool = false
+    /// Where the title bar is held.
+    pub held: Option<(f32, f32)> = .None
+    pub over: Option<hermes.Who> = .None
+    pub peek: Option<hermes.Who> = .None
+    /// All keys are shown.
+    pub help: bool = false
+    /// In percent.
+    pub zoom: u64 = 100
+    pub toast: str = ""
+    priv toasted: u64 = 0
+    /// How big the window was when it did not fill the screen.
+    pub plain_w: f32 = 1240.0
+    pub plain_h: f32 = 820.0
+    pub palette: Option<Palette> = .None
+    priv searched: u64 = 0
+    priv lean: f32 = 0.0
+    pub goal: Option<Goal> = .None
+    /// The row that is lit up.
+    pub lit: Option<u64> = .None
+    /// What was copied last, for as long as that is shown.
+    pub copied: str = ""
+    /// Messages for later: milliseconds and message.
+    pub later: Vec<(i64, Msg)> = Vec.new()
+    priv turn: u64 = 0
+    /// The chats in sight of the list, and how far below its top each is: `agent/chat` and units.
+    priv sight: Vec<(str, i64)> = Vec.new()
+    pub w: f32 = 1200.0
+    pub h: f32 = 800.0
+    /// What was typed for other chats, and the pictures that go with it.
+    priv drafts: Vec<(str, hermes.Draft, Vec<hermes.Enclosed>)> = Vec.new()
+    /// The chat [[State.list]] was made for, and its rows' number and first key then.
+    priv listed: str = ""
+    priv first: u64 = 0
+    /// How far each list was ever moved at once. It is drawn as far behind as this is ahead of a spring
+    /// that follows it, which is how it glides.
+    pub eased_shelf: f32 = 0.0
+    pub eased_list: f32 = 0.0
+    pub eased_page: f32 = 0.0
+    /// Goes up when the list is about other rows, so that nothing drawn for the old ones is kept.
+    pub epoch: u64 = 0
+}
+
+fn points(units: i64) -> f32 { units.to_f32() / 64.0 }
+
+/// A list as it is drawn while it glides: `total` is what was moved so far, `at` how much of that is seen.
+fn gliding(l: ui.VList, total: f32, at: f32) -> ui.ListAt {
+    if std.f32.abs(total - at) < 0.5 { return l.shown() }
+    let behind = l.clone()
+    let _ = behind.scroll_to(l.offset() - ui.engine.units(total - at))
+    behind.shown()
+}
+
+fn empty_list() -> ui.VList { ui.VList.from(64, 0, Vec.new(), Vec.new(), 600.0, 300.0) }
+
+/// How many emoji there can be at once, and how big they are kept: sharp up to a large title.
+const MOST_EMOJI: u64 = 110
+const EMOJI_PX: u64 = 48
+
+/// The most pictures that are kept on the graphics card.
+const MOST_PHOTOS: u64 = 60
+
+const ROW: f32 = 36.0
+const HEAD: f32 = 34.0
+
+/// How wide the window is without its shadow.
+pub fn State.inner(s: State) -> f32 { s.w - 2.0 * s.frame.margin() }
+
+/// Whether there is no list of chats beside the rail: nobody wants it, or what is right of the chat needs
+/// the room.
+pub fn State.is_slim(s: State) -> bool { s.narrow || (s.bench.open && s.inner() - RAIL - SHELF - s.bench_w < CHAT_LEAST) }
+
+/// How wide everything left of the chat is.
+pub fn State.left(s: State) -> f32 { RAIL + if s.is_slim() { 0.0 } else { SHELF } }
+
+/// How wide what stands beside the chat is.
+pub fn State.beside(s: State) -> f32 { if s.bench.open { std.num.clamp(s.bench_w, BENCH_LEAST, std.num.max(s.inner() - s.left() - CHAT_LEAST, BENCH_LEAST)) } else { 0.0 } }
+
+/// How wide the transcript and the message below it are.
+pub fn State.column(s: State) -> f32 { std.num.clamp(s.inner() - s.left() - s.beside() - 2.0 * GUTTER, 220.0, COLUMN) }
+
+/// A name for the open chat, also before Hermes has given it one.
+priv fn State.open_chat(s: State) -> str { if s.desk.thread is .Some(t) { "${t.agent}/${t.chat}" } else { "" } }
+
+/// Says something in a few words that need no answer.
+fn State.say_shortly(mut s: State, text: str) {
+    s.toast = text.clone()
+    s.toasted += 1
+    s.later.push((1300, .Untoast { turn: s.toasted }))
+}
+
+/// What is to be remembered for the next time.
+fn State.habits(s: State) -> hermes.Habits {
+    let undone: Vec<str> = Vec.new()
+    for x in s.desk.book.shelves { for c in x.chats { if !(c.doing is .Idle) { undone.push("${x.agent.name}/${c.id}") } } }
+    hermes.Habits {
+        w: (s.plain_w * s.zoom.to_f32() / 100.0).round().to_u64(), h: (s.plain_h * s.zoom.to_f32() / 100.0).round().to_u64()
+        full: s.frame.maximized, zoom: s.zoom, narrow: s.narrow, beside: s.bench_w.to_u64(), left: s.desk.time, undone
+    }
+}
+
+/// Goes on as it was the last time.
+fn State.remember(mut s: State, h: hermes.Habits) {
+    s.zoom = h.zoom
+    s.narrow = h.narrow
+    s.bench_w = h.beside.to_f32()
+    s.plain_w = h.w.to_f32()
+    s.plain_h = h.h.to_f32()
+    s.desk.left = h.left
+    for x in h.undone { if (try x.find("/")).ok() is .Some(i) { s.desk.undone.push(hermes.Who { agent: x[0..i].clone(), chat: x[i + 1..x.len()].clone() }) } }
+}
+
+/// Whose what is being written is: the open chat's, or that of whichever chat is begun next, with whom ever.
+priv fn State.addressee(s: State) -> str { if s.desk.thread is .Some(t) && t.chat.len() > 0 { "${t.agent}/${t.chat}" } else { "new" } }
+
+pub fn State.on(mut s: State, move m: Msg) {
+    let before = s.addressee()
+    let wrote = s.draft.clone()
+    match m {
+        .Nothing | .Quit | .Tick => {}
+        .Resized { w, h } => {
+            s.w = w
+            s.h = h
+            if !s.frame.big {
+                s.plain_w = s.inner()
+                s.plain_h = s.h - 2.0 * s.frame.margin()
+            }
+        }
+        .Go { spot } => {
+            // Once more on the same one puts the list away again.
+            let again = s.drawer && s.desk.book.spot == spot
+            s.desk.go(spot)
+            s.narrow = false
+            s.drawer = s.is_slim() && !again
+            let _ = s.shelf.scroll_to(0)
+        }
+        .Turn { by } => {
+            s.desk.turn(by)
+            s.narrow = false
+            s.drawer = s.is_slim()
+            let _ = s.shelf.scroll_to(0)
+        }
+        .Look { who } => {
+            if s.desk.book.at(who) is .Some(at) { s.desk.look(at) }
+            s.peek = .None
+            s.turn += 1
+            s.drawer = false
+            s.aim = .Writer
+        }
+        .Step { by } => if s.desk.book.step(s.desk.current(), by) is .Some(at) {
+            s.desk.look(at)
+            s.reveal(at)
+        }
+        .Begin => {
+            s.desk.begin()
+            s.drawer = false
+            s.aim = .Writer
+        }
+        .Address { agent } => {
+            if s.desk.book.shelf(agent) is .Some(i) { s.desk.address(i) }
+            s.aim = .Writer
+        }
+        .Pin { who } => if s.desk.book.at(who) is .Some(at) { s.desk.pin(at) }
+        .Group { kind } => match kind {
+            .Pinned => s.desk.book.pins = !s.desk.book.pins
+            .Scheduled => s.desk.book.scheduled = !s.desk.book.scheduled
+            _ => {}
+        }
+        .Search { text } => {
+            s.desk.book.query = text
+            let _ = s.shelf.scroll_to(0)
+        }
+        .Seek => {
+            s.narrow = false
+            s.drawer = s.is_slim()
+            s.aim = .Search
+        }
+        .Unseek => {
+            s.desk.book.query = ""
+            s.aim = .Writer
+        }
+        // The first one found.
+        .Pick => if s.desk.book.step(.None, 0) is .Some(at) {
+            s.desk.look(at)
+            s.desk.book.query = ""
+            s.aim = .Writer
+        }
+        .Roll { by, ease } => {
+            let was = s.shelf.offset()
+            let _ = s.shelf.scroll_by(by)
+            if ease { s.eased_shelf += points(s.shelf.offset() - was) }
+        }
+        .Reach { shelf } => s.desk.reach(shelf)
+        .Panel => if s.is_slim() && !s.narrow { s.drawer = !s.drawer } else {
+            s.narrow = !s.narrow
+            s.drawer = false
+        }
+        .Hover { who } => {
+            s.over = who
+            s.turn += 1
+            // Once one card is open, the next comes at once.
+            if s.over.is_some() { s.later.push((if s.peek.is_some() { 60 } else { 480 }, .Peek { turn: s.turn })) } else { s.peek = .None }
+        }
+        .Peek { turn } => if turn == s.turn { s.peek = s.over.clone() }
+        .Settle { who, question, choice } => {
+            if s.desk.book.at(who) is .Some(at) { s.desk.settle(at, question, choice) }
+            // Another line comes to be under the pointer, which nobody asked about.
+            s.peek = .None
+            s.turn += 1
+        }
+        .Beside => {
+            s.bench.toggle()
+            s.drawer = false
+        }
+        .Side { to } => {
+            s.bench.turn_to(to)
+            s.aim = if to is .Terminal { .Term } else { .Writer }
+        }
+        .Show { path, diff } => s.bench.look(path, diff)
+        .ShowChanged { n } => if n < s.bench.files.len() { s.bench.compare(s.bench.files[n].clone()) }
+        .Unfold { folder } => s.bench.fold(folder)
+        .SeekFile { text } => {
+            s.bench.seek(text)
+            let _ = s.page.scroll_to(0)
+        }
+        .Hidden => s.bench.hidden = !s.bench.hidden
+        .Back => s.bench.step_back()
+        .Source { on } => s.bench.source = on
+        .Differs { on } => s.bench.differs = on
+        .Browse { by, ease } => {
+            let was = s.page.offset()
+            let _ = s.page.scroll_by(by)
+            if ease { s.eased_page += points(s.page.offset() - was) }
+        }
+        .Pan { by } => s.pan = std.num.clamp(s.pan + by, 0.0, s.sheet.beyond(s.beside()))
+        .Grasp { x } => s.taken = if x is .Some(at) { .Some(s.beside() + at) } else { .None }
+        .Widen { x } => if s.taken is .Some(from) { s.bench_w = std.num.clamp(from - x, BENCH_LEAST, s.inner() - RAIL - CHAT_LEAST) }
+        .Follow { link } => if link.starts_with("http://") || link.starts_with("https://") || link.starts_with("mailto:") { s.bench.errands.push(.Launch { path: link }) } else { s.show(link) }
+        .Launch { path } => s.bench.errands.push(.Launch { path })
+        .Strike { input, at } => s.strike(input, at)
+        .Help => {
+            s.help = !s.help
+            s.peek = .None
+            s.aim = if s.help { .Help } else { s.was }
+        }
+        .Zoom { up } => {
+            s.zoom = hermes.zoomed(s.zoom, up)
+            s.say_shortly("${s.zoom} %")
+            // Heights that were measured are wrong now.
+            s.epoch += 1
+        }
+        .Untoast { turn } => if turn == s.toasted { s.toast = "" }
+        .Palette => if s.palette.is_some() { s.leave() } else {
+            s.palette = .Some(Palette { finds: s.desk.find("", s.narrow) })
+            s.peek = .None
+            s.aim = .Palette
+        }
+        .Models => {
+            s.palette = .Some(Palette { finds: s.desk.find_models(""), models: true })
+            s.aim = .Palette
+        }
+        .Finding { text } => {
+            let (models, hits, sifted): (bool, Vec<hermes.Hit>, str) = if s.palette is .Some(p) { (p.models, p.hits.clone(), p.sifted.clone()) } else { (false, Vec.new(), "") }
+            // What was found so far stays while more of the same word is typed.
+            if text.trim().len() < 2 || !(text.starts_with(sifted) || sifted.starts_with(text)) { hits.clear() }
+            s.searched += 1
+            if !models && text.trim().len() >= 2 { s.later.push((110, .Sift { turn: s.searched })) }
+            s.palette = .Some(Palette { finds: if models { s.desk.find_models(text) } else { s.desk.with_said(s.desk.find(text, s.narrow), hits) }, query: text, models, hits, sifted })
+        }
+        .Sift { turn } => if turn == s.searched && s.palette is .Some(p) && !p.models { s.bench.errands.push(.Sift { query: p.query.trim(), homes: s.desk.homes() }) }
+        .Lean { by } => {
+            s.lean += by
+            let step = (s.lean / 26.0).to_i64()
+            if step != 0 {
+                s.lean -= step.to_f32() * 26.0
+                if s.palette is .Some(p) && p.finds.len() > 0 { s.on(.Next { by: std.num.clamp(p.pick.to_i64() + step, 0, p.finds.len().to_i64() - 1) - p.pick.to_i64() }) }
+            }
+        }
+        .Dim { key } => if s.lit == .Some(key) {
+            s.lit = .None
+            s.epoch += 1
+        }
+        .Menu { menu } => {
+            s.menu = menu
+            s.aim = if s.menu.is_some() { .Menu } else { s.was }
+            s.peek = .None
+            s.turn += 1
+        }
+        .Chosen { msg } => if std.mem.take(mut s.menu) is .Some(m) {
+            let all = s.choices(m.about)
+            s.aim = s.was
+            if msg < all.len() {
+                let what = all[msg].msg.clone()
+                s.on(what)
+            }
+        }
+        .Doubt { what } => {
+            s.doubt = what
+            s.aim = if s.doubt.is_some() { .Doubt } else { s.was }
+        }
+        .Sure => if std.mem.take(mut s.doubt) is .Some(d) {
+            match d {
+                .Rename { who, title } => if title.trim().len() > 0 { s.on(.Change { who, what: .Rename { title: title.trim() } }) }
+                .Delete { who } => s.on(.Change { who, what: .Delete })
+            }
+            s.aim = .Writer
+        }
+        .Change { who, what } => if s.desk.book.at(who) is .Some(at) { s.desk.change(at, what) }
+        .Fit { fit } => s.desk.fit(fit)
+        .Edit { key } => {
+            if key.is_none() && s.editing.is_some() {
+                s.draft.set(s.set_aside)
+                s.set_aside = ""
+            }
+            if key is .Some(k) && s.desk.thread is .Some(t) && t.entries.find_index(|e| e.key == k) is .Some(i) && t.entries[i].item is .User { text, .. } {
+                if s.editing.is_none() { s.set_aside = s.draft.text.clone() }
+                let said = text.clone()
+                s.draft.set(said)
+            }
+            s.editing = key
+            s.aim = .Writer
+        }
+        .Away => if s.help { s.on(.Help) } else if s.doubt.is_some() { s.doubt = .None } else if s.editing.is_some() { s.on(.Edit { key: .None }) } else if s.drawer { s.drawer = false } else if s.bench.open && s.bench.has_doc() { s.bench.close() }
+        .Attach => s.bench.errands.push(.Choose { folder: s.place_of(".") })
+        .Detach { n } => if n < s.enclosed.len() { let _ = (try s.enclosed.remove(n)).ok() }
+        .Accept { n } => {
+            let _ = s.accept(n)
+            s.aim = .Writer
+        }
+        .Suggest { by } => if std.mem.take(mut s.hints) is .Some(h) {
+            let n = std.num.max(h.all.len().to_i64(), 1)
+            s.hints = .Some(Hints { pick: ((h.pick.to_i64() + by + n) % n).to_u64(), from: h.from, word: h.word.clone(), all: h.all.clone() })
+        }
+        .Hush => {
+            s.hushed = if s.hints is .Some(h) { .Some(h.word.clone()) } else { .None }
+            s.hints = .None
+        }
+        .Next { by } => if std.mem.take(mut s.palette) is .Some(p) {
+            let n = p.finds.len().to_i64()
+            let pick = if n == 0 { 0 } else { ((p.pick.to_i64() + by + n) % n).to_u64() }
+            s.palette = .Some(Palette { pick, ..p })
+        }
+        .Take { n } => {
+            // With nothing found there is nothing to do yet.
+            let act: Option<hermes.Act> = if s.palette is .Some(p) && n < p.finds.len() { .Some(p.finds[n].act.clone()) } else { .None }
+            if act is .Some(a) {
+                s.leave()
+                s.act(a)
+            }
+        }
+        .Leave => s.leave()
+        .Hold { at } => s.held = at
+        .Window { op } => {
+            s.ops.push(op)
+            s.held = .None
+        }
+        .Edge { edges } => s.edges = edges
+        .Ctrl { on } => s.ctrl = on
+        .Latest => {
+            s.follow = true
+            let was = s.list.offset()
+            let _ = s.list.scroll_to(s.list.rows.total())
+            s.eased_list += std.num.min(points(s.list.offset() - was), 900.0)
+        }
+        .CopyText { key, text } => {
+            s.clip = .Some(.Write(text))
+            s.copied = key
+            s.turn += 1
+            s.epoch += 1
+            s.later.push((1400, .Copied { turn: s.turn }))
+        }
+        .Copied { turn } => if turn == s.turn {
+            s.copied = ""
+            s.epoch += 1
+        }
+        .Touch { of } => {
+            s.touches.push(of)
+            if !of.extend { s.pulling = true }
+            if of.clicks > 0 && of.extend { s.pulling = true }
+        }
+        .Loose => s.pulling = false
+        .Scroll { by, ease } => {
+            let was = s.list.offset()
+            let _ = s.list.scroll_by(by)
+            if ease { s.eased_list += points(s.list.offset() - was) }
+            s.goal = .None
+            // Fingers may begin so slowly that it is still as good as at the end.
+            s.follow = by >= 0.0 && at_end(s.list)
+        }
+        .Fold { key } => {
+            if !s.unfolded.remove(key) { let _ = s.unfolded.insert(key) }
+            // What was clicked stays where it is.
+            s.follow = false
+            s.epoch += 1
+        }
+        .Earlier => {
+            s.desk.earlier()
+            s.follow = false
+        }
+        .Choose { question, choice } => {
+            s.desk.choose(question, choice)
+            s.aim = .Writer
+        }
+        .Stop => s.desk.stop()
+        .Dismiss => {
+            s.desk.notice = ""
+            s.desk.forgive()
+        }
+        .Focus { on } => {
+            s.focused = on
+            // Whether the key is let go is only heard while the keys come here.
+            if !on { s.ctrl = false }
+        }
+        .Write { text } => s.draft.insert(text)
+        .Erase { back } => s.draft.erase(back)
+        .Move { to, select } => s.draft.go(to, select)
+        .Place { at, select } => s.draft.place(at, select)
+        .SelectAll => s.draft.select_all()
+        .Undo => s.draft.undo()
+        .Redo => s.draft.redo()
+        .Copy { cut } => {
+            let text = s.draft.selected()
+            if text.len() > 0 {
+                s.clip = .Some(.Write(text))
+                if cut { s.draft.insert("") }
+            } else if s.mark.is_some() { s.clip = .Some(.Marked) }
+        }
+        .Paste => s.clip = .Some(.Read)
+        // What cannot be sent stays to be copied.
+        .Submit => if s.submit() {
+            let _ = s.draft.take()
+            s.enclosed.clear()
+            s.editing = .None
+            s.follow = true
+        }
+    }
+    if s.draft != wrote {
+        s.suggest()
+        s.want_emoji(s.draft.text.clone())
+    }
+    let after = s.addressee()
+    if before != after {
+        s.swap(before, after)
+        s.mark = .None
+    }
+}
+
+/// Sends the message, or does what is asked for with a command that is khorne's own.
+priv fn State.submit(mut s: State) -> bool {
+    let text = s.draft.text.trim()
+    if s.editing is .Some(key) { return s.desk.resend(key, text) }
+    // The open chat; most of these are about one.
+    let there = s.desk.current().is_some()
+    let here = s.desk.current() ?? hermes.At { shelf: 0, chat: 0 }
+    let rest = if (try text.find(" ")).ok() is .Some(i) { text[i..text.len()].trim() } else { "" }
+    match hermes.first_word(text) {
+        "/new" => s.on(.Begin)
+        "/model" => {
+            s.on(.Models)
+            if rest.len() > 0 { s.on(.Finding { text: rest }) }
+        }
+        "/resume" | "/palette" => s.on(.Palette)
+        "/stop" => s.desk.stop()
+        "/reasoning" if rest.len() > 0 => s.desk.fit(hermes.Fit { effort: rest })
+        "/title" if there => if rest.len() > 0 { s.desk.change(here, .Rename { title: rest }) } else {
+            let title = s.desk.book.chat(here).title.clone()
+            s.on(.Doubt { what: .Some(.Rename { who: s.desk.book.who(here), title }) })
+        }
+        "/branch" if there => s.desk.change(here, .Branch)
+        "/compress" if there => s.desk.change(here, .Compress)
+        "/retry" => {
+            let .Some(t) = s.desk.thread else { return false }
+            let last: Option<(u64, str)> = .None
+            for e in t.entries { if e.item is .User { text: said, .. } { last = .Some((e.key, said.clone())) } }
+            let .Some((key, said)) = last else { return false }
+            return s.desk.resend(key, said)
+        }
+        _ => return s.desk.say(s.draft.text.clone(), s.enclosed)
+    }
+    true
+}
+
+/// How long the open chat may think.
+pub fn State.effort(s: State) -> str {
+    let shelf = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
+    if s.desk.thread is .Some(t) && t.effort.len() > 0 { return t.effort.clone() }
+    if shelf < s.desk.book.shelves.len() { s.desk.book.shelves[shelf].own.effort.clone() } else { "" }
+}
+
+/// Puts away what was typed for one chat and takes out what was typed for another.
+priv fn State.swap(mut s: State, from: str, to: str) {
+    s.hints = .None
+    // A message that is written anew belongs to its chat; what was being written before that comes back.
+    if s.editing.is_some() {
+        s.editing = .None
+        s.draft.set(s.set_aside)
+        s.set_aside = ""
+    }
+    let kept = s.drafts.find_index(|d| d.0 == to)
+    let written = std.mem.replace(mut s.draft, hermes.Draft.new())
+    let enclosed = std.mem.take(mut s.enclosed)
+    if kept is .Some(i) {
+        s.draft = s.drafts[i].1.clone()
+        s.enclosed = s.drafts[i].2.clone()
+    }
+    s.drafts.retain(|d| d.0 != from && d.0 != to)
+    if written.text.len() > 0 || enclosed.len() > 0 { s.drafts.push((from.clone(), move written, move enclosed)) }
+}
+
+/// Does what was picked by its name.
+priv fn State.act(mut s: State, a: hermes.Act) {
+    match a {
+        .Look { who } => if s.desk.book.at(who) is .Some(at) {
+            s.desk.look(at)
+            s.reveal(at)
+        }
+        .Read { who, row } => if s.desk.book.at(who) is .Some(at) {
+            s.desk.look(at)
+            s.reveal(at)
+            if row > 0 { s.goal = .Some(Goal { who: who.clone(), row }) }
+        }
+        .Go { spot } => {
+            s.desk.go(spot)
+            s.narrow = false
+        }
+        .Begin { shelf } => {
+            s.desk.go(.One { shelf })
+            s.desk.begin()
+        }
+        .Stop => s.desk.stop()
+        .Pin { who } => if s.desk.book.at(who) is .Some(at) { s.desk.pin(at) }
+        .Scheduled => s.desk.book.scheduled = !s.desk.book.scheduled
+        .List => s.narrow = !s.narrow
+        .Beside { side } => {
+            s.bench.turn_to(side)
+            if side is .Terminal { s.aim = .Term }
+        }
+        .Fit { fit } => s.desk.fit(fit)
+        .Models => s.on(.Models)
+        .Help => s.on(.Help)
+    }
+}
+
+priv fn State.leave(mut s: State) {
+    s.palette = .None
+    s.aim = .Writer
+}
+
+/// Where a file that is called `name` in the open chat is.
+pub fn State.place_of(s: State, name: str) -> str { hermes.full_path(name, if s.desk.thread is .Some(t) && t.folder.len() > 0 { t.folder } else { s.home }, s.home) }
+
+/// Opens what a message or the agent points at beside the chat.
+priv fn State.show(mut s: State, target: str) {
+    let path = if target.contains("://") && !target.starts_with("file://") { target.clone() } else { s.place_of(target) }
+    s.bench.look(path, s.known_diff(path))
+}
+
+/// What is said in an entry that could hold emoji.
+priv fn text_of(i: hermes.Item) -> str { match i { .User { text, .. } | .Agent { text } | .Thought { text } | .Trouble { text } | .Answer { text, .. } => text.clone(), _ => "" } }
+
+/// Has the emoji of a text drawn that never were.
+fn State.want_emoji(mut s: State, text: str) {
+    if !hermes.may_have_emoji(text) { return }
+    for (part, emoji) in hermes.in_parts(text) {
+        if emoji && s.emoji.len() + s.new_emoji.len() < MOST_EMOJI && !s.emoji.any(|e| e.0 == part) && !s.new_emoji.contains(part) { s.new_emoji.push(part.clone()) }
+    }
+}
+
+/// Asks for the pictures of the open chat.
+priv fn State.want_pictures(mut s: State) {
+    let .Some(t) = s.desk.thread else { return }
+    let now = ("${t.agent}/${t.chat}", t.rev)
+    if s.scanned == .Some(now.clone()) { return }
+    s.scanned = .Some(now)
+    let texts = [text_of(e.item) for e in t.entries if hermes.may_have_emoji(text_of(e.item))]
+    for x in texts { s.want_emoji(x) }
+    for name in t.pictures() {
+        let path = s.place_of(name)
+        let (kind, _) = hermes.kind_of(path)
+        s.want(path, if kind is .Web { .Web } else { .Picture }, 0)
+    }
+}
+
+/// What the open chat changed in a file.
+priv fn State.known_diff(s: State, path: str) -> str {
+    let .Some(t) = s.desk.thread else { return "" }
+    let all = t.touched()
+    if all.find_index(|x| x.path == path) is .Some(i) { all[i].diff.clone() } else { "" }
+}
+
+/// A picture that was drawn, or the reason why there is none.
+pub fn State.photo(s: State, path: str, page: u64) -> Option<Photo> { if s.photos.find_index(|p| p.path == path && p.page == page) is .Some(i) { .Some(s.photos[i].clone()) } else { .None } }
+
+/// Whether something was typed for a chat and not sent. The open one shows it itself.
+pub fn State.has_draft(s: State, agent: str, chat: str) -> bool { s.drafts.any(|d| d.0 == "$agent/$chat") && s.open_chat() != "$agent/$chat" }
+
+/// The chat at height `y` of the list.
+pub fn State.row_at(s: State, y: f32) -> Option<hermes.Who> {
+    let at = s.shelf.offset() + ui.engine.units(y)
+    if y < 0.0 || at < 0 || at >= s.shelf.rows.total() || s.lines.len() == 0 { return .None }
+    let n = s.shelf.rows.seek(at).row
+    if n < s.lines.len() && s.lines[n] is .Row { at: a, .. } { .Some(s.desk.book.who(a)) } else { .None }
+}
+
+/// Where the line of a chat starts, below the top of the list.
+pub fn State.row_top(s: State, at: hermes.At) -> f32 {
+    let i = s.lines.find_index(|l| l is .Row { at: x, .. } && x == at) ?? 0
+    if i >= s.shelf.len() { return 0.0 }
+    (s.shelf.rows.top(i) - s.shelf.offset()).to_f32() / 64.0
+}
+
+fn at_end(l: ui.VList) -> bool { l.offset() + l.view + ui.engine.units(4.0) >= l.rows.total() }
+
+/// Scrolls the sidebar until the line of `at` is in it.
+priv fn State.reveal(mut s: State, at: hermes.At) {
+    s.lines = s.desk.book.lines()
+    s.line_up()
+    let .Some(i) = s.lines.find_index(|l| l is .Row { at: x, .. } && x == at) else { return }
+    let top = s.shelf.rows.top(i)
+    let bottom = top + s.shelf.rows.height(i)
+    // With some of what is around it.
+    if top < s.shelf.offset() || bottom > s.shelf.offset() + s.shelf.view { let _ = s.shelf.scroll_to(top - s.shelf.view / 3) }
+}
+
+/// Makes [[State.shelf]] as long as [[State.lines]].
+priv fn State.line_up(mut s: State) {
+    let at = s.shelf.offset()
+    let view = s.shelf.view
+    let heights = [ui.engine.units(line_height(l)) for l in s.lines]
+    let heads = [false for _ in s.lines]
+    s.shelf = ui.VList.from(s.lines.len() + 8, 0, heights, heads, 600.0, 200.0)
+    s.shelf.view = view
+    let _ = s.shelf.scroll_to(at)
+}
+
+/// The chats that can be seen in the list, with their places.
+priv fn State.in_sight(s: State) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = Vec.new()
+    let at = s.shelf.shown()
+    for n in at.first..std.num.min(at.end, s.lines.len()) {
+        if s.lines[n] is .Row { at: a, .. } { out.push(("${s.desk.book.shelves[a.shelf].agent.name}/${s.desk.book.chat(a).id}", s.shelf.rows.top(n) - s.shelf.offset())) }
+    }
+    out
+}
+
+/// Keeps what was in sight where it was, when chats came or went above it. Most of them decide, as one
+/// may have moved for a reason of its own.
+priv fn State.steady(mut s: State) {
+    if s.sight.len() == 0 { return }
+    let places: Vec<i64> = Vec.new()
+    for n in 0..s.lines.len() {
+        if s.lines[n] is .Row { at: a, .. } {
+            let name = "${s.desk.book.shelves[a.shelf].agent.name}/${s.desk.book.chat(a).id}"
+            if s.sight.find_index(|x| x.0 == name) is .Some(i) { places.push(s.shelf.rows.top(n) - s.sight[i].1) }
+        }
+    }
+    if places.len() == 0 { return }
+    places.sort_by { (a: i64, b: i64) -> Ordering => a.cmp(b) }
+    let _ = s.shelf.scroll_to(places[places.len() / 2])
+}
+
+/// Looks up again what the palette shows, as there may be more now.
+priv fn State.find_again(mut s: State) {
+    let .Some(p) = std.mem.take(mut s.palette) else { return }
+    let finds = if p.models { s.desk.find_models(p.query) } else { s.desk.with_said(s.desk.find(p.query, s.narrow), p.hits) }
+    // What was picked stays picked, unless nobody has picked yet.
+    let pick = if p.pick > 0 && p.pick < p.finds.len() { finds.find_index(|f| f.title == p.finds[p.pick].title && f.about == p.finds[p.pick].about) ?? 0 } else { 0 }
+    s.palette = .Some(Palette { finds, pick, query: p.query.clone(), models: p.models, hits: p.hits.clone(), sifted: p.sifted.clone() })
+}
+
+/// Takes messages that have the words.
+fn State.hear_hits(mut s: State, query: str, hits: Vec<hermes.Hit>) {
+    let .Some(p) = std.mem.take(mut s.palette) else { return }
+    if p.models || p.query.trim() != query {
+        s.palette = .Some(p)
+        return
+    }
+    s.palette = .Some(Palette { finds: Vec.new(), pick: p.pick, query: p.query.clone(), hits: hits.clone(), sifted: query.clone() })
+    let had: Option<hermes.Find> = if p.pick < p.finds.len() && p.pick > 0 { .Some(p.finds[p.pick].clone()) } else { .None }
+    s.find_again()
+    if had is .Some(f) && std.mem.take(mut s.palette) is .Some(q) { s.palette = .Some(Palette { pick: q.finds.find_index(|x| x == f) ?? 0, ..q }) }
+}
+
+/// Goes to the message that was searched for: reads what is before the first one until it is there.
+priv fn State.pursue(mut s: State) {
+    let .Some(g) = std.mem.take(mut s.goal) else { return }
+    let .Some(t) = s.desk.thread else { return }
+    if t.agent != g.who.agent || t.chat != g.who.chat { return }
+    if g.key.is_none() {
+        if t.reading || t.entries.len() == 0 {
+            s.goal = .Some(g)
+            return
+        }
+        let (at, first) = t.row_of(g.row)
+        if (at.is_none() || first > g.row) && t.older.is_some() && g.tries < 25 {
+            g.tries += 1
+            s.goal = .Some(g)
+            s.desk.earlier()
+            return
+        }
+        let .Some(i) = at else { return }
+        g.key = .Some(t.rows()[i].key)
+        g.frames = 8
+        s.lit = g.key
+        s.epoch += 1
+        s.later.push((2600, .Dim { key: t.rows()[i].key }))
+    }
+    // Rows above it turn out higher or lower than was guessed as they are drawn.
+    let key = g.key ?? 0
+    let .Some(i) = t.rows().find_index(|r| r.key == key) else { return }
+    if i < s.list.len() { let _ = s.list.scroll_to(s.list.rows.top(i) - s.list.view / 5) }
+    s.follow = false
+    if g.frames > 0 {
+        g.frames -= 1
+        s.goal = .Some(g)
+    }
+}
+
+/// Brings the lists in line with what they show. To be called before drawing.
+pub fn State.arrange(mut s: State) {
+    let host = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
+    if host < s.desk.book.shelves.len() && s.desk.book.shelves[host].reach is .Up && !s.explored.contains(s.desk.book.shelves[host].agent.name) {
+        s.explored.push(s.desk.book.shelves[host].agent.name.clone())
+        s.desk.explore(host)
+    }
+    let lines = s.desk.book.lines()
+    if lines != s.lines {
+        s.lines = lines
+        s.line_up()
+        s.steady()
+        s.find_again()
+    }
+    s.sight = if s.shelf.offset() > 0 { s.in_sight() } else { Vec.new() }
+    if std.mem.take(mut s.desk.shown) is .Some(target) { s.show(target) }
+    for c in std.mem.take(mut s.desk.calls) {
+        // Who looks at the window sees it there.
+        if s.frame.active { continue }
+        s.bench.errands.push(.Tell { title: if c.waits { "${c.agent} needs you" } else { "${c.agent} is done" }, text: if c.text.len() > 0 { "${hermes.without_emoji(c.title)}\n${c.text}" } else { hermes.without_emoji(c.title) }, urgent: c.waits })
+    }
+    s.want_pictures()
+    s.bench.wide = s.beside().to_u64()
+    if s.desk.thread is .Some(t) && t.folder.len() > 0 { s.bench.settle_in(t.folder) } else if s.bench.folder.len() == 0 { s.bench.settle_in(s.home) }
+    s.prepare()
+    s.want_term()
+    let name = s.open_chat()
+    let .Some(t) = s.desk.thread else {
+        if s.listed.len() > 0 {
+            s.list = empty_list()
+            s.listed = ""
+            s.epoch += 1
+        }
+        return
+    }
+    let rows = t.rows()
+    let n = rows.len()
+    let first = if n > 0 { rows[0].key } else { 0 }
+    let other = name != s.listed && !s.listed.ends_with("/")
+    if name != s.listed || first != s.first || n < s.list.len() || n > s.list.rows.each.len() {
+        // Known heights stay when messages are only added; the others are guesses until they are drawn.
+        let keep = !other && first == s.first
+        let heights = [if keep && k < s.list.len() { s.list.rows.height(k) } else { ui.engine.units(64.0) } for k in 0..n]
+        let heads = [false for _ in 0..n]
+        let at = s.list.offset()
+        // Messages that came before the first one push it down.
+        let below = s.list.rows.total() - at
+        let view = s.list.view
+        s.list = ui.VList.from(n * 2 + 64, 0, heights, heads, 600.0, 400.0)
+        s.list.view = view
+        if other { s.follow = true } else { let _ = s.list.scroll_to(if keep { at } else { s.list.rows.total() - below }) }
+        s.epoch += 1
+    }
+    while s.list.len() < n { if !s.list.push(64.0, false) { break } }
+    s.listed = name
+    s.first = first
+    if s.follow { let _ = s.keep_up() }
+    s.pursue()
+}
+
+/// Stays at the newest line. What is being written comes in smoothly.
+priv fn State.keep_up(mut s: State) -> bool {
+    let was = s.list.offset()
+    let moved = s.list.scroll_to(s.list.rows.total())
+    let by = points(s.list.offset() - was)
+    if s.desk.thread is .Some(t) && t.running && by > 0.0 && by < 260.0 { s.eased_list += by }
+    moved
+}
+
+/// Takes the sizes a frame turned out to have. True when another frame is needed for them.
+pub fn State.settle(mut s: State, scene: ui.Scene<Msg>) -> bool {
+    let changed = false
+    if scene.rect_of(s.shelf_id()) is .Some(r) && ui.engine.units(r.h) != s.shelf.view {
+        s.shelf.view = ui.engine.units(r.h)
+        let _ = s.shelf.scroll_to(s.shelf.offset())
+        changed = true
+    }
+    if scene.rect_of(page_id()) is .Some(r) {
+        if ui.engine.units(r.h) != s.page.view {
+            s.page.view = ui.engine.units(r.h)
+            changed = true
+        }
+        if scene.slab.v.decl.find(page_id()) is .Some(node) && s.page.measured(scene.slab.v.decl, scene.slab.laid, node) { changed = true }
+    }
+    if scene.rect_of(pane_id()) is .Some(r) && (r.w != s.pane_w || r.h != s.pane_h) {
+        s.pane_w = r.w
+        s.pane_h = r.h
+        s.strike(.Resize { width_pt: r.w, height_pt: r.h }, std.sync.wait_clock_ns())
+        // It waits a moment for the size to stay as it is.
+        s.later.push((120, .Nothing))
+        changed = true
+    }
+    let .Some(r) = scene.rect_of(list_id()) else { return changed }
+    if ui.engine.units(r.h) != s.list.view {
+        s.list.view = ui.engine.units(r.h)
+        changed = true
+    }
+    if scene.slab.v.decl.find(list_id()) is .Some(node) && s.list.measured(scene.slab.v.decl, scene.slab.laid, node) { changed = true }
+    if s.follow && s.keep_up() { changed = true }
+    changed
+}
+
+/// What takes text on the screen.
+fn State.field_id(s: State, which: Aim) -> ui.Id { match which { .Search => s.search_id(), .Palette => palette_field(), .Leaf => leaf_field(), .Term => pane_id(), .Doubt => if s.doubt is .Some(.Rename { .. }) { doubt_field() } else { doubt_box() }, .Menu => menu_id(), .Help => help_id(), .Writer | .Stay => writer_id() } }
+
+fn State.field_at(s: State, id: ui.Id) -> Option<Aim> {
+    for a in [Aim.Writer, Aim.Search, Aim.Palette, Aim.Leaf, Aim.Term, Aim.Doubt, Aim.Menu, Aim.Help] { if s.field_id(a) == id { return .Some(a) } }
+    .None
+}
+
+/// Where the keys belong as long as something is open above everything else.
+fn State.above(s: State) -> Option<Aim> { if s.help { .Some(.Help) } else if s.menu.is_some() { .Some(.Menu) } else if s.doubt.is_some() { .Some(.Doubt) } else if s.palette.is_some() { .Some(.Palette) } else { .None } }
+
+/// Finds out where the keys are to go next, when they are at `at` now. `by_hand` when the person has walked
+/// there with them.
+fn State.keep_keys(mut s: State, at: ui.Id, by_hand: bool) {
+    let here = s.field_at(at)
+    if here is .Some(which) && which is .Writer | .Search | .Leaf | .Term { s.was = which }
+    if !(s.aim is .Stay) || by_hand { return }
+    if s.above() is .Some(top) { if here != .Some(top) { s.aim = top } } else if here.is_none() || here is .Some(.Palette | .Doubt | .Menu | .Help) { s.aim = s.was }
+}
+
+/// What is on the window, a line for each thing, for `tools/robot.py` to compare with what should be.
+fn State.told(s: State) -> str {
+    let quoted: fn(str) -> str = { x => std.json.encode(x.clone()) }
+    let b = s.bench
+    let lines: Vec<str> = [
+        "spot ${if s.desk.book.spot is .One { shelf } { s.desk.book.shelves[shelf].agent.name } else { "all" }}"
+        "chats ${s.lines.count(|l| l is .Row { .. })}"
+        "query ${quoted(s.desk.book.query)}"
+        "chat ${s.open_chat()}"
+        "to ${if s.desk.host() < s.desk.book.shelves.len() { s.desk.book.shelves[s.desk.host()].agent.name } else { "" }}"
+        "home ${s.at_home()}"
+        "news ${s.desk.book.shelves.count(|x| x.news.len() > 0)}"
+        "draft ${quoted(s.draft.text)}"
+        "enclosed ${s.enclosed.len()}"
+        "editing ${s.editing.is_some()}"
+        "scroll ${points(s.list.offset()).to_i64()}"
+        "follow ${s.follow}"
+        "list ${points(s.shelf.offset()).to_i64()}"
+        "page ${points(s.page.offset()).to_i64()}"
+        "pan ${s.pan.to_i64()}"
+        "finds ${if s.palette is .Some(p) { p.finds.len() } else { 0 }}"
+        "found ${if s.palette is .Some(p) { p.finds.count(|f| f.sort is .Said) } else { 0 }}"
+        "lit ${s.lit.is_some()}"
+        "menu ${s.menu.is_some()}"
+        "doubt ${s.doubt.is_some()}"
+        "palette ${s.palette.is_some()}"
+        "peek ${if s.peek is .Some(w) { w.chat } else { "" }}"
+        "beside ${if !b.open { "" } else if b.doc is .Some(d) { d.path } else { "${b.side}" }}"
+        "narrow ${s.narrow}"
+        "drawer ${s.drawer}"
+        "keys ${s.was}"
+        "zoom ${s.zoom}"
+        "help ${s.help}"
+        "full ${s.frame.maximized}"
+        "size ${s.inner().to_i64()}x${(s.h - 2.0 * s.frame.margin()).to_i64()}"
+        "faces ${s.faces.len()}"
+        "agents ${s.desk.book.shelves.count(|x| x.read)}"
+        "notice ${quoted(s.desk.notice)}"
+    ]
+    if s.desk.thread is .Some(t) { for x in ["title ${quoted(t.title)}", "said ${t.entries.len()}", "running ${t.running}", "problem ${quoted(t.problem)}", "asks ${t.questions.len()}"] { lines.push(x.clone()) } }
+    std.text.join(lines, "\n")
+}
+
+/// Keeps a picture, and says which are not needed on the graphics card anymore.
+fn State.keep(mut s: State, move p: Photo) -> Vec<ui.ImageId> {
+    let gone: Vec<ui.ImageId> = Vec.new()
+    for x in s.photos { if x.path == p.path && x.page == p.page && !x.id.is_none() { gone.push(x.id) } }
+    s.photos.retain(|x| !(x.path == p.path && x.page == p.page))
+    s.photos.push(move p)
+    if s.photos.len() > MOST_PHOTOS {
+        let old = s.photos[0].clone()
+        if !old.id.is_none() { gone.push(old.id) }
+        s.asked.retain(|a| !(a.0 == old.path && a.1 == old.page))
+        s.photos.drop_front(1)
+    }
+    s.epoch += 1
+    gone
+}
+
+/// Whether the seconds on the screen have to go on.
+pub fn State.is_alive(s: State) -> bool {
+    if s.desk.thread is .Some(t) && t.running { return true }
+    s.desk.book.shelves.any(|x| { let b = x.badge(); b.working + b.waiting > 0 })
+}
+
+pub fn State.face(s: State, agent: str) -> Option<ui.ImageId> { if s.faces.find_index(|f| f.0 == agent) is .Some(i) { .Some(s.faces[i].1) } else { .None } }

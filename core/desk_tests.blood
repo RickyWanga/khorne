@@ -1,0 +1,369 @@
+/// What a person does, and what Hermes is asked for it.
+namespace hermes
+
+priv fn chat_of_id(id: str, live: bool) -> Chat { Chat { id: id.clone(), title: "Chat $id", at: 10, local: 10, live } }
+
+/// A desk with two agents that can be reached.
+priv fn desk() -> Desk {
+    let d = Desk { time: 1000 }
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [
+        .Up
+        .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }, Agent { name: "scribe", title: "Scribe", home: "/h/profiles/scribe" }])
+        .Chats([chat_of_id("a", false), chat_of_id("b", true)])
+    ] })
+    d.hear(Heard { agent: "scribe", events: [.Up, .Chats([chat_of_id("x", false)])] })
+    d
+}
+
+/// The orders since the last call, by agent.
+priv fn asked(mut d: Desk) -> Vec<(str, Order)> {
+    let out: Vec<(str, Order)> = Vec.new()
+    for r in d.take_requests() { if r is .Tell { agent, order } { out.push((agent.clone(), order.clone())) } }
+    out
+}
+
+test "the first agent brings the others" {
+    let d = desk()
+    let met = [r.clone() for r in d.take_requests() if r is .Meet { .. }]
+    assert met.len() == 2
+    assert met[1] == Request.Meet { agent: "scribe", home: "/h/profiles/scribe", main: false }
+}
+
+test "opening a chat reads it, and only a loaded one is followed" {
+    let d = desk()
+    let _ = asked(mut d)
+    d.look(At { shelf: 0, chat: 0 })
+    assert asked(mut d) == [("default", Order.Open { chat: "a", live: false })]
+    d.look(At { shelf: 0, chat: 1 })
+    assert asked(mut d) == [("default", Order.Leave { chat: "a" }), ("default", Order.Open { chat: "b", live: true })]
+    d.hear(Heard { agent: "default", events: [.Opened(Opening { chat: "b", items: [.User { text: "hi" }], attached: true })] })
+    d.look(At { shelf: 1, chat: 0 })
+    assert asked(mut d) == [("default", Order.Leave { chat: "b" }), ("scribe", Order.Open { chat: "x", live: false })]
+    // Going back shows what was there at once.
+    d.look(At { shelf: 0, chat: 1 })
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.entries.len() == 1 && t.reading
+}
+
+test "a new chat belongs to the agent looked at and gets its name later" {
+    let d = desk()
+    let _ = asked(mut d)
+    d.go(.One { shelf: 1 })
+    d.begin()
+    assert d.say("  ") == false && d.say("hello")
+    assert asked(mut d) == [("scribe", Order.Begin { key: 1, text: "hello", fit: Fit {}, enclosed: Vec.new() })]
+    assert !d.say("too early")
+    d.hear(Heard { agent: "scribe", events: [.Begun { key: 1, chat: "new" }, .Turn { chat: "new", generation: 1, step: .Started }] })
+    assert d.say("more") && asked(mut d) == [("scribe", Order.Say { chat: "new", text: "more", attached: true, enclosed: Vec.new() })]
+}
+
+test "questions are answered by a choice, or in words when they are no yes or no" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    let q = Question { id: "q", generation: 4, approval: true, text: "delete", choices: ["once", "deny"] }
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 4, step: .Asked(q.clone()) }] })
+    let _ = asked(mut d)
+    d.choose("other", "once")
+    assert asked(mut d).len() == 0
+    d.choose("q", "deny")
+    assert asked(mut d) == [("default", Order.Approve { chat: "b", generation: 4, question: "q", choice: "deny" })]
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 4, step: .Asked(Question { id: "w", approval: false, ..q }) }] })
+    assert d.say("the blue one")
+    assert asked(mut d) == [("default", Order.Answer { chat: "b", generation: 4, question: "w", text: "the blue one" })]
+}
+
+test "a chat that finishes unseen is news until it is looked at" {
+    let d = desk()
+    let busy = Chat { doing: .Working { since: 1 }, ..chat_of_id("b", true) }
+    d.hear(Heard { agent: "default", events: [.Chats([busy])] })
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Idle)])] })
+    assert d.book.shelves[0].news == ["b"] && d.book.shelves[0].chats[0].doing is .Idle
+    d.look(At { shelf: 0, chat: 0 })
+    assert d.book.shelves[0].news.len() == 0
+}
+
+test "a pin is shown at once and taken back when it is refused" {
+    let d = desk()
+    let _ = asked(mut d)
+    d.pin(At { shelf: 0, chat: 0 })
+    assert d.book.shelves[0].chats[0].pinned && asked(mut d) == [("default", Order.Pin { chat: "a", on: true })]
+    d.hear(Heard { agent: "default", events: [.Pinned { chat: "a", on: false }] })
+    assert !d.book.shelves[0].chats[0].pinned
+}
+
+test "Hermes is started once by itself, then by hand" {
+    let d = Desk { time: 1 }
+    d.start("/h")
+    let _ = d.take_requests()
+    let gone = Heard { agent: "default", events: [.Down { why: "Hermes is not running", absent: true }] }
+    d.hear(gone)
+    assert asked(mut d) == [("default", Order.Launch)] && d.book.shelves[0].reach is .Starting
+    // Still being started.
+    d.hear(gone)
+    assert asked(mut d).len() == 0 && d.book.shelves[0].reach is .Starting
+    d.hear(Heard { agent: "default", events: [.Down { why: "Hermes did not start", absent: true }] })
+    assert asked(mut d).len() == 0 && d.book.shelves[0].reach is .Down { absent: true }
+    d.reach(0)
+    assert asked(mut d) == [("default", Order.Launch)]
+}
+
+test "after a break the open chat is read again" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    let _ = asked(mut d)
+    d.hear(Heard { agent: "default", events: [.Down { why: "gone", absent: false }] })
+    d.hear(Heard { agent: "default", events: [.Up] })
+    assert asked(mut d) == [("default", Order.Open { chat: "b", live: true })]
+}
+
+test "the rail is walked in a circle, all agents first" {
+    let d = desk()
+    d.turn(1)
+    assert d.book.spot == .One { shelf: 0 }
+    d.turn(-1)
+    d.turn(-1)
+    assert d.book.spot == .One { shelf: 1 }
+    d.turn(1)
+    assert d.book.spot == .All
+}
+
+test "a question is answered from the list without opening the chat" {
+    let d = desk()
+    let _ = asked(mut d)
+    let q = Question { id: "q", generation: 0, approval: true, text: "delete", command: "rm x", choices: ["once", "deny"] }
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 5 })]), .Wants { chat: "b", question: .Some(q) }] })
+    let at = d.book.find("default", "b") ?? At { shelf: 9, chat: 9 }
+    assert d.book.shelves[0].want("b").is_some()
+    // Another question than the one that was read is not answered.
+    d.settle(at, "before", "once")
+    assert asked(mut d).len() == 0 && d.book.shelves[0].want("b").is_some()
+    d.settle(at, "q", "once")
+    assert asked(mut d) == [("default", Order.Settle { chat: "b", question: "q", choice: "once" })]
+    assert d.book.shelves[0].want("b").is_none() && d.book.chat(at).doing is .Working { .. }
+    assert d.thread.is_none()
+}
+
+test "a chat that was only just begun is in the list, under what was typed" {
+    let d = desk()
+    assert d.say("**Why** is it slow?\nTell me.")
+    d.hear(Heard { agent: "default", events: [.Begun { key: 1, chat: "new" }] })
+    let at = d.book.find("default", "new") ?? At { shelf: 0, chat: 0 }
+    assert d.book.chat(at).title == "Why is it slow? Tell me." && d.book.chat(at).doing is .Working { .. }
+    // A list from before does not take it away, nor one that knows no name yet.
+    d.hear(Heard { agent: "default", events: [.Chats([chat_of_id("a", false)])] })
+    assert d.book.find("default", "new").is_some()
+    d.hear(Heard { agent: "default", events: [.Chats([Chat { title: UNNAMED, ..chat_of_id("new", true) }])] })
+    assert d.book.shelves[0].chats.len() == 1 && d.book.shelves[0].chats[0].title == "Why is it slow? Tell me."
+}
+
+test "the list follows the open chat without being asked" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    let at = At { shelf: 0, chat: 1 }
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 1, step: .Started }] })
+    assert d.book.chat(at).doing is .Working { .. }
+    let q = Question { id: "q", generation: 1, approval: true, text: "delete", choices: ["once", "deny"] }
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 1, step: .Asked(q) }] })
+    assert d.book.chat(at).doing is .Waiting { .. }
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 1, step: .Ended { text: "done", trouble: .None } }] })
+    assert d.book.chat(at).doing is .Idle && d.book.shelves[0].news.len() == 0
+}
+
+test "a chat is renamed at once, and gone when it is archived" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    let _ = asked(mut d)
+    d.change(At { shelf: 0, chat: 1 }, .Rename { title: "Better" })
+    let .Some(t) = d.thread else { assert false; return }
+    assert d.book.shelves[0].chats[1].title == "Better" && t.title == "Better"
+    assert asked(mut d) == [("default", Order.Change { chat: "b", what: .Rename { title: "Better" } })]
+    d.change(At { shelf: 0, chat: 1 }, .Archive)
+    assert d.thread.is_none() && d.book.find("default", "b").is_none() && d.book.shelves[0].chats.len() == 1
+}
+
+test "a model picked before the first message goes with it, later it is changed" {
+    let d = desk()
+    let _ = asked(mut d)
+    d.fit(Fit { model: "m2", provider: "p" })
+    d.fit(Fit { effort: "high" })
+    assert asked(mut d).len() == 0 && d.say("go")
+    assert asked(mut d) == [("default", Order.Begin { key: 1, text: "go", fit: Fit { model: "m2", provider: "p", effort: "high" }, enclosed: Vec.new() })]
+    d.hear(Heard { agent: "default", events: [.Begun { key: 1, chat: "n" }] })
+    d.fit(Fit { effort: "low" })
+    assert asked(mut d) == [("default", Order.Change { chat: "n", what: .Fit(Fit { effort: "low" }) })]
+}
+
+test "a message is sent again in other words, and what followed is forgotten" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    d.hear(Heard { agent: "default", events: [.Opened(Opening { chat: "b", items: [.User { text: "one", row: 7 }, .Agent { text: "a" }, .User { text: "two", row: 9 }, .Agent { text: "b" }], attached: true })] })
+    let _ = asked(mut d)
+    let key = if d.thread is .Some(t) { t.entries[2].key } else { 0 }
+    assert d.resend(key, "two, better")
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.entries.len() == 3 && t.entries[2].item is .User { text: "two, better", .. } && t.running
+    assert asked(mut d) == [("default", Order.Change { chat: "b", what: .Rewind { row: 9, text: "two, better" } })]
+    assert !d.resend(key, "again")
+}
+
+test "commands are run, skills are said, and the rest is a message" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    d.hear(Heard { agent: "default", events: [.Commands([Command { name: "/status", about: "", is_skill: false }, Command { name: "/pdf", about: "", is_skill: true }])] })
+    let _ = asked(mut d)
+    assert d.say("/status")
+    assert asked(mut d) == [("default", Order.Command { chat: "b", text: "/status", attached: false })]
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.entries.len() == 0 && !t.running
+    d.hear(Heard { agent: "default", events: [.Answered { chat: "b", command: "/status", text: "fine" }] })
+    assert d.say("/pdf read it")
+    assert asked(mut d) == [("default", Order.Command { chat: "b", text: "/pdf read it", attached: false })]
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 1, step: .Ended { text: "", trouble: .None } }] })
+    assert d.say("/srv is full") && asked(mut d) == [("default", Order.Say { chat: "b", text: "/srv is full", attached: false, enclosed: Vec.new() })]
+}
+
+test "whoever is elsewhere is called when an agent waits or is done" {
+    let d = desk()
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 1 })])] })
+    assert d.calls.len() == 0
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 1 })])] })
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 1 })])] })
+    assert d.calls == [Call { agent: "Hermes", title: "Chat b", waits: true, text: "" }]
+    d.calls.clear()
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Idle)])] })
+    assert d.calls == [Call { agent: "Hermes", title: "Chat b", waits: false, text: "" }]
+}
+
+test "a question that was seen in the chat is still there in the list" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    let q = Question { id: "q", generation: 4, approval: true, text: "delete", choices: ["once", "deny"] }
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 4, step: .Asked(q) }] })
+    d.begin()
+    assert d.book.shelves[0].want("b").is_some()
+    let _ = asked(mut d)
+    d.settle(d.book.find("default", "b") ?? At { shelf: 9, chat: 9 }, "q", "deny")
+    assert asked(mut d) == [("default", Order.Settle { chat: "b", question: "q", choice: "deny" })]
+}
+
+test "two chats begun one after the other do not get mixed up" {
+    let d = desk()
+    let _ = asked(mut d)
+    assert d.say("first")
+    d.begin()
+    assert asked(mut d).len() == 1
+    // The name of the first comes while the second is being written.
+    d.hear(Heard { agent: "default", events: [.Begun { key: 1, chat: "one" }] })
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.chat == "" && !t.running
+    assert asked(mut d) == [("default", Order.Leave { chat: "one" })]
+    assert d.book.chat(d.book.find("default", "one") ?? At { shelf: 9, chat: 9 }).title == "first"
+    assert d.say("second")
+    let _ = asked(mut d)
+    d.hear(Heard { agent: "default", events: [.Begun { key: 2, chat: "two" }] })
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.chat == "two" && asked(mut d).len() == 0
+    // One that fails says so where it was begun, or by its name.
+    d.begin()
+    assert d.say("third")
+    d.hear(Heard { agent: "default", events: [.NotBegun { key: 3, why: "no model" }] })
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.problem.contains("no model") || t.entries[t.entries.len() - 1].item is .Trouble { .. }
+    d.begin()
+    assert d.say("fourth")
+    d.begin()
+    d.hear(Heard { agent: "default", events: [.NotBegun { key: 4, why: "no model" }] })
+    assert d.notice == "“fourth” was not sent: no model"
+}
+
+test "a chat keeps everything when Hermes calls it by another name" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 0 })
+    d.hear(Heard { agent: "default", events: [.Moved { chat: "a", to: "root" }, .Turn { chat: "root", generation: 1, step: .Heard { text: "", ours: true } }, .Turn { chat: "root", generation: 1, step: .Started }] })
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.chat == "root" && t.running && d.current() == d.book.find("default", "root") && d.book.find("default", "a").is_none()
+}
+
+test "a chat that was only read is followed once somebody goes on with it" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 0 })
+    d.hear(Heard { agent: "default", events: [.Opened(Opening { chat: "a", items: [.User { text: "hi" }] })] })
+    let _ = asked(mut d)
+    d.hear(Heard { agent: "default", events: [.Doings([("a", Doing.Idle)])] })
+    assert asked(mut d).len() == 0
+    d.hear(Heard { agent: "default", events: [.Doings([("a", Doing.Working { since: 5 })])] })
+    assert asked(mut d) == [("default", Order.Open { chat: "a", live: true })]
+    // Once is enough.
+    d.hear(Heard { agent: "default", events: [.Doings([("a", Doing.Working { since: 5 })])] })
+    assert asked(mut d).len() == 0
+}
+
+test "the next chat goes to whom the window names" {
+    let d = desk()
+    let _ = asked(mut d)
+    // All agents, and one of them was picked.
+    d.address(1)
+    assert d.host() == 1 && d.book.spot is .All
+    assert d.say("hi")
+    assert asked(mut d)[0].0 == "scribe"
+    d.hear(Heard { agent: "scribe", events: [.Begun { key: 1, chat: "n" }] })
+    // The one after it goes to the same, even when its chat is empty.
+    d.begin()
+    assert d.host() == 1
+    // An empty chat goes along to another agent, one with something in it does not.
+    d.go(.One { shelf: 0 })
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.agent == "default" && d.host() == 0
+    d.look(At { shelf: 0, chat: 0 })
+    d.go(.One { shelf: 1 })
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.chat == "a"
+}
+
+test "what came in while khorne was closed is new, but not what was typed elsewhere" {
+    let d = Desk { time: 1000, left: 500 }
+    d.start("/h")
+    d.undone.push(Who { agent: "default", chat: "mine" })
+    let run: fn(str, i64, str) -> Chat = { id, at, title => Chat { id: id.clone(), title: title.clone(), source: "cron", at, local: at, reply: if id == "nothing" { "[SILENT] all is well" } else { "words" } } }
+    d.hear(Heard { agent: "default", events: [.Up, .Chats([
+        run("old", 400, "Morning report"), run("first", 600, "Morning report"), run("second", 700, "Morning report"), run("nothing", 800, "Watch")
+        Chat { source: "gui", at: 900, ..chat_of_id("mine", false) }, Chat { source: "telegram", at: 900, ..chat_of_id("phone", false) }
+    ])] })
+    assert d.book.shelves[0].news == ["second", "mine"]
+    // Only once.
+    d.book.shelves[0].news.clear()
+    d.hear(Heard { agent: "default", events: [.Chats([run("second", 700, "Morning report")])] })
+    assert d.book.shelves[0].news.len() == 0
+}
+
+test "why Hermes could not be started stays on the screen until it is tried again" {
+    let d = Desk { time: 1000 }
+    d.start("/h")
+    let gone: Event = .Down { why: "Hermes is not running", absent: true }
+    d.hear(Heard { agent: "default", events: [gone.clone()] })
+    // It was started by itself, and that has failed.
+    assert d.book.shelves[0].reach is .Starting
+    d.hear(Heard { agent: "default", events: [.Down { why: "no space left", absent: true }, gone.clone(), gone.clone()] })
+    assert d.book.shelves[0].why == "no space left" && d.book.shelves[0].reach is .Down { absent: true }
+    d.reach(0)
+    assert d.book.shelves[0].reach is .Starting
+    d.hear(Heard { agent: "default", events: [.Up] })
+    assert d.book.shelves[0].why == ""
+}
+
+test "Hermes is started by itself only when it was never there" {
+    let d = desk()
+    let _ = asked(mut d)
+    // It goes away, as when it is updated.
+    d.hear(Heard { agent: "default", events: [.Down { why: "Hermes closed the connection", absent: false }, .Down { why: "Hermes is not running", absent: true }] })
+    assert asked(mut d).len() == 0 && d.book.shelves[0].is_away() && !d.book.shelves[0].is_lost(d.time)
+    // After a while there is a way to start it all the same.
+    d.time += 16
+    d.hear(Heard { agent: "default", events: [.Down { why: "Hermes is not running", absent: true }] })
+    assert d.book.shelves[0].is_lost(d.time)
+    d.reach(0)
+    assert asked(mut d) == [("default", Order.Launch)] && !d.book.shelves[0].is_lost(d.time)
+    d.hear(Heard { agent: "default", events: [.Up] })
+    assert !d.book.shelves[0].is_away() && d.book.shelves[0].gone == 0
+}

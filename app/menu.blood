@@ -1,0 +1,281 @@
+/// Small menus and questions that lie above everything else.
+namespace khorne
+
+/// What a menu is about. What is in it is found when it is drawn.
+@derive(std.Eq)
+pub enum About { Chat { who: hermes.Who }, Effort, Agents }
+
+@derive(std.Eq)
+pub struct Menu { pub about: About, pub x: f32, pub y: f32, pub pick: u64 = NONE }
+
+const NONE: u64 = 1_000_000
+
+/// A line of a menu.
+pub struct Choice { pub text: str, pub msg: Msg, pub icon: Option<Icon> = .None, pub face: Option<u64> = .None, pub on: bool = false, pub bad: bool = false, pub about: str = "" }
+
+/// Something to be answered before it goes on.
+@derive(std.Eq)
+pub enum Doubt {
+    Rename { who: hermes.Who, title: str }
+    Delete { who: hermes.Who }
+}
+
+/// How long an agent may think, in Hermes' words and in ours.
+const EFFORTS: [(str, str, str); 7] = [("none", "Off", "Answers at once"), ("minimal", "Minimal", ""), ("low", "Low", ""), ("medium", "Medium", ""), ("high", "High", ""), ("xhigh", "Very high", ""), ("max", "Max", "Slow, for hard things")]
+
+fn effort_name(e: str) -> str {
+    for (word, name, _) in EFFORTS { if word == e { return name.clone() } }
+    hermes.spoken(e)
+}
+
+fn State.choices(s: State, about: About) -> Vec<Choice> {
+    match about {
+        .Chat { who } => {
+            let .Some(at) = s.desk.book.at(who) else { return Vec.new() }
+            let c = s.desk.book.chat(at)
+            [
+                Choice { text: "Rename…", icon: .Some(.Pen), msg: .Doubt { what: .Some(.Rename { who: who.clone(), title: c.title.clone() }) } }
+                Choice { text: if c.pinned { "Unpin" } else { "Pin" }, icon: .Some(.Pin), msg: .Pin { who: who.clone() } }
+                Choice { text: "Branch into a new chat", icon: .Some(.Branch), msg: .Change { who: who.clone(), what: .Branch } }
+                Choice { text: "Archive", icon: .Some(.Box), msg: .Change { who: who.clone(), what: .Archive } }
+                Choice { text: "Delete…", icon: .Some(.Bin), bad: true, msg: .Doubt { what: .Some(.Delete { who: who.clone() }) } }
+            ]
+        }
+        .Agents => {
+            let host = s.desk.host()
+            [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), face: .Some(i), about: s.desk.book.standing(i).text, on: i == host, msg: .Address { agent: s.desk.book.shelves[i].agent.name.clone() } } for i in 0..s.desk.book.shelves.len()]
+        }
+        .Effort => {
+            let now = s.effort()
+            [Choice { text: name.clone(), about: about.clone(), on: word == now, msg: .Fit { fit: hermes.Fit { effort: word.clone() } } } for (word, name, about) in EFFORTS]
+        }
+    }
+}
+
+fn menu_id() -> ui.Id { ui.key("root").child("frame").child("window").child("menu").child("at").child("card") }
+
+/// A key while a menu is open.
+priv fn menu_key(e: ui.InputEvent, m: Menu, n: u64) -> ui.Reply<Msg> {
+    let .Key { key, .. } = e.kind else { return .Pass }
+    let to: Option<u64> = match key {
+        .Up => .Some(if m.pick == NONE { n - 1 } else { (m.pick + n - 1) % n })
+        .Down | .Tab => .Some(if m.pick == NONE { 0 } else { (m.pick + 1) % n })
+        .Home => .Some(0)
+        .End => .Some(n - 1)
+        _ => .None
+    }
+    if to is .Some(pick) { return .Send(.Menu { menu: .Some(Menu { pick, about: m.about.clone(), x: m.x, y: m.y }) }) }
+    match key {
+        .Enter | .Space => if m.pick == NONE { .Take } else { .Send(.Chosen { msg: m.pick }) }
+        .Escape => .Send(.Menu { menu: .None })
+        _ => .Pass
+    }
+}
+
+const CHOICE: f32 = 32.0
+const MENU: f32 = 232.0
+
+fn menu(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(m) = s.menu else { return }
+    let all = s.choices(m.about)
+    let high = all.len().to_f32() * CHOICE + 12.0
+    let margin = s.frame.margin()
+    // It stays within the window, above what it belongs to when there is no room below.
+    let x = std.num.clamp(m.x - margin, 8.0, std.num.max(s.inner() - MENU - 8.0, 8.0))
+    let tall = s.h - 2.0 * margin
+    let y = if m.y - margin + high > tall - 8.0 { std.num.max(m.y - margin - high - if m.about is .Effort | .Agents { 34.0 } else { 0.0 }, 8.0) } else { m.y - margin }
+    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.on_click(.Menu { menu: .None })
+        placed(mut v, "at", x, y) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: MENU }, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.35)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(6.0), shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
+                // Between two lines of it is still in it.
+                v.on_click(.Nothing)
+                for i in 0..all.len() {
+                    let c = all[i]
+                    let color = if c.bad { k.trouble } else { k.text }
+                    v.row("c$i", ui.Box { h: .Fixed { pt: CHOICE }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(if i == m.pick { k.picked } else { k.raised }), hover_bg: .Some(if c.bad { ui.Color.mix_srgb(k.raised, k.trouble, 0.16) } else { k.picked }), radius: 8.0, pad: side(10.0, 0.0, 10.0, 0.0) }) }) { mut v =>
+                        v.on_click(.Chosen { msg: i })
+                        if c.icon is .Some(i) { icon(mut v, "icon", i, 15.0, if c.bad { k.trouble } else { k.muted }) }
+                        if c.face is .Some(a) && a < s.desk.book.shelves.len() { face(mut v, "face", s, s.desk.book.shelves[a].agent, 20.0, 6.0, k) }
+                        label(mut v, "text", c.text, words(BODY - 0.5, if c.on { MEDIUM } else { PLAIN }, color))
+                        if c.about.len() > 0 { v.text("about", c.about, v.style(words(TINY, PLAIN, k.faint))) }
+                        if c.on { icon(mut v, "on", .Done, 14.0, k.glow) }
+                    }
+                }
+            }
+            v.on_input { move e => menu_key(e, m, std.num.max(all.len(), 1)) }
+        }
+    }
+}
+
+fn doubt_box() -> ui.Id { ui.key("root").child("frame").child("window").child("doubt").child("card").child("box") }
+fn doubt_field() -> ui.Id { doubt_box().child("field") }
+
+/// A question with a field or only two buttons, in the middle of the window.
+fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(d) = s.doubt else { return }
+    let wide: f32 = 420.0
+    v.stack("doubt", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(k.rail.with_alpha(0.66)) }) }) { mut v =>
+        v.on_click(.Doubt { what: .None })
+        v.col("card", ui.Box { w: .Fixed { pt: (s.inner() + wide) / 2.0 }, pad: side((s.inner() - wide) / 2.0, std.num.max(s.h * 0.24, 24.0), 0.0, 0.0) }) { mut v =>
+            v.col("box", ui.Box { gap: 14.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.5)), border_w: 1.0, radius: 16.0, pad: ui.Insets.all(20.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8 }) }) { mut v =>
+                v.on_click(.Nothing)
+                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { .. } => ("Delete this chat?", "Delete") }
+                v.text("title", title, v.style(words(17.0, STRONG, k.text)))
+                match d {
+                    .Rename { who, title } => {
+                        let whose = who.clone()
+                        v.field("field", "Name", title, ui.FieldSpec {
+                            h: .Fixed { pt: 40.0 }
+                            style: v.style(ui.Style { bg: .Some(k.rail), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.5)), border_w: 1.0, radius: 10.0, pad: side(12.0, 10.0, 12.0, 10.0), caret_ink: .Some(k.glow), ..words(BODY, PLAIN, k.text) })
+                        }) { move t => .Doubt { what: .Some(.Rename { who: whose.clone(), title: t }) } }
+                        v.on_key(.Enter, ui.Mods {}, .Sure)
+                        v.on_key(.Escape, ui.Mods {}, .Doubt { what: .None })
+                    }
+                    .Delete { who } => {
+                        let name = if s.desk.book.at(who) is .Some(at) { s.desk.book.chat(at).title.clone() } else { "" }
+                        v.text_box("about", "“$name” and everything said in it are gone for good. To only put it away, archive it.", .Fill, .Hug, v.style(words(BODY, PLAIN, k.muted)))
+                    }
+                }
+                v.row("answers", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+                    v.button_styled("no", "Cancel", v.style(ui.Style { bg: .Some(k.hover), hover_bg: .Some(k.line), radius: 9.0, pad: ui.Insets.xy(15.0, 8.0), ..words(BODY, MEDIUM, k.text) }), .Doubt { what: .None })
+                    v.button_styled("yes", yes, v.style(ui.Style { bg: .Some(k.red), hover_bg: .Some(ui.Color.mix_srgb(k.red, k.white, 0.14)), radius: 9.0, pad: ui.Insets.xy(15.0, 8.0), ..words(BODY, MEDIUM, k.white) }), .Sure)
+                }
+            }
+            // The key that has opened it may still be held.
+            v.on_input { move e => match e.kind {
+                .Key { key: .Enter, repeat: false } => .Send(.Sure)
+                .Key { key: .Escape, .. } => .Send(.Doubt { what: .None })
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+// What fits the word that is being typed
+
+/// Something a word can be completed to.
+@derive(std.Eq)
+pub struct Hint { pub text: str, pub about: str = "", pub path: str = "" }
+
+/// Suggestions for the word from byte `from` to the caret.
+@derive(std.Eq)
+pub struct Hints { pub from: u64, pub word: str, pub all: Vec<Hint>, pub pick: u64 = 0 }
+
+/// Commands of Hermes that mean something outside of a terminal. Skills all do.
+const COMMANDS: [str; 40] = [
+    "/new", "/model", "/reasoning", "/fast", "/title", "/branch", "/compress", "/retry", "/stop", "/status", "/context", "/usage", "/goal", "/plan", "/review", "/refine", "/bg", "/btw", "/queue", "/steer"
+    "/loop", "/learn", "/init", "/memory", "/skills", "/personality", "/yolo", "/approvals", "/help", "/diff", "/cron", "/suggestions", "/tools", "/mcp", "/toolsets", "/insights", "/agents", "/profile", "/whoami", "/version"
+]
+
+priv fn is_ours(name: str) -> bool {
+    for c in COMMANDS { if c == name { return true } }
+    false
+}
+
+const MOST_HINTS: u64 = 8
+
+/// Looks at what is being typed and says what it could become.
+fn State.suggest(mut s: State) {
+    let d = s.draft
+    if d.anchor != d.caret { return s.hints = .None }
+    let from = d.caret
+    while from > 0 && d.text.byte(from - 1) > ' ' { from -= 1 }
+    let word = d.text[from..d.caret].clone()
+    let host = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
+    if host >= s.desk.book.shelves.len() { return s.hints = .None }
+    if s.hushed == .Some(word.clone()) { return s.hints = .None }
+    s.hushed = .None
+    if word.starts_with("/") && from == 0 {
+        let q = hermes.folded(word)
+        let best: Vec<Hint> = Vec.new()
+        let rest: Vec<Hint> = Vec.new()
+        for c in s.desk.book.shelves[host].commands {
+            if !c.is_skill && !is_ours(c.name) { continue }
+            let h = Hint { text: c.name.clone(), about: hermes.first_line(plainly(c.about), 90) }
+            if hermes.folded(c.name).starts_with(q) { best.push(h) } else if q.len() > 1 && hermes.folded(c.name).contains(q[1..q.len()]) { rest.push(h) }
+        }
+        for h in move rest { best.push(move h) }
+        s.set_hints(from, word, best)
+        return
+    }
+    if word.starts_with("@") {
+        let had = if s.hints is .Some(h) && h.from == from { h.word.clone() } else { "" }
+        if had != word {
+            s.bench.errands.push(.Seek { folder: s.place_of("."), query: word[1..word.len()].clone() })
+            // What was found so far stays until there is something better.
+            if had.len() == 0 { s.hints = .Some(Hints { from, word, all: Vec.new() }) } else if s.hints is .Some(h) { s.hints = .Some(Hints { from, word, all: h.all.clone(), pick: 0 }) }
+        }
+        return
+    }
+    s.hints = .None
+}
+
+/// Without what only helps in a terminal.
+priv fn plainly(about: str) -> str { about[0..(try about.find(" (usage:")).ok() ?? about.len()].clone() }
+
+priv fn State.set_hints(mut s: State, from: u64, word: str, move all: Vec<Hint>) {
+    if all.len() == 0 || (all.len() == 1 && all[0].text == word) { return s.hints = .None }
+    s.hints = .Some(Hints { from, word: word.clone(), all })
+}
+
+/// Takes files that were found for a word that begins with `@`.
+fn State.hear_files(mut s: State, query: str, paths: Vec<str>) {
+    let .Some(h) = s.hints else { return }
+    if h.word != "@$query" { return }
+    let from = h.from
+    let all = [Hint { text: hermes.leaf_name(p), about: hermes.above(p), path: p.clone() } for p in paths]
+    if all.len() > 40 { all.truncate(40) }
+    s.hints = .Some(Hints { from, word: "@$query", all })
+}
+
+/// Puts what was picked in the place of the word. True when there was something to pick.
+fn State.accept(mut s: State, n: u64) -> bool {
+    let .Some(h) = std.mem.take(mut s.hints) else { return false }
+    if n >= h.all.len() { return false }
+    let pick = h.all[n].clone()
+    s.draft.place(h.from, false)
+    s.draft.place(h.from + h.word.len(), true)
+    s.draft.insert(if pick.path.len() > 0 { "@file:${if pick.path.contains(" ") { "\"${pick.path}\"" } else { pick.path }} " } else { "${pick.text} " })
+    true
+}
+
+/// The suggestions, above the message.
+fn hints(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(h) = s.hints else { return }
+    if h.all.len() == 0 { return }
+    let first = if h.pick >= MOST_HINTS { h.pick + 1 - MOST_HINTS } else { 0 }
+    v.col("hints", ui.Box { style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.4)), border_w: 1.0, radius: 13.0, pad: ui.Insets.all(6.0), shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: 0.6 }) }) { mut v =>
+        for i in first..std.num.min(h.all.len(), first + MOST_HINTS) {
+            let x = h.all[i]
+            v.row("h$i", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 12.0, style: v.style(ui.Style { bg: .Some(if i == h.pick { k.picked } else { k.raised }), hover_bg: .Some(k.hover), radius: 8.0, pad: side(10.0, 0.0, 10.0, 0.0) }) }) { mut v =>
+                v.on_click(.Accept { n: i })
+                if x.path.len() > 0 { file_icon(mut v, "icon", x.path, 15.0, k) }
+                v.text("text", x.text, v.style(words(BODY - 0.5, MEDIUM, k.text)))
+                label(mut v, "about", x.about, words(SMALL, PLAIN, k.faint))
+                if i == h.pick { keycap(mut v, "tab", "Tab", k) }
+            }
+        }
+    }
+}
+
+// What goes with a message
+
+/// Takes a picture that is to go with the message.
+fn State.enclose(mut s: State, x: hermes.Enclosed) {
+    if s.enclosed.any(|e| e.path == x.path) { return }
+    s.enclosed.push(x.clone())
+    s.want(x.path, .Picture, 0)
+}
+
+/// Takes files that were chosen: pictures are shown to the agent, the others it reads by their names.
+fn State.take_files(mut s: State, paths: Vec<str>) {
+    for p in paths {
+        if hermes.kind_of(p).0 is .Picture && hermes.ending(p) != "svg" { s.bench.errands.push(.Enclose { path: p.clone() }) } else {
+            let gap = if s.draft.caret > 0 && s.draft.text.byte(s.draft.caret - 1) > ' ' { " " } else { "" }
+            s.draft.insert("$gap@file:${if p.contains(" ") { "\"$p\"" } else { p }} ")
+        }
+    }
+    s.hints = .None
+    s.aim = .Writer
+}

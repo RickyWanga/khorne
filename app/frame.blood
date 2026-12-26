@@ -1,0 +1,93 @@
+/// The window's own frame. GNOME draws none around a Wayland window, so khorne has round corners, a shadow,
+/// buttons, and edges to resize it by. Where the window manager draws a frame, there is none of this.
+namespace khorne
+
+/// The calls are those `tools/ui.patch` adds to Blood's `ui`. They belong to the window's task.
+extern service Shell {
+    fn frame(host: u64, pt: u64) -> u64 = "blood_ui_window_frame"
+    fn state(host: u64) -> u64 = "blood_ui_window_state"
+    fn op(host: u64, op: u64) -> u64 = "blood_ui_window_op"
+    /// Draws an emoji into `out`, `px` by `px` pixels. 0 when no font here has it. See tools/ui-fonts.c.
+    fn emoji(text: [u8], px: u64, mut out: [u8]) -> u64 = "blood_ui_emoji"
+}
+
+/// Room for the shadow around the window.
+const MARGIN: f32 = 26.0
+/// How far from its edge the window can be taken to resize it, outside and inside.
+const GRIP: f32 = 10.0
+const INSIDE: f32 = 4.0
+const CORNER: f32 = 14.0
+
+const OP_MOVE: u64 = 1
+const OP_MINIMIZE: u64 = 2
+const OP_MAXIMIZE: u64 = 3
+const OP_RESIZE: u64 = 16
+
+@derive(std.Copy, std.Eq)
+pub struct Frame {
+    /// The window draws its own frame.
+    pub own: bool = false
+    /// It is as big as the screen, or fills a part of it up to the edges.
+    pub big: bool = false
+    pub maximized: bool = false
+    pub active: bool = true
+}
+
+/// What the system says about the window; the bits are `UI_STATE_*` in the patch.
+fn Frame.from_bits(bits: u64) -> Frame {
+    if bits & 128 == 0 { return Frame {} }
+    Frame { own: true, big: bits & 7 != 0, maximized: bits & 1 != 0, active: bits & 8 != 0 }
+}
+
+/// How much of the surface around the window is shadow.
+fn Frame.margin(f: Frame) -> f32 { if f.own && !f.big { MARGIN } else { 0.0 } }
+
+/// The edges of the window, to resize it by: 1 top, 2 bottom, 4 left, 8 right. They lie above everything
+/// else, most of them outside.
+fn edges(mut v: ui.View<Msg>, s: State) {
+    if !s.frame.own || s.frame.big { return }
+    let (o, t) = (MARGIN - GRIP, GRIP + INSIDE)
+    // How far around a corner both of its edges are meant.
+    let c = t + 10.0
+    let (w, h) = (s.w, s.h)
+    let all: [(u64, f32, f32, f32, f32); 8] = [
+        (1, o, o, w - 2.0 * o, t), (2, o, h - o - t, w - 2.0 * o, t), (4, o, o, t, h - 2.0 * o), (8, w - o - t, o, t, h - 2.0 * o)
+        (5, o, o, c, c), (9, w - o - c, o, c, c), (6, o, h - o - c, c, c), (10, w - o - c, h - o - c, c, c)
+    ]
+    for (at, x, y, ew, eh) in all {
+        placed(mut v, "edge$at", x, y) { mut v =>
+            v.row("grip", ui.Box { w: .Fixed { pt: ew }, h: .Fixed { pt: eh } }) { _v => }
+            v.on_input { move e => match e.kind {
+                .Move => if s.edges != at { .Send(.Edge { edges: at }) } else { .Pass }
+                .Leave => .Send(.Edge { edges: 0 })
+                .Down { button: .Left, .. } => .Send(.Window { op: OP_RESIZE + at })
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+/// A part of the window it can be moved by. It moves with the pointer, not already when it is pressed,
+/// so that two presses can make it as big as the screen.
+fn handle(mut v: ui.View<Msg>, s: State) {
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, clicks } => if clicks == 2 { .Send(.Window { op: OP_MAXIMIZE }) } else { .Send(.Hold { at: .Some((e.x, e.y)) }) }
+        .Move => if s.held is .Some((x, y)) && std.f32.abs(e.x - x) + std.f32.abs(e.y - y) > 4.0 { .Send(.Window { op: OP_MOVE }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Hold { at: .None })
+        _ => .Pass
+    } }
+}
+
+/// Minimize, maximize and close.
+fn window_buttons(mut v: ui.View<Msg>, f: Frame, k: Ink) {
+    if !f.own { return }
+    v.row("window", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+        for (key, i, m) in [("less", Icon.Less, Msg.Window { op: OP_MINIMIZE }), ("more", if f.maximized { Icon.Smaller } else { Icon.Larger }, Msg.Window { op: OP_MAXIMIZE }), ("close", Icon.Close, Msg.Quit)] {
+            let close = i is .Close
+            v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if close { k.red } else { k.hover }), radius: 8.0 }), ..square(30.0) }) { mut v =>
+                v.on_click(m.clone())
+                icon(mut v, "icon", i, 15.0, k.muted)
+            }
+        }
+    }
+}

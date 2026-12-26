@@ -1,0 +1,16 @@
+/// Emoji among letters.
+namespace hermes
+
+priv fn marked(text: str) -> str { std.text.join([if p.1 { "<${p.0}>" } else { p.0.clone() } for p in in_parts(text)], "") }
+
+test "emoji are told from letters, however many characters they are" {
+    assert marked("Done ✅ and 🎉!") == "Done <✅> and <🎉>!"
+    assert marked("👨‍👩‍👧 👍🏽 🇮🇹🇫🇷 1️⃣") == "<👨‍👩‍👧> <👍🏽> <🇮🇹><🇫🇷> <1️⃣>"
+    // These are signs of the text unless it says otherwise.
+    assert marked("→ ✓ ⚠ ⚠️ ❤️ 12 #1 è 日本") == "→ ✓ ⚠ <⚠️> <❤️> 12 #1 è 日本"
+    assert marked("") == "" && marked("plain") == "plain"
+}
+
+test "a label goes without them, unless there is nothing else" {
+    assert without_emoji("🎄 Gifts for 🎁 all") == "Gifts for all" && without_emoji("🎄") == "🎄" && without_emoji("Perché") == "Perché"
+}

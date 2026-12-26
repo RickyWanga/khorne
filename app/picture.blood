@@ -1,0 +1,65 @@
+/// The made-up desks of `hermes.demo` as pictures of the window, drawn without opening one.
+namespace khorne
+
+/// A round picture in `color`, for an agent that does not exist.
+priv fn medal(color: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(96 * 96 * 4)
+    for y in 0..96u64 {
+        for x in 0..96u64 {
+            let dx = x.to_f32() - 40.0
+            let dy = y.to_f32() - 34.0
+            let far = std.num.min(std.f32.sqrt(dx * dx + dy * dy) / 74.0, 1.0)
+            let light = 1.15 - far
+            for shift in [16u32, 8, 0] { out.push(std.num.min(((color >> shift) & 0xff).to_f32() * light, 255.0).to_u8()) }
+            out.push(255)
+        }
+    }
+    out
+}
+
+fn demo(scene: str) -> State {
+    let s = State { desk: hermes.demo(scene), focused: scene != "search" }
+    if scene == "question" { s.draft.insert("Only the images, please. Keep the volumes.") }
+    if scene == "open" { let _ = s.unfolded.insert(2) }
+    if scene == "narrow" { s.narrow = true }
+    s.frame = Frame { own: true }
+    s
+}
+
+/// Draws `scene` without a window and writes it to `path`. The file is a PNG.
+fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost } {
+    let s = demo(scene)
+    s.w = w
+    s.h = h
+    let sh = ui.Window.open(w, h, "khorne", .Dark, ui.SurfaceMode.Headless {})
+    defer sh.close()
+    if !sh.is_open() { return false }
+    for (face, weight) in [(PLAIN, 0u8), (MEDIUM, 1), (STRONG, 2)] { let _ = sh.font(face, FAMILY, weight) }
+    for (name, color) in [("default", 0xc21230u32), ("archivist", 0xb98a3a), ("night-watch", 0x4d6f8f)] { s.faces.push((name.clone(), sh.upload_image(medal(color).view_of(), 96, 96))) }
+    let view = ui.Scene.open<Msg>(2048, w, h)
+    defer view.close()
+    // Heights are known only once drawn, and then the rows move.
+    for _ in 0..8 {
+        s.arrange()
+        view.invalidate()
+        let kind = view.step_host_with(s, mut sh, draw)
+        let _ = sh.present_offscreen(mut view, kind, view.wants_frame())
+        if !s.settle(view) { break }
+    }
+    if scene == "peek" { s.peek = .Some(hermes.Who { agent: "default", chat: "chat-3" }) }
+    if scene == "palette" { s.on(.Palette) }
+    if scene == "jump" {
+        s.on(.Palette)
+        s.on(.Finding { text: "the li" })
+        s.on(.Next { by: 1 })
+    }
+    s.arrange()
+    view.invalidate()
+    let kind = view.step_host_with(s, mut sh, draw)
+    let _ = sh.present_offscreen(mut view, kind, view.wants_frame())
+    // What fades in has to have arrived.
+    view.invalidate()
+    let again = view.step_host_with(s, mut sh, draw)
+    let _ = sh.present_offscreen(mut view, again, view.wants_frame())
+    sh.screenshot(path)
+}

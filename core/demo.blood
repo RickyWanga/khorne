@@ -1,0 +1,120 @@
+/// Made-up agents and chats, for pictures of the window and for trying it without Hermes.
+namespace hermes
+
+/// What time it is in the demo: Saturday, 26 December 2026, 19:20.
+const DEMO_NOW: i64 = 20813 * DAY + 19 * 3600 + 20 * 60
+
+priv fn made_up(id: u64, title: str, hours: i64) -> Chat {
+    let at = DEMO_NOW - hours * 3600
+    Chat { id: "chat-$id", title: title.clone(), source: "desktop", model: "made-up-1", at, local: at }
+}
+
+/// A desk as `scene` wants it: `list`, `all`, `chat`, `question`, `search`, `away`,
+/// `new` or `home`.
+pub fn demo(scene: str) -> Desk {
+    let d = Desk { time: DEMO_NOW, launched: true }
+    d.book.now = DEMO_NOW
+    let _ = d.book.meet([
+        Agent { name: "default", title: "Hermes", home: "/demo", model: "made-up-1", is_default: true }
+        Agent { name: "archivist", title: "Archivist", home: "/demo/profiles/archivist", model: "made-up-1" }
+        Agent { name: "night-watch", title: "Night Watch", home: "/demo/profiles/night-watch", model: "made-up-1" }
+    ])
+    let titles: [(str, i64); 22] = [
+        ("Why did the backup take four hours", 1), ("Rename the photos from Lisbon by date", 3), ("Draft the reply to the landlord", 7)
+        ("Compare the two heat pump offers", 27), ("Router drops the guest network at night", 31)
+        ("Plan the attic insulation", 60), ("Translate the lease into Italian", 85), ("Which receipts are still missing", 120)
+        ("Weekly shopping from what is in the fridge", 200), ("Fix the failing test in the parser", 300), ("Summarize the energy bill", 420)
+        ("Reading list for the winter", 700), ("Set up the new printer", 760), ("Birthday ideas for Marta", 800), ("Explain the tax letter", 900)
+        ("Recipe with chestnuts and leeks", 1000), ("Clean up the music library", 1100), ("Bike route along the river", 1500)
+        ("Write a script that checks the disks", 1600), ("Compare phone plans", 1900), ("Notes from the parents' evening", 2100), ("Garden plan for spring", 7000)
+    ]
+    let id: u64 = 0
+    for (title, hours) in titles {
+        id += 1
+        d.book.shelves[0].chats.push(made_up(id, title, hours))
+    }
+    for i in [0u64, 5, 9] { d.book.shelves[0].chats[i].pinned = i != 0 }
+    d.book.shelves[0].chats.push(Chat { live: true, doing: .Working { since: DEMO_NOW - 48 }, ..made_up(40, "Sort the scanned documents into folders", 0) })
+    d.book.shelves[0].chats.push(Chat { live: true, doing: .Waiting { since: DEMO_NOW - 300 }, ..made_up(41, "Free some space on the server", 0) })
+    for i in 0..9u64 { d.book.shelves[0].chats.push(Chat { source: "cron", ..made_up(60 + i, "Morning report", 12 + 24 * i.to_i64()) }) }
+    d.book.shelves[0].wants.push(("chat-41", Question { id: "q", generation: 3, approval: true, text: "removes files that cannot be brought back", command: "docker image prune -a --filter \"until=720h\"", choices: ["once", "session", "always", "deny"] }))
+    for (i, ask, reply) in [(2u64, "Our landlord wants to raise the rent from March. Draft a polite reply that asks for the numbers behind it.", "Here is a draft. It thanks them, asks for the statement of costs, and names the notice period."), (0, "The backup last night took almost four hours.", "The photo server started to write thumbnails two days ago, and the backup reads every one of them."), (1, "Rename the photos from Lisbon by the date they were taken.", "Done: 412 photos have new names. Three have no date and are in a folder of their own.")] {
+        d.book.shelves[0].chats[i].ask = ask.clone()
+        d.book.shelves[0].chats[i].reply = reply.clone()
+        d.book.shelves[0].chats[i].count = 14 + i * 9
+        d.book.shelves[0].chats[i].folder = "/home/me/documents/flat"
+    }
+    d.book.shelves[0].news.push("chat-2")
+    for i in 0..6u64 { d.book.shelves[1].chats.push(made_up(100 + i, ["Index the letters of 1974", "Who is in the wedding picture", "Transcribe the ship's log", "Find the deed of the house", "Label the slides", "Family tree, mother's side"][i], 5 + 90 * i.to_i64())) }
+    d.book.shelves[1].chats[0].doing = .Working { since: DEMO_NOW - 700 }
+    d.book.shelves[2].chats.push(made_up(200, "Tell me when the garage door stays open", 50))
+    for i in 0..3u64 {
+        d.book.shelves[i].reach = .Up
+        d.book.shelves[i].read = true
+    }
+    d.book.spot = .One { shelf: 0 }
+    match scene {
+        "all" => {
+            d.book.spot = .All
+            d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })
+            d.demo_talk()
+        }
+        "question" => {
+            d.look(d.book.find("default", "chat-41") ?? At { shelf: 0, chat: 0 })
+            d.demo_question()
+        }
+        "search" => {
+            d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })
+            d.demo_talk()
+            d.book.query = "the li"
+        }
+        "away" => {
+            for i in 0..3u64 { d.book.shelves[i] = Shelf { agent: d.book.shelves[i].agent.clone() } }
+            d.book.shelves[0].reach = .Down { absent: true }
+            d.book.shelves[0].why = "Hermes is not running"
+        }
+        "new" => d.begin()
+        "home" => {
+            d.book.spot = .All
+            d.book.shelves[1].news.push("chat-101")
+            d.book.shelves[1].chats[1].reply = "The bride is Ada Merlo. The man on the left is her brother Pietro, two years before he left for Rosario."
+            d.book.shelves[0].jobs.push(Job { id: "1", name: "Morning report", at: DEMO_NOW + 45600, local: DEMO_NOW + 45600 })
+            d.book.shelves[2].jobs.push(Job { id: "2", name: "Is the garage door shut?", at: DEMO_NOW + 9600, local: DEMO_NOW + 9600 })
+        }
+        _ => {
+            d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })
+            d.demo_talk()
+        }
+    }
+    d
+}
+
+priv fn tool(id: str, name: str, about: str, millis: u64, result: str) -> Item {
+    .Tool { id: id.clone(), name: name.clone(), about: about.clone(), state: .Done, millis, result: result.clone() }
+}
+
+priv fn Desk.demo_talk(mut d: Desk) {
+    let items: Vec<Item> = [
+        .User { text: "The backup last night took almost four hours. It used to take twenty minutes. What changed?", at: DEMO_NOW - 3600 }
+        tool("1", "terminal", "journalctl -u backup --since yesterday", 340, "02:00:04 started\n05:51:37 finished, 1 412 803 files")
+        tool("2", "terminal", "du -sh /srv/*", 5200, "1.1T\t/srv/media\n212G\t/srv/photos\n88G\t/srv/thumbnails")
+        tool("3", "session_search", "backup slow", 210, "")
+        tool("4", "read_file", "/etc/backup/exclude.txt", 12, "/srv/media/tmp\n*.part")
+        .Agent { text: "The photo server started to write **thumbnails** into `/srv/thumbnails` two days ago, and the backup reads every one of them.\n\n| Folder | Files | Size |\n|---|---:|---:|\n| photos | 48 210 | 212 GB |\n| thumbnails | 1 301 446 | 88 GB |\n\nThey can be made again at any time, so there is no need to back them up:\n\n1. Add the folder to the exclude list.\n2. Remove it from the last snapshot, which frees 88 GB.\n\n```sh\necho /srv/thumbnails >> /etc/backup/exclude.txt\n```\n\nOr do it from a script:\n\n```python\n# keep what cannot be made again\nfor folder in sources:\n    if folder.name == \"thumbnails\":\n        continue\n    backup(folder, keep=30)\n```\n\nShall I do both?" }
+    ]
+    d.with { mut t =>
+        t.open(Opening { chat: "chat-1", items: items.clone(), older: .Some("more"), attached: true, model: "made-up-1", folder: "/home/me/server/backup" }, DEMO_NOW)
+        t.filled = 24
+    }
+}
+
+priv fn Desk.demo_question(mut d: Desk) {
+    d.with { mut t =>
+        t.open(Opening { chat: "chat-41", items: [
+            .User { text: "The server is nearly full. Can you free some space without touching my photos?" }
+            .Agent { text: "The old container images take 61 GB, and nothing uses them anymore. I can remove them now." }
+        ], attached: true, running: true, generation: 3, model: "made-up-1", folder: "/srv" }, DEMO_NOW - 300)
+        t.step(3, .ToolStarted { id: "9", name: "terminal", about: "docker image prune -a" }, DEMO_NOW)
+        t.step(3, .Asked(Question { id: "q", generation: 3, approval: true, text: "removes files that cannot be brought back", command: "docker image prune -a --filter \"until=720h\"", choices: ["once", "session", "always", "deny"] }), DEMO_NOW)
+    }
+}

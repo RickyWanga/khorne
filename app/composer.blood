@@ -1,0 +1,248 @@
+/// Where a message is written. The toolkit's own editor cannot be written in by a program that is not the
+/// toolkit, so keys are turned into changes of [[hermes.Draft]] here. After agentblood (MIT, see NOTICES.md).
+namespace khorne
+
+/// The most lines of the message on the screen.
+const MOST: u64 = 10
+
+const COMPOSER_PAD: f32 = 14.0
+
+fn writer_id() -> ui.Id { inside().child("main").child("foot").child("column").child("box").child("writer") }
+
+/// Which byte of a line is nearest to `x`; `stops` holds where each character starts, and the end.
+fn nearest(stops: Vec<(u64, f32)>, x: f32) -> u64 {
+    let best = 0
+    for i in 0..stops.len() { if std.f32.abs(stops[i].1 - x) < std.f32.abs(stops[best].1 - x) { best = i } }
+    stops[best].0
+}
+
+/// Where the characters of `text[a..b]` start.
+priv fn stops_of(mut v: ui.View<Msg>, text: str, a: u64, b: u64, f: ui.Font) -> Vec<(u64, f32)> {
+    let out: Vec<(u64, f32)> = [(a, 0.0)]
+    for i in a + 1..b + 1 { if i == b || text.byte(i) & 0xc0 != 0x80 { out.push((i, mixed_width(mut v, text[a..i], f))) } }
+    out
+}
+
+// Letters and emoji in one line
+
+priv fn mixed_width(mut v: ui.View<Msg>, text: str, f: ui.Font) -> f32 {
+    if !hermes.may_have_emoji(text) { return v.measure_text(text, f) }
+    let x: f32 = 0.0
+    for (part, emoji) in hermes.in_parts(text) { x += if emoji { emoji_width(f.size_pt) } else { v.measure_text(part, f) } }
+    x
+}
+
+priv fn mixed_line(mut v: ui.View<Msg>, text: str, left: f32, y: f32, h: f32, f: ui.Font, color: ui.Color) {
+    let x = left
+    for (part, emoji) in hermes.in_parts(text) {
+        let w = if emoji { emoji_width(f.size_pt) } else { v.measure_text(part, f) }
+        if !emoji { line(mut v, part, x, y, w + 4.0, h, f, color) }
+        x += w
+    }
+}
+
+/// The emoji of a line, which have to come after everything that is painted.
+priv fn mixed_over(mut v: ui.View<Msg>, s: State, key: str, text: str, left: f32, y: f32, h: f32, f: ui.Font) {
+    if !hermes.may_have_emoji(text) { return }
+    let x = left
+    let n: u64 = 0
+    for (part, emoji) in hermes.in_parts(text) {
+        let w = if emoji { emoji_width(f.size_pt) } else { v.measure_text(part, f) }
+        n += 1
+        if emoji && s.emoji.find_index(|e| e.0 == part) is .Some(at) && !s.emoji[at].1.is_none() {
+            let size = f.size_pt * 1.16
+            placed(mut v, "emoji$key-$n", x + (w - size) / 2.0, y + (h - size) / 2.0) { mut v => v.image("picture", ui.Size { w: size, h: size }, s.emoji[at].1) }
+        }
+        x += w
+    }
+}
+
+fn writer(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let d = s.draft
+    let running = if s.desk.thread is .Some(t) { t.running } else { false }
+    let asked = if s.desk.thread is .Some(t) { t.questions.any(|q| !q.approval) } else { false }
+    let host = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
+    let name = if host < s.desk.book.shelves.len() { s.desk.book.shelves[host].agent.title.clone() } else { "Hermes" }
+    let model = if host < s.desk.book.shelves.len() { s.desk.in_use(host).0 } else { "" }
+    let effort = s.effort()
+    let warm = if s.focused { 0.62 } else { 0.18 }
+    v.col("box", ui.Box { style: v.style(ui.Style { gradient: fade(ui.Color.mix_srgb(k.raised, k.red, 0.05), k.raised, true), border: .Some(ui.Color.mix_srgb(k.line, k.red, warm)), border_w: 1.0, radius: 16.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.45 }) }) { mut v =>
+        if s.enclosed.len() > 0 { enclosures(mut v, s, k) }
+        let away = host < s.desk.book.shelves.len() && s.desk.book.shelves[host].is_away()
+        paper(mut v, s, if away { "$name is not connected right now…" } else if s.editing.is_some() { "Say it better…" } else if asked { "Your answer…" } else if running { "Add something while $name works…" } else { "Write to $name…" }, running, k)
+        v.row("tools", ui.Box { align: .Center, gap: 4.0, pad: side(8.0, 0.0, 9.0, 9.0) }) { mut v =>
+            plain_button(mut v, "attach", .Plus, 14.0, k.muted, .Attach, k)
+            // Whom a new chat is with can be changed as long as nothing was said.
+            if s.desk.book.shelves.len() > 1 && host < s.desk.book.shelves.len() && !(s.desk.thread is .Some(t) && (t.chat.len() > 0 || t.running)) {
+                v.row("to", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 7.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 8.0, pad: side(6.0, 0.0, 7.0, 0.0) }) }) { mut v =>
+                    face(mut v, "face", s, s.desk.book.shelves[host].agent, 18.0, 5.0, k)
+                    v.text("name", hermes.short_name(name), v.style(words(SMALL, MEDIUM, k.text)))
+                    icon(mut v, "open", .Open, 11.0, k.faint)
+                }
+                v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Agents, x: e.rect.x, y: e.rect.y + e.rect.h }) }) } else { rolled(e) } }
+            }
+            chip(mut v, "model", if model.len() > 0 { model } else { "Model" }, .Models, k)
+            chip(mut v, "effort", if effort.len() > 0 { effort_name(effort) } else { "Effort" }, .Nothing, k)
+            v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Effort, x: e.rect.x, y: e.rect.y + e.rect.h }) }) } else { rolled(e) } }
+            if s.desk.thread is .Some(t) && t.filled > 0 { memory(mut v, t.filled, k) }
+            v.space()
+            if running {
+                v.row("stop", ui.Box { h: .Fixed { pt: 32.0 }, w: .Hug, align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(k.picked), hover_bg: .Some(ui.Color.mix_srgb(k.picked, k.red, 0.5)), radius: 10.0, pad: side(10.0, 0.0, 13.0, 0.0) }) }) { mut v =>
+                    v.on_click(.Stop)
+                    icon(mut v, "icon", .Stop, 14.0, k.glow)
+                    v.text("text", "Stop", v.style(words(SMALL, MEDIUM, k.text)))
+                }
+            }
+            let ready = d.text.trim_view().len() > 0 || s.enclosed.len() > 0
+            v.row("send", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { gradient: if ready { fade(ui.Color.mix_srgb(k.red, k.glow, 0.4), k.red, true) } else { fade(k.hover, k.hover, true) }, radius: 10.0, scale: if ready { 1.0 } else { 0.94 }, animate: true }), ..square(32.0) }) { mut v =>
+                v.on_click(.Submit)
+                icon(mut v, "icon", .Send, 16.0, if ready { k.white } else { k.faint })
+            }
+        }
+    }
+}
+
+/// Something that is set and can be set otherwise.
+priv fn chip(mut v: ui.View<Msg>, key: str, text: str, move m: Msg, k: Ink) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 8.0, pad: side(9.0, 0.0, 7.0, 0.0) }) }) { mut v =>
+        if !(m is .Nothing) { v.on_click(move m) }
+        v.text("text", text, v.style(words(SMALL, MEDIUM, k.muted)))
+        icon(mut v, "open", .Open, 11.0, k.faint)
+    }
+}
+
+/// The pictures that go with the message.
+priv fn enclosures(mut v: ui.View<Msg>, s: State, k: Ink) {
+    v.row("enclosed", ui.Box { gap: 8.0, pad: side(12.0, 12.0, 12.0, 0.0) }) { mut v =>
+        for i in 0..s.enclosed.len() {
+            v.stack("p$i", ui.Box { style: v.style(ui.Style { bg: .Some(k.rail), border: .Some(k.line), border_w: 1.0, radius: 10.0, clip_children: true }), ..square(64.0) }) { mut v =>
+                if s.photo(s.enclosed[i].path, 0) is .Some(p) && !p.id.is_none() {
+                    // It fills the square, whatever its shape.
+                    let scale = 64.0 / std.num.max(std.num.min(p.w, p.h), 1.0)
+                    v.image("picture", ui.Size { w: p.w * scale, h: p.h * scale }, p.id)
+                }
+                v.row("out", ui.Box { justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
+                    v.row("button", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.rail.with_alpha(0.8)), hover_bg: .Some(k.red), radius: 9.0 }), ..square(18.0) }) { mut v =>
+                        v.on_click(.Detach { n: i })
+                        icon(mut v, "icon", .Close, 10.0, k.text)
+                    }
+                }
+            }
+        }
+        v.space()
+    }
+}
+
+/// How full the model's memory of this chat is, as a ring.
+priv fn memory(mut v: ui.View<Msg>, percent: u64, k: Ink) {
+    let color = if percent >= 80 { k.brass } else { k.muted }
+    v.row("memory", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+        v.canvas_static("ring", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+            let mid = ui.canvas.Pt { x: 7.0, y: 7.0 }
+            c.arc(mid, 5.4, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 2.0, ink: k.line })
+            c.arc(mid, 5.4, -1.5708, -1.5708 + 6.2832 * std.num.min(percent, 100).to_f32() / 100.0, ui.canvas.StrokeStyle { width: 2.0, ink: color })
+        }
+        v.text("text", "$percent%", v.style(words(SMALL, PLAIN, if percent >= 80 { k.brass } else { k.faint })))
+    }
+}
+
+/// The text with its caret and selection.
+priv fn paper(mut v: ui.View<Msg>, s: State, hint: str, running: bool, k: Ink) {
+    let d = s.draft
+    let f = font(BODY, PLAIN)
+    let width = s.column() - 2.0 * COMPOSER_PAD
+    let lines = hermes.visual(d.text, width - 2.0, |x| mixed_width(mut v, x, f))
+    let on = hermes.line_of(lines, d.caret)
+    // The lines around the caret, when there are too many.
+    let first = if on >= MOST { on + 1 - MOST } else { 0 }
+    let end = std.num.min(lines.len(), first + MOST)
+    // One line more on each side, for the arrow keys.
+    let from = if first > 0 { first - 1 } else { 0 }
+    let to = std.num.min(lines.len(), end + 1)
+    let stops: Vec<Vec<(u64, f32)>> = [stops_of(mut v, d.text, lines[n].0, lines[n].1, f) for n in from..to]
+    let (a, b) = d.selection()
+    v.stack("writer", ui.Box { h: .Fixed { pt: (end - first).to_f32() * LINE + COMPOSER_PAD + 8.0 } }) { mut v =>
+        for n in first..end {
+            let y = COMPOSER_PAD + (n - first).to_f32() * LINE
+            let (la, lb) = lines[n]
+            if a < b && a <= lb && b >= la {
+                let x0 = x_at(stops[n - from], std.num.max(a, la))
+                // A selected end of line shows as a little more.
+                let x1 = x_at(stops[n - from], std.num.min(b, lb)) + if b > lb { 6.0 } else { 0.0 }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(COMPOSER_PAD + x0, y, x1 - x0, LINE), fill: k.select, radius: 2.0 })
+            }
+            mixed_line(mut v, d.text[la..lb], COMPOSER_PAD, y, LINE, f, k.text)
+        }
+        if d.text.len() == 0 { line(mut v, hint, COMPOSER_PAD + 3.0, COMPOSER_PAD, width, LINE, f, k.faint) }
+        if s.focused {
+            let x = COMPOSER_PAD + x_at(stops[on - from], d.caret)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, COMPOSER_PAD + (on - first).to_f32() * LINE + 2.0, 1.5, LINE - 4.0), fill: k.glow })
+        }
+        for n in first..end { mixed_over(mut v, s, "$n", d.text[lines[n].0..lines[n].1], COMPOSER_PAD, COMPOSER_PAD + (n - first).to_f32() * LINE, LINE, f) }
+    }
+    let hinted = s.hints is .Some(h) && h.all.len() > 0
+    v.on_input { move e => if e.kind is .Wheel { .. } { rolled(e) } else if hinted && e.kind is .Key { key: .Up | .Down | .Enter | .Tab | .Escape, .. } { hint_key(e, s) } else { heard(move e, lines, stops, from, first, end, on, d, running) } }
+}
+
+/// A key while there are suggestions.
+priv fn hint_key(e: ui.InputEvent, s: State) -> ui.Reply<Msg> {
+    let .Some(h) = s.hints else { return .Pass }
+    match e.kind {
+        .Key { key: .Up, .. } => .Send(.Suggest { by: -1 })
+        .Key { key: .Down, .. } => .Send(.Suggest { by: 1 })
+        // A command that is there as a whole is meant to be run.
+        .Key { key: .Enter, .. } => if h.all[std.num.min(h.pick, h.all.len() - 1)].text == h.word { .Send(.Submit) } else { .Send(.Accept { n: h.pick }) }
+        .Key { key: .Tab, .. } => .Send(.Accept { n: h.pick })
+        _ => .Send(.Hush)
+    }
+}
+
+priv fn x_at(stops: Vec<(u64, f32)>, at: u64) -> f32 {
+    let x: f32 = 0.0
+    for p in stops { if p.0 <= at { x = p.1 } }
+    x
+}
+
+/// The line that is drawn at `y`.
+fn line_at(y: f32, first: u64, end: u64) -> u64 {
+    if y <= COMPOSER_PAD { return first }
+    std.num.min(first + ((y - COMPOSER_PAD) / LINE).to_u64(), end - 1)
+}
+
+/// What a key or click in the composer means. Messages rather than changes, as drawing changes nothing.
+priv fn heard(move e: ui.InputEvent, lines: Vec<(u64, u64)>, stops: Vec<Vec<(u64, f32)>>, from: u64, first: u64, end: u64, on: u64, d: hermes.Draft, running: bool) -> ui.Reply<Msg> {
+    let m = e.mods
+    match e.kind {
+        .Focus => .Send(.Focus { on: true })
+        .Blur => .Send(.Focus { on: false })
+        .Mods => .Send(.Ctrl { on: m.cmd })
+        .Text { text } => .Send(.Write { text: text.clone() })
+        .Down { clicks, .. } => if clicks >= 3 { .Send(.SelectAll) } else { .Send(.Place { at: nearest(stops[line_at(e.y, first, end) - from], e.x - COMPOSER_PAD), select: m.shift }) }
+        .Key { key, .. } => match key {
+            .Enter => if m.shift || m.opt { .Send(.Write { text: "\n" }) } else { .Send(.Submit) }
+            // It comes as a key only, never as text.
+            .Space => .Send(.Write { text: " " })
+            .Backspace => .Send(.Erase { back: if m.cmd { .WordLeft } else { .Left } })
+            .Delete => .Send(.Erase { back: if m.cmd { .WordRight } else { .Right } })
+            .Left => .Send(.Move { to: if m.cmd { .WordLeft } else { .Left }, select: m.shift })
+            .Right => .Send(.Move { to: if m.cmd { .WordRight } else { .Right }, select: m.shift })
+            .Home => .Send(.Move { to: if m.cmd { .Start } else { .LineStart }, select: m.shift })
+            .End => .Send(.Move { to: if m.cmd { .End } else { .LineEnd }, select: m.shift })
+            // With these it is about another chat or agent.
+            .Up | .Down if m.opt || m.cmd => .Pass
+            .Up => if on == 0 { .Send(.Move { to: .Start, select: m.shift }) } else {
+                .Send(.Place { at: nearest(stops[on - 1 - from], x_at(stops[on - from], d.caret)), select: m.shift })
+            }
+            .Down => if on + 1 >= lines.len() { .Send(.Move { to: .End, select: m.shift }) } else {
+                .Send(.Place { at: nearest(stops[on + 1 - from], x_at(stops[on - from], d.caret)), select: m.shift })
+            }
+            .Escape => if running { .Send(.Stop) } else { .Send(.Away) }
+            .Char { ch } => {
+                if !m.cmd { return .Pass }
+                if ch == 97 { .Send(.SelectAll) } else if ch == 99 { .Send(.Copy { cut: false }) } else if ch == 120 { .Send(.Copy { cut: true }) } else if ch == 118 { .Send(.Paste) } else if ch == 122 { .Send(if m.shift { .Redo } else { .Undo }) } else { .Pass }
+            }
+            _ => .Pass
+        }
+        _ => .Pass
+    }
+}

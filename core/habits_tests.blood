@@ -1,0 +1,20 @@
+/// What is remembered.
+namespace hermes
+
+test "habits survive the way to the disk and back, and nonsense does not" {
+    provide { std.sys.Host } {
+        let folder = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/khorne-habits-test-${std.sys.Clock.wall().ns}"
+        let path = "$folder/khorne/window.json"
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        assert habits_at(path) == Habits {}
+        let h = Habits { w: 1500, h: 900, full: true, zoom: 125, narrow: true, beside: 700, left: 99, undone: ["default/a"] }
+        assert h.keep(path) && habits_at(path) == h
+        assert h.keep(path) && !(try std.sys.Fs.exists("$path.new")).is_err()
+    }
+    assert habits_of("{\"w\": 3, \"zoom\": 77, \"later\": true}") == Habits { w: 640 }
+    assert habits_of("not json") == Habits {}
+}
+
+test "zooming goes from step to step and stops at the ends" {
+    assert zoomed(100, true) == 110 && zoomed(100, false) == 90 && zoomed(160, true) == 160 && zoomed(80, false) == 80
+}

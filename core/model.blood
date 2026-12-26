@@ -1,0 +1,320 @@
+/// What is known of Hermes, in the words of the window: agents, their chats, and what is said in one.
+namespace hermes
+
+/// One of Hermes' agents. Hermes calls them profiles.
+@derive(std.Eq)
+pub struct Agent {
+    /// What it is called on the wire and on the command line.
+    pub name: str
+    /// What it is called on the screen.
+    pub title: str
+    /// Its folder.
+    pub home: str
+    pub model: str = ""
+    pub is_default: bool = false
+    pub has_face: bool = false
+}
+
+/// What a chat is up to. Times are in seconds since 1970, 0 when unknown.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Doing {
+    Idle
+    Working { since: i64 }
+    /// It asked something and goes on once it is answered.
+    Waiting { since: i64 }
+}
+
+@derive(std.Eq)
+pub struct Chat {
+    pub id: str
+    pub title: str
+    /// Where it was started, such as `desktop`, `cli`, `telegram` or `cron`.
+    pub source: str = ""
+    pub model: str = ""
+    /// When something was last said in it.
+    pub at: i64 = 0
+    /// The same moment as the clock on the wall shows it, for sorting it into days.
+    pub local: i64 = 0
+    pub pinned: bool = false
+    /// The gateway has it loaded, so that it can be followed without changing anything.
+    pub live: bool = false
+    pub doing: Doing = .Idle
+    /// The first thing asked in it, and the last answer, shortened by Hermes.
+    pub ask: str = ""
+    pub reply: str = ""
+    pub folder: str = ""
+    pub branch: str = ""
+    pub count: u64 = 0
+    /// Until when it is kept in the lists although Hermes does not name it: it was only just begun.
+    pub fresh: i64 = 0
+}
+
+/// What a chat is called until it has a name.
+pub const UNNAMED: str = "New chat"
+
+/// Whether nobody typed it: Hermes runs these on a schedule.
+pub fn Chat.is_scheduled(c: Chat) -> bool { c.source == "cron" }
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum ToolState { Running, Done, Failed }
+
+/// One thing in a chat.
+@derive(std.Eq)
+pub enum Item {
+    /// `at` is in seconds since 1970, 0 when unknown; `row` is its number in Hermes' store, 0 until it has one.
+    User { text: str, at: i64 = 0, row: u64 = 0, pictures: Vec<str> = Vec.new() }
+    Agent { text: str, row: u64 = 0 }
+    Thought { text: str }
+    /// `files` are those it changed, `diff` is how.
+    Tool { id: str, name: str, about: str, state: ToolState, millis: u64, result: str, files: Vec<str> = Vec.new(), diff: str = "" }
+    Note { text: str }
+    Trouble { text: str }
+    /// What a command answered. It is no part of the chat.
+    Answer { command: str, text: str }
+}
+
+/// What a chat works with. Empty is what the agent works with by itself.
+@derive(std.Eq, std.Show)
+pub struct Fit { pub model: str = "", pub provider: str = "", pub effort: str = "" }
+
+/// A picture that goes with a message. `data` is the file in Base64.
+@derive(std.Eq)
+pub struct Enclosed { pub path: str, pub data: str }
+
+/// Somebody who offers models.
+@derive(std.Eq)
+pub struct Supply { pub slug: str, pub name: str, pub models: Vec<str> }
+
+/// Something that can be typed after a `/`: a command of Hermes, or a skill.
+@derive(std.Eq)
+pub struct Command { pub name: str, pub about: str, pub is_skill: bool }
+
+/// A change to a chat as a whole.
+@derive(std.Eq)
+pub enum Change {
+    Rename { title: str }
+    Archive
+    Delete
+    /// A new chat that begins like this one.
+    Branch
+    Fit(Fit)
+    /// Forgets everything from the message `row` on, and goes on with `text` in its place.
+    Rewind { row: u64, text: str }
+    /// Has what was said so far summarized, to make room.
+    Compress
+}
+
+/// Something the agent waits for.
+@derive(std.Eq)
+pub struct Question {
+    pub id: str
+    pub generation: u64
+    /// Leave to do something, rather than a question with an answer of its own.
+    pub approval: bool
+    pub text: str
+    /// What it wants to run.
+    pub command: str = ""
+    pub choices: Vec<str> = Vec.new()
+}
+
+/// A chat as it is when it is opened.
+@derive(std.Eq)
+pub struct Opening {
+    pub chat: str
+    pub items: Vec<Item>
+    /// What to ask for the page before this one with.
+    pub older: Option<str> = .None
+    pub attached: bool = false
+    pub running: bool = false
+    /// When the turn under way started, in seconds since 1970; 0 when that is not known.
+    pub since: i64 = 0
+    pub generation: u64 = 0
+    pub questions: Vec<Question> = Vec.new()
+    pub model: str = ""
+    pub provider: str = ""
+    pub effort: str = ""
+    pub folder: str = ""
+}
+
+/// One step of a turn, as it happens.
+@derive(std.Eq)
+pub enum Step {
+    Started
+    /// More of the reply.
+    More { text: str }
+    /// The reply up to here is `text`; what comes next is a new one.
+    Said { text: str }
+    Thinking { text: str }
+    Preparing { tool: str }
+    ToolStarted { id: str, name: str, about: str }
+    ToolEnded { id: str, name: str, about: str, failed: bool, millis: u64, result: str, files: Vec<str> = Vec.new(), diff: str = "" }
+    Asked(Question)
+    Settled { id: str }
+    /// Somebody's message is being worked on; `ours` when it was sent from here.
+    Heard { text: str, ours: bool }
+    /// `row` is the number of the message it answered.
+    Ended { text: str, trouble: Option<str>, row: u64 = 0 }
+    /// How full the model's memory is, in percent.
+    Filled { percent: u64 }
+    /// Steps were missed; the chat has to be opened again.
+    Lost
+}
+
+/// What an agent's gateway says.
+@derive(std.Eq)
+pub enum Event {
+    Up
+    Down { why: str, absent: bool }
+    Agents(Vec<Agent>)
+    /// The picture of agent `name`, as PNG, JPEG or WebP.
+    Face { name: str, file: Vec<u8> }
+    /// All chats there are.
+    Chats(Vec<Chat>)
+    Doings(Vec<(str, Doing)>)
+    /// What a chat that nobody has open waits for. None when it is a question that needs words.
+    Wants { chat: str, question: Option<Question> }
+    Opened(Opening)
+    /// The page before the first item there was.
+    Earlier { chat: str, items: Vec<Item>, older: Option<str> }
+    Turn { chat: str, generation: u64, step: Step }
+    /// What happened in the turn under way before anybody listened. `asked` is the message it answers when
+    /// all of its steps are here; otherwise these are the last ones.
+    Caught { chat: str, generation: u64, asked: Option<str>, steps: Vec<Step> }
+    /// The chat that was begun with `key` exists now.
+    Begun { key: u64, chat: str }
+    NotBegun { key: u64, why: str }
+    /// Hermes calls the chat `to` from now on.
+    Moved { chat: str, to: str }
+    Titled { chat: str, title: str }
+    Pinned { chat: str, on: bool }
+    /// It is not in the lists anymore.
+    Gone { chat: str }
+    /// The chat `to` begins like `chat`.
+    Branched { chat: str, to: str }
+    Fitted { chat: str, fit: Fit, folder: str }
+    /// Who offers which models to this agent, and what it uses by itself.
+    Models { all: Vec<Supply>, own: Fit }
+    Commands(Vec<Command>)
+    /// What is planned.
+    Jobs(Vec<Job>)
+    /// What a command answered.
+    Answered { chat: str, command: str, text: str }
+    /// The agent wants this to be seen beside the chat: a file or a page of the web.
+    Preview { chat: str, target: str }
+    /// Something that was asked for did not work. `chat` is empty when it is about none.
+    Problem { chat: str, text: str }
+}
+
+/// What an agent's gateway is asked for.
+@derive(std.Eq)
+pub enum Order {
+    /// Tries again now rather than later.
+    Knock
+    /// Starts the gateway.
+    Launch
+    /// Reads a chat without touching it, or follows it when it is live.
+    Open { chat: str, live: bool }
+    Earlier { chat: str, older: str }
+    /// The window looks at something else now. The chat goes on by itself.
+    Leave { chat: str }
+    Say { chat: str, text: str, attached: bool, enclosed: Vec<Enclosed> = Vec.new() }
+    /// A new chat with its first message.
+    Begin { key: u64, text: str, fit: Fit = Fit {}, enclosed: Vec<Enclosed> = Vec.new() }
+    Change { chat: str, what: Change }
+    Models
+    Commands
+    /// Runs `text`, which begins with a `/`.
+    Command { chat: str, text: str, attached: bool }
+    Stop { chat: str, generation: u64 }
+    Approve { chat: str, generation: u64, question: str, choice: str }
+    Answer { chat: str, generation: u64, question: str, text: str }
+    /// Answers a question of a chat that is not open.
+    Settle { chat: str, question: str, choice: str }
+    Pin { chat: str, on: bool }
+    Portrait { name: str }
+}
+
+/// The first line of `s` that says something, no longer than `most` characters.
+pub fn first_line(s: str, most: u64) -> str {
+    for line in s.split("\n") {
+        let t = line.trim()
+        if t.len() == 0 { continue }
+        let n: u64 = 0
+        let i: u64 = 0
+        while i < t.len() && n < most {
+            i += 1
+            while i < t.len() && !t.is_char_boundary(i) { i += 1 }
+            n += 1
+        }
+        return if i < t.len() { "${t[0..i].clone().trim_end()}…" } else { t }
+    }
+    ""
+}
+
+/// `s` as a screen shows it: without the marks that color a terminal, and with blanks for tabs.
+pub fn printable(s: str) -> str {
+    let out = ""
+    let column: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 0x1b {
+            i = after_escape(s, i)
+            continue
+        }
+        let j = i + 1
+        while j < s.len() && !s.is_char_boundary(j) { j += 1 }
+        if c == '\t' {
+            let n = 4 - column % 4
+            out.push(std.text.repeat(" ", n))
+            column += n
+        } else if c == '\n' {
+            out.push("\n")
+            column = 0
+        } else if c >= ' ' && c != 0x7f {
+            out.push(s[i..j])
+            column += 1
+        }
+        i = j
+    }
+    out
+}
+
+/// Where the escape sequence that starts at `i` is over.
+priv fn after_escape(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let j = i + 1
+    if j >= n { return n }
+    let kind = s.byte(j)
+    j += 1
+    // Colors and cursor moves end with a letter, titles and links with a bell or another escape.
+    if kind == '[' { while j < n && (s.byte(j) < '@' || s.byte(j) > '~') { j += 1 } } else if kind == ']' {
+        while j < n && s.byte(j) != 0x07 && s.byte(j) != 0x1b { j += 1 }
+        if j < n && s.byte(j) == 0x1b { j += 1 }
+    } else { return std.num.min(j, n) }
+    std.num.min(j + 1, n)
+}
+
+/// What an agent is called where everything is an agent: `Lumiverse Agent` is `Lumiverse`.
+pub fn short_name(title: str) -> str { if title.len() > 6 && title.ends_with(" Agent") { title[0..title.len() - 6].clone() } else { title.clone() } }
+
+/// Whether `s` is a change to a file rather than anything else.
+pub fn is_diff(s: str) -> bool { s.contains("\n@@ ") || s.starts_with("@@ ") || (s.starts_with("--- ") && s.contains("\n+++ ")) }
+
+/// The first letter of a name.
+pub fn initial(name: str) -> str {
+    let i: u64 = 1
+    while i < name.len() && !name.is_char_boundary(i) { i += 1 }
+    if name.len() == 0 { "" } else { name[0..i].clone() }
+}
+
+/// `lumiverse-agent` as `Lumiverse Agent`.
+pub fn spoken(name: str) -> str {
+    let words: Vec<str> = Vec.new()
+    for w in name.replace("_", "-").split("-") {
+        if w.len() == 0 { continue }
+        let first = w.byte(0)
+        words.push(if first >= 'a' && first <= 'z' { "${w[0..1].clone().upper()}${w[1..w.len()]}" } else { w.clone() })
+    }
+    std.text.join(words, " ")
+}

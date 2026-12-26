@@ -1,0 +1,489 @@
+--- a/ui/linux/shell_linux.c
++++ b/ui/linux/shell_linux.c
+@@ -1216,6 +1216,10 @@
+             int t = ms_until(s->rep_next_ns, now);
+             if (t < timeout) timeout = t;
+         }
++        if (s->fling_ns) {
++            int t = ms_until(s->fling_ns + TICK_NS, now);
++            if (t < timeout) timeout = t;
++        }
+         if (s->dead) {
+             // Its fd would report hangup at once on every read: sleep out the wait, never spin.
+             (void)ui_linux_poll_fds(s, host, NULL, timeout);
+@@ -1245,6 +1249,7 @@
+             s->rep_next_ns = now + 1000000000uLL / (uint64_t)s->rep_rate;
+         }
+     }
++    if (s->fling_ns && inbox_empty && now >= s->fling_ns + TICK_NS) fling_on(s, now);
+     if (drive_ticks && now >= s->next_tick_ns) {
+         push(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
+         s->next_tick_ns = now + TICK_NS;
+@@ -2106,6 +2111,20 @@
+     return 1uLL;
+ }
+ 
++// khorne: see UI_WINDOW_* and UI_STATE_* in shell_linux.h. Nothing happens, and 0 is answered, where the
++// window manager draws the frame.
++uint64_t blood_ui_window_frame(uint64_t host, uint64_t pt) {
++    BORROW_SHELL(s, host);
++    return s && s->kind == UI_SURFACE_WAYLAND ? wayland_window_frame(s, pt) : 0u;
++}
++uint64_t blood_ui_window_state(uint64_t host) {
++    BORROW_SHELL(s, host);
++    return s && s->kind == UI_SURFACE_WAYLAND ? wayland_window_state(s) : 0u;
++}
++uint64_t blood_ui_window_op(uint64_t host, uint64_t op) {
++    BORROW_SHELL(s, host);
++    return s && s->kind == UI_SURFACE_WAYLAND ? wayland_window_op(s, op) : 0u;
++}
+ uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
+     return blood_linux_post_event(host, kind, mods, a, b);
+@@ -2241,11 +2260,13 @@
+     if (scale_milli > 1600uLL) scale_milli = 1600uLL;
+     float next_ui = (float)scale_milli / 1000.0f;
+     if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1u;
++    float before = ui_scale_of(s);
+     s->ui_scale = next_ui;
+     sync_wayland_min_size(s);
+     sync_x11_min_size(s);
+     configure_x11_window_size(s);
+     resize_gpu_for_shell(s);
++    if (s->kind == UI_SURFACE_WAYLAND) wayland_keep_size(s, before);
+     return 1u;
+ }
+ 
+@@ -2578,6 +2599,9 @@
+ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
+     (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
+ }
++uint64_t blood_ui_window_frame(uint64_t host, uint64_t pt) { (void)host; (void)pt; return 0u; }
++uint64_t blood_ui_window_state(uint64_t host) { (void)host; return 0u; }
++uint64_t blood_ui_window_op(uint64_t host, uint64_t op) { (void)host; (void)op; return 0u; }
+ uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
+     return blood_linux_post_event(host, kind, mods, a, b);
+--- a/ui/linux/shell_linux.h
++++ b/ui/linux/shell_linux.h
+@@ -47,6 +47,17 @@
+ #include <xkbcommon/xkbcommon-compose.h>
+ #include <xkbcommon/xkbcommon-keysyms.h>
+ 
++// khorne: a window that draws its own frame, for compositors that draw none (GNOME).
++#define UI_STATE_MAXIMIZED   1u
++#define UI_STATE_FULLSCREEN  2u
++#define UI_STATE_TILED       4u
++#define UI_STATE_ACTIVE      8u
++#define UI_STATE_OWN_FRAME   128u
++#define UI_WINDOW_MOVE       1u
++#define UI_WINDOW_MINIMIZE   2u
++#define UI_WINDOW_MAXIMIZE   3u
++#define UI_WINDOW_RESIZE     16u // plus the edges: 1 top, 2 bottom, 4 left, 8 right
++
+ #ifndef UI_LINUX_A11Y_ENABLED
+ #define UI_LINUX_A11Y_ENABLED 0
+ #endif
+@@ -147,6 +158,11 @@
+     struct wp_cursor_shape_manager_v1 *cur_mgr;
+     struct wp_cursor_shape_device_v1 *cur_dev;
+     uint32_t              cur_kind;
++    // khorne: what a window that draws its own frame has to know.
++    uint32_t              press_serial;  // of the last pointer press; a move or resize names it
++    uint32_t              pending_state; // UI_STATE_* of the configure on its way
++    uint32_t              top_state;     // ... and of the last one acked
++    int32_t               frame_pt;      // room for the shadow around the window, in points
+     uint32_t              ptr_serial;
+     bool                  ptr_inside;
+     bool                  ptr_down;
+@@ -185,6 +201,14 @@
+     bool                  acked_full; // the last acked configure was fullscreen
+     double                ptr_x, ptr_y;
+     bool                  axis_fine;
++    // khorne: a scroll with fingers goes on for a while when they are lifted, as the Mac's does by itself.
++    struct { uint64_t ns; double by[2]; } fingers[16]; // the last moves, across and down, oldest first
++    uint32_t              fingers_n;
++    bool                  fingers_up;  // the next move begins a new scroll
++    double                fling_v[2];  // points a second
++    double                fling_rest[2];
++    double                fling_x, fling_y; // where the pointer was
++    uint64_t              fling_ns;    // when the last piece of it was sent; 0 when nothing moves
+ 
+     // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
+     struct xkb_context   *xkb_ctx;
+@@ -325,6 +349,10 @@
+ UI_LINUX_INTERNAL bool     wayland_frame_ready(LinuxShell *s);
+ UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s);
+ UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
++// khorne: a window that draws its own frame.
++UI_LINUX_INTERNAL uint64_t wayland_window_frame(LinuxShell *s, uint64_t pt);
++UI_LINUX_INTERNAL uint64_t wayland_window_state(const LinuxShell *s);
++UI_LINUX_INTERNAL uint64_t wayland_window_op(LinuxShell *s, uint64_t op);
+ UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
+ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
+ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
+--- a/ui/linux/text_linux.c
++++ b/ui/linux/text_linux.c
+@@ -44,6 +44,9 @@
+ #define GLYPH_SINGLE_BIN_PX 128u
+ // The fallback face takes the slot after the last registrable one.
+ #define FALLBACK_SLOT UI_FACE_SLOTS
++// khorne: and after it come the faces for what neither it nor the face asked for has.
++#define MORE_FACES 12u
++#define MORE_SLOT(i) (FALLBACK_SLOT + 1u + (uint32_t)(i))
+ 
+ // Where a face slot's glyphs come from: a font file and the face inside it.
+ typedef struct {
+@@ -72,12 +75,13 @@
+     bool     used;
+ } GlyphEntry;
+ 
+-// One shaped glyph: its id in its face (the fallback face when fb), its advance and offsets in pixels.
++// One shaped glyph: its id in its face (the fallback face when fb is 1, khorne's face fb - 2 when it is
++// more), its advance and offsets in pixels.
+ typedef struct {
+     uint32_t gid;
+     uint32_t cluster;
+     float    adv, dx, dy;
+-    bool     fb;
++    uint8_t  fb;
+ } Shaped;
+ 
+ // One cached shaped run: keyed by (font_key, fb_key, byte_len, bytes[0..byte_len]).
+@@ -107,6 +111,8 @@
+     float        scale;
+     FaceFile     faces[UI_FACE_SLOTS];
+     FaceFile     fallback;
++    FaceFile     more[MORE_FACES];
++    uint32_t     more_n;
+     SizedFont    fonts[FONT_CACHE];
+     uint64_t     clock;
+     GlyphEntry   glyphs[GLYPH_CAP];
+@@ -276,22 +282,40 @@
+     return found.set;
+ }
+ 
++// khorne: which of t's further faces has cp; -1 when no font here does.
++static int more_face(UiText *t, uint32_t cp) {
++    FaceFile f = { .set = true };
++    if (!ui_linux_face_for(cp, f.path, sizeof(f.path), &f.index)) return -1;
++    for (uint32_t i = 0; i < t->more_n; i++) {
++        if (t->more[i].index == f.index && strcmp(t->more[i].path, f.path) == 0) return (int)i;
++    }
++    if (t->more_n >= MORE_FACES) return -1;
++    t->more[t->more_n] = f;
++    return (int)t->more_n++;
++}
++
+ // Slot 'slot' at 'size_milli', made on first use and kept in a small LRU; a slot nobody filled
+ // is the regular sans.
++static SizedFont *get_font_q4(UiText *t, uint32_t slot, uint32_t px_q4);
+ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
+     // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
+     if (!t || size_milli == 0u) return NULL;
++    float pt = (float)size_milli / 16.0f;
++    if (pt < 6.0f) pt = 6.0f;
++    float q4 = roundf(pt * t->scale * 4.0f);
++    return get_font_q4(t, slot, q4 < 24.0f ? 24u : (q4 > 65535.0f ? 65535u : (uint32_t)q4));
++}
++
++static SizedFont *get_font_q4(UiText *t, uint32_t slot, uint32_t px_q4) {
+     const FaceFile *ff;
+     if (slot == FALLBACK_SLOT) {
+         ff = &t->fallback;
++    } else if (slot > FALLBACK_SLOT && slot - FALLBACK_SLOT - 1u < t->more_n) {
++        ff = &t->more[slot - FALLBACK_SLOT - 1u];
+     } else {
+         if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) slot = 0;
+         ff = &t->faces[slot];
+     }
+-    float pt = (float)size_milli / 16.0f;
+-    if (pt < 6.0f) pt = 6.0f;
+-    float q4 = roundf(pt * t->scale * 4.0f);
+-    uint32_t px_q4 = q4 < 24.0f ? 24u : (q4 > 65535.0f ? 65535u : (uint32_t)q4);
+     uint32_t key = (slot << 16) | px_q4;
+     uint32_t free_ix = FONT_CACHE, cold = FONT_CACHE;
+     for (uint32_t i = 0; i < FONT_CACHE; i++) {
+@@ -493,12 +517,21 @@
+             .gid = info[i].codepoint, .cluster = info[i].cluster,
+             .adv = (float)pos[i].x_advance / 64.0f,
+             .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
+-            .fb = false,
++            .fb = 0u,
+         };
++        uint32_t cp = g.gid == 0 ? ui_utf8_scalar_at(s, len, g.cluster) : 0u;
+         if (g.gid == 0 && fb) {
+             FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(s, len, g.cluster));
+             if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
+-                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = true };
++                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = 1u };
++            }
++        }
++        if (g.gid == 0 && cp > 0x7Fu) {
++            int m = more_face(t, cp);
++            SizedFont *mf = m >= 0 ? get_font_q4(t, MORE_SLOT(m), f->key & 0xFFFFu) : NULL;
++            FT_UInt mg = mf ? FT_Get_Char_Index(mf->ft, cp) : 0u;
++            if (mg && FT_Load_Glyph(mf->ft, mg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                g = (Shaped){ .gid = mg, .cluster = g.cluster, .adv = (float)mf->ft->glyph->advance.x / 64.0f, .fb = (uint8_t)(2 + m) };
+             }
+         }
+         t->shaped[i] = g;
+@@ -572,7 +605,8 @@
+     float pen = x_px;
+     for (uint32_t i = i0; i < i1; i++) {
+         const Shaped *g = &shaped[i];
+-        emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
++        SizedFont *from = g->fb == 0u ? f : (g->fb == 1u ? fb : get_font_q4(t, MORE_SLOT(g->fb - 2u), f->key & 0xFFFFu));
++        if (from) emit_glyph(t, em, from, g->gid, pen + g->dx, base_px, g->dy);
+         pen += g->adv;
+     }
+ }
+--- a/ui/linux/ui_linux.h
++++ b/ui/linux/ui_linux.h
+@@ -116,6 +116,8 @@
+ #define UI_FACE_TABULAR_MONO 6u
+ #define UI_FACE_USER         16u
+ #define UI_FACE_SLOTS   256u
++// khorne: the font file for a character that neither a face nor the fallback has (khorne_fonts.c).
++bool ui_linux_face_for(uint32_t cp, char *path, size_t cap, int *index);
+ // TextRun.align: bits 0..1 horizontal align (0..2), bit 2 trim cap, bit 3 banded (clip lane 1
+ // holds draw band), bits 4..5 backdrop polarity, bit 6 clip-indexed, bit 7 overlay.
+ #ifndef UI_RUN_ON_LIGHT
+--- a/ui/linux/wayland_linux.c
++++ b/ui/linux/wayland_linux.c
+@@ -472,6 +472,7 @@
+     if (s->no_key) return;
+     uint32_t kc = key + 8u;
+     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
++        s->fling_ns = 0;
+         wl_clip_set_serial(s, ser);
+         key_down(s, kc);
+         if (s->xkb_map && s->rep_rate > 0 && xkb_keymap_key_repeats(s->xkb_map, kc)) {
+@@ -566,32 +567,90 @@
+     double us = (double)ui_scale_of(s);
+     s->ptr_x = wl_fixed_to_double(x) / us;
+     s->ptr_y = wl_fixed_to_double(y) / us;
++    if (s->fling_ns && fabs(s->ptr_x - s->fling_x) + fabs(s->ptr_y - s->fling_y) > 24.0) s->fling_ns = 0;
+     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+ }
+ // A press and a release carry the point they happened at, so the host can tell a click from a drag.
+ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, uint32_t button, uint32_t state) {
+     (void)p; (void)t;
+     LinuxShell *s = d;
+-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
++    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
++        s->fling_ns = 0;
++        wl_clip_set_serial(s, ser);
++        s->press_serial = ser;
++    }
+     if (button == 0x110u) {
+         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++    } else if (button == 0x111u || button == 0x112u) {
++        // khorne: the right and the middle one, as BUTTON_MASK in window/core.blood has them.
++        push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | (button == 0x111u ? 1u << 16 : 2u << 16), s->ptr_x, s->ptr_y);
+     }
+ }
+ // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
+ static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
+     (void)p; (void)t;
+     LinuxShell *s = d;
+-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+-    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
+-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st), .b = clamp_fp16(dy), .t_ns = mono_ns() });
++    // khorne: sideways too, and with a word on whether it comes from fingers (WHEEL_PRECISE).
++    double by = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
++    bool down = axis == WL_POINTER_AXIS_VERTICAL_SCROLL;
++    s->fling_ns = 0;
++    if (s->axis_fine) {
++        const uint32_t cap = sizeof s->fingers / sizeof s->fingers[0];
++        if (s->fingers_up) s->fingers_n = 0;
++        s->fingers_up = false;
++        if (s->fingers_n == cap) memmove(s->fingers, s->fingers + 1, --s->fingers_n * sizeof s->fingers[0]);
++        s->fingers[s->fingers_n].ns = mono_ns();
++        s->fingers[s->fingers_n].by[down] = by;
++        s->fingers[s->fingers_n++].by[!down] = 0.0;
++    }
++    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st) | (s->axis_fine ? 0x00400000u : 0u), .a = down ? 0 : clamp_fp16(by), .b = down ? clamp_fp16(by) : 0, .t_ns = mono_ns() });
+ }
+ static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+ static void ptr_source(void *d, struct wl_pointer *p, uint32_t source) {
+     (void)p;
+     ((LinuxShell *)d)->axis_fine = source == WL_POINTER_AXIS_SOURCE_FINGER || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+ }
+-static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) { (void)d; (void)p; (void)t; (void)axis; }
++// khorne: the fingers were lifted. How fast they were in the end says how far it still goes.
++static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) {
++    (void)p; (void)t;
++    LinuxShell *s = d;
++    if (!s->axis_fine || s->fingers_n < 2) return;
++    uint64_t now = mono_ns();
++    bool down = axis == WL_POINTER_AXIS_VERTICAL_SCROLL;
++    double sum = 0.0;
++    uint64_t from = now;
++    for (uint32_t i = s->fingers_n; i-- > 0 && now - s->fingers[i].ns < 120000000uLL;) {
++        from = s->fingers[i].ns;
++        sum += s->fingers[i].by[down];
++    }
++    // Fingers that rested before they were lifted throw nothing.
++    bool rested = now - s->fingers[s->fingers_n - 1].ns > 50000000uLL;
++    double v = rested || now - from < 8000000uLL ? 0.0 : sum / ((double)(now - from) / 1e9);
++    if (fabs(v) < 80.0) v = 0.0;
++    if (!s->fling_ns) s->fling_v[!down] = 0.0;
++    s->fling_v[down] = v > 9000.0 ? 9000.0 : v < -9000.0 ? -9000.0 : v;
++    s->fling_rest[0] = s->fling_rest[1] = 0.0;
++    s->fling_x = s->ptr_x;
++    s->fling_y = s->ptr_y;
++    s->fingers_up = true;
++    s->fling_ns = s->fling_v[0] != 0.0 || s->fling_v[1] != 0.0 ? now : 0;
++}
++// khorne: the next piece of a scroll that goes on by itself, slower and slower.
++static void fling_on(LinuxShell *s, uint64_t now) {
++    double x = (double)(now - s->fling_ns) / 1e9 / 0.3;
++    if (x > 0.2) x = 0.2;
++    double left = 1.0 / (1.0 + x + x * x / 2.0);
++    int32_t by[2];
++    for (int i = 0; i < 2; i++) {
++        double pt = s->fling_v[i] * 0.3 * (1.0 - left) + s->fling_rest[i];
++        by[i] = clamp_fp16(pt);
++        s->fling_rest[i] = pt - (double)by[i] / 16.0;
++        s->fling_v[i] *= left;
++    }
++    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = 0x00400000u, .a = by[0], .b = by[1], .t_ns = now });
++    s->fling_ns = fabs(s->fling_v[0]) < 14.0 && fabs(s->fling_v[1]) < 14.0 ? 0 : now;
++}
+ static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) { (void)d; (void)p; (void)axis; (void)v; }
+ static const struct wl_pointer_listener ptr_l = {
+     .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
+@@ -723,9 +782,14 @@
+     s->pending_w = w;
+     s->pending_h = h;
+     s->pending_full = false;
++    s->pending_state = 0u;
+     const uint32_t *st;
+     wl_array_for_each(st, states) {
+         if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) s->pending_full = true;
++        if (*st == XDG_TOPLEVEL_STATE_MAXIMIZED) s->pending_state |= UI_STATE_MAXIMIZED;
++        if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) s->pending_state |= UI_STATE_FULLSCREEN;
++        if (*st == XDG_TOPLEVEL_STATE_ACTIVATED) s->pending_state |= UI_STATE_ACTIVE;
++        if (*st >= 5u && *st <= 8u) s->pending_state |= UI_STATE_TILED; // tiled left, right, top, bottom
+     }
+ }
+ static void top_close(void *d, struct xdg_toplevel *t) {
+@@ -739,15 +803,48 @@
+     return pt < 1L ? 1u : (pt > 16384L ? 16384u : (uint32_t)pt);
+ }
+ 
++// khorne: the room around the window. There is none where the window meets the edges of the screen.
++static int32_t wayland_frame(const LinuxShell *s) {
++    return (s->top_state & (UI_STATE_MAXIMIZED | UI_STATE_FULLSCREEN | UI_STATE_TILED)) ? 0 : s->frame_pt;
++}
++// Tells the compositor which part of the surface is the window, and where the pointer reaches it: the
++// window and a border to resize it by, not the shadow. Both take effect with the next frame.
++static void wayland_apply_frame(LinuxShell *s) {
++    if (!s->xdg_surf || !s->wl_comp || s->frame_pt <= 0) return;
++    float us = ui_scale_of(s);
++    int32_t m = (int32_t)lroundf((float)wayland_frame(s) * us);
++    int32_t w = (int32_t)lroundf((float)s->w_pt * us), h = (int32_t)lroundf((float)s->h_pt * us);
++    int32_t grip = m < 10 ? m : 10;
++    if (w <= 2 * m || h <= 2 * m) return;
++    xdg_surface_set_window_geometry(s->xdg_surf, m, m, w - 2 * m, h - 2 * m);
++    struct wl_region *r = wl_compositor_create_region(s->wl_comp);
++    if (!r) return;
++    wl_region_add(r, m - grip, m - grip, w - 2 * (m - grip), h - 2 * (m - grip));
++    wl_surface_set_input_region(s->wl_surf, r);
++    wl_region_destroy(r);
++}
++
++// khorne: after a change of scale the window is as big on the screen as it was, with room for fewer or more points.
++static void wayland_keep_size(LinuxShell *s, float before) {
++    float m = 2.0f * (float)wayland_frame(s), by = before / ui_scale_of(s);
++    set_size(s, (uint32_t)lroundf(((float)s->w_pt - m) * by + m), (uint32_t)lroundf(((float)s->h_pt - m) * by + m));
++    wayland_apply_frame(s);
++}
++
+ static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
+     LinuxShell *s = d;
+     xdg_surface_ack_configure(xs, ser);
++    bool other = s->top_state != s->pending_state;
++    s->top_state = s->pending_state;
+     // Only a change is news: a configure sent before a fullscreen request repeats the old state.
+     if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
+     s->configured = true;
+     if (s->pending_w > 0 && s->pending_h > 0) {
+-        set_size(s, wayland_points(s, s->pending_w), wayland_points(s, s->pending_h));
++        uint32_t m = 2u * (uint32_t)wayland_frame(s);
++        set_size(s, wayland_points(s, s->pending_w) + m, wayland_points(s, s->pending_h) + m);
+     }
++    wayland_apply_frame(s);
++    if (other) ui_linux_request_repaint(s);
+ }
+ static const struct xdg_surface_listener surf_l = { .configure = surf_configure };
+ 
+@@ -1285,6 +1382,45 @@
+     if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
+ }
+ 
++// khorne: from here on the window draws its own frame, with 'pt' points around it for the shadow.
++UI_LINUX_INTERNAL uint64_t wayland_window_frame(LinuxShell *s, uint64_t pt) {
++    if (s->dead || !s->xdg_top || pt > 64u) return 0;
++    int32_t was = wayland_frame(s);
++    s->frame_pt = (int32_t)pt;
++    // The room is added to the window, not taken from it.
++    int32_t more = 2 * (wayland_frame(s) - was);
++    if (more) set_size(s, (uint32_t)((int32_t)s->w_pt + more), (uint32_t)((int32_t)s->h_pt + more));
++    if (s->deco) zxdg_toplevel_decoration_v1_set_mode(s->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
++    if (s->gpu) ui_gpu_enable_transparency(s->gpu);
++    wayland_apply_frame(s);
++    ui_linux_request_repaint(s);
++    return 1;
++}
++UI_LINUX_INTERNAL uint64_t wayland_window_state(const LinuxShell *s) {
++    return !s->dead && s->xdg_top && s->frame_pt > 0 ? (uint64_t)(s->top_state | UI_STATE_OWN_FRAME) : 0u;
++}
++// What a title bar does. The compositor takes the pointer for a move or a resize, and no release ever
++// comes, so the button counts as let go outside the window.
++UI_LINUX_INTERNAL uint64_t wayland_window_op(LinuxShell *s, uint64_t op) {
++    if (s->dead || !s->xdg_top) return 0;
++    bool grabs = op == UI_WINDOW_MOVE || op >= UI_WINDOW_RESIZE;
++    if (grabs) {
++        if (!s->wl_seat || !s->ptr_down) return 0;
++        s->ptr_down = false;
++        push_point(s, EV_UP, xkb_mods(s->xkb_st), -1.0, -1.0);
++    }
++    if (op == UI_WINDOW_MOVE) xdg_toplevel_move(s->xdg_top, s->wl_seat, s->press_serial);
++    else if (op == UI_WINDOW_MINIMIZE) xdg_toplevel_set_minimized(s->xdg_top);
++    else if (op == UI_WINDOW_MAXIMIZE) {
++        if (s->top_state & UI_STATE_MAXIMIZED) xdg_toplevel_unset_maximized(s->xdg_top);
++        else xdg_toplevel_set_maximized(s->xdg_top);
++    } else if (op > UI_WINDOW_RESIZE && op <= UI_WINDOW_RESIZE + 10u) {
++        xdg_toplevel_resize(s->xdg_top, s->wl_seat, s->press_serial, (uint32_t)(op - UI_WINDOW_RESIZE));
++    } else return 0;
++    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
++    return 1;
++}
++
+ UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s) {
+     if (s->dead || !s->xdg_base) return 0;
+     // A shown window leaves the state it is in, so a refused request can be made again. A hidden one
+--- a/ui/linux/wgpu_linux.c
++++ b/ui/linux/wgpu_linux.c
+@@ -2566,6 +2566,18 @@
+                 continue;
+             }
+         }
++        // khorne: as when it is drawn.
++        uint32_t cp = info[i].codepoint == 0u ? ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster) : 0u;
++        MeasureFaceFile more = { .set = true };
++        if (cp > 0x7Fu && ui_linux_face_for(cp, more.path, sizeof(more.path), &more.face_ix)) {
++            more.path_hash = ui_measure_fnv1a((const uint8_t *)more.path, strlen(more.path));
++            MeasureSizedFont *mf = ui_measure_get_sized_locked(&more, px_q4);
++            FT_UInt mg = mf ? FT_Get_Char_Index(mf->ft, cp) : 0u;
++            if (mg != 0u && FT_Load_Glyph(mf->ft, mg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                w_px += (double)mf->ft->glyph->advance.x / 64.0;
++                continue;
++            }
++        }
+         w_px += (double)pos[i].x_advance / 64.0;
+     }
+     float out_pt = w_px > 0.0 ? (float)(w_px / (double)sc) : 0.0f;

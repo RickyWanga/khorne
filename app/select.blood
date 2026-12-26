@@ -1,0 +1,265 @@
+/// Selecting text with the mouse, in what was said and in the file beside it. The toolkit knows the places of
+/// boxes only; which letter is at a point is found here, from the same lines that are drawn.
+namespace khorne
+
+/// A place in text: a message or a row of the file, a paragraph of it, a line of that, and a byte of the line.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Place { pub block: u64, pub para: u64 = 0, pub line: u64 = 0, pub at: u64 = 0 }
+
+/// What is selected: from where it was begun to where it goes.
+@derive(std.Copy, std.Eq)
+pub struct Mark { pub beside: bool, pub from: Place, pub to: Place }
+
+/// The mouse on some text, to be looked up once it is known where everything is.
+@derive(std.Copy, std.Eq)
+pub struct Touch { pub beside: bool, pub x: f32, pub y: f32, pub clicks: u32, pub extend: bool }
+
+fn Place.is_before(a: Place, b: Place) -> bool {
+    if a.block != b.block { return a.block < b.block }
+    if a.para != b.para { return a.para < b.para }
+    if a.line != b.line { return a.line < b.line }
+    a.at < b.at
+}
+
+/// Both ends, the first one first; none when nothing is selected.
+fn State.ends(s: State, beside: bool) -> Option<(Place, Place)> {
+    let .Some(m) = s.mark else { return .None }
+    if m.beside != beside || m.from == m.to { return .None }
+    if m.to.is_before(m.from) { .Some((m.to, m.from)) } else { .Some((m.from, m.to)) }
+}
+
+/// Which bytes of a line of `len` bytes are selected.
+fn State.marked(s: State, beside: bool, block: u64, para: u64, line: u64, len: u64) -> Option<(u64, u64)> {
+    let .Some((a, z)) = s.ends(beside) else { return .None }
+    let first = Place { block, para, line }
+    let last = Place { block, para, line, at: len + 1 }
+    if last.is_before(a) || z.is_before(first) { return .None }
+    let from = if a.is_before(first) { 0 } else { a.at }
+    // What goes on in the next line shows its end as well.
+    let to = if last.is_before(z) || (z.block, z.para, z.line) != (block, para, line) { len + 1 } else { z.at }
+    if from >= to { .None } else { .Some((from, to)) }
+}
+
+/// Changes whenever another part of `block` is selected.
+fn State.mark_stamp(s: State, beside: bool, block: u64) -> u64 {
+    let .Some((a, z)) = s.ends(beside) else { return 0 }
+    if block < a.block || block > z.block { return 0 }
+    let h: u64 = 1469598103934665603
+    for n in [if a.block == block { a.para + 1 } else { 0 }, if a.block == block { a.line } else { 0 }, if a.block == block { a.at } else { 0 }, if z.block == block { z.para + 1 } else { 0 }, if z.block == block { z.line } else { 0 }, if z.block == block { z.at } else { 0 }] { h = (h ^ n).wrapping_mul(1099511628211) }
+    h | 1
+}
+
+// Lines of words
+
+fn line_text(l: Vec<hermes.Piece>) -> str { std.text.join([q.text.clone() for q in l], "") }
+
+/// Where in a line byte `at` is drawn.
+fn x_of(l: Vec<hermes.Piece>, at: u64, measure: (str, hermes.Look) -> f32) -> f32 {
+    let (n, shift): (u64, f32) = (0, 0.0)
+    let end: f32 = 0.0
+    for q in l {
+        if q.look.code { shift += 3.0 }
+        if at <= n + q.text.len() {
+            let part = at - n
+            return q.x + shift + if part == 0 { 0.0 } else if part >= q.text.len() { q.w } else { measure(q.text[0..part].clone(), q.look) }
+        }
+        n += q.text.len()
+        if q.look.code { shift += 3.0 }
+        end = q.x + shift + q.w
+    }
+    end
+}
+
+/// The byte of a line nearest to `x`.
+fn byte_at(l: Vec<hermes.Piece>, x: f32, measure: (str, hermes.Look) -> f32) -> u64 {
+    let (n, shift): (u64, f32) = (0, 0.0)
+    for q in l {
+        if q.look.code { shift += 3.0 }
+        if x < q.x + shift + q.w {
+            let was: f32 = 0.0
+            let i: u64 = 0
+            while i < q.text.len() {
+                let j = i + 1
+                while j < q.text.len() && !q.text.is_char_boundary(j) { j += 1 }
+                let to = if j >= q.text.len() { q.w } else { measure(q.text[0..j].clone(), q.look) }
+                if x < q.x + shift + (was + to) / 2.0 { return n + i }
+                was = to
+                i = j
+            }
+            return n + q.text.len()
+        }
+        n += q.text.len()
+        if q.look.code { shift += 3.0 }
+    }
+    n
+}
+
+/// The word around byte `at` of `t`.
+fn word_around(t: str, at: u64) -> (u64, u64) {
+    let (a, b) = (at, at)
+    while a > 0 && in_word(t.byte(a - 1)) { a -= 1 }
+    while b < t.len() && in_word(t.byte(b)) { b += 1 }
+    if a == b && b < t.len() { b += 1 }
+    (a, b)
+}
+
+priv fn in_word(c: u8) -> bool { c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+// What is on the screen
+
+/// Text as it is drawn: where, and in which lines.
+struct Block { id: ui.Id, place: Place, high: f32, top: f32 = 0.0, left: f32 = 0.0, look: Lines, mark: str = "", tight: bool = false }
+enum Lines { Words { lines: Vec<Vec<hermes.Piece>>, pt: f32, strong: bool }, Code { lines: Vec<str>, advance: f32 } }
+
+fn Block.count(b: Block) -> u64 { match b.look { .Words { lines, .. } => lines.len(), .Code { lines, .. } => lines.len() } }
+fn Block.text(b: Block, n: u64) -> str { match b.look { .Words { lines, .. } => line_text(lines[n]), .Code { lines, .. } => lines[n].clone() } }
+
+/// The text of one paragraph as [[Block]]; none for what has no text of its own.
+priv fn block_of(p: hermes.Para, id: ui.Id, place: Place, width: f32, measure: (str, ui.Font) -> f32) -> Option<Block> {
+    match p.kind {
+        .Text | .Heading { .. } => {
+            let (pt, high, strong) = para_size(p)
+            let lines = hermes.broken(p.words, width, |x, look| if look.emoji { emoji_width(pt) } else { measure(x, font_of(if strong { hermes.Look { bold: true, ..look } } else { look }, pt)) })
+            .Some(Block { id: id.child("text"), place, high, look: .Words { lines, pt, strong }, mark: if p.mark == "•" { "-" } else { p.mark.clone() }, tight: p.tight })
+        }
+        .Code => {
+            let advance = measure("MMMMMMMMMM", font(CODE, ui.FACE_MONO)) / 10.0
+            let parts = hermes.visual(p.code, width - 28.0, |x| std.text.str_width(x).to_f32() * advance)
+            .Some(Block { id: id.child("code").child("code"), place, high: CODE_LINE, top: 10.0, left: 14.0, look: .Code { lines: [p.code[a..b].clone() for (a, b) in parts], advance } })
+        }
+        _ => .None
+    }
+}
+
+/// The blocks of a message.
+priv fn State.blocks_of(s: State, n: u64, i: u64, measure: (str, ui.Font) -> f32) -> Vec<Block> {
+    let out: Vec<Block> = Vec.new()
+    let .Some(t) = s.desk.thread else { return out }
+    let row = list_id().child("row").index(n).child("column").child("entry")
+    let width = s.column()
+    let (text, id, wide): (str, ui.Id, f32) = match t.entries[i].item {
+        .Agent { text } => (hermes.with_formulas(hermes.with_media(text)), row.child("agent").child("text"), width)
+        .User { text, .. } => {
+            let said = hermes.typed(text)
+            let w = widest(said, width * 0.8 - 32.0, |x, look| if look.emoji { emoji_width(BODY) } else { measure(x, font_of(look, BODY)) })
+            (said, row.child("user").child("bubble").child("text"), w)
+        }
+        .Answer { text, .. } => (hermes.typed(text), row.child("answer").child("text"), width - 32.0)
+        _ => return out
+    }
+    let ps = hermes.paragraphs(text)
+    for k in 0..ps.len() {
+        let left = ps[k].depth.to_f32() * 20.0 + if ps[k].quoted { 14.0 } else { 0.0 }
+        if block_of(ps[k], id.index(k), Place { block: i, para: k }, wide - left, measure) is .Some(b) { out.push(b) }
+    }
+    out
+}
+
+/// The blocks of rows `from..to` of the file beside the chat.
+priv fn State.blocks_beside(s: State, from: u64, to: u64, measure: (str, ui.Font) -> f32) -> Vec<Block> {
+    let out: Vec<Block> = Vec.new()
+    let x = s.sheet
+    let width = s.beside()
+    for n in from..to {
+        let row = page_id().child("row").index(n)
+        if n < x.lines.len() {
+            let advance = measure("MMMMMMMMMM", font(CODE, ui.FACE_MONO)) / 10.0
+            let gutter = x.gutter(advance)
+            let parts = hermes.visual(x.lines[n], std.num.max(width - gutter - 22.0, 40.0), |t| std.text.str_width(t).to_f32() * advance)
+            out.push(Block { id: row.child("line"), place: Place { block: n }, high: CODE_LINE, left: gutter, look: .Code { lines: [x.lines[n][a..b].clone() for (a, b) in parts], advance } })
+        } else if n < x.paras.len() {
+            let p = x.paras[n]
+            let left = p.depth.to_f32() * 20.0 + if p.quoted { 14.0 } else { 0.0 }
+            if block_of(p, row, Place { block: n }, width - 44.0 - left, measure) is .Some(b) { out.push(b) }
+        }
+    }
+    out
+}
+
+/// Finds the letter at a point of the window, or the nearest one.
+fn State.find_place(s: State, scene: ui.Scene<Msg>, t: Touch, measure: (str, ui.Font) -> f32) -> Option<(Place, str)> {
+    let all: Vec<Block> = Vec.new()
+    if t.beside {
+        let at = s.page.shown()
+        all = s.blocks_beside(at.first, at.end, measure)
+    } else if s.desk.thread is .Some(thread) {
+        let rows = thread.rows()
+        let at = s.list.shown()
+        for n in at.first..std.num.min(at.end, rows.len()) { if !rows[n].steps { for b in move s.blocks_of(n, rows[n].first, measure) { all.push(move b) } } }
+    }
+    let best: Option<u64> = .None
+    let least: f32 = 1.0e9
+    let rects: Vec<ui.Rect> = Vec.new()
+    for i in 0..all.len() {
+        let r = scene.rect_of(all[i].id) ?? ui.Rect.new(0.0, -1.0e6, 0.0, 0.0)
+        rects.push(r)
+        let far = if t.y < r.y { r.y - t.y } else if t.y > r.y + r.h { t.y - r.y - r.h } else { 0.0 }
+        if far < least {
+            least = far
+            best = .Some(i)
+        }
+    }
+    let i = best ?? return .None
+    let b = all[i]
+    let r = rects[i]
+    if b.count() == 0 { return .None }
+    let line = std.num.min((std.num.max(t.y - r.y - b.top, 0.0) / b.high).to_u64(), b.count() - 1)
+    let x = t.x - r.x - b.left
+    let at = match b.look {
+        .Words { lines, pt, strong } => byte_at(lines[line], x, |t, look| if look.emoji { emoji_width(pt) } else { measure(t, font_of(if strong { hermes.Look { bold: true, ..look } } else { look }, pt)) })
+        .Code { lines, advance } => column_byte(lines[line], x / advance)
+    }
+    .Some((Place { line, at, ..b.place }, b.text(line)))
+}
+
+/// The byte of `t` nearest to column `x`.
+fn column_byte(t: str, x: f32) -> u64 {
+    let i: u64 = 0
+    let col: f32 = 0.0
+    while i < t.len() {
+        let j = i + 1
+        while j < t.len() && !t.is_char_boundary(j) { j += 1 }
+        let w = std.text.str_width(t[i..j]).to_f32()
+        if x < col + w / 2.0 { return i }
+        col += w
+        i = j
+    }
+    t.len()
+}
+
+/// Takes what the mouse has done to some text.
+fn State.touch(mut s: State, scene: ui.Scene<Msg>, t: Touch, measure: (str, ui.Font) -> f32) {
+    let .Some((p, text)) = s.find_place(scene, t, measure) else { return }
+    if t.extend && s.mark is .Some(m) && m.beside == t.beside {
+        s.mark = .Some(Mark { to: p, ..m })
+        return
+    }
+    let (a, b): (u64, u64) = if t.clicks == 2 { word_around(text, p.at) } else if t.clicks >= 3 { (0, text.len()) } else { (p.at, p.at) }
+    s.mark = .Some(Mark { beside: t.beside, from: Place { at: a, ..p }, to: Place { at: b, ..p } })
+}
+
+/// What is selected, as text.
+fn State.marked_text(s: State, measure: (str, ui.Font) -> f32) -> str {
+    let .Some(m) = s.mark else { return "" }
+    let .Some((a, z)) = s.ends(m.beside) else { return "" }
+    let all: Vec<Block> = Vec.new()
+    if m.beside { all = s.blocks_beside(a.block, z.block + 1, measure) } else if s.desk.thread is .Some(t) {
+        for i in a.block..std.num.min(z.block + 1, t.entries.len()) { for b in move s.blocks_of(0, i, measure) { all.push(move b) } }
+    }
+    let out: Vec<str> = Vec.new()
+    for b in all {
+        let part = ""
+        for n in 0..b.count() {
+            let text = b.text(n)
+            let .Some((from, to)) = s.marked(m.beside, b.place.block, b.place.para, n, text.len()) else { continue }
+            // What stands before an item of a list goes with it.
+            if n == 0 && from == 0 && b.mark.len() > 0 { part.push("${b.mark} ") } else if part.len() > 0 { part.push(if b.look is .Code { .. } { "\n" } else { " " }) }
+            part.push(text[std.num.min(from, text.len())..std.num.min(to, text.len())])
+        }
+        if part.len() == 0 && !(b.look is .Code { .. }) { continue }
+        // Lines of a file follow each other, paragraphs have a line between them.
+        if out.len() > 0 { out.push(if b.tight || (m.beside && s.sheet.lines.len() > 0) { "\n" } else { "\n\n" }) }
+        out.push(part)
+    }
+    std.text.join(out, "")
+}

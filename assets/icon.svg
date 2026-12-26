@@ -1,4 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#d97706"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">K</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a0c12"/>
+      <stop offset="1" stop-color="#070304"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0.5" cy="0.42" r="0.6">
+      <stop offset="0" stop-color="#d3122e" stop-opacity="0.75"/>
+      <stop offset="0.5" stop-color="#a00d22" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#d3122e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="blade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff3f1"/>
+      <stop offset="1" stop-color="#ff9aa3"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff5565"/>
+      <stop offset="1" stop-color="#c20f29"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#ground)"/>
+  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#light)"/>
+  <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="28.25" fill="none" stroke="#ff5565" stroke-opacity="0.35" stroke-width="1.5"/>
+  <!-- A K of three blades, the middle one of light. -->
+  <path d="M34 30 L49 22 V106 L34 98 Z" fill="url(#blade)"/>
+  <path d="M56 61 L85 26 H104 L64 74 L56 69 Z" fill="url(#edge)"/>
+  <path d="M69 68 L79 57 L107 102 H87 Z" fill="url(#edge)"/>
 </svg>

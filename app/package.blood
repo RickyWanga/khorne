@@ -1,0 +1,18 @@
+/// The window. What Hermes says and does is decided in `hermes`.
+Package {
+    name: "khorne"
+    version: "0.1.0"
+    entry: "khorne.main"
+    ffi: Ffi { symbols: ["blood_ui_post_event", "blood_ui_window_frame", "blood_ui_window_state", "blood_ui_window_op", "blood_ui_emoji"] }
+    deps: [
+        Dep { name: "hermes", source: .Path { path: "../core" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "ui", source: .Path { path: "../pkg/ui" }, allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "csv", source: .Blood }
+        Dep { name: "ui.terminal", source: .Path { path: "../pkg/ui/terminal" }, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "vt", source: .Path { path: "../pkg/vt" } }
+        Dep { name: "pty", source: .Path { path: "../pkg/pty" }, allow_ffi: true }
+        Dep { name: "ui.app", source: .Path { path: "../pkg/ui/app" }, allow_ffi: true }
+    ]
+}

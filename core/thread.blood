@@ -1,0 +1,386 @@
+/// An open chat: what was said in it, and what is going on.
+namespace hermes
+
+@derive(std.Eq)
+pub struct Entry {
+    /// Its own as long as the chat is open.
+    pub key: u64
+    /// Goes up whenever the entry changes.
+    pub rev: u64
+    pub item: Item
+}
+
+pub struct Thread {
+    pub agent: str
+    /// Empty until Hermes has given the chat a name.
+    pub chat: str
+    pub title: str
+    pub entries: Vec<Entry> = Vec.new()
+    /// What to ask for the messages before the first one with; `.None` when there are none.
+    pub older: Option<str> = .None
+    /// Messages were asked for and have not come yet.
+    pub reading: bool = false
+    /// The gateway tells of what happens in it.
+    pub attached: bool = false
+    pub running: bool = false
+    pub generation: u64 = 0
+    /// When the turn started, in seconds since 1970.
+    pub since: i64 = 0
+    pub questions: Vec<Question> = Vec.new()
+    pub model: str = ""
+    pub provider: str = ""
+    /// How long it is to think, in Hermes' words; empty when that is up to the agent.
+    pub effort: str = ""
+    /// What was picked for a chat that does not exist yet.
+    pub wish: Fit = Fit {}
+    pub folder: str = ""
+    /// How full the model's memory is, in percent.
+    pub filled: u64 = 0
+    /// What is going on, in a few words.
+    pub doing: str = ""
+    pub problem: str = ""
+    /// Something was missed, so it has to be read again.
+    pub stale: bool = false
+    /// Goes up whenever anything changes that [[Thread.rows]] depends on.
+    pub rev: u64 = 0
+    priv next: u64 = 1
+    /// The last entry is a reply that still grows.
+    priv growing: bool = false
+}
+
+pub fn Thread.new(agent: str, chat: str, title: str) -> Thread { Thread { agent: agent.clone(), chat: chat.clone(), title: title.clone() } }
+
+priv fn Thread.push(mut t: Thread, move item: Item) {
+    t.entries.push(Entry { key: t.next, rev: 0, item })
+    t.next += 1
+    t.rev += 1
+    t.growing = false
+}
+
+priv fn Thread.change(mut t: Thread, at: u64, move item: Item) {
+    t.entries[at].item = item
+    t.entries[at].rev += 1
+    t.rev += 1
+}
+
+/// The pictures its messages show, by the paths they are called there.
+pub fn Thread.pictures(t: Thread) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for e in t.entries {
+        if e.item is .User { pictures, .. } { for p in pictures { if !out.contains(p) { out.push(p.clone()) } } }
+        if e.item is .Agent { text } && (text.contains("![") || text.contains("MEDIA:") || text.contains("::preview{")) {
+            for p in paragraphs(with_media(text)) { if p.kind is .Picture && !out.contains(p.code) { out.push(p.code.clone()) } }
+        }
+    }
+    out
+}
+
+/// Takes the chat as it is now. What was typed and is on its way stays at the end.
+pub fn Thread.open(mut t: Thread, o: Opening, now: i64) {
+    t.entries.clear()
+    t.rev += 1
+    for i in o.items { t.push(i.clone()) }
+    t.older = o.older.clone()
+    t.reading = false
+    t.attached = o.attached
+    if o.running && o.since > 0 { t.since = o.since } else if o.running && !t.running { t.since = now }
+    t.running = o.running
+    t.generation = std.num.max(t.generation, o.generation)
+    t.questions = o.questions.clone()
+    if o.model.len() > 0 { t.fit(Fit { model: o.model.clone(), provider: o.provider.clone(), effort: o.effort.clone() }) }
+    if o.folder.len() > 0 { t.folder = o.folder.clone() }
+    t.doing = if o.running { "Working" } else { "" }
+    t.problem = ""
+    t.stale = false
+}
+
+/// What it works with from now on. What is empty stays as it is.
+pub fn Thread.fit(mut t: Thread, f: Fit) {
+    if f.model.len() > 0 { t.model = f.model.clone() }
+    if f.provider.len() > 0 { t.provider = f.provider.clone() }
+    if f.effort.len() > 0 { t.effort = f.effort.clone() }
+}
+
+/// Forgets everything from the entry `key` on.
+pub fn Thread.cut(mut t: Thread, key: u64) {
+    if t.entries.find_index(|e| e.key == key) is .Some(i) {
+        t.entries.truncate(i)
+        t.rev += 1
+        t.growing = false
+    }
+}
+
+/// Takes what a command answered.
+pub fn Thread.answer(mut t: Thread, command: str, text: str) {
+    t.push(.Answer { command: command.clone(), text: text.clone() })
+    if t.doing == "Sending" {
+        t.running = false
+        t.doing = ""
+    }
+}
+
+/// Takes the messages before the first one.
+pub fn Thread.earlier(mut t: Thread, items: Vec<Item>, older: Option<str>) {
+    let had = std.mem.take(mut t.entries)
+    let growing = t.growing
+    for i in items { t.push(i.clone()) }
+    for e in move had { t.entries.push(e) }
+    t.growing = growing
+    t.older = older.clone()
+    t.reading = false
+    t.rev += 1
+}
+
+/// Shows what was typed here, before Hermes has said anything to it.
+pub fn Thread.say(mut t: Thread, text: str, now: i64, pictures: Vec<str> = Vec.new()) {
+    t.push(.User { text: text.clone(), at: now, pictures: pictures.clone() })
+    t.problem = ""
+    if !t.running {
+        t.running = true
+        t.since = now
+        t.doing = "Sending"
+    }
+}
+
+/// It did not get there, or could not be read.
+pub fn Thread.fail(mut t: Thread, why: str) {
+    t.problem = why.clone()
+    t.reading = false
+    // Only a turn that has not begun is over with that.
+    if t.doing == "Sending" {
+        t.running = false
+        t.doing = ""
+    }
+}
+
+pub fn Thread.step(mut t: Thread, generation: u64, s: Step, now: i64) {
+    t.generation = std.num.max(t.generation, generation)
+    match s {
+        .Started => {
+            if !t.running || t.doing == "Sending" { t.since = now }
+            t.running = true
+            t.doing = "Thinking"
+        }
+        .Heard { text, ours } => {
+            if ours { t.attached = true } else if text.trim().len() > 0 {
+                let (words, pictures) = as_written(text)
+                t.push(.User { text: words, at: now, pictures })
+            }
+        }
+        .More { text } => {
+            t.running = true
+            t.doing = ""
+            let last = t.entries.len()
+            if t.growing && last > 0 && t.entries[last - 1].item is .Agent { text: before } {
+                let all = "$before$text"
+                t.change(last - 1, .Agent { text: move all })
+            } else if text.trim().len() > 0 {
+                t.push(.Agent { text: text.clone() })
+                t.growing = true
+            }
+        }
+        .Said { text } => {
+            t.settle(text)
+            t.growing = false
+        }
+        .Thinking { text } => {
+            t.doing = "Thinking"
+            let last = t.entries.len()
+            if last > 0 && t.entries[last - 1].item is .Thought { text: before } {
+                let all = "$before$text"
+                t.change(last - 1, .Thought { text: move all })
+            } else if text.trim().len() > 0 { t.push(.Thought { text: text.clone() }) }
+        }
+        .Preparing { tool } => t.doing = "Preparing ${spoken(tool)}"
+        .ToolStarted { id, name, about } => {
+            t.doing = "Using ${spoken(name)}"
+            if t.tool(id).is_none() { t.push(.Tool { id: id.clone(), name: name.clone(), about: about.clone(), state: .Running, millis: 0, result: "" }) }
+        }
+        .ToolEnded { id, name, about, failed, millis, result, files, diff } => {
+            t.doing = "Thinking"
+            let state: ToolState = if failed { .Failed } else { .Done }
+            let done: Item = .Tool { id: id.clone(), name: name.clone(), about: about.clone(), state, millis, result: result.clone(), files: files.clone(), diff: diff.clone() }
+            if t.tool(id) is .Some(i) { t.change(i, done) } else { t.push(done) }
+        }
+        .Asked(q) => {
+            if t.questions.find_index(|x| x.id == q.id) is .Some(i) { t.questions[i] = q.clone() } else { t.questions.push(q.clone()) }
+            t.doing = "Waiting for you"
+        }
+        .Settled { id } => {
+            t.questions.retain(|q| q.id != id)
+            if t.questions.len() == 0 { t.doing = "Working" }
+        }
+        .Ended { text, trouble, row } => {
+            t.settle(text)
+            t.number(row)
+            t.growing = false
+            t.running = false
+            t.doing = ""
+            t.questions.clear()
+            for i in 0..t.entries.len() {
+                if t.entries[i].item is .Tool { id, name, about, state: .Running, millis, result, .. } {
+                    let done: Item = .Tool { id: id.clone(), name: name.clone(), about: about.clone(), state: .Done, millis, result: result.clone() }
+                    t.change(i, done)
+                }
+            }
+            if trouble is .Some(why) { t.push(.Trouble { text: why.clone() }) }
+        }
+        .Filled { percent } => t.filled = percent
+        .Lost => t.stale = true
+    }
+}
+
+/// Takes the steps of the turn under way that happened before anybody listened. With `asked`, the message
+/// it answers, they are all of them and take the place of what is there; without, only their end is new.
+pub fn Thread.catch_up(mut t: Thread, generation: u64, asked: Option<str>, steps: Vec<Step>, now: i64) {
+    if !t.running || t.generation != generation { return }
+    let from: u64 = 0
+    if asked is .Some(text) && t.last_of_person() is .Some(i) && t.entries[i].item is .User { text: had, .. } && had == as_written(text).0 {
+        t.entries.truncate(i + 1)
+        t.rev += 1
+    } else {
+        // What was finished is in the chat, all but tools that still run beside others.
+        for i in 0..steps.len() { if steps[i] is .Said { .. } | .ToolEnded { .. } { from = i + 1 } }
+        for i in 0..from {
+            let .ToolStarted { id, .. } = steps[i] else { continue }
+            if !steps.any(|s| s is .ToolEnded { id: x, .. } && x == id) { t.step(generation, steps[i], now) }
+        }
+    }
+    t.growing = false
+    for i in from..steps.len() { t.step(generation, steps[i], now) }
+    if t.questions.len() > 0 { t.doing = "Waiting for you" }
+}
+
+/// Where the newest message of the person is.
+priv fn Thread.last_of_person(t: Thread) -> Option<u64> {
+    let i = t.entries.len()
+    while i > 0 {
+        i -= 1
+        if t.entries[i].item is .User { .. } { return .Some(i) }
+    }
+    .None
+}
+
+/// The last message of the person is number `row` in Hermes' store.
+priv fn Thread.number(mut t: Thread, row: u64) {
+    let i = t.entries.len()
+    while row > 0 && i > 0 {
+        i -= 1
+        if t.entries[i].item is .User { text, at, pictures, .. } { return t.change(i, .User { text: text.clone(), at, row, pictures: pictures.clone() }) }
+    }
+}
+
+/// Where the tool call `id` is.
+priv fn Thread.tool(t: Thread, id: str) -> Option<u64> {
+    let i = t.entries.len()
+    while i > 0 {
+        i -= 1
+        if t.entries[i].item is .Tool { id: x, .. } && x == id { return .Some(i) }
+    }
+    .None
+}
+
+/// The reply so far is `text`: what came in pieces may have begun before anybody listened.
+priv fn Thread.settle(mut t: Thread, text: str) {
+    if text.trim().len() == 0 { return }
+    let i = t.entries.len()
+    while i > 0 {
+        i -= 1
+        match t.entries[i].item {
+            .Agent { text: had } => {
+                if had == text { return }
+                if t.growing && i + 1 == t.entries.len() { return t.change(i, .Agent { text: text.clone() }) }
+                break
+            }
+            .User { .. } => break
+            _ => {}
+        }
+    }
+    t.push(.Agent { text: text.clone() })
+}
+
+/// The row that has message number `row`, or the last one before it; and the first number there is.
+pub fn Thread.row_of(t: Thread, row: u64) -> (Option<u64>, u64) {
+    let at: Option<u64> = .None
+    let first: u64 = 0
+    let rows = t.rows()
+    for i in 0..rows.len() {
+        for e in rows[i].first..rows[i].last + 1 {
+            let n: u64 = match t.entries[e].item { .User { row, .. } | .Agent { row, .. } => row, _ => 0 }
+            if n == 0 { continue }
+            if first == 0 { first = n }
+            if n <= row { at = .Some(i) }
+        }
+    }
+    (at, first)
+}
+
+/// What is drawn as one: an entry, or the steps between two messages.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Row {
+    /// Of the first entry, so that it stays when the row grows.
+    pub key: u64
+    pub first: u64
+    /// The last entry of it.
+    pub last: u64
+    /// Whether these are things done rather than said.
+    pub steps: bool
+    pub rev: u64
+}
+
+pub fn Thread.rows(t: Thread) -> Vec<Row> {
+    let out: Vec<Row> = Vec.new()
+    for i in 0..t.entries.len() {
+        let e = t.entries[i]
+        let steps = e.item is .Tool { .. } | .Thought { .. }
+        let n = out.len()
+        if steps && n > 0 && out[n - 1].steps {
+            out[n - 1].last = i
+            out[n - 1].rev += e.rev + 1
+        } else { out.push(Row { key: e.key, first: i, last: i, steps, rev: e.rev }) }
+    }
+    out
+}
+
+/// The steps of a row in a few words.
+@derive(std.Eq, std.Show)
+pub struct Summary { pub text: str, pub about: str, pub running: bool, pub failed: u64, pub millis: u64 }
+
+pub fn Thread.summary(t: Thread, r: Row) -> Summary {
+    let names: Vec<(str, u64)> = Vec.new()
+    let s = Summary { text: "", about: "", running: false, failed: 0, millis: 0 }
+    let tools: u64 = 0
+    for i in r.first..r.last + 1 {
+        if t.entries[i].item is .Tool { name, about, state, millis, .. } {
+            tools += 1
+            s.about = about.clone()
+            s.millis += millis
+            if state is .Running { s.running = true }
+            if state is .Failed { s.failed += 1 }
+            let shown = spoken(name)
+            if names.find_index(|n| n.0 == shown) is .Some(at) { names[at].1 += 1 } else { names.push((shown, 1)) }
+        }
+    }
+    if tools == 0 {
+        s.text = "Thought about it"
+        return s
+    }
+    // One step says what it was about; of several their names are enough.
+    if tools > 1 { s.about = "" }
+    let words = [if n.1 > 1 { "${n.0} ×${n.1}" } else { n.0.clone() } for n in names]
+    if words.len() > 4 {
+        let more = words.len() - 3
+        words.truncate(3)
+        words.push("$more more")
+    }
+    s.text = std.text.join(words, ", ")
+    s
+}
+
+/// `240 ms`, `4.2 s`, `3 min`; nothing for nothing.
+pub fn took(millis: u64) -> str {
+    if millis == 0 { return "" }
+    if millis < 1000 { return "$millis ms" }
+    if millis < 60_000 { return "${millis / 1000}.${millis % 1000 / 100} s" }
+    "${millis / 60_000} min"
+}
