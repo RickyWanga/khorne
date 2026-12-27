@@ -37,7 +37,8 @@ pub fn Book.scene(b: Book, shelf: u64) -> Scene {
     let x = b.shelves[shelf]
     if !(x.reach is .Up) {
         return match x.reach {
-            .Coming | .Up => Scene { mood: .Away, word: "Connecting…" }
+            // That takes a blink. Whoever has not been asked yet is not gone.
+            .Coming | .Up => Scene { mood: .Resting, word: "Connecting…" }
             .Starting => Scene { mood: .Away, word: "Starting…" }
             .Down { .. } => Scene { mood: .Away, word: "Not connected", line: x.why.clone() }
         }

@@ -215,9 +215,8 @@ fn State.deed(mut s: State, d: hermes.Deed) {
                     let _ = x.list.scroll_to(0)
                 }
             }
-            if here { return }
-            s.read_page()
             s.aim = .Sieve
+            if !here { s.read_page() }
         }
         .Add { on } => {
             let query = x.w.query.clone()

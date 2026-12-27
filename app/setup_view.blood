@@ -3,8 +3,15 @@ namespace khorne
 
 fn setup_id(s: State) -> ui.Id { if s.is_birth() { ui.key("root").child("frame").child("window").child("birth").child("card").child("box") } else { inside().child("setup").child("all") } }
 fn slats_id(s: State) -> ui.Id { setup_id(s).child("body").child("list") }
-/// Where one writes what is looked for on a page, or the page itself where nothing can be.
-fn sieve_id(s: State) -> ui.Id { if s.setup is .Some(x) && x.w.seeks().len() > 0 && !s.is_birth() { setup_id(s).child("head").child("tools").child("sieve").child("field") } else { setup_id(s) } }
+/// Where the keys go on a page: to the field that was opened, to the first one of a form, to what is looked for, or to the
+/// page itself.
+fn sieve_id(s: State) -> ui.Id {
+    let .Some(x) = s.setup else { return setup_id(s) }
+    let opened: Option<u64> = if x.w.open.starts_with("key:") { x.slats.find_index(|y| y.kind is .Field && y.key.starts_with("write:")) } else if x.w.adding && x.slats.len() > 0 && x.slats[0].kind is .Field { .Some(0) } else { .None }
+    if opened is .Some(n) { return slats_id(s).child("slat").index(n).child("field").child("line").child("box").child("field") }
+    if x.w.seeks().len() > 0 && !s.is_birth() { return setup_id(s).child("head").child("tools").child("sieve").child("field") }
+    setup_id(s)
+}
 
 /// The widest a page gets, and the room left and right of it.
 const SETUP: f32 = 860.0

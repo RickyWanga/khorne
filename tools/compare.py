@@ -3,7 +3,9 @@
 each of them is.
 
     tools/sandbox.py start
-    tools/compare.py HERMES_DESKTOP [TIMES] [--still]     the folder with its program, and how often each is opened (5)
+    tools/compare.py HERMES_DESKTOP [TIMES] [--still] [--loud]
+
+HERMES_DESKTOP is the folder with its program, and TIMES how often each is opened (5).
 
 They are opened in turn, on a screen nobody sees and as large as that, with the same Hermes behind them: the sandbox's,
 with its made-up agents and chats. The first time of each does not count; after that the computer has their files at
@@ -12,7 +14,7 @@ hand. KHORNE_BIN names another khorne than build/khorne-release.
 Everything is there when the picture is as it stays, but for a hundredth of it: somewhere a caret blinks. Memory is what
 all processes of an app have together, and what they share counts once (PSS). Neither counts what a graphics card has.
 Hermes Desktop ends its loading screen with an animation. With --still it is told that you want less motion, and then
-leaves that out.
+leaves that out. With --loud khorne is in its other look.
 
 What each looked like, in the start that took neither the longest nor the shortest, is kept as a film of sixty pictures a
 second: build/compare/{khorne,hermes}.mp4. Needs what tools/robot.py needs, NumPy and FFmpeg.
@@ -44,7 +46,7 @@ def bare():
 
 def khorne():
     (memory := OUT / "state" / "khorne").mkdir(parents=True, exist_ok=True)
-    (memory / "window.json").write_text(json.dumps({"full": True}))
+    (memory / "window.json").write_text(json.dumps({"full": True, "look": "loud" if LOUD else "quiet"}))
     return [os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne-release"))], bare() | {"XDG_STATE_HOME": str(OUT / "state")}
 
 
@@ -159,6 +161,8 @@ def film(pictures, to):
 
 def main():
     screen = robot.Screen("compare")
+    # Where nothing answers to it in either of them.
+    screen.move(WIDE // 2, HIGH - 1)
     eye = Eye(screen)
     time.sleep(0.6)
     apps, runs = {"khorne": khorne(), "hermes": hermes()}, {"khorne": [], "hermes": []}
@@ -199,9 +203,9 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT / "tools"))
     import robot
     import sandbox
-    STILL = "--still" in sys.argv
+    STILL, LOUD = "--still" in sys.argv, "--loud" in sys.argv
     DESKTOP, TIMES = Path(sys.argv[1]).resolve(), next((int(a) for a in sys.argv[2:] if a.isdigit()), 5)
     shutil.which("ffmpeg") or sys.exit("FFmpeg is missing")
     OUT.mkdir(parents=True, exist_ok=True)
-    robot.OUT, robot.SIZE = OUT, (WIDE, HIGH)
+    robot.OUT, robot.SIZE, robot.POINTER = OUT, (WIDE, HIGH), False
     main()

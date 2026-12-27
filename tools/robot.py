@@ -32,6 +32,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "robot"
 HOME = ROOT / "build" / "sandbox" / ".hermes"
 SIZE = (1500, 960)
+# Whether pictures show the pointer.
+POINTER = True
 DISPLAY = f"khorne-robot-{os.getpid()}"
 KEYS = {"Enter": 0xFF0D, "Escape": 0xFF1B, "Ctrl": 0xFFE3, "Alt": 0xFFE9, "Shift": 0xFFE1, "Left": 0xFF51, "Up": 0xFF52, "Right": 0xFF53, "Down": 0xFF54,
         "PageUp": 0xFF55, "PageDown": 0xFF56, "Home": 0xFF50, "End": 0xFF57, "Backspace": 0xFF08, "Tab": 0xFF09, "F1": 0xFFBE}
@@ -58,7 +60,7 @@ class Screen:
         ident = self.bus.call_sync("org.gnome.Mutter.RemoteDesktop", self.hand, "org.freedesktop.DBus.Properties", "Get",
                                    GLib.Variant("(ss)", ("org.gnome.Mutter.RemoteDesktop.Session", "SessionId")), None, 0, 5000).unpack()[0]
         eye = self.call("ScreenCast", "/org/gnome/Mutter/ScreenCast", "", "CreateSession", GLib.Variant("(a{sv})", ({"remote-desktop-session-id": GLib.Variant("s", ident)},))).unpack()[0]
-        self.stream = self.call("ScreenCast", eye, ".Session", "RecordMonitor", GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", 1)}))).unpack()[0]
+        self.stream = self.call("ScreenCast", eye, ".Session", "RecordMonitor", GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", int(POINTER))}))).unpack()[0]
         node = []
         self.bus.signal_subscribe("org.gnome.Mutter.ScreenCast", "org.gnome.Mutter.ScreenCast.Stream", "PipeWireStreamAdded", self.stream, None, 0, lambda *a: node.append(a[5].unpack()[0]))
         self.call("RemoteDesktop", self.hand, ".Session", "Start")
@@ -227,6 +229,9 @@ class Screen:
             while env["HERMES_HOME"] == str(HOME) and not (self.told().get("chats") and ("--demo" in args or (self.told().get("faces") == 3 and self.told().get("agents") == 3))) and time.time() - began < 8:
                 time.sleep(0.02)
             print(f"  ok  the chats are there after {time.time() - began:.2f} s")
+            # Its first picture may be from before it had a shadow. A window as large as the screen has none.
+            while not (self.told().get("margin") or self.told().get("full")) and time.time() - began < 8:
+                time.sleep(0.02)
             # New windows come up in the middle of the screen. What khorne tells are points, from the corner of its shadow.
             (w, h), zoom = (int(n) for n in self.told()["size"].split("x")), self.told()["zoom"] / 100
             self.corner = [(SIZE[i] - n * zoom) / 2 - self.told()["margin"] * zoom for i, n in enumerate((w, h))]

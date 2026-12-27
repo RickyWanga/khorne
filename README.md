@@ -17,7 +17,7 @@ them.
 | | khorne | Hermes Desktop | |
 |---|--:|--:|--:|
 | Everything is on the screen after | 0.5 s | 3.0 s | 6 × |
-| Memory | 93 MB | 744 MB | 8 × |
+| Memory | 94 MB | 740 MB | 8 × |
 | Processes | 1 | 13 | |
 | Size on the disk | 19 MB | 337 MB | 17 × |
 

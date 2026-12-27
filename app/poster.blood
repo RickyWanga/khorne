@@ -61,7 +61,7 @@ const GRAIN_W: f32 = 420.0
 const GRAIN_H: f32 = 380.0
 
 /// How much room an agent gets, next to the others.
-priv fn weight(mood: hermes.Mood) -> f32 { match mood { .Asking => 1.42, .Working => 1.06, .Done => 1.0, .Resting => 0.82, .Away => 0.74 } }
+priv fn weight(mood: hermes.Mood) -> f32 { match mood { .Asking => 1.42, .Working => 1.06, .Done => 1.0, .Resting | .Away => 0.82 } }
 
 /// All posters as they are to stand.
 fn State.boards(s: State) -> Vec<Board> {
@@ -180,9 +180,10 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
     // What is only said at the wall comes last and goes first.
     let there = std.num.clamp(far * 2.5 - 1.5, 0.0, 1.0)
     for i in 0..n {
-        // They find their places like doors that are pushed open.
-        boards[i].x = v.spring("x$i", boards[i].x, ui.motion.REFLOW)
-        boards[i].w = v.spring("w$i", boards[i].w, ui.motion.REFLOW)
+        // They find their places like doors that are pushed open, but for new ones they make room at once: at the start one
+        // after the other gets known.
+        boards[i].x = v.spring("x$i/$n", boards[i].x, ui.motion.REFLOW)
+        boards[i].w = v.spring("w$i/$n", boards[i].w, ui.motion.REFLOW)
         let at = s.on_board(i, boards[i])
         if far < 0.999 {
             let p = s.at_plate(i)

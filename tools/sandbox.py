@@ -153,9 +153,10 @@ def reply(messages):
     if "show" in asked:
         if last.get("role") == "tool":
             return "There it is, on the right.", []
-        return "", [("desktop_preview", {"action": "open", "url": asked.split()[-1]})]
+        # Hermes may have added something of its own to what was written.
+        return "", [("desktop_preview", {"action": "open", "url": asked.split("show ", 1)[-1].split()[0]})]
     if "make" in asked:
-        return make(asked.split()[-1], sum(m.get("role") == "tool" for m in messages[max(i for i, m in enumerate(messages) if m.get("role") == "user"):]))
+        return make(asked.split(" in ", 1)[-1].split()[0], sum(m.get("role") == "tool" for m in messages[max(i for i, m in enumerate(messages) if m.get("role") == "user"):]))
     if last.get("role") == "tool":
         return "Done. " + ANSWER, []
     if "story" in asked:

@@ -44,7 +44,7 @@ fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
 fn what_with(e: ui.InputEvent, i: u64) -> ui.Reply<Msg> { if e.kind is .Down { button: .Right, .. } { .Send(.Menu { menu: .Some(Menu { about: .Agent { shelf: i }, x: e.rect.x + e.x, y: e.rect.y + e.y }) }) } else { .Pass } }
 
 /// How an agent is, where there is room for two words.
-fn shortly(x: hermes.Scene) -> str { match x.mood { .Away => if x.word.ends_with("…") { "…" } else { "Away" }, .Asking => "Needs you", .Working => "At work", .Done => "New", .Resting => "At rest" } }
+fn shortly(x: hermes.Scene) -> str { if x.word.ends_with("…") { "…" } else { match x.mood { .Away => "Away", .Asking => "Needs you", .Working => "At work", .Done => "New", .Resting => "At rest" } } }
 
 /// Whoever holds Ctrl sees which number goes where.
 fn numbers(mut v: ui.View<Msg>, s: State, k: Ink) {
