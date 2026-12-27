@@ -31,6 +31,9 @@ fn Board.slope(b: Board) -> f32 { b.lean / b.h }
 /// Where its edges are, `y` below its top. The outer ones are those of the window.
 fn Board.left(b: Board, y: f32) -> f32 { if b.first { b.x - 1.0 } else { b.x + b.lean / 2.0 - b.slope() * y } }
 fn Board.right(b: Board, y: f32) -> f32 { if b.last { b.x + b.w + 1.0 } else { b.x + b.w + b.lean / 2.0 - b.slope() * y } }
+/// How far right a picture on it may go, at its top; the cut then runs down along the slant. The last one has nobody
+/// next to it, so there it is so far out that nothing is cut before the window ends.
+fn Board.reach(b: Board) -> f32 { b.right(0.0) + if b.last { b.lean } else { 0.0 } }
 
 /// The way from a plate beside a chat to a poster on the wall.
 fn Board.towards(a: Board, b: Board, t: f32) -> Board {
@@ -146,17 +149,27 @@ fn posters(mut v: ui.View<Msg>, s: State, k: Ink) {
 }
 
 /// A figure or its lines, cut off along the edges of its poster.
-priv fn on_paper(mut v: ui.View<Msg>, key: str, id: ui.ImageId, t: Stand, b: Board, ink: ui.Color, from: f32, to: f32) {
+priv fn on_paper(mut v: ui.View<Msg>, key: str, id: ui.ImageId, t: Stand, b: Board, ink: ui.Color) {
     let (w, h) = (1000.0 * t.scale, 1064.0 * t.scale)
     let (y0, y1) = (std.num.max(t.top, 0.0), std.num.min(t.top + h, b.h))
     if y1 <= y0 { return }
-    placed(mut v, key, std.num.max(t.left, 0.0), t.y + y0) { mut v =>
-        // What is left of the window is not drawn at all.
-        let cut = std.num.max(0.0 - t.left, 0.0)
-        let x = std.num.max(t.left, 0.0)
-        v.image_inked("figure", ui.Size { w: w - cut, h: y1 - y0 }, id, ui.Inked { ink, u0: cut / w, v0: (y0 - t.top) / h, u1: 1.0, v1: (y1 - t.top) / h, slope: b.slope(), left: from - b.slope() * y0 - x, right: to - b.slope() * y0 - x })
+    // The outer edges of the first and the last one are upright. What is beyond them is not drawn at all.
+    let x = std.num.max(t.left, 0.0)
+    let end = if b.last { std.num.min(t.left + w, b.right(0.0)) } else { t.left + w }
+    if end <= x { return }
+    placed(mut v, key, x, t.y + y0) { mut v =>
+        v.image_inked("figure", ui.Size { w: end - x, h: y1 - y0 }, id, ui.Inked {
+            ink, u0: (x - t.left) / w, v0: (y0 - t.top) / h, u1: (end - t.left) / w, v1: (y1 - t.top) / h
+            slope: b.slope(), left: b.left(0.0) - b.slope() * y0 - x, right: b.reach() - b.slope() * y0 - x
+        })
     }
 }
+
+/// How far the posters have come when they no longer overlap.
+const IN_PLACE: f32 = 0.98
+
+/// A black gap between a poster and the next one, which also hides that shapes end hard.
+priv fn gap(mut c: ui.canvas.Ctx, q: Board, y: f32, far: f32, k: Ink) { c.line(pt(q.right(0.0) - 3.0 * far, y - 2.0), pt(q.right(q.h) - 3.0 * far, y + q.h + 2.0), ui.canvas.StrokeStyle { width: 6.0 * far, ink: k.black }) }
 
 /// Posters side by side; `far` is 0 where they are plates beside a chat, and 1 at the wall.
 priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
@@ -188,24 +201,21 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
     let top = s.cut().bar
     let fit = if n > 0 { boards[0].h / POSTER } else { 1.0 }
     v.stack("wall", ui.Box { h: .Fill }) { mut v =>
-        placed(mut v, "grounds", 0.0, top) { mut v =>
-            v.canvas("paper", ui.Size { w: wide, h: high }) { mut c, _t =>
-                for i in 0..n {
-                    let q = boards[i]
-                    let y = q.y - top
-                    shape(mut c, [pt(q.left(0.0), y), pt(q.right(0.0), y), pt(q.right(q.h), y + q.h), pt(q.left(q.h), y + q.h)], paints[i].ground)
-                }
-            }
-        }
         for i in 0..n {
+            // One is done before the next begins. On their way they overlap, and then each lies over the one before it.
             let (q, p, t) = (boards[i], paints[i], stands[i])
             let key = s.print_of(i, "loud")
+            placed(mut v, "ground$i", 0.0, q.y) { mut v =>
+                v.canvas("paper", ui.Size { w: wide, h: q.h }) { mut c, _t =>
+                    shape(mut c, [pt(q.left(0.0), 0.0), pt(q.right(0.0), 0.0), pt(q.right(q.h), q.h), pt(q.left(q.h), q.h)], p.ground)
+                }
+            }
             if there > 0.0 && s.print("$key/sky") is .Some(sky) {
                 // A wide poster needs more sky than there is behind the figure.
                 let (from, to) = (std.num.min(q.left(0.0), q.left(q.h)), std.num.max(q.right(0.0), q.right(q.h)))
                 let scale = std.num.max(t.scale, (to - from) / 1000.0)
                 let left = if scale > t.scale { from } else { std.num.clamp(t.left, to - 1000.0 * scale, from) }
-                on_paper(mut v, "sky$i", sky.id, Stand { scale, left, ..t }, q, p.sky.scale_alpha(there), q.left(0.0), q.right(0.0))
+                on_paper(mut v, "sky$i", sky.id, Stand { scale, left, ..t }, q, p.sky.scale_alpha(there))
             }
             let name = hermes.without_emoji(hermes.short_name(b.shelves[i].agent.title)).upper()
             if there > 0.0 && s.print("letters/$name") is .Some(l) && l.h > 0 {
@@ -214,29 +224,30 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
                 let want = std.num.max(q.w - (x - q.x) - if q.last { 26.0 } else { 22.0 }, 10.0)
                 let natural = 216.0 * l.w.to_f32() / l.h.to_f32()
                 let tall = 216.0 * fit * std.num.clamp(want / natural * 1.12, 1.12, 1.62)
-                placed(mut v, "name$i", x, q.y + y) { mut v => v.image_inked("letters", ui.Size { w: want, h: tall }, l.id, ui.Inked { ink: p.name.scale_alpha(there), slope: q.slope(), left: q.left(y) - x, right: q.right(y) - x }) }
+                placed(mut v, "name$i", x, q.y + y) { mut v => v.image_inked("letters", ui.Size { w: want, h: tall }, l.id, ui.Inked { ink: p.name.scale_alpha(there), slope: q.slope(), left: q.left(y) - x, right: q.reach() - q.slope() * y - x }) }
             }
-            if s.print("$key/body") is .Some(body) { on_paper(mut v, "body$i", body.id, t, q, p.body, q.left(0.0), q.right(0.0)) }
-            if s.print("$key/ink") is .Some(ink) { on_paper(mut v, "ink$i", ink.id, t, q, k.black, q.left(0.0), q.right(0.0)) }
-        }
-        placed(mut v, "feet", 0.0, top) { mut v =>
-            v.canvas("feet", ui.Size { w: wide, h: high }) { mut c, _t =>
-                for i in 0..n {
-                    let q = boards[i]
+            if s.print("$key/body") is .Some(body) { on_paper(mut v, "body$i", body.id, t, q, p.body) }
+            if s.print("$key/ink") is .Some(ink) { on_paper(mut v, "ink$i", ink.id, t, q, k.black) }
+            placed(mut v, "foot$i", 0.0, q.y) { mut v =>
+                v.canvas("foot", ui.Size { w: wide, h: q.h }) { mut c, _t =>
                     let foot = between(100.0, std.num.min(if s.poised == .Some(i) { 390.0 } else { 270.0 }, q.h * 0.55), far)
                     let (y0, y1, y2) = (q.h - foot, q.h - foot * between(0.55, 0.4, far), q.h)
-                    let (none, full) = (paints[i].ground.with_alpha(0.0), paints[i].ground)
-                    let y = q.y - top
-                    c.tri(pt(q.left(y0), y + y0), pt(q.right(y0), y + y0), pt(q.right(y1), y + y1), none, none, full, 0)
-                    c.tri(pt(q.left(y0), y + y0), pt(q.right(y1), y + y1), pt(q.left(y1), y + y1), none, full, full, 0)
-                    shape(mut c, [pt(q.left(y1), y + y1), pt(q.right(y1), y + y1), pt(q.right(y2), y + y2), pt(q.left(y2), y + y2)], full)
+                    let (none, full) = (p.ground.with_alpha(0.0), p.ground)
+                    c.tri(pt(q.left(y0), y0), pt(q.right(y0), y0), pt(q.right(y1), y1), none, none, full, 0)
+                    c.tri(pt(q.left(y0), y0), pt(q.right(y1), y1), pt(q.left(y1), y1), none, full, full, 0)
+                    shape(mut c, [pt(q.left(y1), y1), pt(q.right(y1), y1), pt(q.right(y2), y2), pt(q.left(y2), y2)], full)
+                    if far < IN_PLACE && !q.last { gap(mut c, q, 0.0, far, k) }
                 }
-                // A black gap between two, which also hides that shapes end hard.
-                for i in 0..n {
-                    let q = boards[i]
-                    let y = q.y - top
-                    if !q.last { c.line(pt(q.right(0.0) - 3.0, y - 2.0), pt(q.right(q.h) - 3.0, y + q.h + 2.0), ui.canvas.StrokeStyle { width: 6.0 * far, ink: k.black }) }
-                    if y > 1.0 && q.first && far > 0.9 { c.line(pt(0.0, y), pt(wide, y), ui.canvas.StrokeStyle { width: 6.0, ink: k.black }) }
+            }
+        }
+        if far >= IN_PLACE {
+            placed(mut v, "gaps", 0.0, top) { mut v =>
+                v.canvas("gaps", ui.Size { w: wide, h: high }) { mut c, _t =>
+                    for q in boards {
+                        let y = q.y - top
+                        if !q.last { gap(mut c, q, y, far, k) }
+                        if y > 1.0 && q.first { c.line(pt(0.0, y), pt(wide, y), ui.canvas.StrokeStyle { width: 6.0, ink: k.black }) }
+                    }
                 }
             }
         }
@@ -246,7 +257,7 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
             let f = champion_of(s.figure(i)) ?? continue
             let c = hermes.CHAMPIONS[f]
             let t = stands[i]
-            if c.to <= c.from || q.last || s.poised == .Some(i + 1) || far < 0.98 { continue }
+            if c.to <= c.from || q.last || s.poised == .Some(i + 1) || far < IN_PLACE { continue }
             // It must not lie over what is said on the next one.
             if t.top + c.to * t.scale > q.h - foot_high(scenes[i + 1], boards[i + 1]) - 8.0 { continue }
             let key = s.print_of(i, "loud")
@@ -363,18 +374,18 @@ priv fn plate(mut v: ui.View<Msg>, s: State, i: u64, on: bool, k: Ink) {
     let t = s.at_plate(i)
     let x = s.desk.book.scene(i)
     let p = paint_of(x.mood)
-    let ground = eased(mut v, "ground$i", p.ground)
+    let (ground, body, text) = (eased(mut v, "ground$i", p.ground), eased(mut v, "body$i", p.body), eased(mut v, "text$i", p.text))
     let w = v.spring("wide$i", if on { t.w + 10.0 } else { t.w }, ui.motion.SETTLE)
     let key = s.print_of(i, "loud")
     sized(mut v, "p$i", t.x, t.y, w, t.h + 1.0) { mut v =>
         v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ground) }) })
-        for (name, ink) in [("body", p.body), ("ink", k.black)] { if s.print("$key/rail/$name") is .Some(q) { v.image_inked(name, ui.Size { w: t.w, h: t.h }, q.id, ui.Inked { ink }) } }
+        for (name, ink) in [("body", body), ("ink", k.black)] { if s.print("$key/rail/$name") is .Some(q) { v.image_inked(name, ui.Size { w: t.w, h: t.h }, q.id, ui.Inked { ink }) } }
         v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v =>
             v.rect("fade", ui.Box { h: .Fixed { pt: std.num.min(44.0, t.h * 0.3) }, style: v.style(ui.Style { gradient: fade(ground.with_alpha(0.0), ground, true) }) })
             v.col("words", ui.Box { style: v.style(ui.Style { bg: .Some(ground) }), pad: side(11.0, 0.0, 6.0, 9.0) }) { mut v =>
                 let name = hermes.short_name(s.desk.book.shelves[i].agent.title)
-                headline(mut v, "name", name, fitting(mut v, name, 35.0, t.w - 20.0), .Fill, p.text)
-                label(mut v, "how", if x.time.len() > 0 { x.time } else { shortly(x) }, words(TINY, STRONG, p.text))
+                headline(mut v, "name", name, fitting(mut v, name, 35.0, t.w - 20.0), .Fill, text)
+                label(mut v, "how", if x.time.len() > 0 { x.time } else { shortly(x) }, words(TINY, STRONG, text))
             }
         }
     }

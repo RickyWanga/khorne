@@ -57,7 +57,9 @@ priv fn said_line(mut v: ui.View<Msg>, text: str, width: f32, color: ui.Color, l
 
 priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
     let n = p.finds.len()
-    if n == 0 { return v.text("none", "Nothing was found", v.style(ui.Style { pad: ui.Insets.xy(0.0, 24.0), ..words(18.0, FELL, k.faint) })) }
+    // What was said is looked through a moment after the last letter.
+    let looking = !p.models && p.query.trim().len() >= 2 && p.sifted != p.query.trim()
+    if n == 0 { return v.text("none", if looking { "Looking…" } else { "Nothing was found" }, v.style(ui.Style { pad: ui.Insets.xy(0.0, 24.0), ..words(18.0, FELL, k.faint) })) }
     // The lines around the one that is picked.
     let most = std.num.clamp(((s.h * 0.9 - 2.0 * s.frame.margin() - s.cut().bar - 200.0) / (if p.hits.len() > 0 { 50.0 } else { FIND })).to_u64(), 3, if p.hits.len() > 0 { FINDS } else { 14 })
     let first = if p.pick >= most { p.pick + 1 - most } else { 0 }
