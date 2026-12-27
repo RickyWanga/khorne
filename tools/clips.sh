@@ -1,0 +1,51 @@
+#!/bin/sh
+# Makes the recordings and the pictures of the website anew, with made-up agents: site/clips/. What happens in a recording
+# stands in tools/clips/, and in NAME-small.txt where it is different on a narrow screen. Needs build/khorne-release
+# (tools/build.sh), ImageMagick, and FFmpeg with x264.
+#     tools/clips.sh [NAME...]
+# How khorne and Hermes Desktop open cannot be played, only measured. tools/compare.py leaves its recordings in
+# build/compare/ (RACE names another folder), and "race" makes the site's from them. khorne is to be in the look it
+# starts with there, so without --loud. The times in site/index.html are those of the two recordings.
+set -eu
+cd "$(dirname "$0")/.."
+out=site/clips
+box="$(mktemp -d)"
+trap 'rm -rf "$box"' EXIT
+mkdir -p "$out"
+# The red of a recording has to be the red of the page beside it, so it says which one it means.
+red="out_color_matrix=bt709:out_range=tv,format=yuv420p"
+film="-c:v libx264 -preset slow -crf 26 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart -an"
+take() { # NAME SCENE WIDTHxHEIGHT of the window, WIDTH:HEIGHT of the recording, and the second its picture is from
+    name="$1"
+    [ "$4" = "${4#small}" ] || name="$1-small"
+    script="tools/clips/$name.txt"
+    [ -s "$script" ] || script="tools/clips/$1.txt"
+    build/khorne-release --demo "$2" --film "$script" --size "$3" | ffmpeg -v error -y -f rawvideo -pix_fmt bgra \
+        -s "$((${3%x*} * 2))x$((${3#*x} * 2))" -r 60 -i - -vf "scale=${4#small}:flags=lanczos:$red" $film "$out/$name.mp4"
+    ffmpeg -v error -y -ss "$5" -i "$out/$name.mp4" -frames:v 1 "$box/$name.png"
+    magick "$box/$name.png" -quality 86 "$out/$name.webp"
+    ls -l "$out/$name.mp4" "$out/$name.webp"
+}
+shot() { # NAME SCENE
+    build/khorne-release --demo "$2" --shot "$box/$1.png" --size 1292x827
+    # Only the window, without the room for its shadow.
+    magick "$box/$1.png" -crop 2480x1550+52+52 +repage -resize 1860x1162! -quality 84 "$out/$1.webp"
+    ls -l "$out/$1.webp"
+}
+race() { # NAME
+    from="${RACE:-build/compare}/$1.mp4"
+    [ -s "$from" ] || { echo "there is no $from: run tools/compare.py first" >&2; exit 1; }
+    ffmpeg -v error -y -i "$from" -t 4.5 -vf "scale=1200:750:flags=lanczos:in_color_matrix=bt601:$red" $film "$out/race-$1.mp4"
+    ffmpeg -v error -y -ss 4.4 -i "$out/race-$1.mp4" -frames:v 1 "$box/race-$1.png"
+    magick "$box/race-$1.png" -quality 84 "$out/race-$1.webp"
+    ls -l "$out/race-$1.mp4" "$out/race-$1.webp"
+}
+for what in ${*:-inside find setup looks race}; do
+    case "$what" in
+    inside) take inside home:loud 1240x775 1860:1162 10.5; take inside home:loud 560x840 small840:1260 10.5 ;;
+    find) take find question:loud 860x640 1290:960 3; take find question:loud 560x620 small840:930 3 ;;
+    setup) take setup setup-skills:loud 860x640 1290:960 1.2; take setup setup-skills:loud 560x620 small840:930 1.2 ;;
+    looks) shot loud home:loud; shot quiet home ;;
+    race) race khorne; race hermes ;;
+    esac
+done

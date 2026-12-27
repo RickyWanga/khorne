@@ -1,0 +1,28 @@
+# Puts site/ on https://khorne.rickywanga.com whenever it changes. It is served as it is: nothing is built.
+name: Website
+on:
+  push:
+    branches: [main]
+    paths: [site/**, assets/champions/**, assets/icon.svg, assets/social.jpg, design/type/**, .github/workflows/site.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      # Fonts, engravings and the icon are links to the ones khorne itself has. This puts in the files behind them.
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: publish
+        uses: actions/deploy-pages@v5

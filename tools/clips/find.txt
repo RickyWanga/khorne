@@ -1,0 +1,6 @@
+# Ctrl K finds what was ever said, and goes to that very message. question:loud
+600 key Ctrl+K
+1100 type 800 thumbnails
+3300 key Enter
+3500 talk 99
+6500 cut

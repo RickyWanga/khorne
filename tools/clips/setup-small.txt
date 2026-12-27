@@ -1,0 +1,16 @@
+# The same in a narrow window, where the pages of an agent come out from the side. setup-skills:loud
+0 move 480 flip:skill:heating
+850 click
+1350 move 420 pages
+1850 click
+2250 move 380 part:plugins
+2700 click
+3450 move 420 pages
+3950 click
+4350 move 380 part:routines
+4800 click
+5550 move 420 pages
+6050 click
+6450 move 380 part:models
+6900 click
+9000 cut

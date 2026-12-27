@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>khorne: a desktop app for Hermes agents</title>
+<meta name="description" content="For people with more than one Hermes agent: see at a glance who is at work and who needs you, and answer right there. Open source, for Linux, written in Blood.">
+<link rel="canonical" href="https://khorne.rickywanga.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://khorne.rickywanga.com/">
+<meta property="og:site_name" content="khorne">
+<meta property="og:title" content="khorne: every agent a champion">
+<meta property="og:description" content="A desktop app for people with more than one Hermes agent. Open source, for Linux, written in Blood.">
+<meta property="og:image" content="https://khorne.rickywanga.com/social.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="KHORNE in large letters behind an engraved warrior on blood red. Every agent a champion.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#070304">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="touch.png">
+<link rel="preload" href="type/league.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="type/hanken.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="champions/scaevola-ink.webp" as="image" fetchpriority="high">
+<link rel="stylesheet" href="site.css">
+<script>document.documentElement.classList.add('js')</script>
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="bar">
+  <a class="mark" href="#main" aria-label="khorne, to the top">khorne</a>
+  <a class="wait" href="#wall" data-s="ask"><span class="who">Forge needs you</span> <span class="since"></span></a>
+  <nav aria-label="This page">
+    <a href="#inside">Inside</a>
+    <a href="#numbers">Numbers</a>
+    <a href="#get">Get it</a>
+    <a href="https://github.com/RickyWanga/khorne">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<!-- The first two rows are one sheet of posters, with the champions the program itself has. -->
+<section class="row top" aria-label="khorne">
+  <div class="plate brand">
+    <div class="ground"><div class="in">
+      <span class="sky scaevola"></span>
+      <svg class="name" viewBox="0 0 1836 1000" preserveAspectRatio="none" role="img" aria-label="khorne"><path d="M0 989V11H107V337V353H111L115 337L198 11H308L214 340L321 989H211L140 550H137L107 656V989ZM346 989V11H457V415H499V11H610V989H499V563H457V989ZM791 1000Q741 1000 712 971Q682 943 669 897Q656 852 656 802V198Q656 150 669 105Q682 59 712 30Q741 0 791 0Q844 0 873 30Q902 59 913 105Q924 150 924 198V802Q924 852 911 897Q899 943 870 971Q841 1000 791 1000ZM792 860Q808 860 811 842Q814 824 814 802V198Q814 175 811 157Q808 140 792 140Q778 140 774 157Q770 174 770 198V802Q770 828 774 844Q778 860 792 860ZM971 989V11H1076Q1154 11 1191 82Q1229 154 1229 293Q1229 363 1217 423Q1204 484 1178 515L1246 989H1132L1085 563H1081V989ZM1081 450Q1099 450 1108 428Q1117 405 1121 371Q1124 336 1124 298Q1124 242 1116 198Q1108 153 1081 153ZM1286 989V11H1386L1451 434L1457 493H1459V11H1562V989H1469L1398 570L1391 494H1389V989ZM1615 989V11H1836V158H1726V422H1812V566H1726V842H1836V989Z"/></svg>
+    </div></div>
+    <div class="cut"><span class="fig scaevola"><b></b><i></i></span></div>
+  </div>
+  <div class="plate pitch">
+    <div class="ground"></div>
+    <div class="text">
+      <h1>Every agent<br>a champion.</h1>
+      <div class="what">
+        <p>A desktop app for people with more than one <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> agent.</p>
+        <div class="go">
+          <a class="act yes" href="#get">Get khorne</a>
+          <a class="act no" href="https://github.com/RickyWanga/khorne">See the source</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="over" aria-hidden="true"><span class="fig scaevola"><b></b><i></i></span></div>
+</section>
+
+<section class="row wall" id="wall" aria-labelledby="wall-title">
+  <h2 class="vh" id="wall-title">Who is at work, and who needs you</h2>
+  <article class="plate curtius" id="hermes" data-s="work">
+    <div class="ground"><div class="in"><span class="sky"></span><svg class="name" viewBox="0 0 1835 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M0 989V11H111V415H153V11H264V989H153V563H111V989ZM317 989V11H538V158H427V422H514V566H427V842H538V989ZM591 989V11H696Q774 11 812 82Q850 154 850 293Q850 363 837 423Q825 484 799 515L867 989H752L705 563H702V989ZM702 450Q720 450 729 428Q738 405 741 371Q744 336 744 298Q744 242 736 198Q728 153 702 153ZM907 989V11H1039L1080 461L1082 519H1085L1087 461L1127 11H1260V989H1154V494H1152L1151 517L1114 989H1054L1015 517L1015 494H1013V989ZM1313 989V11H1534V158H1423V422H1510V566H1423V842H1534V989ZM1700 1000Q1656 1000 1629 975Q1603 950 1588 909Q1574 868 1569 817Q1563 767 1563 716L1671 700Q1671 712 1672 739Q1672 766 1675 796Q1678 826 1684 847Q1690 868 1700 868Q1716 868 1719 844Q1723 820 1723 774Q1723 716 1707 656Q1691 596 1650 514Q1630 473 1612 423Q1594 372 1583 321Q1571 270 1571 229Q1571 192 1577 152Q1582 112 1596 78Q1609 43 1634 22Q1659 0 1699 0Q1747 0 1774 23Q1801 46 1814 84Q1826 122 1829 167Q1832 213 1832 258L1723 274Q1723 261 1723 238Q1722 214 1720 190Q1718 166 1714 149Q1710 132 1702 132Q1690 132 1686 159Q1683 186 1683 229Q1683 277 1699 333Q1715 388 1748 459Q1790 546 1812 616Q1835 686 1835 760Q1835 795 1830 837Q1825 878 1811 915Q1796 952 1770 976Q1744 1000 1700 1000Z"/></svg><span class="tide"></span></div></div>
+    <div class="cut"><span class="fig"><b></b><i></i></span></div>
+    <div class="foot">
+      <h3 class="vh">Hermes</h3>
+      <div>
+        <p class="state"><span class="w">At work</span> <span class="t">02:43</span></p>
+        <p class="doing">Why did the backup take four hours</p>
+      </div>
+    </div>
+  </article>
+  <article class="plate cocles" id="forge" data-s="ask">
+    <div class="ground"><div class="in"><span class="sky"></span><svg class="name" viewBox="0 0 1442 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M0 989V11H229V158H111V415H190V563H111V989ZM415 1000Q366 1000 336 971Q307 943 294 897Q281 852 281 802V198Q281 150 294 105Q307 59 336 30Q366 0 415 0Q469 0 498 30Q527 59 538 105Q549 150 549 198V802Q549 852 536 897Q523 943 494 971Q465 1000 415 1000ZM417 860Q432 860 435 842Q438 824 438 802V198Q438 175 435 157Q432 140 417 140Q402 140 398 157Q394 174 394 198V802Q394 828 398 844Q402 860 417 860ZM595 989V11H700Q778 11 816 82Q854 154 854 293Q854 363 841 423Q829 484 803 515L871 989H756L709 563H706V989ZM706 450Q724 450 733 428Q742 405 745 371Q748 336 748 298Q748 242 740 198Q732 153 706 153ZM1019 1000Q969 1000 945 969Q920 938 912 892Q904 846 904 802V198Q904 154 916 109Q929 63 957 31Q986 0 1036 0Q1076 0 1102 20Q1127 39 1142 70Q1156 101 1162 135Q1168 169 1168 198V362H1057V193Q1057 176 1054 158Q1051 140 1036 140Q1022 140 1019 158Q1016 176 1016 193V819Q1016 840 1020 856Q1025 872 1039 872Q1055 872 1060 855Q1065 838 1065 819V636H1041V502H1168V989H1111L1099 953Q1090 976 1068 988Q1047 1000 1019 1000ZM1221 989V11H1442V158H1332V422H1418V566H1332V842H1442V989Z"/></svg><span class="tide"></span></div></div>
+    <div class="cut"><span class="fig"><b></b><i></i></span></div>
+    <div class="foot">
+      <h3 class="vh">Forge</h3>
+      <div>
+        <p class="state" tabindex="-1"><span class="w">Needs you</span> <span class="t"></span></p>
+        <p class="doing">wants to run <code>rm -r build/cache</code></p>
+      </div>
+      <p class="acts"><button class="act yes" type="button">Allow</button><button class="act no" type="button">Refuse</button></p>
+    </div>
+  </article>
+  <article class="plate publius" id="scribe" data-s="rest">
+    <div class="ground"><div class="in"><span class="sky"></span><svg class="name" viewBox="0 0 1678 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M137 1000Q93 1000 66 975Q39 950 25 909Q11 868 5 817Q0 767 0 716L108 700Q108 712 109 739Q109 766 112 796Q115 826 121 847Q126 868 137 868Q152 868 156 844Q160 820 160 774Q160 716 144 656Q128 596 87 514Q67 473 49 423Q31 372 19 321Q8 270 8 229Q8 192 13 152Q19 112 32 78Q46 43 71 22Q96 0 136 0Q184 0 211 23Q238 46 250 84Q263 122 266 167Q269 213 269 258L160 274Q160 261 159 238Q159 214 157 190Q155 166 151 149Q146 132 138 132Q126 132 123 159Q120 186 120 229Q120 277 136 333Q152 388 185 459Q226 546 249 616Q272 686 272 760Q272 795 267 837Q262 878 247 915Q233 952 207 976Q180 1000 137 1000ZM462 1000Q410 1000 382 968Q354 937 343 891Q332 845 332 802V198Q332 155 344 109Q356 63 384 32Q412 0 462 0Q502 0 528 21Q553 41 568 73Q583 105 588 139Q594 172 594 198V346H486V193Q486 177 483 158Q480 140 465 140Q450 140 447 158Q445 177 445 193V807Q445 823 448 842Q451 860 465 860Q480 860 483 842Q486 823 486 807V654H594V802Q594 853 582 898Q570 943 541 972Q513 1000 462 1000ZM640 989V11H746Q824 11 861 82Q899 154 899 293Q899 363 886 423Q874 484 848 515L916 989H802L754 563H751V989ZM751 450Q769 450 778 428Q787 405 790 371Q794 336 794 298Q794 242 786 198Q778 153 751 153ZM956 989V11H1067V989ZM1120 989V11H1217Q1278 11 1314 43Q1350 76 1365 133Q1381 190 1381 264Q1381 328 1370 386Q1358 444 1320 473Q1357 498 1370 561Q1383 624 1383 712Q1383 792 1367 854Q1350 917 1316 953Q1282 989 1232 989ZM1230 847Q1254 847 1263 805Q1272 763 1272 696Q1272 631 1263 589Q1255 546 1230 546ZM1230 414Q1255 414 1262 375Q1268 335 1268 284Q1268 228 1262 191Q1256 153 1230 153ZM1457 989V11H1678V158H1567V422H1654V566H1567V842H1678V989Z"/></svg><span class="tide"></span></div></div>
+    <div class="cut"><span class="fig"><b></b><i></i></span></div>
+    <div class="foot">
+      <h3 class="vh">Scribe</h3>
+      <div>
+        <p class="state" tabindex="-1"><span class="w">At rest</span> <span class="t"></span></p>
+        <p class="doing">nothing since 14:20</p>
+      </div>
+      <p class="acts"><button class="act yes" type="button">Allow</button><button class="act no" type="button">Refuse</button></p>
+    </div>
+  </article>
+  <p class="vh" id="said" aria-live="polite"></p>
+</section>
+<p class="note">This is khorne’s first page, almost as it is. The agents are made up, but the buttons work.</p>
+
+<section class="inside" id="inside" aria-labelledby="inside-title">
+  <header>
+    <h2 id="inside-title">Step inside</h2>
+    <p>The others stay at your side, small, and still show who needs you. The list belongs to the agent you are with, so nothing is mixed up.</p>
+  </header>
+  <figure class="clip" data-clip="inside">
+    <div class="frame"><picture>
+      <source media="(max-width:700px)" srcset="clips/inside-small.webp" width="840" height="1260">
+      <img src="clips/inside.webp" width="1860" height="1162" loading="lazy" alt="A chat with Hermes about a slow backup. The agents stand in a rail on the left, the steps of the answer in the margin, and the report it wrote is open on the right.">
+    </picture></div>
+  </figure>
+  <ul class="three">
+    <li><h3>What it did stands in the margin</h3><p>Every step is next to the words it led to. A click shows all of it.</p></li>
+    <li><h3>What it made opens beside the chat</h3><p>Changes line by line, Markdown, code, tables, pictures, PDF and HTML. It follows along while the file changes. The folder and a terminal are there, too.</p></li>
+    <li><h3>Chats go on anywhere</h3><p>khorne works with the Hermes that is already on your computer. What you say on the phone or in a terminal shows up here as it happens.</p></li>
+  </ul>
+</section>
+
+<div class="pair">
+  <section class="find" aria-labelledby="find-title">
+    <h2 id="find-title">Find anything</h2>
+    <p><kbd>Ctrl</kbd> <kbd>K</kbd> finds chats, agents, things to do, and words in everything that was ever said, and goes to that very message.</p>
+    <figure class="clip" data-clip="find">
+      <div class="frame"><picture>
+        <source media="(max-width:700px)" srcset="clips/find-small.webp" width="840" height="930">
+        <img src="clips/find.webp" width="1290" height="960" loading="lazy" alt="The search, with “notice period” typed in: three chats of three agents in which these words were said.">
+      </picture></div>
+    </figure>
+  </section>
+  <section class="setup" aria-labelledby="setup-title">
+    <h2 id="setup-title">Set it all up</h2>
+    <p>Skills, plugins, tools, MCP servers and routines. Models, accounts and keys. What it may do without asking, and what it remembers. And if you need one more agent, it is there within a second.</p>
+    <figure class="clip" data-clip="setup">
+      <div class="frame"><picture>
+        <source media="(max-width:700px)" srcset="clips/setup-small.webp" width="840" height="930">
+        <img src="clips/setup.webp" width="1290" height="960" loading="lazy" alt="The skills of Hermes, each with a switch, and beside them its plugins, tools, connections, routines, models, safety and memory.">
+      </picture></div>
+    </figure>
+  </section>
+</div>
+
+<section class="looks" aria-labelledby="looks-title">
+  <header>
+    <h2 id="looks-title">Too loud?</h2>
+    <p>It’s just a look. khorne starts with the quieter one, and the settings have both.</p>
+  </header>
+  <div class="both">
+    <img src="clips/loud.webp" width="1860" height="1162" loading="lazy" alt="The first page in the loud look: a poster for each agent, filled with the color of what it is doing.">
+    <img class="quiet" src="clips/quiet.webp" width="1860" height="1162" loading="lazy" alt="The same page in the quiet look: the agents as portraits in the dark.">
+    <input type="range" min="0" max="100" value="50" aria-label="How much of the loud look is shown">
+    <span class="grip" aria-hidden="true"></span>
+  </div>
+</section>
+
+<section class="numbers" id="numbers" aria-labelledby="numbers-title">
+  <header>
+    <h2 id="numbers-title">No browser inside</h2>
+    <p>khorne is one program that draws everything itself, on the graphics card. Next to Hermes Desktop, that looks like this:</p>
+  </header>
+  <div class="race">
+    <h3><b>6×</b> as fast</h3>
+    <button class="act no again" type="button" hidden>Open both again</button>
+    <figure data-stop="0.53" data-clip="race-khorne">
+      <div class="screen"><img src="clips/race-khorne.webp" width="1200" height="750" loading="lazy" alt="khorne, open"></div>
+      <figcaption>khorne <output>0.53</output> s</figcaption>
+    </figure>
+    <figure data-stop="3.02" data-clip="race-hermes">
+      <div class="screen"><img src="clips/race-hermes.webp" width="1200" height="750" loading="lazy" alt="Hermes Desktop, open"></div>
+      <figcaption>Hermes Desktop <output>3.02</output> s</figcaption>
+    </figure>
+    <p>One start of each, at its real speed, until everything is on the screen.</p>
+  </div>
+  <div class="measure">
+    <h3><b>8×</b> less memory</h3>
+    <dl>
+      <div class="ours" style="--v:94"><dt>khorne</dt><dd>94 MB</dd></div>
+      <div style="--v:740"><dt>Hermes Desktop</dt><dd>740 MB</dd></div>
+    </dl>
+  </div>
+  <div class="measure">
+    <h3><b>17×</b> smaller</h3>
+    <dl>
+      <div class="ours" style="--v:19.4"><dt>khorne</dt><dd>19 MB</dd></div>
+      <div style="--v:336.9"><dt>Hermes Desktop</dt><dd>337 MB</dd></div>
+    </dl>
+    <p>One block is 10 MB. Of khorne’s two, one is the program and one a library for the graphics card. Both apps need Hermes itself, which is not counted.</p>
+  </div>
+  <div class="small">
+    <p>Both had the same Hermes and the same chats, and a window as large as the screen. The numbers are medians of five starts each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Memory is that of all processes, one for khorne and thirteen for Hermes Desktop, without what is on the graphics card.</p>
+    <p>Hermes Desktop’s loading screen ends with an animation. Whoever has asked their computer for less motion waits 1.6 s instead of 3.0. <a href="https://github.com/RickyWanga/khorne/blob/main/tools/compare.py">tools/compare.py</a> measures all of it again on yours.</p>
+  </div>
+  <div class="yet">
+    <h3>Hermes Desktop does more</h3>
+    <p>khorne does not do these yet:</p>
+    <ul>
+      <li>macOS and Windows</li><li>Voice</li><li>Group chats</li><li>The library</li><li>Hermes on another computer</li><li>Setting up Telegram and the like</li><li>Usage, logs, updates and backups</li><li>Screen readers</li><li>Input methods, as for Chinese or Japanese</li><li>Dropping files on the window</li>
+    </ul>
+  </div>
+</section>
+
+<section class="get" id="get" aria-labelledby="late">
+  <span class="fig curtius" aria-hidden="true"><b></b><i></i></span>
+  <h2 id="late">One of them is waiting</h2>
+  <p class="late">That is what khorne is for.</p>
+  <div class="how">
+    <h3>Get khorne</h3>
+    <p>It runs on Linux with Wayland, on a graphics card that knows Vulkan, and needs <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> on the same computer. You build it yourself, which takes a few minutes.</p>
+    <ol>
+      <li>
+        <h4>What it is built with</h4>
+        <div class="tabs">
+          <input type="radio" name="os" id="arch" checked><label for="arch">Arch</label>
+          <input type="radio" name="os" id="fedora"><label for="fedora">Fedora</label>
+          <input type="radio" name="os" id="ubuntu"><label for="ubuntu">Ubuntu 26.04</label>
+          <div class="code"><pre>sudo pacman -S --needed clang git patch curl unzip wayland libxkbcommon libxcb fontconfig freetype2 harfbuzz</pre></div>
+          <div class="code"><pre>sudo dnf install clang git patch curl unzip wayland-devel libxkbcommon-devel libxcb-devel fontconfig-devel freetype-devel harfbuzz-devel</pre></div>
+          <div class="code"><pre>sudo apt install clang git patch curl unzip libwayland-dev libxkbcommon-dev libxcb-randr0-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev</pre></div>
+        </div>
+        <p>Anywhere else it is the same: Clang 19 or newer, and the headers of these libraries.</p>
+      </li>
+      <li>
+        <h4>Blood, and a library for the graphics card</h4>
+        <div class="code"><pre tabindex="0">curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.23
+
+curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+mkdir -p ~/.local/wgpu-native
+unzip wgpu-linux-x86_64-release.zip -d ~/.local/wgpu-native</pre></div>
+        <p>If you have a newer Blood, leave out the first two lines. It will ask you whether it may fetch the version khorne needs.</p>
+      </li>
+      <li>
+        <h4>khorne</h4>
+        <div class="code"><pre tabindex="0">git clone https://github.com/RickyWanga/khorne
+cd khorne
+tools/install.sh</pre></div>
+        <p>Now it is among your programs. <code>tools/install.sh --remove</code> takes it away again, and <code>~/.local/bin/khorne --demo home</code> shows it with made-up agents, without Hermes.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <p>khorne is open source under the <a href="https://github.com/RickyWanga/khorne/blob/main/LICENSE">MIT license</a>, and written in <a href="https://github.com/anomalyco/blood">Blood</a>. It is an independent project, not made or endorsed by Nous Research, who make Hermes, nor by Games Workshop. <a href="https://github.com/RickyWanga/khorne/blob/main/NOTICES.md">What comes from others</a></p>
+  <p>Made by <a href="https://www.rickywanga.com">Ricky Wanga</a>, using <a href="https://r3code.it">R3 Code</a>.</p>
+</footer>
+</body>
+</html>

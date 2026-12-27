@@ -72,6 +72,8 @@ It runs on Linux with Wayland and a graphics card that knows Vulkan. It needs He
   `~/.local/wgpu-native` (or wherever `WGPU_NATIVE` says)
 - the headers of Wayland, xkbcommon, Fontconfig, FreeType and HarfBuzz
 
+[The website](https://khorne.rickywanga.com/#get) has all of that as commands for Arch, Fedora and Ubuntu.
+
 ```sh
 tools/build.sh                 # makes build/khorne-release
 build/khorne-release
@@ -108,6 +110,7 @@ app/     the window
 assets/  the champions and the fonts, which are built into the program
 design/  the mockups all of this follows, for a browser
 film/    a film about it, with a voice and music, which is a program as well
+site/    its website, https://khorne.rickywanga.com
 tools/   building, and trying it out
 ```
 

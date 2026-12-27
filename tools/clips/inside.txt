@@ -1,0 +1,20 @@
+# To Hermes, whose chat goes on: steps in the margin, words, a report, and that beside the chat. Forge goes on with what
+# it was allowed, and then needs somebody again. home:loud
+0 works forge chat-100 3
+400 move 700 agent:default
+1300 click
+1600 talk 5
+2200 move 900 620 470
+2600 waits forge chat-100
+2700 talk 6
+3100 tool 4 patch /etc/backup/exclude.txt
+3600 did 4 20 /etc/backup/exclude.txt
+3800 tool 5 write_file /home/me/server/backup/report.md
+4400 did 5 14 /home/me/server/backup/report.md
+4600 tool 6 terminal du --inodes /srv
+4800 says 1500 The thumbnails are left out from tonight on, and 88 GB are free again. What happened is in `report.md`.
+5800 did 6 900
+6600 move 500 door:3/0
+7300 click
+8000 move 900 700 1000
+11500 cut
