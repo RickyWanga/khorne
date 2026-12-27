@@ -66,9 +66,10 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 
 It runs on Linux with Wayland and a graphics card that knows Vulkan. It needs Hermes, and to be built:
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.23, in `~/.blood`
-- Clang, and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) unpacked in `~/.local/wgpu-native` (or
-  wherever `WGPU_NATIVE` says)
+- [Blood](https://github.com/anomalyco/blood) 0.0.23, in `~/.blood`. If you have a newer one, it asks whether it may
+  fetch that
+- Clang 19 or newer, `patch`, and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) unpacked in
+  `~/.local/wgpu-native` (or wherever `WGPU_NATIVE` says)
 - the headers of Wayland, xkbcommon, Fontconfig, FreeType and HarfBuzz
 
 ```sh
