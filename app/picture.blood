@@ -17,7 +17,7 @@ fn demo(scene: str) -> State {
 
 /// Opens a made-up page: `setup-routines`, or `setup-skills+` for what can be added there.
 priv fn State.demo_setup(mut s: State, scene: str) {
-    for x in s.desk.book.shelves { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) }
+    s.arm_all()
     if scene == "birth" {
         s.desk.step_out()
         s.open_birth()
@@ -32,6 +32,9 @@ priv fn State.demo_setup(mut s: State, scene: str) {
     if line.len() > 0 { s.deed(.Open { key: line }) }
     for a in mut s.armories { a.busy.clear() }
 }
+
+/// All there is to know about the made-up agents is known.
+fn State.arm_all(mut s: State) { for x in s.desk.book.shelves { if s.armory(x.agent.name).is_none() { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) } } }
 
 /// What the made-up Hermes has written.
 const REPORT: str = "The nightly backup read **1.3 million thumbnails** that the photo server has been writing since Thursday.\n\n### What was changed\n\n- The folder is on the list of what is left out.\n- 88 GB of it are gone from the last snapshot.\n\n### What to expect\n\n| Night | Files | Takes |\n|---|---:|---:|\n| Before | 48 210 | 20 min |\n| Last night | 1 349 656 | 3 h 51 |\n| Tonight | 48 212 | 21 min |\n\n### One more thing\n\nThe backup has no limit in time. If it ever takes this long again, you will only find out in the morning. I can have it tell you."

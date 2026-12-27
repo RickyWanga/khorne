@@ -1,0 +1,8 @@
+# A new agent: its name is enough. It is there within a second, and the window goes to it. home:loud
+200 move 620 birth
+950 click
+1330 type 380 Atlas
+1760 move 560 do:form:agent/0
+2420 click
+2700 move 1100 1300 250
+6000 cut

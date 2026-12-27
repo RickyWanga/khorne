@@ -1,0 +1,14 @@
+# What an agent is made of, page by page as it is said: a skill is switched on, then the plugins, the routines and the
+# keys, and one of those is put in. setup-skills:loud
+0 move 480 flip:skill:heating
+850 click
+1000 move 380 part:plugins
+1450 click
+1750 move 380 part:routines
+2240 click
+2600 move 420 part:models
+3100 click
+3350 move 480 do:key:OPEN_ROUTE_KEY/0
+4000 click
+4360 type 700 or-7f3a9c2e81
+6000 cut

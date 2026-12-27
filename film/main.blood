@@ -16,16 +16,18 @@ const DARK: ui.Color = ui.Color.srgb(28u8, 4u8, 10u8, 1.0)
 const PINK: ui.Color = ui.Color.srgb(246u8, 211u8, 207u8, 1.0)
 const DIM: ui.Color = ui.Color.srgb(178u8, 34u8, 48u8, 1.0)
 const FAINT: ui.Color = ui.Color.srgb(128u8, 24u8, 36u8, 1.0)
+/// Small print that is worth reading.
+const SOFT: ui.Color = ui.Color.srgb(214u8, 122u8, 124u8, 1.0)
 
 // The clock, in milliseconds. There are 96 beats in a minute: a beat takes 625, a bar 2500.
 
 /// When each line begins, so that what matters in it falls on a beat.
 pub const SAID: [(str, u64); 19] = [
-    ("waiting", 300), ("which", 5000), ("late", 6320), ("champion", 12750), ("red", 16300), ("bone", 18050), ("dark", 19940), ("room", 21875)
-    ("this", 24550), ("yes", 28420), ("inside", 32600), ("margin", 35600), ("key", 42700), ("loud", 47450), ("quiet", 49300), ("browser", 54900)
-    ("years", 59700), ("open", 64850), ("goon", 68350)
+    ("waiting", 300), ("which", 5000), ("late", 6320), ("champion", 12750), ("this", 17150), ("yes", 20920), ("inside", 25100), ("margin", 28100)
+    ("setup", 35050), ("birth", 40350), ("key", 45200), ("browser", 49980), ("half", 51450), ("memory", 56550), ("size", 59700), ("loud", 62450)
+    ("look", 64000), ("open", 69850), ("goon", 73350)
 ]
-pub const END: u64 = 74000
+pub const END: u64 = 79000
 
 const WHICH: u64 = 5000
 const MORE: u64 = 6250
@@ -33,21 +35,31 @@ const KEPT: u64 = 8750
 const LATE: u64 = 10000
 const GAVE: u64 = 12500
 const WALL: u64 = 15000
-const RED_ONE: u64 = 16250
-const BONE_ONE: u64 = 18125
-const DARK_ONE: u64 = 20000
-const ROOM: u64 = 21700
-const NAME: u64 = 24650
-const ALLOW: u64 = 28125
-const INSIDE: u64 = 32500
-const FIND: u64 = 42500
-const TOO_LOUD: u64 = 47450
-const QUIET: u64 = 48750
-const BROWSER: u64 = 54900
-const SMALL: u64 = 56450
-const YEARS: u64 = 59650
-const OPEN: u64 = 64700
-const LAST: u64 = 67500
+const NAME: u64 = 17150
+const ALLOW: u64 = 20625
+const INSIDE: u64 = 25000
+const SETUP: u64 = 35000
+const BIRTH: u64 = 40000
+const FIND: u64 = 45000
+const BROWSER: u64 = 49950
+const RACE: u64 = 51250
+const MEMORY: u64 = 56250
+const SIZE: u64 = 59375
+const TOO_LOUD: u64 = 62450
+const QUIET: u64 = 63750
+const OPEN: u64 = 69700
+const LAST: u64 = 72500
+
+// khorne next to Hermes Desktop, as tools/compare.py measured it, in seconds and in megabytes. The two in the race are
+// the starts that are seen; whoever films them anew has to change these.
+
+const GO: u64 = 51450
+const OURS: f32 = 0.48
+const THEIRS: f32 = 3.02
+const OUR_MEMORY: u64 = 94
+const THEIR_MEMORY: u64 = 740
+const OUR_SIZE: f32 = 19.4
+const THEIR_SIZE: f32 = 336.9
 
 /// A take of the app, twice: as it is shown, and larger for when one goes near.
 @derive(Copy)
@@ -55,23 +67,27 @@ pub struct Take { pub shown: bloodshot.VideoPlate, pub near: bloodshot.VideoPlat
 
 pub struct Khorne {
     pub wall: Take
-    pub far: bloodshot.VideoPlate
     pub allow: Take
     pub inside: Take
+    pub setup: Take
+    pub birth: Take
     pub find: Take
     pub quieter: Take
-    pub quiet: Take
+    /// How khorne and Hermes Desktop open.
+    pub ours: bloodshot.VideoPlate
+    pub theirs: bloodshot.VideoPlate
     pub digits: bloodshot.TabularDigits
     pub colon: bloodshot.DisplayLine
-    pub years: bloodshot.TabularDigits
     pub words: Vec<bloodshot.DisplayLine>
 }
 
 /// The words that are written large: what, how large, and how narrow.
-const WORDS: [(str, f32, f32); 19] = [
+const WORDS: [(str, f32, f32); 26] = [
     ("WHICH ONE?", 330.0, 0.86), ("MORE THAN ONE", 250.0, 0.86), ("HERMES AGENT", 250.0, 0.86), ("AND I KEPT FINDING OUT", 138.0, 0.9), ("TOO", 500.0, 0.82), ("LATE.", 500.0, 0.82)
     ("SO I GAVE EVERY AGENT", 132.0, 0.9), ("A CHAMPION.", 340.0, 0.84), ("KHORNE", 400.0, 0.88), ("TOO LOUD?", 460.0, 0.80), ("NO", 640.0, 0.82), ("BROWSER", 262.0, 0.80), ("INSIDE", 316.0, 0.86)
-    ("9 MB", 560.0, 0.86), ("OPEN SOURCE", 300.0, 0.84), ("WRITTEN IN", 150.0, 0.9), ("BLOOD", 420.0, 0.88), ("KHORNE", 320.0, 0.88), ("engraved", 120.0, 0.9)
+    ("OPEN SOURCE", 300.0, 0.84), ("WRITTEN IN", 150.0, 0.9), ("BLOOD", 420.0, 0.88), ("KHORNE", 320.0, 0.88)
+    ("6×", 620.0, 0.86), ("as fast", 300.0, 0.86), ("8×", 560.0, 0.86), ("less memory", 178.0, 0.86), ("17×", 520.0, 0.84), ("smaller", 210.0, 0.86)
+    ("19 MB", 96.0, 0.88), ("337 MB", 132.0, 0.88), ("s", 170.0, 0.86)
 ]
 const W_WHICH: u64 = 0
 const W_MORE: u64 = 1
@@ -86,11 +102,19 @@ const W_LOUD: u64 = 9
 const W_NO: u64 = 10
 const W_BROWSER: u64 = 11
 const W_INSIDE: u64 = 12
-const W_SIZE: u64 = 13
-const W_OPEN: u64 = 14
-const W_WRITTEN: u64 = 15
-const W_BLOOD: u64 = 16
-const W_LAST: u64 = 17
+const W_OPEN: u64 = 13
+const W_WRITTEN: u64 = 14
+const W_BLOOD: u64 = 15
+const W_LAST: u64 = 16
+const W_SIX: u64 = 17
+const W_FAST: u64 = 18
+const W_EIGHT: u64 = 19
+const W_MEMORY: u64 = 20
+const W_SEVENTEEN: u64 = 21
+const W_SMALLER: u64 = 22
+const W_OUR_SIZE: u64 = 23
+const W_THEIR_SIZE: u64 = 24
+const W_S: u64 = 25
 
 // How things move
 
@@ -214,19 +238,91 @@ fn clock(mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, r: Khorne
     }
 }
 
-/// The year of the engravings, which turns into that of the code. Each digit fades into the next one, the first one
-/// first; they do not roll, as that would be a red flicker.
-fn year(mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, r: Khorne, at: bloodshot.DisplaySpot, t: f32, glow: f32) {
-    let far = 0.24 * r.years.line.cap_pt
-    bloodshot.draw_halated(mut stage, v, glowing(RED, glow), at.alpha) { mut st =>
-        for i in 0..4u64 {
-            let (old, new) = ([1u64, 5, 8, 6][i], [2u64, 0, 2, 6][i])
-            let u = if old == new { 0.0 } else { swing(t, 61.95 + 0.09 * i.to_f32(), 0.55) }
-            let x = at.x + r.years.cell_pt * (i.to_f32() - 1.5)
-            if u < 1.0 { r.years.line.draw_glyph(mut st, old, bloodshot.DisplaySpot { x, y: at.y - far * u, alpha: 1.0 - u, ..at }, bloodshot.GlyphPose {}) }
-            if u > 0.0 { r.years.line.draw_glyph(mut st, new, bloodshot.DisplaySpot { x, y: at.y + far * (1.0 - u), alpha: u, ..at }, bloodshot.GlyphPose {}) }
-        }
+/// Seconds and their hundredths, which begin at `at.x`. The digits all have the same width, so nothing dances.
+fn stopwatch(mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, r: Khorne, seconds: f32, at: bloodshot.DisplaySpot, glow: f32) {
+    let n = (seconds * 100.0 + 0.5).to_u64()
+    let l = r.digits.line
+    let scale = r.words[W_S].face.size_pt / l.face.size_pt
+    let (cell, dot) = (r.digits.cell_pt * scale, r.digits.dot_pt * scale)
+    // The tenth glyph is a comma, and the one after it the point.
+    let all: [(u64, f32); 4] = [(n / 100 % 10, 0.5 * cell), (11, cell + 0.5 * dot), (n / 10 % 10, 1.5 * cell + dot), (n % 10, 2.5 * cell + dot)]
+    bloodshot.draw_halated(mut stage, v, glowing(at.ink, glow), 1.0) { mut st =>
+        for i in 0..4u64 { l.draw_glyph(mut st, all[i].0, bloodshot.DisplaySpot { x: at.x + all[i].1, scale, ..at }, bloodshot.GlyphPose {}) }
+        r.words[W_S].draw(mut st, bloodshot.DisplaySpot { x: at.x + 3.0 * cell + dot + 0.16 * r.words[W_S].face.size_pt, align: 0.0, ..at })
     }
+}
+
+/// Two that are opened at the same moment, each with its stopwatch. The recordings begin when the programs are started.
+fn race(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, r: Khorne, sample: bloodshot.Sample, t: f32) {
+    let gone = t - GO.to_f32() / 1000.0
+    let now_ns = picture_at(sample.t_ns) + bloodshot.ms(4)
+    let from_ns = if now_ns > bloodshot.ms(GO) { now_ns - bloodshot.ms(GO) } else { 0 }
+    // Once both are there, what it comes to stands in front of them.
+    let told = arrive(t, 54.98, 0.22)
+    for i in 0..2u64 {
+        let (x, takes, name) = if i == 0 { (60.0f32, OURS, "khorne") } else { (980.0f32, THEIRS, "Hermes Desktop 1.1.1") }
+        let done = gone >= takes
+        let at = ui.Rect.new(x, 116.0, 880.0, 550.0)
+        stage.video(if i == 0 { r.ours } else { r.theirs }, from_ns, at, 1.0 - 0.72 * told)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: 1.0 - 0.6 * told })
+        if i == 0 { glowing(RED, 0.8).apply(mut stage) }
+        let _ = bloodshot.draw_panel_spec(mut v, "race$i", ui.Rect.new(at.x - 3.0, at.y - 3.0, at.w + 6.0, at.h + 6.0), bloodshot.PanelSpec { border: if i == 0 { RED } else { DIM }, border_w: 3.0 })
+        stage.layer_end(v)
+        small(mut v, mut stage, "name$i", name, x, 64.0, 34.0, PALE, 1.0 - 0.6 * told)
+        if told < 1.0 { stopwatch(mut stage, v, r, std.num.clamp(gone, 0.0, takes), bloodshot.DisplaySpot { alpha: 1.0 - told, ..spot(sample, x, 850.0, if done { RED } else { SOFT }, 0.0) }, if done { 1.2 } else { 0.3 }) }
+        small(mut v, mut stage, "there$i", if i == 0 { "everything is there" } else { "almost half of that is its logo dissolving" }, x + 4.0, 884.0, 30.0, SOFT, arrive(t, GO.to_f32() / 1000.0 + takes + 0.05, 0.3) * (1.0 - told))
+    }
+    small(mut v, mut stage, "how", "the same Hermes, chats and computer, one after the other, real speed", 960.0, 1000.0, 30.0, SOFT, 1.0, 0.5)
+    slammed(mut stage, v, r.words[W_SIX], spot(sample, 640.0, 700.0, RED), t - 54.97)
+    rising(mut stage, v, r.words[W_FAST], spot(sample, 1210.0, 700.0, PALE), t - 55.12, 0.0, 0.8)
+}
+
+/// How much memory each takes, in blocks of ten megabytes: khorne's are one row of them.
+fn blocks(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, r: Khorne, sample: bloodshot.Sample, t: f32) {
+    card(mut v, "memory", BLOOD)
+    let begun = MEMORY.to_f32() / 1000.0
+    slammed(mut stage, v, r.words[W_EIGHT], spot(sample, 96.0, 520.0, DARK, 0.0), t - begun + 0.03)
+    rising(mut stage, v, r.words[W_MEMORY], spot(sample, 108.0, 704.0, PINK, 0.0), t - begun - 0.12, 0.0, 0.0)
+    let (step, side) = (84.0f32, 74.0f32)
+    let ours = (OUR_MEMORY + 5) / 10
+    let all = ours + (THEIR_MEMORY + 5) / 10
+    for i in 0..all {
+        // They pile up from below, ours first.
+        let since = if i < ours { t - begun - 0.02 * i.to_f32() } else { t - begun - 0.35 - 0.018 * (i - ours).to_f32() }
+        if since <= 0.0 { continue }
+        let (col, row) = ((i % ours).to_f32(), (i / ours).to_f32())
+        let fall = 26.0 * (1.0 - arrive(since, 0.0, 0.22))
+        let _ = bloodshot.draw_panel_spec(mut v, "b$i", ui.Rect.new(1072.0 + step * col, 900.0 - step * row - fall, side, side), bloodshot.PanelSpec { fill: if i < ours { PINK } else { DARK } })
+    }
+    for (i, n, name, ink) in [(0.0f32, OUR_MEMORY, "khorne", PINK), (1.0, THEIR_MEMORY, "Hermes Desktop", DARK)] {
+        let there = arrive(t, begun + 0.3 + 0.25 * i, 0.4)
+        let _ = bloodshot.draw_panel_spec(mut v, "k$name", ui.Rect.new(112.0, 786.0 + 54.0 * i, 26.0, 26.0), bloodshot.PanelSpec { fill: ink.with_alpha(there) })
+        small(mut v, mut stage, "m$name", "${padded(name)}$n MB", 156.0, 778.0 + 54.0 * i, 34.0, PINK, there)
+    }
+    small(mut v, mut stage, "each", "a block is 10 MB; as they come, 1 process and 13", 112.0, 926.0, 30.0, PINK, arrive(t, begun + 0.8, 0.4))
+}
+
+/// Names as wide as the longest of them.
+fn padded(name: str) -> str { "$name${std.text.repeat(" ", 16 - std.num.min(name.len(), 16))}" }
+
+/// How large each is on the disk: two squares, true to scale.
+fn squares(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, r: Khorne, sample: bloodshot.Sample, t: f32) {
+    card(mut v, "size", PINK)
+    let begun = SIZE.to_f32() / 1000.0
+    slammed(mut stage, v, r.words[W_SEVENTEEN], spot(sample, 96.0, 520.0, BLOOD, 0.0), t - begun + 0.03)
+    rising(mut stage, v, r.words[W_SMALLER], spot(sample, 108.0, 712.0, DARK, 0.0), t - begun - 0.12, 0.0, 0.0)
+    let theirs: f32 = 640.0
+    let ours = theirs * std.f32.sqrt(OUR_SIZE / THEIR_SIZE)
+    let foot: f32 = 826.0
+    let (small_, large) = (arrive(t, begun + 0.05, 0.35), arrive(t, begun + 0.4, 0.6))
+    let _ = bloodshot.draw_panel_spec(mut v, "their", ui.Rect.new(1200.0, foot - theirs * large, theirs * large, theirs * large), bloodshot.PanelSpec { fill: DARK })
+    let _ = bloodshot.draw_panel_spec(mut v, "our", ui.Rect.new(1160.0 - ours * small_, foot - ours * small_, ours * small_, ours * small_), bloodshot.PanelSpec { fill: BLOOD })
+    small(mut v, mut stage, "oname", "khorne", 1160.0, foot - ours - 142.0, 30.0, DARK, small_, 1.0)
+    rising(mut stage, v, r.words[W_OUR_SIZE], spot(sample, 1160.0, foot - ours - 22.0, BLOOD, 1.0), t - begun - 0.1, 0.0, 0.0)
+    small(mut v, mut stage, "tname", "Hermes Desktop", 1234.0, foot - theirs + 34.0, 30.0, PINK, arrive(t, begun + 0.85, 0.3))
+    rising(mut stage, v, r.words[W_THEIR_SIZE], spot(sample, 1232.0, foot - theirs + 176.0, PINK, 0.0), t - begun - 0.85, 0.0, 0.0)
+    small(mut v, mut stage, "disk", "on the disk, without Hermes, which both need", 112.0, 880.0, 30.0, BLOOD, arrive(t, begun + 0.9, 0.4))
+    small(mut v, mut stage, "tool", "measure it yourself: tools/compare.py", 112.0, 926.0, 30.0, BLOOD, arrive(t, begun + 1.1, 0.4))
 }
 
 /// The window of the app in its thin red frame.
@@ -302,84 +398,61 @@ impl bloodshot.Painter for Khorne {
             } else if ms < WALL {
                 rising(mut stage, v, r.words[W_GAVE], spot(sample, 960.0, 420.0, PALE), since(12720, t), 0.0, 0.8)
                 rising(mut stage, v, r.words[W_CHAMPION], spot(sample, 960.0, 760.0, RED), since(13980, t), 0.0, 1.2)
-            } else if ms < ROOM {
-                // The wall fills the screen, and on the beat one stands before the next champion. One does not fly from one
-                // to the other: letters and engravings that rush by are a flicker, and there are people whom that hurts.
-                let (from, e): (u64, Eye) = if ms < RED_ONE { (WALL, Eye { x: 0.5, y: 0.42, near: 1.05 }) } else if ms < BONE_ONE { (RED_ONE, Eye { x: 0.20, y: 0.39, near: 1.72 }) } else if ms < DARK_ONE { (BONE_ONE, Eye { x: 0.555, y: 0.42, near: 1.52 }) } else { (DARK_ONE, Eye { x: 0.82, y: 0.40, near: 2.75 }) }
-                let here = since(from, t)
-                let hit = (if from == WALL { 0.10 } else { 0.03 }) * std.f32.exp(-7.0 * here)
-                stage.video(if e.near > 1.2 { r.wall.near } else { r.wall.shown }, still_ns - bloodshot.ms(WALL - 200), seen(whole, Eye { near: e.near * (1.0 + hit + 0.02 * here), ..e }), 1.0)
-                if from == WALL && here < 0.5 { let _ = bloodshot.draw_panel_spec(mut v, "flash", whole, bloodshot.PanelSpec { fill: RED.with_alpha(0.55 * std.f32.exp(-11.0 * here)) }) }
             } else if ms < NAME {
-                // From across the room it is as small as this, and there is water below it.
-                let at = ui.Rect.new(960.0 - 330.0, 190.0, 660.0, 412.5)
-                let clock_ns = still_ns - bloodshot.ms(WALL - 200)
-                let floor = at.bottom() + 16.0
-                stage.layer_begin(v, bloodshot.gpu.LayerTransform { sy: -1.0, anchor_y: floor, opacity: 0.62 * swing(t, 21.8, 0.9), blur_px: 2.5 })
-                stage.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 1400.0, scale_y_px: 30.0, evolution: 0.35 * t, seed: 5u32, octaves: 1u32 }, 22.0, 5.0, .Transparent))
-                stage.layer_effect(bloodshot.gpu.LayerEffect.mask(bloodshot.gpu.Mask { shape: .RoundedBox, center_x_px: 960.0, center_y_px: floor - 40.0, half_width_px: 1200.0, half_height_px: 110.0, feather_px: 110.0 }))
-                stage.video(r.far, clock_ns, at, 1.0)
-                stage.layer_end(v)
-                stage.video(r.far, clock_ns, at, arrive(t, 21.7, 0.5))
-                small(mut v, mut stage, "far", "the app, recorded, from across the room", 960.0, 958.0, 34.0, PALE, arrive(t, 22.5, 0.5), 0.5)
+                // The wall of all agents fills the screen, and comes a little nearer.
+                let here = since(WALL, t)
+                let hit = 0.10 * std.f32.exp(-7.0 * here)
+                stage.video(r.wall.shown, still_ns - bloodshot.ms(WALL - 200), seen(whole, Eye { x: 0.5, y: 0.42, near: 1.05 * (1.0 + hit + 0.02 * here) }), 1.0)
+                if here < 0.5 { let _ = bloodshot.draw_panel_spec(mut v, "flash", whole, bloodshot.PanelSpec { fill: RED.with_alpha(0.55 * std.f32.exp(-11.0 * here)) }) }
             } else if ms < ALLOW {
-                water(mut stage, v, r.words[W_NAME], spot(sample, 960.0, 600.0, RED), since(24760, t), t, 1.0 + 0.9 * bloodshot.flash(sample.t_ns, bloodshot.ms(25000), bloodshot.ms(900)))
+                water(mut stage, v, r.words[W_NAME], spot(sample, 960.0, 600.0, RED), since(17260, t), t, 1.0 + 0.9 * bloodshot.flash(sample.t_ns, bloodshot.ms(17500), bloodshot.ms(900)))
             } else if ms < INSIDE {
-                let e = follow([(0.0, 0.0, Eye { x: 0.60, y: 0.62, near: 1.5 }), (29.7, 2.7, Eye { x: 0.5, y: 0.5, near: 1.0 })], t)
-                framed(mut stage, mut v, "allow", r.allow, still_ns - bloodshot.ms(27580), e, arrive(t, 28.1, 0.5), "the app, recorded", "real speed")
+                let e = follow([(0.0, 0.0, Eye { x: 0.60, y: 0.62, near: 1.5 }), (22.2, 2.7, Eye { x: 0.5, y: 0.5, near: 1.0 })], t)
+                framed(mut stage, mut v, "allow", r.allow, still_ns - bloodshot.ms(ALLOW - 545), e, arrive(t, 20.6, 0.5), "the app, recorded", "real speed")
+            } else if ms < SETUP {
+                let way: [(f32, f32, Eye)] = [(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (27.4, 0.9, Eye { x: 0.47, y: 0.50, near: 1.85 }), (30.25, 0.8, Eye { x: 0.5, y: 0.5, near: 1.0 }), (31.8, 1.2, Eye { x: 0.80, y: 0.40, near: 1.55 }), (33.6, 1.0, Eye { x: 0.5, y: 0.5, near: 1.0 })]
+                framed(mut stage, mut v, "in", r.inside, still_ns - bloodshot.ms(INSIDE - 800), follow(way, t), 1.0, "the app, recorded", "real speed")
+            } else if ms < BIRTH {
+                let e = follow([(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (35.05, 0.9, Eye { x: 0.50, y: 0.41, near: 1.24 })], t)
+                framed(mut stage, mut v, "set", r.setup, still_ns - bloodshot.ms(SETUP - 400), e, 1.0, "the app, recorded", "real speed")
             } else if ms < FIND {
-                let way: [(f32, f32, Eye)] = [(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (34.9, 0.9, Eye { x: 0.47, y: 0.50, near: 1.85 }), (37.75, 0.8, Eye { x: 0.5, y: 0.5, near: 1.0 }), (39.3, 1.2, Eye { x: 0.80, y: 0.40, near: 1.55 }), (41.1, 1.0, Eye { x: 0.5, y: 0.5, near: 1.0 })]
-                framed(mut stage, mut v, "in", r.inside, still_ns - bloodshot.ms(31700), follow(way, t), 1.0, "the app, recorded", "real speed")
+                let e = follow([(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (40.85, 0.7, Eye { x: 0.44, y: 0.48, near: 1.22 }), (42.45, 0.7, Eye { x: 0.5, y: 0.5, near: 1.0 })], t)
+                framed(mut stage, mut v, "new", r.birth, still_ns - bloodshot.ms(BIRTH - 300), e, 1.0, "the app, recorded", "real speed")
+            } else if ms < BROWSER {
+                let e = follow([(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (45.4, 0.9, Eye { x: 0.42, y: 0.30, near: 1.5 }), (48.1, 1.4, Eye { x: 0.5, y: 0.5, near: 1.0 })], t)
+                framed(mut stage, mut v, "find", r.find, still_ns - bloodshot.ms(FIND - 350), e, 1.0, "the app, recorded", "real speed")
+            } else if ms < RACE {
+                card(mut v, "nob", BLOOD)
+                slammed(mut stage, v, r.words[W_NO], spot(sample, 90.0, 790.0, DARK, 0.0), since(BROWSER, t) + 0.03)
+                rising(mut stage, v, r.words[W_BROWSER], spot(sample, 830.0, 500.0, PINK, 0.0), since(50080, t), 0.0, 0.0)
+                rising(mut stage, v, r.words[W_INSIDE], spot(sample, 830.0, 786.0, PINK, 0.0), since(50340, t), 0.0, 0.0)
+            } else if ms < MEMORY {
+                race(mut stage, mut v, r, sample, t)
+            } else if ms < SIZE {
+                blocks(mut stage, mut v, r, sample, t)
             } else if ms < TOO_LOUD {
-                let e = follow([(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (42.9, 0.9, Eye { x: 0.42, y: 0.30, near: 1.5 }), (45.6, 1.4, Eye { x: 0.5, y: 0.5, near: 1.0 })], t)
-                framed(mut stage, mut v, "find", r.find, still_ns - bloodshot.ms(42150), e, 1.0, "the app, recorded", "real speed")
+                squares(mut stage, mut v, r, sample, t)
             } else if ms < QUIET {
                 card(mut v, "too", BLOOD)
                 slammed(mut stage, v, r.words[W_LOUD], spot(sample, 960.0, 710.0, DARK), since(TOO_LOUD, t) + 0.03)
-            } else if ms < BROWSER {
-                let e = follow([(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (48.75, 0.7, Eye { x: 0.44, y: 0.33, near: 1.5 }), (50.05, 0.9, Eye { x: 0.5, y: 0.5, near: 1.0 }), (50.9, 5.5, Eye { x: 0.5, y: 0.42, near: 1.12 })], t)
-                let gone = swing(t, 54.2, 0.7)
-                framed(mut stage, mut v, "quiet", r.quieter, std.num.min(still_ns - bloodshot.ms(48500), bloodshot.ms(5180)), e, 1.0 - gone, "the app, recorded", "as it comes")
-            } else if ms < SMALL {
-                card(mut v, "nob", BLOOD)
-                slammed(mut stage, v, r.words[W_NO], spot(sample, 90.0, 790.0, DARK, 0.0), since(54950, t))
-                rising(mut stage, v, r.words[W_BROWSER], spot(sample, 830.0, 500.0, PINK, 0.0), since(55080, t), 0.0, 0.0)
-                rising(mut stage, v, r.words[W_INSIDE], spot(sample, 830.0, 786.0, PINK, 0.0), since(55440, t), 0.0, 0.0)
-            } else if ms < YEARS {
-                card(mut v, "nine", PINK)
-                slammed(mut stage, v, r.words[W_SIZE], spot(sample, 110.0, 690.0, BLOOD, 0.0), since(SMALL, t) + 0.03)
-                let grow = arrive(t, 57.0, 0.7)
-                stage.image(3u32, ui.Rect.new(1530.0 - 210.0 * grow, 480.0 - 210.0 * grow, 420.0 * grow, 420.0 * grow), grow)
-                small(mut v, mut stage, "s1", "one program", 1530.0, 722.0, 36.0, DARK, arrive(t, 57.2, 0.4), 0.5)
-                small(mut v, mut stage, "s2", "its fonts and engravings are in there, too", 118.0, 842.0, 36.0, BLOOD, arrive(t, 57.7, 0.4))
-                small(mut v, mut stage, "s3", "needs a graphics library of the same size, and Hermes", 118.0, 896.0, 36.0, BLOOD, arrive(t, 58.2, 0.4))
             } else if ms < OPEN {
-                let turned = swing(t, 61.95, 0.55)
-                let drift = 0.02 * (t - 59.65)
-                stage.image(1u32, ui.Rect.new(-1920.0 * drift * 0.5, -1080.0 * drift * 0.5, 1920.0 * (1.0 + drift), 1080.0 * (1.0 + drift)), arrive(t, 59.65, 0.8) * (1.0 - turned))
-                // Where the engraving was, the code goes by.
-                if turned > 0.0 { stage.image_clipped(2u32, ui.Rect.new(900.0, -120.0 - 90.0 * (t - 62.0), 1920.0, 2600.0), whole, turned, false) }
-                let at = bloodshot.DisplaySpot { alpha: arrive(t, 59.8, 0.4), seat_sole: false, ..spot(sample, 540.0, 690.0, RED) }
-                year(mut stage, v, r, at, t, 1.0 + 0.7 * bloodshot.flash(sample.t_ns, bloodshot.ms(63000), bloodshot.ms(800)))
-                small(mut v, mut stage, "y1", "Hendrick Goltzius, The Roman Heroes", 118.0, 800.0, 36.0, PALE, arrive(t, 60.9, 0.4) * (1.0 - ui.clamp01(2.5 * turned)))
-                small(mut v, mut stage, "y2", "The Met, public domain", 118.0, 852.0, 34.0, DIM, arrive(t, 61.1, 0.4) * (1.0 - ui.clamp01(2.5 * turned)))
-                small(mut v, mut stage, "y3", "khorne, the last week of December", 118.0, 800.0, 36.0, PALE, arrive(t, 62.9, 0.4))
-                small(mut v, mut stage, "y4", "GitHub, MIT license", 118.0, 852.0, 34.0, DIM, arrive(t, 63.1, 0.4))
+                let e = follow([(0.0, 0.0, Eye { x: 0.5, y: 0.5, near: 1.0 }), (63.75, 0.7, Eye { x: 0.44, y: 0.33, near: 1.5 }), (67.1, 0.9, Eye { x: 0.5, y: 0.5, near: 1.0 }), (67.8, 5.5, Eye { x: 0.5, y: 0.42, near: 1.12 })], t)
+                framed(mut stage, mut v, "quiet", r.quieter, std.num.min(still_ns - bloodshot.ms(QUIET - 250), bloodshot.ms(6350)), e, 1.0 - swing(t, 69.0, 0.7), "the app, recorded", "real speed")
             } else if ms < LAST {
-                rising(mut stage, v, r.words[W_OPEN], spot(sample, 960.0, 640.0, PALE), since(64840, t), since(66000, t), 0.9)
-                rising(mut stage, v, r.words[W_WRITTEN], spot(sample, 960.0, 380.0, PALE), since(66160, t), 0.0, 0.8)
-                rising(mut stage, v, r.words[W_BLOOD], spot(sample, 960.0, 790.0, RED), since(66560, t), 0.0, 1.4)
+                rising(mut stage, v, r.words[W_OPEN], spot(sample, 960.0, 640.0, PALE), since(69840, t), since(71000, t), 0.9)
+                rising(mut stage, v, r.words[W_WRITTEN], spot(sample, 960.0, 380.0, PALE), since(71160, t), 0.0, 0.8)
+                rising(mut stage, v, r.words[W_BLOOD], spot(sample, 960.0, 790.0, RED), since(71560, t), 0.0, 1.4)
             } else {
-                water(mut stage, v, r.words[W_LAST], spot(sample, 960.0, 500.0, RED), since(67560, t), t, 1.0)
-                stage.image(3u32, ui.Rect.new(898.0, 74.0, 124.0, 124.0), arrive(t, 67.9, 0.6))
+                water(mut stage, v, r.words[W_LAST], spot(sample, 960.0, 500.0, RED), since(72560, t), t, 1.0)
+                stage.image(3u32, ui.Rect.new(898.0, 74.0, 124.0, 124.0), arrive(t, 72.9, 0.6))
                 stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
-                small(mut v, mut stage, "url", "github.com/RickyWanga/khorne", 960.0, 778.0, 50.0, PALE, arrive(t, 67.95, 0.5), 0.5)
-                small(mut v, mut stage, "mit", "MIT · Linux · written in Blood", 960.0, 850.0, 34.0, PALE, arrive(t, 68.2, 0.5), 0.5)
+                small(mut v, mut stage, "url", "github.com/RickyWanga/khorne", 960.0, 778.0, 50.0, PALE, arrive(t, 72.95, 0.5), 0.5)
+                small(mut v, mut stage, "mit", "MIT · Linux · written in Blood", 960.0, 850.0, 34.0, PALE, arrive(t, 73.2, 0.5), 0.5)
                 // It is still waiting.
-                let here = arrive(t, 69.55, 0.4)
-                let beat = 0.55 + 0.45 * std.f32.cos((t - 69.55) * 10.0533)
+                let here = arrive(t, 74.55, 0.4)
+                let beat = 0.55 + 0.45 * std.f32.cos((t - 74.55) * 10.0533)
                 if here > 0.01 { let _ = bloodshot.draw_panel_spec(mut v, "dot", ui.Rect.new(608.0, 989.0, 17.0, 17.0), bloodshot.PanelSpec { fill: PALE.with_alpha(here * beat) }) }
-                let n = (ms - 67500) / 1000 + 4
+                let n = (ms - LAST) / 1000 + 4
                 small(mut v, mut stage, "wait", "forge has been waiting for 12:${if n < 10 { "0" } else { "" }}$n", 978.0, 976.0, 34.0, DIM, here, 0.5)
                 stage.layer_end(v)
             }
@@ -410,8 +483,8 @@ pub fn scene(move r: Khorne, sound: str) -> bloodshot.Scene<Khorne> fails { bloo
         spec: bloodshot.CanvasSpec { scale: .OneX, shutter_samples: bloodshot.SubSamples(8u8), ..bloodshot.CanvasSpec.hd1080p60() }
         rig: r
         fonts: [bloodshot.FontSpec { slot: SERIF, spec: "assets/khorne/serif.ttf" }, bloodshot.FontSpec { slot: MONO, spec: "assets/khorne/mono.ttf" }]
-        images: [bloodshot.ImageSpec { slot: 1u32, path: "assets/khorne/engraving.png" }, bloodshot.ImageSpec { slot: 2u32, path: "assets/khorne/code.png" }, bloodshot.ImageSpec { slot: 3u32, path: "assets/khorne/mark.png" }]
-        cuts: [bloodshot.ms(x) for x in [WHICH, MORE, KEPT, LATE, GAVE, WALL, RED_ONE, BONE_ONE, DARK_ONE, ROOM, NAME, ALLOW, INSIDE, FIND, TOO_LOUD, QUIET, BROWSER, SMALL, YEARS, OPEN, LAST]]
+        images: [bloodshot.ImageSpec { slot: 3u32, path: "assets/khorne/mark.png" }]
+        cuts: [bloodshot.ms(x) for x in [WHICH, MORE, KEPT, LATE, GAVE, WALL, NAME, ALLOW, INSIDE, SETUP, BIRTH, FIND, BROWSER, RACE, MEMORY, SIZE, TOO_LOUD, QUIET, OPEN, LAST]]
         audio: if sound.len() > 0 { [bloodshot.AudioClip.single(sound)] } else { [] }
     }
 }
@@ -423,7 +496,7 @@ pub fn main() -> u8 {
             let sources: Vec<bloodshot.VideoSource> = Vec.new_linear()
             defer (move sources).drain_with { move s => s.close() }
             let all: Vec<bloodshot.VideoPlate> = Vec.new()
-            for name in ["wall-m", "wall-l", "wall-s", "allow-m", "allow-l", "inside-m", "inside-l", "find-m", "find-l", "quieter-m", "quieter-l", "quiet-m", "quiet-l"] {
+            for name in ["wall-m", "wall-l", "allow-m", "allow-l", "inside-m", "inside-l", "setup-m", "setup-l", "birth-m", "birth-l", "find-m", "find-l", "quieter-m", "quieter-l", "race-khorne", "race-hermes"] {
                 let s = bloodshot.VideoSource.open("assets/khorne/$name.mp4")?
                 all.push(s.plate())
                 sources.push_linear(move s)
@@ -433,9 +506,8 @@ pub fn main() -> u8 {
             for (text, size, narrow) in WORDS { words.push(bloodshot.DisplayLine.shape(text, bloodshot.DisplayFace { slot: SERIF, size_pt: size, squeeze: narrow, tracking_em: -0.008 })?) }
             let digit = bloodshot.DisplayFace { slot: SERIF, size_pt: 560.0, squeeze: 0.86 }
             let r = Khorne {
-                wall: take(all, 0), far: all[2], allow: take(all, 3), inside: take(all, 5), find: take(all, 7), quieter: take(all, 9), quiet: take(all, 11)
-                digits: bloodshot.TabularDigits.shape(digit)?, colon: bloodshot.DisplayLine.shape(":", digit)?
-                years: bloodshot.TabularDigits.shape(bloodshot.DisplayFace { size_pt: 480.0, ..digit })?, words
+                wall: take(all, 0), allow: take(all, 2), inside: take(all, 4), setup: take(all, 6), birth: take(all, 8), find: take(all, 10), quieter: take(all, 12), ours: all[14], theirs: all[15]
+                digits: bloodshot.TabularDigits.shape(digit)?, colon: bloodshot.DisplayLine.shape(":", digit)?, words
             }
             let sound = if std.sys.Env.var("SILENT").is_some() { "" } else { soundtrack()? }
             bloodshot.run_cli(scene(move r, sound)?)

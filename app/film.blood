@@ -18,6 +18,8 @@
 ///     4800 ended
 ///     5000 works forge chat-102 3    for 3 seconds already; also waits and rests
 ///     9000 cut                       the end
+///
+/// Whatever an agent is set up with goes well, at once; a new agent is there within a second.
 namespace khorne
 
 const RATE: u64 = 60
@@ -86,6 +88,21 @@ priv fn State.turned(mut s: State, move step: hermes.Step) {
     s.desk.hear(hermes.Heard { agent, events: [.Turn { chat, generation, step }] })
 }
 
+/// How long the made-up Hermes takes for a chore, in milliseconds.
+priv fn patience(c: hermes.Chore) -> u64 { if c is .Create { .. } { 850 } else { 180 } }
+
+/// It does what it was asked for.
+priv fn State.granted(mut s: State, q: hermes.Quest) {
+    let name = if q.chore is .Create { name, .. } { name.clone() } else { "" }
+    s.hear_squire(hermes.Brought { agent: q.agent.clone(), chore: q.chore.clone(), outcome: if name.len() > 0 { .Created { name: name.clone() } } else { .Fine } })
+    if name.len() == 0 { return }
+    let known = [x.agent.clone() for x in s.desk.book.shelves]
+    known.push(hermes.Agent { name: name.clone(), title: hermes.spoken(name), home: "/home/me/.hermes/profiles/$name", model: "made-up-1" })
+    s.desk.hear(hermes.Heard { agent: s.desk.book.shelves[0].agent.name.clone(), events: [.Agents(known)] })
+    s.desk.hear(hermes.Heard { agent: name, events: [.Up, .Chats(Vec.new())] })
+    s.arm_all()
+}
+
 /// Plays `script` on the made-up desk `scene`. False when there is no window to play it in.
 fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, Shell, std.sys.Stdio } {
     let s = demo(scene)
@@ -104,6 +121,8 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
     let began = s.desk.time
     let next: u64 = 0
     let flows: Vec<Flow> = Vec.new()
+    s.arm_all()
+    let asked: Vec<(u64, hermes.Quest)> = Vec.new()
     let hand = (w / 2.0, h + 40.0)
     let path: Option<Path> = .None
     let key: u64 = 0
@@ -196,6 +215,10 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
         }
         feed(mut s, mut view, .Tick { now_ns: (frame + 1) * 1_000_000_000 / RATE })
         for x in move s.desk.take_requests() { if x is .Tell { order: .Begin { key: k, .. }, .. } { key = k } }
+        for q in std.mem.take(mut s.quests) { asked.push((t + patience(q.chore), q.clone())) }
+        let due = [q.1.clone() for q in asked if q.0 <= t]
+        asked.retain(|q| q.0 > t)
+        for q in due { s.granted(q) }
         // There is one file, and a few things that were said.
         for e in move s.bench.take_errands() { match e {
             .Read { path } => s.bench.hear(.Read(hermes.Doc { path: path.clone(), kind: .Markdown, lang: "", text: REPORT, size: 700, modified: 1 }))

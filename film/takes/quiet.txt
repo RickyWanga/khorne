@@ -1,2 +1,0 @@
-# The first page as it is by default. home
-8000 cut

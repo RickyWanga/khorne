@@ -4,7 +4,7 @@ namespace bloodshot.khorne
 
 const BPM: f64 = 96.0
 /// The music stops here, in the middle of everything, because somebody asks whether it is too loud.
-const STOP: u64 = 47450
+const STOP: u64 = 62450
 
 fn at(ms: u64) -> u64 { bloodshot.ms(ms) }
 
@@ -154,89 +154,100 @@ fn before() -> audio.Buffer {
 
     // The wall.
     boom(mut m, WALL, 1.3, 1600.0)
-    blast(mut m, WALL, 2300, 26.0, 0.98, 0.0)
-    march(mut m, 7u32, 9u32, true)
-    for (t, root) in [(16250u64, 50u8), (18125, 51), (20000, 53)] {
-        boom(mut m, t, 0.8, 600.0)
-        m.pluck_chord_ns(glass.bright(0.6), at(t), audio.Chord.from_intervals(root, 7, 12, if root == 50u8 { 15 } else { 16 }, 4u8), 0.7, 14.0)
+    blast(mut m, WALL, 2000, 26.0, 0.98, 0.0)
+    march(mut m, 7u32, 7u32, true)
+    m.swell(audio.SwellCue { len_ns: at(1500), midi: 38.0, gain_db: -5.0, bright: 0.45, breath: 0.45 }.ending(at(17500)))
+
+    // Its name.
+    boom(mut m, 17500, 1.3, 2000.0)
+    blast(mut m, 17500, 2500, 26.0, 1.0, 0.0)
+    voices(mut m, 17500, 2300, [50.0, 57.0, 62.0, 69.0], 0.62, 120.0)
+
+    // One looks around, and steps inside.
+    walk(mut m, 9u32, 14u32)
+    m.glass_chord_ns(glass.bright(0.6), at(21850), audio.Chord.from_intervals(53u8, 7, 12, 16, 4u8), 0.6, 8.0, 3.0, 6.0, 40.0)
+    boom(mut m, 21830, 0.7, 700.0)
+    m.glass_chord_ns(glass.bright(0.6), at(31450), audio.Chord.from_intervals(58u8, 7, 12, 16, 4u8), 0.5, 8.0, 3.0, 6.0, 40.0)
+
+    // Everything an agent is; and a new one, who steps out of the dark.
+    walk(mut m, 15u32, 20u32)
+    boom(mut m, 35000, 0.8, 700.0)
+    m.drums(audio.Rack.braun_kit().punch(0.9).room(0.4), .Clap, 15u32, 18u32, "....x.......x...", "....6.......7...")
+    m.swell(audio.SwellCue { len_ns: at(1000), midi: 50.0, gain_db: -6.0, bright: 0.4, breath: 0.5 }.ending(at(43125)))
+    boom(mut m, 43125, 1.1, 1200.0)
+    blast(mut m, 43125, 1300, 26.0, 0.7, 0.0)
+    voices(mut m, 43125, 1700, [50.0, 57.0, 62.0, 65.0], 0.5, 120.0)
+
+    // It gathers.
+    march(mut m, 20u32, 20u32, false)
+    m.drums(audio.Rack.braun_kit().warm(0.7).room(0.4), .Rim, 20u32, 20u32, "x.x.x.x.xxxxxxxx", "3.3.4.4.45566789")
+    m.riser_ns(audio.Rack.tension_riser(), at(47200), at(BROWSER), -9.0)
+
+    // No browser inside; and what that comes to.
+    boom(mut m, 50000, 1.3, 1200.0)
+    blast(mut m, 50000, 1200, 26.0, 0.9, 0.0)
+    march(mut m, 21u32, 25u32, true)
+    m.pluck_chord_ns(glass.bright(0.7), at(51875), audio.Chord.from_intervals(50u8, 7, 12, 15, 4u8), 0.6, 10.0)
+    m.riser_ns(audio.Rack.tension_riser(), at(52600), at(55000), -13.0)
+    for (t, vel) in [(55000u64, 1.2f32), (56250, 1.15), (59375, 1.15)] {
+        boom(mut m, t, vel, 900.0)
+        blast(mut m, t, 900, 26.0, 0.75, 0.0)
     }
-
-    // From across the room; and its name.
-    m.glass_chord_ns(glass, at(21900), audio.Chord.from_intervals(50u8, 7, 14, 19, 4u8), 0.40, 260.0, 5.0, 7.0, 120.0)
-    m.swell(audio.SwellCue { len_ns: at(1900), midi: 38.0, gain_db: -4.0, bright: 0.45, breath: 0.45 }.ending(at(25000)))
-    boom(mut m, 25000, 1.3, 2000.0)
-    blast(mut m, 25000, 2700, 26.0, 1.0, 0.0)
-    voices(mut m, 25000, 2600, [50.0, 57.0, 62.0, 69.0], 0.62, 120.0)
-
-    // One looks around.
-    walk(mut m, 12u32, 17u32)
-    m.glass_chord_ns(glass.bright(0.6), at(29350), audio.Chord.from_intervals(53u8, 7, 12, 16, 4u8), 0.6, 8.0, 3.0, 6.0, 40.0)
-    boom(mut m, 29330, 0.7, 700.0)
-    m.glass_chord_ns(glass.bright(0.6), at(38950), audio.Chord.from_intervals(58u8, 7, 12, 16, 4u8), 0.5, 8.0, 3.0, 6.0, 40.0)
-
-    // It gets louder, and louder.
-    walk(mut m, 18u32, 19u32)
-    march(mut m, 18u32, 19u32, true)
-    m.drums(audio.Rack.braun_kit().warm(0.7).room(0.4), .Rim, 19u32, 19u32, "x.x.x.x.xxxxxxxx", "3.3.4.4.45566789")
-    m.riser_ns(audio.Rack.tension_riser(), at(44400), at(STOP), -7.0)
+    m.drums(audio.Rack.braun_kit().warm(0.7).room(0.4), .Rim, 25u32, 25u32, "x.x.x.x.xxxxxxxx", "3.3.4.4.45566789")
+    m.riser_ns(audio.Rack.tension_riser(), at(60000), at(STOP), -7.0)
     m.bounce_raw(audio.KitBank.empty())
 }
 
-/// After it. Its own clock begins with the bar that begins at 47500, so that bars fall where they did.
+/// After it. Its own clock begins with the bar that begins at 62500, so that bars fall where they did.
 fn after() -> audio.Buffer {
-    let from: u64 = 47500
-    let bar: fn(u64) -> u64 = { ms => ms - 47500 }
+    let from: u64 = 62500
+    let bar: fn(u64) -> u64 = { ms => ms - 62500 }
     let m = audio.Score.new(audio.Groove.straight(BPM).with_humanize_ms(3.0).with_seed(2026), audio.Key.d_minor(), at(END - from))
     m.space(3.4, 18.0, 0.5, 1.15)
     m.sidechain_pump_db(-6.0)
     let glass = audio.Rack.glass_fm_pluck().room(0.75).warm(0.7).bright(0.28)
 
-    // A music box, for whoever likes it quiet.
-    for (t, note, vel) in [(49700u64, 74.0f32, 0.42f32), (50000, 69.0, 0.30), (50312, 65.0, 0.30), (50937, 62.0, 0.34), (51250, 69.0, 0.30), (51562, 74.0, 0.34), (52500, 70.0, 0.36), (52812, 65.0, 0.28), (53125, 62.0, 0.28), (53750, 58.0, 0.32), (54062, 65.0, 0.24)] {
+    // A music box, for whoever likes it quieter.
+    for (t, note, vel) in [(64700u64, 74.0f32, 0.42f32), (65000, 69.0, 0.30), (65312, 65.0, 0.30), (65937, 62.0, 0.34), (66250, 69.0, 0.30), (66562, 74.0, 0.34), (67500, 70.0, 0.36), (67812, 65.0, 0.28), (68125, 62.0, 0.28), (68750, 58.0, 0.32), (69062, 65.0, 0.24)] {
         m.glass(audio.GlassSpec { rack: glass, at_ns: at(bar(t)), midi: note, vel, pan: if note > 66.0 { 0.25 } else { -0.25 } })
     }
-    m.glass(audio.GlassSpec { rack: glass, at_ns: at(bar(50000)), midi: 38.0, vel: 0.26, attack_ms: 500.0, decay_mul: 6.0, detune_cents: 5.0 })
-    m.swell(audio.SwellCue { len_ns: at(900), midi: 38.0, gain_db: -8.0, bright: 0.35, breath: 0.5 }.ending(at(bar(54950))))
+    m.glass(audio.GlassSpec { rack: glass, at_ns: at(bar(65000)), midi: 38.0, vel: 0.26, attack_ms: 500.0, decay_mul: 6.0, detune_cents: 5.0 })
+    m.swell(audio.SwellCue { len_ns: at(900), midi: 38.0, gain_db: -8.0, bright: 0.35, breath: 0.5 }.ending(at(bar(70000))))
 
-    // No browser inside.
-    boom(mut m, bar(54950), 1.2, 1200.0)
-    blast(mut m, bar(54950), 1100, 26.0, 0.8, 0.0)
-    march(mut m, 4u32, 4u32, false)
-    boom(mut m, bar(SMALL), 1.0, 800.0)
-    march(mut m, 5u32, 5u32, false)
-
-    // 1586: what they had for keyboards then.
-    let tune: [f32; 15] = [62.0, 65.0, 69.0, 74.0, 72.0, 69.0, 70.0, 67.0, 65.0, 69.0, 65.0, 62.0, 64.0, 61.0, 57.0]
-    let quill = audio.PluckSpec { damping: 0.24, bright: 0.46, pick_pos: 0.15, room: 0.42 }
-    for i in 0..tune.len() { m.string_pluck(audio.PluckSpec { midi: tune[i], vel: if i % 4 == 0 { 0.52 } else { 0.38 }, pan: 0.2, ..quill.at(at(bar(59700) + i * 156)) }) }
-    for (t, note) in [(59700u64, 38.0f32), (60325, 45.0), (60950, 41.0), (61575, 45.0)] { m.string_pluck(audio.PluckSpec { midi: note, vel: 0.5, pan: -0.2, ..quill.at(at(bar(t))) }) }
-    // Four hundred and forty years go by.
-    for i in 0..13u64 { m.modal_hit(audio.ModalSpec { at_ns: at(bar(61950) + i * 78), midi: 62.0 + i.to_f32() * 1.5, vel: 0.34 + 0.03 * i.to_f32(), material: .Metal, tight: 0.9, bright: 0.6, room: 0.3 }) }
-    m.riser_ns(audio.Rack.tension_riser(), at(bar(61900)), at(bar(63000)), -10.0)
-    boom(mut m, bar(63000), 1.05, 900.0)
-    march(mut m, 7u32, 8u32, true)
-    m.riser_ns(audio.Rack.tension_riser(), at(bar(65300)), at(bar(66560)), -10.0)
-    boom(mut m, bar(66560), 1.15, 900.0)
+    // Whom it belongs to, and what it is made of.
+    boom(mut m, bar(70000), 1.05, 900.0)
+    march(mut m, 4u32, 4u32, true)
+    m.riser_ns(audio.Rack.tension_riser(), at(bar(70300)), at(bar(71560)), -10.0)
+    boom(mut m, bar(71560), 1.15, 900.0)
 
     // Its name again. Then only the clock, and what it says.
-    boom(mut m, bar(67560), 1.3, 2200.0)
-    blast(mut m, bar(67560), 2900, 26.0, 0.95, 0.0)
-    voices(mut m, bar(67560), 3000, [50.0, 57.0, 62.0, 65.0], 0.6, 120.0)
-    m.glass_chord_ns(glass, at(bar(69400)), audio.Chord.minor_second_rub(50u8), 0.34, 500.0, 7.0, 9.0, 90.0)
-    ticking(mut m, bar(70000), bar(73400))
-    boom(mut m, bar(70625), 0.46, 380.0)
-    boom(mut m, bar(70937), 0.30, 300.0)
-    boom(mut m, bar(72500), 0.42, 420.0)
-    m.tail_fade(at(bar(72900)))
+    boom(mut m, bar(72560), 1.3, 2200.0)
+    blast(mut m, bar(72560), 2900, 26.0, 0.95, 0.0)
+    voices(mut m, bar(72560), 3000, [50.0, 57.0, 62.0, 65.0], 0.6, 120.0)
+    m.glass_chord_ns(glass, at(bar(74400)), audio.Chord.minor_second_rub(50u8), 0.34, 500.0, 7.0, 9.0, 90.0)
+    ticking(mut m, bar(75000), bar(78400))
+    boom(mut m, bar(75625), 0.46, 380.0)
+    boom(mut m, bar(75937), 0.30, 300.0)
+    boom(mut m, bar(77500), 0.42, 420.0)
+    m.tail_fade(at(bar(77900)))
     m.bounce_raw(audio.KitBank.empty())
 }
 
 /// What one sees and would hear.
 fn sounds(mut f: audio.sfx.Track) {
-    for (t, note) in [(29.29f64, 880.0f64), (32.88, 740.0), (38.89, 880.0), (49.69, 660.0)] { f.add_harmonic_tick(t, note, 0.1, -13.0) }
+    // What is pressed.
+    for (t, note) in [(21.79f64, 880.0f64), (25.38, 740.0), (31.39, 880.0), (35.50, 988.0), (36.10, 740.0), (36.86, 740.0), (37.72, 740.0), (38.62, 880.0), (40.65, 740.0), (42.12, 988.0), (65.50, 660.0)] { f.add_harmonic_tick(t, note, 0.1, -13.0) }
     // Letters that are typed.
-    for i in 0..13u64 { f.add_harmonic_tick(43.16 + i.to_f64() * 0.0705, 392.0 + (i * 37 % 90).to_f64(), -0.2 + (i % 5).to_f32() * 0.1, -25.0) }
-    for t in [45.05f64, 45.45] { f.add_harmonic_tick(t, 523.0, 0.0, -21.0) }
+    for i in 0..13u64 { f.add_harmonic_tick(45.66 + i.to_f64() * 0.0705, 392.0 + (i * 37 % 90).to_f64(), -0.2 + (i % 5).to_f32() * 0.1, -25.0) }
+    for i in 0..5u64 { f.add_harmonic_tick(41.05 + i.to_f64() * 0.076, 392.0 + (i * 37 % 90).to_f64(), -0.2 + i.to_f32() * 0.1, -23.0) }
+    for i in 0..12u64 { f.add_harmonic_tick(38.98 + i.to_f64() * 0.058, 392.0 + (i * 53 % 90).to_f64(), -0.2 + (i % 5).to_f32() * 0.1, -25.0) }
+    for t in [47.55f64, 47.95] { f.add_harmonic_tick(t, 523.0, 0.0, -21.0) }
+    // Both start; khorne is there, and at last the other.
+    f.add_harmonic_tick(51.45, 440.0, 0.0, -14.0)
+    f.add_harmonic_tick(51.93, 1318.0, -0.5, -9.0)
+    f.add_harmonic_tick(54.46, 659.0, 0.5, -12.0)
+    // Blocks that pile up.
+    for i in 0..37u64 { f.add_harmonic_tick(56.60 + i.to_f64() * 0.036, 220.0 + i.to_f64() * 9.0, 0.35, -27.0) }
 }
 
 /// Everything together, as a file. The voice is heard first, whatever else goes on.
@@ -247,7 +258,7 @@ fn soundtrack() -> str needs { std.sys.Fs } fails { bloodshot.Error } {
         mix.add_voice(line, at(when), 0, at(20000), if name == "loud" { 4.0 } else { 3.0 })
     }
     mix.add_music(shaped(before()), 0, 0, at(STOP), 0.0)
-    mix.add_music(shaped(after()), at(47500), 0, at(END - 47500), 0.0)
+    mix.add_music(shaped(after()), at(62500), 0, at(END - 62500), 0.0)
     sounds(mut mix.foley)
     mix.music_duck = bloodshot.DuckConfig { depth_db: -9.0, lookahead_ms: 60.0, attack_ms: 40.0, release_ms: 260.0, thresh_db: -36.0 }
     mix.duck = bloodshot.DuckConfig { depth_db: -3.0 }

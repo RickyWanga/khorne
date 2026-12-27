@@ -13,9 +13,12 @@ export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC="$PWD/tools/wgpu-cc" WGPU_HOME="${
 # What was made once is used again. To have it made anew, take it away.
 [ -x build/khorne ] || tools/build.sh --dev
 mkdir -p "$out/voice"
-[ -s "$out/quiet-s.mp4" ] || film/takes.sh
+[ -s "$out/race-hermes.mp4" ] || film/takes.sh
 [ -s "$out/serif.ttf" ] || python3 film/pictures.py "${font:?where is Noto Serif?}"
 for line in film/voice/*.flac; do ffmpeg -v error -y -i "$line" "$out/voice/$(basename "$line" .flac).wav"; done
+
+# How long it is, in seconds; the clock in main.blood says so.
+long="$(sed -n 's/^pub const END: u64 = \([0-9]*\)000$/\1/p' film/main.blood)"
 
 cd "$bloodshot"
 rm -rf src/examples/khorne assets/khorne target/khorne
@@ -39,7 +42,8 @@ for k in $(seq "$pieces"); do
     echo "file '$k.mp4'"
 done > target/khorne/parts.txt
 ffmpeg -v error -y -f concat -safe 0 -i target/khorne/parts.txt -i target/khorne.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k \
-    -af afade=out:st=73.3:d=0.7 -t 74 -movflags +faststart "$out/$film.mp4"
+    -af "afade=out:st=$((long - 1)).3:d=0.7" -t "$long" -movflags +faststart "$out/$film.mp4"
+python3 "$root/film/titles.py"
 ls -l "$out/$film.mp4"
 
 # There are people whom flicker hurts: no more than three flashes in a second, as WCAG 2.3.1 has it.

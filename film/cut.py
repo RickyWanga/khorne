@@ -15,7 +15,7 @@ import numpy as np
 import soundfile
 from faster_whisper import WhisperModel
 
-NUMBERS = {"11": "eleven", "9": "nine", "1586": "fifteen eightysix", "corn": "khorne", "korn": "khorne", "corne": "khorne", "korne": "khorne"}
+NUMBERS = {"11": "eleven", "17th": "seventeenth", "corn": "khorne", "korn": "khorne", "corne": "khorne", "korne": "khorne"}
 
 
 def plain(text):
