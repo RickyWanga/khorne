@@ -2,7 +2,7 @@
 namespace khorne
 
 @derive(std.Copy, std.Eq)
-enum Icon { Plus, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Everyone, Panel, Again, Copy, Done, Down, Jump, Steps, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, Spark, More }
+enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More }
 
 fn icon(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color) { icon_styled(mut v, key, i, pt, color, ui.StyleId.none()) }
 
@@ -11,9 +11,10 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
     let pen = ui.canvas.StrokeStyle { width: 1.5 * std.num.max(k, 0.8), ink: color }
     v.canvas_static_styled(key, ui.Size { w: pt, h: pt }, style) { mut c =>
         match i {
-            .Plus => {
-                c.line(at(8.0, 3.0, k), at(8.0, 13.0, k), pen)
-                c.line(at(3.0, 8.0, k), at(13.0, 8.0, k), pen)
+            .Go => {
+                c.line(at(1.6, 8.0, k), at(14.0, 8.0, k), pen)
+                c.line(at(9.6, 3.4, k), at(14.2, 8.0, k), pen)
+                c.line(at(14.2, 8.0, k), at(9.6, 12.6, k), pen)
             }
             .Search => {
                 c.arc(at(7.0, 7.0, k), 4.2 * k, 0.0, 6.2832, pen)
@@ -66,10 +67,6 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.line(at(6.0, 4.0, k), at(12.0, 4.0, k), pen)
                 c.line(at(12.0, 4.0, k), at(12.0, 10.0, k), pen)
             }
-            .Steps => for y in [4.0f32, 8.0, 12.0] {
-                c.arc(at(3.6, y, k), 0.7 * k, 0.0, 6.2832, pen)
-                c.line(at(6.6, y, k), at(13.0, y, k), pen)
-            }
             .Send => {
                 c.line(at(8.0, 13.0, k), at(8.0, 3.4, k), pen)
                 c.line(at(3.8, 7.4, k), at(8.0, 3.2, k), pen)
@@ -81,9 +78,6 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.line(at(8.0, 4.8, k), at(8.0, 8.2, k), pen)
                 c.line(at(8.0, 8.2, k), at(10.4, 9.6, k), pen)
             }
-            .Everyone => for x in 0..2u64 { for y in 0..2u64 {
-                c.arc(at(4.9 + 6.2 * x.to_f32(), 4.9 + 6.2 * y.to_f32(), k), 2.0 * k, 0.0, 6.2832, pen)
-            } }
             .Panel => {
                 c.line(at(2.6, 3.4, k), at(13.4, 3.4, k), pen)
                 c.line(at(2.6, 12.6, k), at(13.4, 12.6, k), pen)
@@ -130,12 +124,6 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.arc(at(8.0, 8.0, k), 1.7 * k, 0.0, 6.2832, pen)
             }
             .More => for x in [3.4f32, 8.0, 12.6] { c.arc(at(x, 8.0, k), 0.8 * k, 0.0, 6.2832, pen) }
-            .Spark => {
-                c.line(at(8.0, 2.4, k), at(8.0, 13.6, k), pen)
-                c.line(at(2.4, 8.0, k), at(13.6, 8.0, k), pen)
-                c.line(at(5.0, 5.0, k), at(11.0, 11.0, k), pen)
-                c.line(at(11.0, 5.0, k), at(5.0, 11.0, k), pen)
-            }
             .Pen => {
                 c.line(at(3.4, 12.6, k), at(4.2, 9.6, k), pen)
                 c.line(at(4.2, 9.6, k), at(10.6, 3.2, k), pen)
@@ -166,11 +154,6 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.line(at(4.4, 4.8, k), at(5.0, 13.2, k), pen)
                 c.line(at(5.0, 13.2, k), at(11.0, 13.2, k), pen)
                 c.line(at(11.0, 13.2, k), at(11.6, 4.8, k), pen)
-            }
-            .Again => {
-                c.arc(at(8.0, 8.0, k), 5.0 * k, 0.6, 5.6, pen)
-                c.line(at(12.0, 2.6, k), at(12.0, 5.4, k), pen)
-                c.line(at(12.0, 5.4, k), at(9.2, 5.4, k), pen)
             }
         }
     }

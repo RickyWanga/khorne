@@ -1,0 +1,113 @@
+/// The window: the bar above everything, and below it all agents or one of them with its chats.
+namespace khorne
+
+/// The part of the window below the bar, when one agent is looked at.
+fn inside() -> ui.Id { ui.key("root").child("frame").child("window").child("page").child("cols") }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let k = s.look.ink()
+    let f = s.frame
+    let m = f.margin()
+    let round = if m > 0.0 { CORNER } else { 0.0 }
+    let home = s.at_home()
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.stack("frame", ui.Box { h: .Fill, pad: ui.Insets.all(m) }) { mut v =>
+            v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style {
+                bg: .Some(k.bg), radius: round, clip_children: true
+                shadow_blur: if m > 0.0 { 24.0 } else { 0.0 }, shadow_dy: 6.0, shadow_alpha: if m > 0.0 { if f.active { 0.62 } else { 0.4 } } else { 0.0 }
+            }) }) { mut v =>
+                v.col("page", ui.Box { h: .Fill }) { mut v =>
+                    bar(mut v, s, k)
+                    if home { v.space() } else {
+                        v.row("cols", ui.Box { h: .Fill }) { mut v =>
+                            rail(mut v, s, k)
+                            if !s.is_slim() { shelf(mut v, s, k) }
+                            if s.talk() > 0.0 { chat(mut v, s, k) }
+                            if s.bench.open { bench(mut v, s, s.look.sheet()) }
+                        }
+                    }
+                }
+                if k.loud { posters(mut v, s, k) } else { portraits(mut v, s, k) }
+                if home { home_page(mut v, s, k) } else { numbers(mut v, s, k) }
+                seam(mut v, s, k)
+                drawer(mut v, s, k)
+                peek(mut v, s, k)
+                palette(mut v, s, k)
+                menu(mut v, s, k)
+                doubt(mut v, s, k)
+                help(mut v, s, k)
+                settings(mut v, s, k)
+                toast(mut v, s, k)
+                // The frame belongs above whatever reaches the edge.
+                if m > 0.0 { v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if f.active { k.rule.with_alpha(if k.loud { 0.5 } else { 0.8 }) } else { k.line }), border_w: 1.0, radius: round }) }) }
+            }
+            keys(mut v, s)
+        }
+        edges(mut v, s)
+        if s.pointer is .Some(at) { pointer(mut v, at) }
+    }
+}
+
+/// The name, what all agents together are up to, and the window's buttons.
+priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let b = s.desk.book
+    let c = s.cut()
+    v.row("bar", ui.Box { h: .Fixed { pt: c.bar }, align: .Center, style: v.style(ui.Style { bg: .Some(k.bg) }) }) { mut v =>
+        v.row("logo", ui.Box { w: if k.loud { .Fixed { pt: c.rail } } else { .Hug }, h: .Fill, align: .Center, justify: if k.loud { .Center } else { .Start }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if k.loud { k.red } else { ui.Color.clear() }), pad: if k.loud { side(0.0, 0.0, 0.0, 0.0) } else { side(24.0, 0.0, 8.0, 0.0) } }) }) { mut v =>
+            v.on_click(.Home)
+            v.text("name", "KHORNE", v.style(ui.Style { hover_color: .Some(if k.loud { k.black } else { k.red }), inherit_hover: true, ..words(if k.loud { 23.0 } else { 21.0 }, HEAD, if k.loud { k.red } else { k.bone }) }))
+        }
+        let all = b.badge()
+        let n = b.shelves.len()
+        let wide = s.inner() > 620.0
+        v.row("sum", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 17.0, pad: side(if k.loud { 20.0 } else { 14.0 }, 0.0, 0.0, 0.0) }) { mut v =>
+            if n > 1 && wide { count(mut v, "all", n, "champions", k.muted, k) }
+            if all.working > 0 && wide { count(mut v, "work", all.working, "at work", k.muted, k) }
+            if all.news > 0 { count(mut v, "news", all.news, "new", k.glow, k) }
+            if all.waiting > 0 { count(mut v, "ask", all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }, k.bone, k) }
+        }
+        v.space()
+        v.row("find", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 10.0, pad: side(14.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.Palette)
+            if wide { v.text("text", "Find anything", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) })) } else { icon(mut v, "icon", .Search, 13.0, k.muted) }
+            keycap(mut v, "keys", "Ctrl K", k)
+        }
+        window_buttons(mut v, s.frame, k)
+    }
+    handle(mut v, s)
+}
+
+priv fn count(mut v: ui.View<Msg>, key: str, n: u64, what: str, color: ui.Color, k: Ink) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+        v.text("n", "$n", v.style(words(SMALL, STRONG, k.bone)))
+        v.text("what", what, v.style(words(SMALL, PLAIN, color)))
+    }
+}
+
+priv fn keys(mut v: ui.View<Msg>, s: State) {
+    let ctrl = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'q' }, ctrl, .Quit)
+    v.key(.Char { ch: ',' }, ctrl, .Settings)
+    v.key(.F { n: 1 }, ui.Mods {}, .Help)
+    // The same keys are in other places on other keyboards.
+    for shift in [false, true] {
+        for ch in [0x2bu32, 0x3d] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .Zoom { up: true }) }
+        for ch in [0x2du32, 0x5f] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .Zoom { up: false }) }
+        v.key(.Char { ch: '/' }, ui.Mods { cmd: true, shift }, .Help)
+    }
+    v.key(.Char { ch: 'n' }, ctrl, .Begin)
+    v.key(.Char { ch: 'k' }, ctrl, .Palette)
+    v.key(.Char { ch: 'm' }, ctrl, .Models)
+    v.key(.Char { ch: 'c' }, ctrl, .Copy { cut: false })
+    v.key(.Char { ch: 'f' }, ctrl, .Seek)
+    v.key(.Char { ch: 'b' }, ctrl, .Panel)
+    v.key(.Char { ch: 'e' }, ctrl, .Beside)
+    v.key(.Down, ui.Mods { opt: true }, .Step { by: 1 })
+    v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
+    v.key(.Down, ctrl, .Turn { by: 1 })
+    v.key(.Up, ctrl, .Turn { by: -1 })
+    v.key(.Char { ch: '0' }, ctrl, .Home)
+    for i in 0..std.num.min(s.desk.book.shelves.len(), 9) { v.key(.Char { ch: '1' + i.to_u32() }, ctrl, .Enter { shelf: i }) }
+    v.key(.PageUp, ui.Mods {}, .Scroll { by: 0.0 - s.h * 0.7, ease: true })
+    v.key(.PageDown, ui.Mods {}, .Scroll { by: s.h * 0.7, ease: true })
+}

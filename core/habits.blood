@@ -12,10 +12,14 @@ pub struct Habits {
     /// The list of chats is hidden.
     pub narrow: bool = false
     /// How wide what stands beside the chat is.
-    pub beside: u64 = 520
+    pub beside: u64 = 494
     /// When khorne was last open, in seconds since 1970, and what was being worked on then: `agent/chat`.
     pub left: i64 = 0
     pub undone: Vec<str> = Vec.new()
+    /// How it looks: `quiet` or `loud`.
+    pub look: str = "quiet"
+    /// Which figure stands for which agent, where that was chosen: `agent/figure`.
+    pub figures: Vec<str> = Vec.new()
 }
 
 /// How big everything can be drawn, in percent.
@@ -40,6 +44,7 @@ pub fn habits_of(text: str) -> Habits {
     let known = false
     for z in ZOOMS { if z == h.zoom { known = true } }
     if !known { h.zoom = 100 }
+    if h.look != "loud" { h.look = "quiet" }
     h
 }
 

@@ -1,0 +1,282 @@
+/// The champions: engravings that were cut into layers, and pictures of one's own that are made to look like
+/// them. What comes out is white where something is drawn and transparent elsewhere, as the window gives each
+/// layer its color.
+namespace hermes
+
+/// How wide and high a figure is. Its measures are in these points.
+pub const FIGURE_W: u64 = 1000
+pub const FIGURE_H: u64 = 1064
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Layer {
+    /// The figure with light on its face that is lost towards the edges. Its lines are left out.
+    Lit
+    Body
+    /// Its lines.
+    Ink
+    /// The lines behind it.
+    Sky
+    /// No figure, but the specks of a cheap print, which lie over everything.
+    Grain
+}
+
+/// An engraving that comes with khorne: Hendrick Goltzius, The Roman Heroes, 1586.
+pub struct Champion {
+    /// What its files are called. With `~` at its end it looks the other way.
+    pub file: str
+    pub title: str
+    /// Where its face is.
+    pub x: f32
+    pub y: f32
+    /// How it stands on a poster: how big, where across it its face is, and how far down it starts.
+    pub scale: f32
+    pub across: f32
+    pub down: f32
+    /// What of it goes beyond the right edge of a poster: from and to which height. Nothing when both are 0.
+    pub from: f32 = 0.0
+    pub to: f32 = 0.0
+}
+
+pub const CHAMPIONS: [Champion; 8] = [
+    Champion { file: "scaevola", title: "Mucius Scaevola", x: 455.0, y: 254.0, scale: 0.83, across: 0.53, down: 2.0, from: 407.0, to: 735.0 }
+    Champion { file: "cocles", title: "Horatius Cocles", x: 560.0, y: 293.0, scale: 0.86, across: 0.60, down: 58.0 }
+    Champion { file: "publius", title: "Publius Horatius", x: 500.0, y: 283.0, scale: 0.82, across: 0.52, down: 62.0 }
+    Champion { file: "curtius", title: "Marcus Curtius", x: 588.0, y: 226.0, scale: 0.82, across: 0.56, down: 40.0 }
+    // There are four of these engravings. More agents than that get the same men, looking the other way.
+    Champion { file: "cocles~", title: "Horatius Cocles", x: 440.0, y: 293.0, scale: 0.86, across: 0.44, down: 58.0 }
+    Champion { file: "curtius~", title: "Marcus Curtius", x: 412.0, y: 226.0, scale: 0.82, across: 0.47, down: 40.0 }
+    Champion { file: "scaevola~", title: "Mucius Scaevola", x: 545.0, y: 254.0, scale: 0.83, across: 0.54, down: 2.0 }
+    Champion { file: "publius~", title: "Publius Horatius", x: 500.0, y: 283.0, scale: 0.82, across: 0.50, down: 62.0 }
+]
+
+/// Where the middle of a picture of one's own comes to be in a figure, and half of how wide it is there.
+pub const OWN_X: f32 = 500.0
+pub const OWN_Y: f32 = 322.0
+const OWN_HALF: u64 = 350
+
+/// Something to be printed.
+@derive(std.Eq)
+pub struct Print {
+    /// What it is for; comes back with it.
+    pub key: str
+    pub layer: Layer
+    /// The files it is made from: the body and the ink of an engraving, its sky, or one picture.
+    pub files: Vec<Vec<u8>>
+    /// It is a picture of one's own.
+    pub own: bool = false
+    /// It is to look the other way.
+    pub flip: bool = false
+    /// Where the light is.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// How far it reaches; more than 1 is further than usual.
+    pub reach: f32 = 1.0
+    /// The part of the figure that is wanted.
+    pub left: u64 = 0
+    pub top: u64 = 0
+    pub wide: u64 = 1000
+    pub tall: u64 = 1064
+    /// How many pixels it is to have.
+    pub w: u64
+    pub h: u64
+}
+
+/// How far the light reaches, across and down.
+const REACH_X: f32 = 480.0
+const REACH_Y: f32 = 640.0
+
+/// How bright it is `r` from the light, when it reaches 1: it stays for a moment, falls to three fifths, and is
+/// gone well before the end. Colors are mixed as light is, not as the eye sees them, hence the power.
+pub fn light_at(r: f32) -> f32 {
+    let seen: f32 = if r < 0.08 { 1.0 } else if r < 0.42 { 1.0 - (r - 0.08) / 0.34 * 0.4 } else if r < 0.78 { 0.6 * (1.0 - (r - 0.42) / 0.36) } else { 0.0 }
+    std.f32.pow(seen, 2.2)
+}
+
+/// Makes a print; none when its files are no pictures.
+pub fn printed(p: Print) -> Option<image.Image> {
+    if p.layer is .Grain { return .Some(grain(p.w, p.h)) }
+    if p.files.len() == 0 || p.w == 0 || p.h == 0 { return .None }
+    let first = opened(p.files[0]) ?? return .None
+    let (body, ink): (Vec<u8>, Vec<u8>) = (Vec.new(), Vec.new())
+    let (w, h) = (first.w.to_u64(), first.h.to_u64())
+    if p.own {
+        let (b, i) = engraved(first)
+        body = b
+        ink = i
+        w = FIGURE_W
+        h = FIGURE_H
+    } else {
+        body = cover(first)
+        if p.files.len() > 1 {
+            let second = opened(p.files[1]) ?? return .None
+            if second.w != first.w || second.h != first.h { return .None }
+            ink = cover(second)
+        }
+        if p.flip {
+            body = flipped(body, w)
+            ink = flipped(ink, w)
+        }
+    }
+    let out = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h * 4, 255u8) }
+    let lit = p.layer is .Lit
+    // The light by the square of how far it is, so that no root has to be drawn.
+    let table = [light_at(std.f32.sqrt(i.to_f32() / 1023.0)) for i in 0..1024u64]
+    for y in 0..h {
+        let dy = (y.to_f32() - p.y) / (REACH_Y * p.reach)
+        // Its upper edge is none.
+        let clear = std.num.clamp((y.to_f32() / h.to_f32() - 0.03) / 0.2, 0.0, 1.0)
+        for x in 0..w {
+            let i = y * w + x
+            let a: u8 = match p.layer {
+                .Ink => if ink.len() > i { ink[i] } else { 0 }
+                .Body | .Grain => body[i]
+                .Sky => (body[i].to_f32() * clear * clear).to_u8()
+                .Lit => if body[i] == 0 { 0 } else {
+                    let dx = (x.to_f32() - p.x) / (REACH_X * p.reach)
+                    let far = dx * dx + dy * dy
+                    let line = if ink.len() > i { ink[i] } else { 0 }
+                    if far >= 1.0 { 0 } else { (body[i].to_f32() * (255 - line).to_f32() / 255.0 * table[(far * 1023.0).to_u64()] + 0.5).to_u8() }
+                }
+            }
+            out.pixels[i * 4 + 3] = a
+        }
+    }
+    let part = cut_out(out, scaled_part((p.left, p.top, p.wide, p.tall), w, h))
+    if part.w.to_u64() == p.w && part.h.to_u64() == p.h { return .Some(part) }
+    (try image.resample(part, p.w.to_u32(), p.h.to_u32(), if p.w > part.w.to_u64() { .Bicubic } else { .Hamming })).ok()
+}
+
+/// Nearly half of the paper has taken a little more ink than it should have, and a few specks have taken none.
+priv fn grain(w: u64, h: u64) -> image.Image {
+    let out = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.with_capacity(w * h * 4) }
+    // Always the same, so that nothing flickers from one start to the next.
+    let q: u64 = 1
+    for _ in 0..w * h {
+        q = q * 16807 % 2147483647
+        let kind = q % 1000
+        let much = q / 1000 % 256
+        let (r, g, b, a): (u64, u64, u64, u64) = if kind < 18 { (239, 205, 190, 10 + much * 14 / 256) } else if kind < 560 { (0, 0, 0, 0) } else { (14, 0, 3, much * 62 / 256) }
+        for x in [r, g, b, a] { out.pixels.push(x.to_u8()) }
+    }
+    out
+}
+
+priv fn opened(file: Vec<u8>) -> Option<image.Image> { (try image.decode(file.view_of(), image.Caps.default())).ok() }
+
+/// How much of each pixel is covered.
+priv fn cover(p: image.Image) -> Vec<u8> { [p.pixels[i * 4 + 3] for i in 0..p.w.to_u64() * p.h.to_u64()] }
+
+priv fn flipped(a: Vec<u8>, w: u64) -> Vec<u8> { [a[i / w * w + w - 1 - i % w] for i in 0..a.len()] }
+
+/// The sky is kept smaller than the rest.
+priv fn scaled_part(part: (u64, u64, u64, u64), w: u64, h: u64) -> (u64, u64, u64, u64) {
+    let (x, y) = (std.num.min(part.0 * w / FIGURE_W, w - 1), std.num.min(part.1 * h / FIGURE_H, h - 1))
+    (x, y, std.num.clamp(part.2 * w / FIGURE_W, 1, w - x), std.num.clamp(part.3 * h / FIGURE_H, 1, h - y))
+}
+
+priv fn cut_out(p: image.Image, part: (u64, u64, u64, u64)) -> image.Image {
+    let (x, y, w, h) = part
+    if x == 0 && y == 0 && w == p.w.to_u64() && h == p.h.to_u64() { return p.clone() }
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for r in y..y + h { for i in (r * p.w.to_u64() + x) * 4..(r * p.w.to_u64() + x + w) * 4 { pixels.push(p.pixels[i]) } }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+}
+
+// Pictures of one's own
+
+/// How many pixels there are from line to line, and how many of them the soft edge of the picture takes.
+const LINES: f32 = 6.2
+const SOFT: f32 = 90.0
+
+/// Engraves a picture: its shape, and lines that are the thicker the darker it is.
+priv fn engraved(p: image.Image) -> (Vec<u8>, Vec<u8>) {
+    let body: Vec<u8> = Vec.filled(FIGURE_W * FIGURE_H, 0u8)
+    let ink: Vec<u8> = Vec.filled(FIGURE_W * FIGURE_H, 0u8)
+    let n = 2 * OWN_HALF
+    // Its middle, as a square.
+    let side = std.num.min(p.w, p.h).to_u64()
+    if side == 0 { return (body, ink) }
+    let square = cut_out(p, ((p.w.to_u64() - side) / 2, (p.h.to_u64() - side) / 2, side, side))
+    let .Some(q) = (try image.resample(square, n.to_u32(), n.to_u32(), .Bicubic)).ok() else { return (body, ink) }
+    let tone = [(q.pixels[i * 4].to_u32() * 77 + q.pixels[i * 4 + 1].to_u32() * 150 + q.pixels[i * 4 + 2].to_u32() * 29) / 256 for i in 0..n * n]
+    let (dark, bright) = ends_of(tone)
+    let ground = background(q, n)
+    let left = OWN_X.to_u64() - OWN_HALF
+    for y in 0..n {
+        let to = y + OWN_Y.to_u64()
+        // What is above the figure is lost.
+        if to < OWN_HALF { continue }
+        for x in 0..n {
+            let i = y * n + x
+            let at = (to - OWN_HALF) * FIGURE_W + left + x
+            let edge = std.num.min(std.num.min(x.to_f32(), (n - 1 - x).to_f32()) / SOFT, (n - 1 - y).to_f32() / (2.0 * SOFT))
+            let there = std.num.min(edge, 1.0) * if ground[i] { 0.0 } else { q.pixels[i * 4 + 3].to_f32() / 255.0 }
+            if there <= 0.0 { continue }
+            body[at] = (there * 255.0).to_u8()
+            let d = 1.0 - std.num.clamp((tone[i].to_f32() - dark) / (bright - dark), 0.0, 1.0)
+            let (u, v) = ((x.to_f32() * 0.82 + y.to_f32() * 0.57) / LINES, (x.to_f32() * 0.57 - y.to_f32() * 0.82) / LINES + 1000.0)
+            // Where it is dark a second set of lines crosses the first.
+            let line = std.num.max(d * 1.2 - 0.12 - wave(u), (d - 0.52) * 2.3 - wave(v))
+            ink[at] = (std.num.clamp(0.5 + line * 2.6, 0.0, 1.0) * there * 255.0).to_u8()
+        }
+    }
+    (body, ink)
+}
+
+/// From 0 in the middle of a line to 1 between two.
+priv fn wave(u: f32) -> f32 { std.f32.abs((u - std.f32.floor(u)) * 2.0 - 1.0) }
+
+/// Which tones count as black and as white: all but the few darkest and brightest lie between them.
+priv fn ends_of(tone: Vec<u32>) -> (f32, f32) {
+    let many = Vec.filled(256, 0u64)
+    for t in tone { many[std.num.min(t, 255).to_u64()] += 1 }
+    let few = tone.len() / 33
+    let (a, b): (u64, u64) = (0, 255)
+    let seen: u64 = 0
+    while a < 255 && seen + many[a] < few {
+        seen += many[a]
+        a += 1
+    }
+    seen = 0
+    while b > 0 && seen + many[b] < few {
+        seen += many[b]
+        b -= 1
+    }
+    if b < a + 24 { (a.to_f32() - 12.0, a.to_f32() + 12.0) } else { (a.to_f32(), b.to_f32()) }
+}
+
+priv fn apart(a: u8, b: i64) -> i64 { std.num.max(a.to_i64() - b, b - a.to_i64()) }
+
+priv fn is_like(q: image.Image, at: u64, c: (i64, i64, i64)) -> bool {
+    apart(q.pixels[at * 4], c.0) + apart(q.pixels[at * 4 + 1], c.1) + apart(q.pixels[at * 4 + 2], c.2) < 66
+}
+
+/// The plain ground around what a picture shows: everything that can be reached from its edges without a jump
+/// in color. None when that is nearly nothing, or nearly all.
+priv fn background(q: image.Image, n: u64) -> Vec<bool> {
+    let seen: Vec<bool> = Vec.filled(n * n, false)
+    let todo: Vec<u64> = Vec.new()
+    let first = (0u64, 0u64, 0u64)
+    for i in 0..n { for at in [i, (n - 1) * n + i, i * n, i * n + n - 1] {
+        first.0 += q.pixels[at * 4].to_u64()
+        first.1 += q.pixels[at * 4 + 1].to_u64()
+        first.2 += q.pixels[at * 4 + 2].to_u64()
+    } }
+    let mean = ((first.0 / (4 * n)).to_i64(), (first.1 / (4 * n)).to_i64(), (first.2 / (4 * n)).to_i64())
+    for i in 0..n { for at in [i, i * n, i * n + n - 1] { if !seen[at] && is_like(q, at, mean) {
+        seen[at] = true
+        todo.push(at)
+    } } }
+    let count: u64 = 0
+    while (try todo.pop()).ok() is .Some(at) {
+        count += 1
+        let (x, y) = (at % n, at / n)
+        for next in [if x > 0 { at - 1 } else { at }, if x + 1 < n { at + 1 } else { at }, if y > 0 { at - n } else { at }, if y + 1 < n { at + n } else { at }] {
+            if !seen[next] && is_like(q, next, mean) {
+                seen[next] = true
+                todo.push(next)
+            }
+        }
+    }
+    if count * 8 < n * n || count * 20 > n * n * 17 { Vec.filled(n * n, false) } else { seen }
+}

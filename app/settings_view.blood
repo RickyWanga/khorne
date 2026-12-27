@@ -1,0 +1,105 @@
+/// What can be set: how khorne looks, how large, and which figure stands for which agent.
+namespace khorne
+
+fn settings_id() -> ui.Id { ui.key("root").child("frame").child("window").child("settings") }
+
+/// A figure as it is shown to be chosen.
+const THUMB_W: f32 = 54.0
+const THUMB_H: f32 = 66.0
+const THUMB_SCALE: f32 = 0.3
+
+/// Asks for all figures, small.
+fn State.want_thumbs(mut s: State) {
+    if !s.settings { return }
+    let all = [c.file.clone() for c in hermes.CHAMPIONS]
+    for f in s.faces { all.push("$OWN:${f.0}") }
+    for f in all {
+        let (x, y) = face_at(f)
+        s.want_print(Want {
+            name: "$f/thumb", figure: f.clone(), layer: .Lit, left: (x - THUMB_W / 2.0 / THUMB_SCALE).to_u64(), top: (y - THUMB_H * 0.52 / THUMB_SCALE).to_u64()
+            wide: (THUMB_W / THUMB_SCALE).to_u64(), tall: (THUMB_H / THUMB_SCALE).to_u64(), w: (THUMB_W * s.dots).round().to_u64(), h: (THUMB_H * s.dots).round().to_u64()
+        })
+    }
+    // Three of them as they are on posters.
+    for i in 0..3u64 { for (layer, name) in [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] {
+        let c = hermes.CHAMPIONS[i]
+        s.want_print(Want { name: "${c.file}/card/$name", figure: c.file.clone(), layer, left: (c.x - 210.0).to_u64(), top: std.num.max(c.y - 150.0, 0.0).to_u64(), wide: 420, tall: 356, w: (124.0 * s.dots).round().to_u64(), h: (105.0 * s.dots).round().to_u64() })
+    } }
+}
+
+fn settings(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if !s.settings { return }
+    let wide = std.num.min(760.0, s.inner() - 80.0)
+    page_over(mut v, s, "settings", "Settings", wide, .Settings, k) { mut v =>
+        part(mut v, "looks", "How it looks", "", k)
+        v.row("cards", ui.Box { gap: 16.0, pad: side(0.0, 14.0, 0.0, 30.0) }) { mut v =>
+            look_card(mut v, s, "quiet", "Quiet", "Dark. An agent's state is the light on it.", .Quiet, k)
+            look_card(mut v, s, "loud", "Loud", "Posters. The state takes the whole plate.", .Loud, k)
+        }
+        part(mut v, "size", "How large", "Ctrl + and Ctrl −", k)
+        v.row("zoom", ui.Box { h: .Fixed { pt: 64.0 }, align: .Center, gap: 8.0, pad: side(0.0, 0.0, 0.0, 12.0) }) { mut v =>
+            act(mut v, "less", "Smaller", false, .Zoom { up: false }, k)
+            v.text_box("now", "${s.zoom} %", .Fixed { pt: 66.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { text_align: .Some(.Center), ..words(PLAINLY, STRONG, k.bright) }))
+            act(mut v, "more", "Larger", false, .Zoom { up: true }, k)
+        }
+        part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
+        for i in 0..s.desk.book.shelves.len() {
+            let a = s.desk.book.shelves[i].agent
+            v.row("f-${a.name}", ui.Box { h: .Fixed { pt: THUMB_H + 24.0 }, align: .Center, gap: 4.0 }) { mut v =>
+                headline(mut v, "name", hermes.short_name(a.title), 34.0, .Fill, k.bone)
+                for c in hermes.CHAMPIONS { thumb(mut v, s, i, c.file, c.file, k) }
+                if s.faces.any(|f| f.0 == a.name) { thumb(mut v, s, i, "$OWN:${a.name}", OWN, k) }
+            }
+            hair(mut v, "l-${a.name}", k.line)
+        }
+        v.text("about", "khorne $VERSION, written in Blood. Free software under the MIT license.", v.style(ui.Style { pad: side(0.0, 26.0, 0.0, 0.0), ..words(TINY, MONO, k.faint) }))
+    }
+    v.on_input { move e => if e.kind is .Key { key: .Escape, .. } { .Send(.Settings) } else { .Pass } }
+}
+
+const VERSION: str = "0.2"
+
+priv fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {
+    v.row(key, ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 12.0 }) { mut v =>
+        if k.loud { headline(mut v, "name", name, 28.0, .Hug, k.bone) } else { v.text("name", name, v.style(words(15.0, STRONG, k.bright))) }
+        if hint.len() > 0 { v.text("hint", hint, v.style(words(16.0, FELL, k.faint))) }
+        hair(mut v, "line", k.line)
+    }
+}
+
+/// A look, with the first three agents as they would stand in it.
+priv fn look_card(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, look: Look, k: Ink) {
+    let on = s.look == look
+    let loud = look is .Loud
+    v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: if on { 2.0 } else { 1.0 } }) }) { mut v =>
+        v.on_click(.Dress { look })
+        v.row("stage", ui.Box { h: .Fixed { pt: 108.0 }, style: v.style(ui.Style { bg: .Some(rgb(0x070304)), clip_children: true }), pad: ui.Insets.all(2.0) }) { mut v =>
+            for i in 0..3u64 {
+                let mood: hermes.Mood = [hermes.Mood.Working, .Asking, .Resting][i]
+                let ground = if loud { [rgb(0xda1530), rgb(0xefe4d2), rgb(0x17080c)][i] } else { rgb(0x0a0506) }
+                v.row("p$i", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ground) }) }) { mut v =>
+                    let file = hermes.CHAMPIONS[i].file
+                    if loud {
+                        v.stack("figure", ui.Box { h: .Fixed { pt: 104.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                            for (name, ink) in [("body", paint_of(mood).body), ("ink", rgb(0x070304))] { if s.print("$file/card/$name") is .Some(p) { v.image_inked(name, ui.Size { w: 123.0, h: 104.0 }, p.id, ui.Inked { ink }) } }
+                        }
+                    } else if s.print("$file/thumb") is .Some(p) { v.image_inked("figure", ui.Size { w: 85.0, h: 104.0 }, p.id, ui.Inked { ink: light_of(mood).0 }) }
+                }
+            }
+        }
+        v.row("words", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 11.0, pad: side(16.0, 0.0, 14.0, 0.0) }) { mut v =>
+            v.text("name", name, v.style(words(PLAINLY + 0.6, STRONG, if on { k.bright } else { k.muted })))
+            label(mut v, "about", about, words(SMALL, PLAIN, k.faint))
+            if on { icon(mut v, "on", .Done, 14.0, k.glow) }
+        }
+    }
+}
+
+priv fn thumb(mut v: ui.View<Msg>, s: State, i: u64, figure: str, choice: str, k: Ink) {
+    let name = s.desk.book.shelves[i].agent.name
+    let on = s.figure(i) == figure
+    v.stack("t-$choice", ui.Box { w: .Fixed { pt: THUMB_W + 6.0 }, h: .Fixed { pt: THUMB_H + 6.0 }, pad: ui.Insets.all(3.0), style: v.style(ui.Style { bg: .Some(rgb(0x160a0d)), border: .Some(if on { k.bone } else { ui.Color.clear() }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: 2.0 }) }) { mut v =>
+        v.on_click(.Cast { agent: name.clone(), figure: choice.clone() })
+        if s.print("$figure/thumb") is .Some(p) { v.image_inked("figure", ui.Size { w: THUMB_W, h: THUMB_H }, p.id, ui.Inked { ink: light_of(if on { .Asking } else { .Resting }).0 }) }
+    }
+}

@@ -1,5 +1,5 @@
-/// The first page: how the agents are, what came in, and what comes next. What is on it, and in which
-/// order, is decided here.
+/// The first page: how each agent is, what that is about, and what could be gone on with. What is said there is
+/// decided here.
 namespace hermes
 
 /// Something an agent does by itself at a time.
@@ -17,24 +17,83 @@ pub struct Job {
 @derive(std.Copy, std.Eq, std.Show)
 pub enum Mood { Away, Asking, Working, Done, Resting }
 
-/// How an agent is, and the same in a few words.
-@derive(std.Eq, std.Show)
-pub struct Standing { pub mood: Mood, pub text: str }
+/// An agent as the first page tells of it.
+@derive(std.Eq)
+pub struct Scene {
+    pub mood: Mood
+    /// How it is, in few words: `At work`.
+    pub word: str
+    /// For how long, as `02:43`; empty when that says nothing.
+    pub time: str = ""
+    /// What that is about: a chat, what came of it, or what comes next.
+    pub line: str = ""
+    /// The chat it is about.
+    pub who: Option<Who> = .None
+    /// What it wants to be allowed or told.
+    pub asks: Option<Question> = .None
+}
 
-pub fn Book.standing(b: Book, shelf: u64) -> Standing {
+pub fn Book.scene(b: Book, shelf: u64) -> Scene {
     let x = b.shelves[shelf]
-    if !(x.reach is .Up) { return Standing { mood: .Away, text: match x.reach { .Coming | .Up => "Connecting…", .Starting => "Starting…", .Down { .. } => "Not connected" } } }
-    let n = x.badge()
-    if n.waiting > 0 { return Standing { mood: .Asking, text: if n.waiting == 1 { "Needs you" } else { "Needs you ${n.waiting} times" } } }
-    if n.working > 1 { return Standing { mood: .Working, text: "Working on ${n.working} things" } }
-    if x.chats.find_index(|c| c.doing is .Working { .. }) is .Some(i) {
-        let since = if x.chats[i].doing is .Working { since } && since > 0 { ", ${lasting(b.real_now(x.chats[i]) - since)}" } else { "" }
-        return Standing { mood: .Working, text: "Working$since" }
+    if !(x.reach is .Up) {
+        return match x.reach {
+            .Coming | .Up => Scene { mood: .Away, word: "Connecting…" }
+            .Starting => Scene { mood: .Away, word: "Starting…" }
+            .Down { .. } => Scene { mood: .Away, word: "Not connected", line: x.why.clone() }
+        }
     }
-    if n.news > 0 { return Standing { mood: .Done, text: if n.news == 1 { "1 new answer" } else { "${n.news} new answers" } } }
+    let n = x.badge()
+    let all = b.latest(shelf)
+    if n.waiting > 0 {
+        let i = all.find_index(|c| x.chats[c].doing is .Waiting { .. }) ?? 0
+        let c = x.chats[all[i]]
+        let want = x.want(c.id)
+        let line = if want is .Some(q) && !q.approval && q.text.len() > 0 { first_line(q.text, 90) } else { c.title.clone() }
+        return Scene { mood: .Asking, word: if n.waiting == 1 { "Needs you" } else { "Needs you ${n.waiting} times" }, line, who: .Some(b.who(At { shelf, chat: all[i] })), asks: want }
+    }
+    if n.working > 0 {
+        let i = all.find_index(|c| x.chats[c].doing is .Working { .. }) ?? 0
+        let c = x.chats[all[i]]
+        let since = if c.doing is .Working { since } { since } else { 0 }
+        return Scene { mood: .Working, word: if n.working == 1 { "At work" } else { "At work on ${n.working} things" }, time: if since > 0 && n.working == 1 { ticking(b.real_now(c) - since) } else { "" }, line: c.title.clone(), who: .Some(b.who(At { shelf, chat: all[i] })) }
+    }
+    if n.news > 0 {
+        let i = all.find_index(|c| x.news.contains(x.chats[c].id)) ?? return Scene { mood: .Done, word: "New" }
+        let c = x.chats[all[i]]
+        return Scene { mood: .Done, word: if n.news == 1 { "1 new answer" } else { "${n.news} new answers" }, line: first_line(bare(if c.reply.len() > 0 { c.reply } else { c.title }), 90), who: .Some(b.who(At { shelf, chat: all[i] })) }
+    }
+    // What it does by itself within a day is worth more than when it did something last.
+    let next: Option<u64> = .None
+    for i in 0..x.jobs.len() { if x.jobs[i].at > 0 && (next is .Some(j) && x.jobs[i].local < x.jobs[j].local || next.is_none()) { next = .Some(i) } }
+    if next is .Some(i) && x.jobs[i].local - b.now < DAY { return Scene { mood: .Resting, word: "At rest", line: "next ${x.jobs[i].name}, ${day_of(x.jobs[i].local, b.now, true)}" } }
     let last: i64 = 0
     for c in x.chats { last = std.num.max(last, c.local) }
-    Standing { mood: .Resting, text: if last == 0 { "Nothing yet" } else { "Quiet since ${day_of(last, b.now, false)}" } }
+    Scene { mood: .Resting, word: "At rest", line: if last == 0 { "nothing yet" } else { "nothing since ${day_of(last, b.now, false)}" } }
+}
+
+/// The chats of an agent to go on with, the newest first, each with the time that belongs to it.
+pub fn Book.recent(b: Book, shelf: u64, most: u64) -> Vec<(At, str)> {
+    let out: Vec<(At, str)> = Vec.new()
+    for i in b.latest(shelf) {
+        let c = b.shelves[shelf].chats[i]
+        if out.len() >= most { break }
+        if c.is_scheduled() && c.doing is .Idle && !b.shelves[shelf].news.contains(c.id) { continue }
+        out.push((At { shelf, chat: i }, if c.doing is .Idle { day_of(c.local, b.now, false) } else { "now" }))
+    }
+    out
+}
+
+/// All chats of an agent by their places, what was said last first.
+priv fn Book.latest(b: Book, shelf: u64) -> Vec<u64> {
+    let all = [i for i in 0..b.shelves[shelf].chats.len()]
+    all.sort_by { (x: u64, y: u64) -> Ordering => b.shelves[shelf].chats[y].at.cmp(b.shelves[shelf].chats[x].at) }
+    all
+}
+
+/// `02:43`, and `1:02:43` when it takes longer.
+pub fn ticking(seconds: i64) -> str {
+    let s = std.num.max(seconds, 0)
+    if s < 3600 { "${two(s / 60)}:${two(s % 60)}" } else { "${s / 3600}:${two(s % 3600 / 60)}:${two(s % 60)}" }
 }
 
 /// `14:40`, `yesterday`, `Tue` or `3 Nov`; with `exact` the days have their time, too.
@@ -44,111 +103,18 @@ priv fn day_of(local: i64, now: i64, exact: bool) -> str {
     if exact { "$day ${clock(local)}" } else { day }
 }
 
-/// In how many chats something was last said on each of the past `n` days, the oldest first.
-pub fn Book.days(b: Book, shelf: u64, n: u64) -> Vec<u64> {
-    let out = Vec.filled(n, 0u64)
-    for c in b.shelves[shelf].chats {
-        let ago = b.now / DAY - c.local / DAY
-        if c.local > 0 && ago >= 0 && ago < n.to_i64() { out[n - 1 - ago.to_u64()] += 1 }
-    }
-    out
-}
+pub fn Book.newest_first(b: Book, mut all: Vec<At>) { all.sort_by { (x: At, y: At) -> Ordering => b.chat(y).at.cmp(b.chat(x).at) } }
 
-@derive(std.Copy, std.Eq, std.Show)
-pub enum Part { Asks, Works, News, Next, Recent }
-
-/// A line of the first page. `more` is how many of a kind there was no room for.
-@derive(std.Eq, std.Show)
-pub enum Bit {
-    Head { part: Part, text: str, more: u64 }
-    Chat { at: At, part: Part, note: str }
-    /// The job `n` of `shelf`.
-    Job { shelf: u64, n: u64, note: str }
-}
-
-/// The page, no longer than `most` lines.
-pub fn Book.first_page(b: Book, most: u64) -> Vec<Bit> {
-    let asks: Vec<At> = Vec.new()
-    let works: Vec<At> = Vec.new()
-    let news: Vec<At> = Vec.new()
-    let recent: Vec<At> = Vec.new()
-    let next: Vec<(u64, u64)> = Vec.new()
-    for s in 0..b.shelves.len() {
-        let x = b.shelves[s]
-        for c in 0..x.chats.len() {
-            let at = At { shelf: s, chat: c }
-            match x.chats[c].doing {
-                .Waiting { .. } => asks.push(at)
-                .Working { .. } => works.push(at)
-                .Idle => if x.news.contains(x.chats[c].id) { news.push(at) } else if !x.chats[c].is_scheduled() { recent.push(at) }
-            }
-        }
-        for n in 0..x.jobs.len() { if x.jobs[n].at > 0 { next.push((s, n)) } }
-    }
-    b.newest_first(mut asks)
-    b.newest_first(mut works)
-    b.newest_first(mut news)
-    b.newest_first(mut recent)
-    next.sort_by { (x: (u64, u64), y: (u64, u64)) -> Ordering => b.shelves[x.0].jobs[x.1].at.cmp(b.shelves[y.0].jobs[y.1].at) }
-    let out: Vec<Bit> = Vec.new()
-    let left = most
-    b.some(mut out, mut left, .Asks, "Needs you", asks, 3)
-    b.some(mut out, mut left, .Works, "Working", works, 3)
-    b.some(mut out, mut left, .News, "New", news, 5)
-    // What is planned is worth less than what was said last, when there is nothing else.
-    let quiet = out.len() == 0
-    if next.len() > 0 && left >= 2 + if quiet { 4 } else { 0 } {
-        let n = std.num.min(std.num.min(next.len(), 3), left - 1)
-        out.push(.Head { part: .Next, text: "Coming up", more: next.len() - n })
-        for i in 0..n {
-            let (s, j) = next[i]
-            out.push(.Job { shelf: s, n: j, note: day_of(b.shelves[s].jobs[j].local, b.now, true) })
-        }
-        left -= n + 1
-    }
-    if out.len() < 5 { b.some(mut out, mut left, .Recent, "Pick up where you left off", recent, 4) }
-    out
-}
-
-fn Book.newest_first(b: Book, mut all: Vec<At>) { all.sort_by { (x: At, y: At) -> Ordering => b.chat(y).at.cmp(b.chat(x).at) } }
-
-priv fn Book.some(b: Book, mut out: Vec<Bit>, mut left: u64, part: Part, text: str, all: Vec<At>, most: u64) {
-    if all.len() == 0 || left < 2 { return }
-    let n = std.num.min(std.num.min(all.len(), most), left - 1)
-    out.push(.Head { part, text: text.clone(), more: if part is .Recent { 0 } else { all.len() - n } })
-    for i in 0..n {
-        let c = b.chat(all[i])
-        let note = match c.doing {
-            .Working { since } | .Waiting { since } => if since > 0 { lasting(b.real_now(c) - since) } else { "" }
-            .Idle => day_of(c.local, b.now, false)
-        }
-        out.push(.Chat { at: all[i], part, note })
-    }
-    left -= n + 1
-}
-
-/// `Good evening`, by the clock on the wall.
-pub fn good_day(local: i64) -> str {
-    let hour = local % DAY / 3600
-    if hour < 5 { "Good night" } else if hour < 12 { "Good morning" } else if hour < 18 { "Good afternoon" } else { "Good evening" }
-}
-
-/// All of it in one sentence.
-pub fn Book.summary(b: Book) -> str {
+/// What all agents together want to be noticed for.
+pub fn Book.badge(b: Book) -> Badge {
     let all = Badge {}
-    let up: u64 = 0
     for x in b.shelves {
         let n = x.badge()
         all = Badge { waiting: all.waiting + n.waiting, working: all.working + n.working, news: all.news + n.news }
-        if x.reach is .Up { up += 1 }
     }
-    if up == 0 { return if b.shelves.any(|x| x.reach is .Down { .. }) { "Hermes is not connected." } else { "Connecting…" } }
-    let parts: Vec<str> = Vec.new()
-    if all.waiting > 0 { parts.push(if all.waiting == 1 { "1 chat needs you" } else { "${all.waiting} chats need you" }) }
-    // What is counted is said once.
-    let one = if parts.len() == 0 { " chat" } else { "" }
-    let many = if parts.len() == 0 { " chats" } else { "" }
-    if all.working > 0 { parts.push(if all.working == 1 { "1$one is being worked on" } else { "${all.working}$many are being worked on" }) }
-    if all.news > 0 { parts.push(if all.news == 1 { "1 new answer" } else { "${all.news} new answers" }) }
-    if parts.len() == 0 { "All is quiet." } else { "${std.text.join(parts, ", ")}." }
+    all
 }
+
+/// Where to begin with an agent: at what needs somebody, at what is being worked on, or at what is new; none when
+/// there is nothing like that.
+pub fn Book.pressing(b: Book, shelf: u64) -> Option<At> { if b.scene(shelf).who is .Some(w) { b.at(w) } else { .None } }

@@ -103,3 +103,102 @@ test "a message being written anew does not lose the one before it" {
     s.on(.Look { who: of("a") })
     assert s.draft.text == "half"
 }
+
+/// A window with two agents, who have a chat each.
+priv fn state_of_two() -> State {
+    let s = State {}
+    s.desk.time = 1000
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }, hermes.Agent { name: "forge", title: "Forge", home: "/f" }]), .Chats([some_chat("a", 200)])] })
+    s.desk.hear(hermes.Heard { agent: "forge", events: [.Up, .Chats([some_chat("b", 100)])] })
+    s.arrange()
+    let _ = s.desk.take_requests()
+    s
+}
+
+test "the first page is left for an agent and come back to" {
+    let s = state_of_two()
+    assert s.at_home()
+    s.on(.Enter { shelf: 1 })
+    assert !s.at_home() && s.desk.book.spot == hermes.Spot.One { shelf: 1 }
+    s.on(.Look { who: hermes.Who { agent: "forge", chat: "b" } })
+    s.on(.Home)
+    assert s.at_home()
+    // It is where it was.
+    s.on(.Enter { shelf: 1 })
+    assert s.desk.thread is .Some(t) && t.chat == "b"
+}
+
+test "what was typed waits with its chat, however one leaves it" {
+    let s = state_of_two()
+    s.on(.Look { who: of("a") })
+    s.on(.Write { text: "half a thought" })
+    // These lead to another message, which must not put it away twice.
+    for (there, back) in [(Msg.Turn { by: 1 }, Msg.Turn { by: -1 }), (Msg.Home, Msg.Enter { shelf: 0 }), (Msg.Enter { shelf: 1 }, Msg.Enter { shelf: 0 })] {
+        s.on(there.clone())
+        assert s.draft.text == ""
+        s.on(back.clone())
+        assert s.draft.text == "half a thought"
+    }
+}
+
+test "what is asked for beside a chat from the first page opens beside its agent" {
+    let s = state_of_two()
+    s.on(.Side { to: .Terminal })
+    assert !s.at_home() && s.bench.open && s.bench.side is .Terminal && s.aim is .Term
+    s.on(.Home)
+    // It stays open, unseen, and shows again rather than being shut.
+    s.on(.Beside)
+    assert !s.at_home() && s.bench.open
+    s.on(.Beside)
+    assert !s.bench.open
+}
+
+/// The message that comes by itself after a while.
+priv fn State.awaited(s: State) -> Msg { if s.later.len() > 0 { s.later[s.later.len() - 1].1.clone() } else { .Nothing } }
+
+test "the numbers of the agents show when Ctrl is held, not when it is part of a key" {
+    let s = state_of_two()
+    s.on(.Ctrl { on: true })
+    assert !s.ctrl
+    s.on(s.awaited())
+    assert s.ctrl
+    s.on(.Ctrl { on: false })
+    assert !s.ctrl
+    s.on(.Ctrl { on: true })
+    let late = s.awaited()
+    s.on(.Copy { cut: false })
+    s.on(late)
+    assert !s.ctrl
+}
+
+test "an agent is the champion that was chosen for it, or its own picture, or the next one" {
+    let s = state_of_two()
+    assert s.figure(0) == "scaevola" && s.figure(1) == "cocles"
+    s.on(.Cast { agent: "forge", figure: "curtius" })
+    assert s.figure(1) == "curtius"
+    // Its own picture has to be there first.
+    s.on(.Cast { agent: "forge", figure: "own" })
+    assert s.figure(1) == "cocles"
+    s.faces.push(("forge", [1u8], 1))
+    assert s.figure(1) == "own:forge"
+    // What was remembered from another version means nothing.
+    s.cast = [("default", "nobody")]
+    assert s.figure(0) == "scaevola"
+}
+
+test "both looks have room for everything at any size" {
+    for look in [Look.Quiet, Look.Loud] { for (w, h) in [(640.0f32, 420.0f32), (900.0, 600.0), (1240.0, 820.0), (2560.0, 1440.0)] {
+        let s = state_of_two()
+        s.look = look
+        s.w = w
+        s.h = h
+        for b in s.boards() { assert b.w > 40.0 && b.h > 60.0 }
+        for i in 0..2u64 { assert s.at_page(i).scale > 0.0 && s.at_rail(i).h > 20.0 && s.at_plate(i).h > 20.0 }
+        s.on(.Enter { shelf: 0 })
+        s.on(.Beside)
+        // Either there is room for both, or the chat is not seen at all.
+        assert s.talk() == 0.0 || (s.talk() >= 399.0 && s.column() >= 300.0 && s.column_at() + s.column() <= s.talk() + 1.0)
+        assert s.beside() >= 340.0
+    } }
+}

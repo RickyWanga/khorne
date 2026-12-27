@@ -114,11 +114,21 @@ pub fn Desk.turn(mut d: Desk, by: i64) {
     d.go(if to == 0 { .All } else { .One { shelf: (to - 1).to_u64() } })
 }
 
-/// Opens a chat of the list.
+/// Goes to where all agents are. The chat that was open is put away, so that what comes in there is news; the
+/// next one is begun with the agent it was with.
+pub fn Desk.step_out(mut d: Desk) {
+    let host = d.host()
+    if host < d.book.shelves.len() { d.picked = .Some(d.book.shelves[host].agent.name.clone()) }
+    d.leave()
+    d.book.spot = .All
+}
+
+/// Opens a chat, and its agent's list with it.
 pub fn Desk.look(mut d: Desk, at: At) {
     if at.shelf >= d.book.shelves.len() || at.chat >= d.book.shelves[at.shelf].chats.len() { return }
     let c = d.book.chat(at).to_owned()
     let agent = d.book.shelves[at.shelf].agent.name.clone()
+    d.book.spot = .One { shelf: at.shelf }
     d.book.shelves[at.shelf].news.retain(|n| n != c.id)
     if d.thread is .Some(t) && t.agent == agent && t.chat == c.id { return }
     d.leave()

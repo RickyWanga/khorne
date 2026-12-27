@@ -1,6 +1,26 @@
 # Notices
 
-khorne contains code of others.
+khorne is an independent project. It is not affiliated with Nous Research, who make Hermes, nor with Games Workshop, in
+whose games Khorne is a name as well. Some of what it contains comes from others.
+
+## The champions
+
+`assets/champions/` was made from four engravings by Hendrick Goltzius, *The Roman Heroes*, 1586. The pictures are those
+of [The Metropolitan Museum of Art](https://www.metmuseum.org/art/collection/search/343570), objects 343570 to 343573,
+which it has dedicated to the public domain (CC0).
+
+## Fonts
+
+They are under the SIL Open Font License 1.1, reduced to what is needed, and built into the program.
+
+| Files in `assets/fonts/` | Font | License |
+|---|---|---|
+| `league.ttf` | League Gothic, The League Gothic Project Authors | `OFL-leaguegothic.txt` |
+| `hanken-*.ttf` | Hanken Grotesk, The Hanken Grotesk Project Authors | `OFL-hankengrotesk.txt` |
+| `geistmono.ttf` | Geist Mono, The Geist Project Authors | `OFL-geistmono.txt` |
+| `fell-italic.ttf` | Khorne Hand, after a font by Igino Marini | `OFL-imfellenglish.txt` |
+
+Those of the mockups are in `design/type/`, with their license.
 
 ## agentblood
 
@@ -34,5 +54,6 @@ SOFTWARE.
 
 ## Blood
 
-`tools/vendor-ui.sh` fetches [Blood](https://github.com/anomalyco/blood)'s packages `ui` (with `ui.terminal`), `vt`, `pty` and `abi`
-into `pkg/`, with their license. They are not part of this repository. `tools/ui.patch` changes `ui`.
+`tools/vendor-ui.sh` fetches [Blood](https://github.com/anomalyco/blood)'s packages `ui` (with `ui.terminal`), `vt`,
+`pty` and `abi` into `pkg/`, with their license. They are not part of this repository. `tools/ui.patch` changes `ui`,
+and quotes a few of its lines.

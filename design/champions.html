@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>khorne — Champions</title>
+<style>
+@font-face{font-family:League;src:url(type/league.woff2) format("woff2");font-stretch:75% 100%}
+@font-face{font-family:Hanken;src:url(type/hanken.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:GMono;src:url(type/geistmono.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:Fell;src:url(type/fell-italic.woff2) format("woff2")}
+@property --lit{syntax:'<color>';inherits:true;initial-value:#000}
+@property --mid{syntax:'<color>';inherits:true;initial-value:#000}
+@property --low{syntax:'<color>';inherits:true;initial-value:#000}
+:root{
+  --ink:#070304; --coal:#0d0608; --ash:#1a0c0f; --dried:#4b0e19; --blood:#da1530; --bone:#efe4d2; --dust:#a8968c; --smoke:#7d6a65;
+  --go:cubic-bezier(.16,1,.3,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+::selection{background:var(--blood);color:var(--ink)}
+html,body{background:transparent}
+button,input{font:inherit;color:inherit;background:none;border:0;text-align:left}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--bone);outline-offset:-2px}
+.fit{position:relative;overflow:hidden;margin:0 auto}
+.stage{position:absolute;left:0;top:0;width:1440px;height:900px;transform-origin:0 0;background:var(--ink);color:var(--bone);font:15px/1.5 Hanken,sans-serif;overflow:hidden;user-select:none}
+.caps{font:700 11px/1 Hanken;letter-spacing:.14em;text-transform:uppercase}
+.big{font-family:League;font-stretch:75%;text-transform:uppercase;line-height:.8;font-weight:400}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------------------------------------------------------------- top bar */
+.bar{position:absolute;inset:0 0 auto 0;height:34px;display:flex;align-items:stretch;background:var(--ink);z-index:40}
+.bar .home{width:104px;display:flex;align-items:center;justify-content:center;font:400 23px/1 League;font-stretch:88%;letter-spacing:.05em;color:var(--blood)}
+.bar .home:hover{background:var(--blood);color:var(--ink)}
+.bar .sum{display:flex;align-items:center;gap:22px;padding:0 20px;color:var(--dust);font-size:12.5px}
+.bar .sum b{color:var(--bone);font-weight:600}
+.bar .grow{flex:1}
+.looks{display:flex;align-items:center;padding:0 10px;font-size:12.5px;color:var(--smoke)} .looks button{padding:6px 8px} .looks button:hover{color:var(--bone)} .looks .is{color:var(--bone);font-weight:650;box-shadow:inset 0 -2px var(--blood)}
+.bar .find{display:flex;align-items:center;gap:10px;padding:0 16px;color:var(--dust);font-size:12.5px}
+.bar .find:hover{color:var(--bone)}
+.key{font:500 10.5px/1 GMono;border:1px solid #3a2226;padding:3px 5px;color:var(--dust)}
+.bar .w{width:46px;display:grid;place-items:center;color:var(--dust)}
+.bar .w:hover{background:var(--ash);color:var(--bone)} .bar .w.x:hover{background:var(--blood);color:var(--ink)}
+.bar svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.4}
+
+/* ---------------------------------------------------------------- plates */
+.plate{position:absolute;display:block;overflow:visible;transition:left .7s var(--go),top .7s var(--go),width .7s var(--go),height .7s var(--go),--lit .6s,--mid .6s,--low .6s;--lit:var(--body);--mid:var(--body);--low:var(--body)}
+.plate[data-s=work]{--plate:var(--blood);--body:var(--blood);--name:var(--bone);--sky:#070304;--skya:.62;--text:var(--ink);--soft:#070304}
+.plate[data-s=ask]{--plate:var(--bone);--body:var(--bone);--name:var(--blood);--sky:#070304;--skya:.5;--text:var(--ink);--soft:#5b4a43}
+.plate[data-s=rest]{--plate:#17080c;--body:#86172a;--name:#541020;--sky:#6b1424;--skya:.7;--text:var(--bone);--soft:var(--dust)}
+.plate .bg,.plate .front{position:absolute;inset:0;transition:clip-path .7s var(--go),background-color .5s}
+.plate .bg{inset:0 -70px;background:var(--plate);clip-path:polygon(calc(70px + var(--tl)) 0,calc(100% - 70px + var(--tr)) 0,calc(100% - 70px + var(--br)) 100%,calc(70px + var(--bl)) 100%);overflow:hidden}
+.plate .in{position:absolute;inset:0 70px}
+.plate .tide{position:absolute;left:0;right:0;top:0;height:calc(100% + 60px);background:var(--tide,var(--blood));transform:translateY(104%);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='40' preserveAspectRatio='none' viewBox='0 0 240 40'%3E%3Cpath d='M0 22C30 2 60 2 90 18s60 24 90 8 40-20 60-4v18H0z'/%3E%3C/svg%3E") 0 0/240px 40px repeat-x,linear-gradient(#000,#000) 0 39px/100% 100% no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='40' preserveAspectRatio='none' viewBox='0 0 240 40'%3E%3Cpath d='M0 22C30 2 60 2 90 18s60 24 90 8 40-20 60-4v18H0z'/%3E%3C/svg%3E") 0 0/240px 40px repeat-x,linear-gradient(#000,#000) 0 39px/100% 100% no-repeat}
+.plate.pour .tide{animation:pour 1.15s cubic-bezier(.3,.1,.2,1) forwards}
+@keyframes pour{from{transform:translateY(104%);-webkit-mask-position:0 0,0 39px;mask-position:0 0,0 39px}to{transform:translateY(-50px);-webkit-mask-position:480px 0,0 39px;mask-position:480px 0,0 39px}}
+.plate .sky{position:absolute;left:0;top:0;width:1000px;height:1064px;transform-origin:0 0;transform:translate(var(--fx),var(--fy)) scale(var(--fk));transition:transform .7s var(--go);opacity:var(--skya)}
+.plate .sky{-webkit-mask:linear-gradient(transparent 30px,#000 230px);mask:linear-gradient(transparent 30px,#000 230px)}
+.plate .sky i{position:absolute;inset:0 -30px;background:var(--sky);-webkit-mask:var(--art-sky) 0 0/100% 100% no-repeat;mask:var(--art-sky) 0 0/100% 100% no-repeat;transition:background-color .5s}
+.plate[data-s=work] .sky i{animation:drift 26s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translateX(-26px)}to{transform:translateX(26px)}}
+.plate .name{position:absolute;left:0;top:0;white-space:nowrap;color:var(--name);transform-origin:0 0;transition:transform .7s var(--go),color .5s,opacity .35s;font-size:300px}
+.plate .cut{position:absolute;inset:0;pointer-events:none;transition:clip-path .7s var(--go)}
+.plate .fig{position:absolute;left:0;top:0;width:1000px;height:1064px;transform-origin:0 0;transform:translate(var(--fx),var(--fy)) scale(var(--fk));transition:transform .7s var(--go)}
+.plate .fig b,.plate .fig i{position:absolute;inset:0}
+.plate .fig b{background:radial-gradient(ellipse 480px 640px at var(--lx) var(--ly),var(--lit) 8%,var(--mid) 42%,var(--low) 78%);-webkit-mask:var(--art-body) 0 0/100% 100%;mask:var(--art-body) 0 0/100% 100%}
+.plate .fig i{background:var(--art-ink) 0 0/100% 100%}
+.plate[data-s=work] .fig{animation:breathe 5.5s ease-in-out infinite}
+@keyframes breathe{50%{margin-top:-5px}}
+.plate .foot{position:absolute;left:0;right:0;bottom:0;color:var(--text);transition:opacity .3s,color .5s;z-index:3}
+
+/* what stands at the foot of a plate on the first page */
+.home .plate .foot{padding:0 44px 24px calc(var(--bl) + 34px);height:var(--fh);display:flex;flex-direction:column;justify-content:flex-end}
+.plate .foot::before{content:"";position:absolute;inset:0 -70px;background:linear-gradient(to top,var(--plate) 38%,transparent);transition:opacity .4s;clip-path:polygon(calc(70px + var(--foot-l)) 0,calc(100% - 70px + var(--foot-r)) 0,calc(100% - 70px + var(--br)) 100%,calc(70px + var(--bl)) 100%);z-index:-1}
+.foot .state{display:flex;align-items:baseline;gap:14px;font-size:58px}
+.foot .state .t{font-size:58px;opacity:.55}
+.foot .doing{font:20px/1.2 Fell;margin-top:7px;color:var(--soft)}
+.plate[data-s=work] .doing{color:#2b0509}
+.foot .cmd{font:600 13px/1 GMono;color:var(--ink);white-space:nowrap;margin-left:4px}
+.foot .full{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 26px} .foot .say1{flex:1;min-width:230px}
+.foot .acts{display:flex;gap:8px}
+.foot .last{order:-1;display:block;width:100%;max-height:0;opacity:0;overflow:hidden;transition:max-height .5s var(--go),opacity .3s;margin-bottom:-14px}
+.home .plate.over .last{max-height:110px;opacity:1;margin-bottom:4px}
+.foot .last span{display:flex;justify-content:space-between;gap:12px;font-size:14px;font-weight:600;line-height:27px;border-top:1px solid color-mix(in srgb,var(--text) 26%,transparent);white-space:nowrap} .foot .last em{font-style:normal;font-weight:500;opacity:.65}
+.act{font:400 27px/1 League;font-stretch:84%;letter-spacing:.02em;text-transform:uppercase;padding:9px 16px 8px;display:flex;gap:12px;align-items:center}
+.act.yes{background:var(--ink);color:var(--bone)} .act.yes:hover{background:var(--blood);color:var(--ink)}
+.act.no{box-shadow:inset 0 0 0 2px var(--ink);color:var(--ink)} .act.no:hover{background:#070304;color:var(--bone)}
+.act kbd{font:500 11px/1 GMono;opacity:.6}
+.plate .hint{position:absolute;right:52px;bottom:24px;font-size:58px;color:var(--text);opacity:0;z-index:4;transition:opacity .3s}
+
+/* and in the rail */
+.chat .plate .foot{padding:0 0 9px 11px}
+.chat .plate .foot::before{opacity:0}
+.chat .plate .foot .full,.home .plate .foot .slim{display:none}
+.foot .slim{display:block;position:relative}
+.foot .slim .n{font-size:35px;display:block}
+.foot .slim .s{font:600 10.5px/1 Hanken;letter-spacing:.02em;display:block;margin-top:5px}
+.chat .plate .foot .slim{padding-top:46px}
+.chat .plate .foot .slim::before{content:"";position:absolute;left:-11px;right:0;bottom:-9px;top:0;background:linear-gradient(to top,var(--plate) 55%,transparent);z-index:-1}
+.chat .plate .hint{font-size:20px;right:8px;bottom:auto;top:9px;opacity:.75}
+.chat .plate .name{opacity:0}
+
+/* ---------------------------------------------------------------- the list */
+.list{position:absolute;left:104px;top:34px;width:280px;bottom:0;background:var(--coal);transition:transform .6s var(--go),opacity .4s;z-index:10;display:flex;flex-direction:column}
+.home .list,.home .talk,.home .paper{opacity:0;pointer-events:none}
+.home .list{transform:translateX(-60px)} .home .talk{transform:translateY(30px)} .home .paper{transform:translateX(120px)}
+.list .who{font-size:104px;padding:20px 20px 0 24px;color:var(--bone);white-space:nowrap}
+.list .about{padding:9px 21px 14px;color:var(--smoke);font-size:12.5px;display:flex;gap:7px}
+.list .new{display:flex;align-items:center;justify-content:space-between;background:var(--blood);color:var(--ink);height:46px;padding:2px 14px 0 21px;font:400 29px/1 League;font-stretch:86%;letter-spacing:.02em;text-transform:uppercase}
+.list .new:hover{background:var(--bone)}
+.list .new .key{border-color:#0703047a;color:var(--ink)}
+.list .filter{height:38px;padding:0 21px;display:flex;align-items:center;border-bottom:1px solid #24121600;color:var(--smoke)}
+.list .filter input{flex:1;font-size:13.5px;color:var(--bone);height:100%} .list .filter input::placeholder{color:var(--smoke)}
+.rows{flex:1;padding-bottom:10px}
+.list .end{display:flex;gap:18px;padding:0 21px 17px;color:var(--smoke);font-size:12.8px} .list .end b{color:var(--dust);font-weight:600} .list .end button:hover{color:var(--bone)}
+.rows h4{display:flex;align-items:center;gap:12px;padding:15px 21px 7px;color:var(--blood)}
+.rows h4::after{content:"";flex:1;height:1px;background:#3a1319}
+.row{display:flex;align-items:center;gap:10px;width:100%;height:29px;padding:0 21px;color:#cdbdb0;font-size:13.8px;position:relative}
+.row span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
+.row time{color:var(--smoke);font-size:12px}
+.row:hover{background:var(--ash);color:var(--bone)}
+.row.is{background:var(--blood);color:var(--ink);font-weight:650} .row.is time{color:#070304b0}
+.row.is::after{content:"";position:absolute;right:-13px;top:0;bottom:0;width:14px;background:inherit;clip-path:polygon(0 0,100% 0,0 100%)}
+.row.ask{background:var(--bone);color:var(--ink);font-weight:650} .row.ask time{color:#6d5a52}
+.row.new2{color:var(--bone);font-weight:650} .row.new2::before{content:"";position:absolute;left:9px;width:5px;height:5px;background:var(--blood)}
+.beat{width:26px;height:9px;display:flex;gap:2px;align-items:center}
+.beat i{flex:1;background:currentColor;height:100%;animation:beat 1s infinite steps(4)} .beat i:nth-child(2){animation-delay:-.3s} .beat i:nth-child(3){animation-delay:-.62s} .beat i:nth-child(4){animation-delay:-.8s}
+@keyframes beat{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
+
+/* ---------------------------------------------------------------- the talk */
+.talk{position:absolute;left:384px;top:34px;width:596px;bottom:0;transition:transform .6s var(--go),opacity .4s;display:flex;flex-direction:column;z-index:8}
+.talk header{padding:22px 34px 0 34px}
+.talk h1{font-size:62px;line-height:.84;color:var(--bone);text-wrap:balance}
+.talk .sub{margin-top:11px;color:var(--smoke);font:500 11.5px/1 GMono;display:flex;gap:16px}
+.flow{flex:1;overflow:hidden;padding:0 34px 0 0;position:relative;display:flex;flex-direction:column;justify-content:flex-end}
+.turn{display:grid;grid-template-columns:148px 1fr;column-gap:18px;margin-top:20px}
+.side{text-align:right;color:var(--smoke);font-size:12px;line-height:1.35;padding-top:3px}
+.side .caps{color:var(--dust);display:block;margin-bottom:3px;letter-spacing:.1em}
+.you .said{background:var(--blood);color:var(--ink);font:600 16.5px/1.42 Hanken;padding:12px 18px 13px;clip-path:polygon(0 0,100% 0,100% calc(100% - 13px),calc(100% - 13px) 100%,0 100%)}
+.steps{list-style:none;font:500 11px/1.25 GMono}
+.steps li{padding:3px 0;color:var(--smoke);display:flex;justify-content:flex-end;gap:7px;white-space:nowrap}
+.steps li b{font-weight:500;color:var(--dust);overflow:hidden;text-overflow:ellipsis}
+.steps li::after{content:"";width:5px;height:5px;background:var(--dried);align-self:center;flex:none}
+.steps li.now b{color:var(--bone)} .steps li.now::after{background:var(--blood);animation:blink .9s steps(2) infinite}
+@keyframes blink{50%{opacity:.15}}
+.prose{font-size:15.6px;line-height:1.6;color:#e4d8c9}
+.prose p+p,.prose p+table,.prose table+p,.prose p+pre,.prose pre+p{margin-top:12px}
+.prose strong{color:#fff6ea;font-weight:700}
+.prose code{font:500 13.2px GMono;color:#ff6474;background:#22090e;padding:1px 5px}
+.prose table{border-collapse:collapse;width:100%;font-size:14px}
+.prose th{font:700 11px/1 Hanken;letter-spacing:.1em;text-transform:uppercase;color:var(--blood);text-align:left;padding:0 0 7px;border-bottom:2px solid var(--blood)}
+.prose td{padding:7px 0;border-bottom:1px solid #2b1317} .prose .r{text-align:right;font-variant-numeric:tabular-nums}
+.prose pre{font:500 13px/1.5 GMono;background:#14080b;border-left:5px solid var(--blood);padding:11px 16px;color:#e9dccb;white-space:pre-wrap}
+.caret{display:inline-block;width:10px;height:19px;background:var(--blood);vertical-align:-3px;margin-left:3px;animation:blink .8s steps(2) infinite}
+.leave{background:var(--bone);color:var(--ink);padding:17px 20px 18px;margin-top:22px;clip-path:polygon(0 0,100% 0,100% 100%,16px 100%,0 calc(100% - 16px))}
+.leave .big{font-size:47px} .leave p{font-size:14px;margin:6px 0 10px;color:#54433d}
+.leave pre{font:600 14px/1.45 GMono;background:#ddcfb9;padding:10px 13px} .leave .acts{display:flex;gap:8px;margin-top:13px}
+
+/* ---------------------------------------------------------------- a chat that has not begun */
+.fresh .paper{transform:translateX(620px)} .fresh .talk,.fresh .say{width:1056px!important} .fresh .say .send{padding-right:0;width:86px!important}
+.wait{position:absolute;inset:0 0 86px 0;overflow:hidden;background:var(--blood);clip-path:polygon(0 0,100% 0,100% 100%,0 100%);animation:slam .7s var(--go)}
+@keyframes slam{from{clip-path:polygon(0 0,0 0,-10% 100%,-10% 100%)}to{clip-path:polygon(0 0,110% 0,100% 100%,0 100%)}}
+.wait .fig{position:absolute;left:0;top:0;width:1000px;height:1064px;transform-origin:0 0;transform:translate(262px,-20px) scale(.92)} .wait .fig b,.wait .fig i{position:absolute;inset:0}
+.wait .fig b{background:var(--bone);-webkit-mask:var(--art-body) 0 0/100% 100%;mask:var(--art-body) 0 0/100% 100%} .wait .fig i{background:var(--art-ink) 0 0/100% 100%}
+.wait h1{position:absolute;left:32px;bottom:104px;font-size:178px;line-height:.82;color:var(--ink)}
+.try{position:absolute;left:34px;bottom:34px;display:flex;gap:8px} .try button{background:var(--ink);color:var(--bone);font-weight:600;font-size:14px;padding:11px 16px} .try button:hover{background:var(--bone);color:var(--ink)}
+
+/* ---------------------------------------------------------------- writing */
+.say{position:absolute;z-index:20;background:var(--ink);transition:left .7s var(--go),width .7s var(--go),top .7s var(--go),height .7s var(--go);display:flex}
+.say .box{flex:1;padding:0 0 0 30px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.say .line{display:flex;align-items:center;gap:18px}
+.say .to{font-size:74px;color:var(--blood);transition:font-size .5s var(--go);white-space:nowrap}
+.say .to small{font:20px/1 Fell;text-transform:none;letter-spacing:0;color:var(--smoke);margin-right:12px;vertical-align:22px;font-stretch:normal}
+.say input{flex:1;min-width:0;font-size:25px;height:56px;color:var(--bone)} .say input::placeholder{color:#6f5c57} .say input:focus{outline:0}
+.say .opts{display:flex;gap:20px;color:var(--smoke);font-size:12.8px;margin-top:3px}
+.say .opts button:hover{color:var(--bone)} .say .opts b{color:var(--dust);font-weight:600}
+.say .send{width:150px;background:var(--blood);color:var(--ink);display:grid;place-items:center;transition:width .7s var(--go)}
+.say .send:hover{background:var(--bone)} .say .send svg{width:46%;stroke:currentColor;stroke-width:7;fill:none}
+.chat .say{z-index:8} .chat .say .send{padding-right:30px} .chat .say .send svg{width:60%;stroke-width:8}
+.chat .say .box{padding:0 0 0 34px;border-top:1px solid #2b1317;margin-left:0}
+.chat .say .to{display:none} .chat .say input{font-size:16.5px;height:40px}
+
+/* ---------------------------------------------------------------- the paper */
+.paper{position:absolute;left:946px;top:34px;right:0;bottom:0;background:var(--bone);color:var(--ink);clip-path:polygon(44px 0,100% 0,100% 100%,0 100%);transition:transform .7s var(--go),opacity .4s;z-index:9;padding:0 34px 0 76px}
+.paper nav{display:flex;gap:20px;height:44px;align-items:center;font-size:13px;color:#7b675e;margin-left:4px}
+.paper nav b{color:var(--ink);font-weight:750} .paper nav i{font-style:normal;color:var(--blood);font-weight:700}
+.paper h2{font-size:92px;margin-top:14px;word-break:break-word}
+.paper .meta{font:500 11.5px/1 GMono;color:#7b675e;margin:12px 0 20px;display:flex;gap:14px}
+.paper h3{font:400 35px/.9 League;font-stretch:80%;text-transform:uppercase;margin:21px 0 8px}
+.paper p,.paper li{font-size:14.8px;line-height:1.55} .paper li{margin-left:17px}
+.paper table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px} .paper th{font:700 10.5px/1 Hanken;letter-spacing:.1em;text-transform:uppercase;text-align:left;padding-bottom:6px;border-bottom:2px solid var(--ink)} .paper td{padding:6px 0;border-bottom:1px solid #cbbba4} .paper .r{text-align:right;font-variant-numeric:tabular-nums}
+.diff{font:500 12.6px/1.72 GMono;margin:0 -34px 0 -40px}
+.diff div{padding:0 34px 0 40px;white-space:pre;position:relative} .diff .a{background:#dccbb0} .diff .d{color:#a3142a;text-decoration:line-through;text-decoration-thickness:1.5px}
+.diff .a::before,.diff .d::before{position:absolute;left:22px} .diff .a::before{content:"+"} .diff .d::before{content:"−"}
+.grain{position:absolute;inset:0;pointer-events:none;z-index:50;opacity:.75;transition:opacity .6s}
+.chat .grain{opacity:.5;mix-blend-mode:multiply} .home .grain{clip-path:inset(34px 0 128px 0)}
+.still *,.still *::before,.still *::after{animation:none!important;transition:none!important}
+
+/* ---------------------------------------------------------------- finding */
+.seek{position:absolute;inset:34px 0 0 0;background:#070304f2;z-index:60;opacity:0;pointer-events:none;transition:opacity .2s;padding:74px 150px}
+.seek.is{opacity:1;pointer-events:auto}
+.seek input{width:100%;font:400 128px/1 League;font-stretch:75%;text-transform:uppercase;color:var(--bone);height:122px;border-bottom:4px solid var(--blood)} .seek input:focus{outline:0} .seek input::placeholder{color:#3a1a20}
+.seek h4{color:var(--blood);margin:28px 0 8px}
+.seek .hit{display:grid;grid-template-columns:86px 1fr auto;align-items:baseline;width:100%;padding:8px 16px;margin-left:-16px;gap:6px}
+.seek .hit .big{font-size:25px;color:var(--smoke);line-height:1;font-stretch:88%} .seek .hit b{font-weight:600;font-size:19px} .seek .hit em{font:18px/1.3 Fell;color:var(--dust);display:block} .seek .hit mark{background:none;color:var(--blood)}
+.seek .hit time{color:var(--smoke);font-size:13px} .seek .hit.is,.seek .hit:hover{background:var(--blood);color:var(--ink)} .seek .hit.is *,.seek .hit:hover *{color:var(--ink)}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<link rel="stylesheet" href="quiet.css">
+</head>
+<body>
+<div class="fit"><div class="stage home">
+
+  <div class="bar">
+    <button class="home" title="All agents (0)">KHORNE</button>
+    <div class="sum"></div><div class="grow"></div>
+    <div class="looks" title="Press L to change"><button data-look="loud">Loud</button><button data-look="quiet">Quiet</button></div>
+    <button class="find">Find anything <span class="key">Ctrl K</span></button>
+    <div class="w"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></div><div class="w"><svg viewBox="0 0 12 12"><path d="M1.5 1.5h9v9h-9z"/></svg></div><div class="w x"><svg viewBox="0 0 12 12"><path d="M1 1l10 10M11 1L1 11"/></svg></div>
+  </div>
+
+  <div class="plates"></div>
+  <aside class="list"></aside>
+  <main class="talk"></main>
+  <section class="paper"></section>
+
+  <div class="say">
+    <div class="box">
+      <div class="line"><span class="to big"></span><input aria-label="Message"></div>
+      <div class="opts"><button>+ Attach</button><button>Model <b>made-up-1</b></button><button>Effort <b>high</b></button><button>Folder <b class="dir"></b></button></div>
+    </div>
+    <button class="send" aria-label="Send"><svg viewBox="0 0 60 44"><path d="M2 22h52M36 4l18 18-18 18"/></svg></button>
+  </div>
+
+  <div class="seek">
+    <input aria-label="Find" placeholder="Find anything" value="thumbnails">
+    <h4 class="caps">Chats</h4>
+    <button class="hit is"><span class="big">Hermes</span><span><b>Why did the backup take four hours</b></span><time>18:20</time></button>
+    <h4 class="caps">In what was said</h4>
+    <button class="hit"><span class="big">Hermes</span><span><b>Free some space on the server</b><em>…the old <mark>thumbnails</mark> can be made again at any time, so nothing is lost…</em></span><time>Tue</time></button>
+    <button class="hit"><span class="big">Forge</span><span><b>Speed up the gallery</b><em>…it writes <mark>thumbnails</mark> in three sizes, one after the other…</em></span><time>12 Dec</time></button>
+    <button class="hit"><span class="big">Scribe</span><span><b>Letter to the photo club</b><em>…please send no <mark>thumbnails</mark>, only the originals…</em></span><time>3 Nov</time></button>
+    <h4 class="caps">Do</h4>
+    <button class="hit"><span class="big">Files</span><span><b>Show thumbnails/ beside the chat</b></span><time></time></button>
+  </div>
+  <canvas class="grain" width="360" height="225"></canvas>
+</div></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const stage=$('.stage'); document.documentElement.classList.add('still'); // nothing moves until everything stands
+const A=[
+ {name:'Hermes',art:'scaevola',mid:[455,254],k:.83,at:.53,y:2,out:[270,340,612],s:'work',since:161,doing:'counting what the backup reads',dir:'~/server/backup',chats:24,
+  rows:[['Pinned'],['Plan the attic insulation',''],['Fix the failing test in the parser',''],['Today'],['Why did the backup take four hours','now','is work'],['Rename the photos from Lisbon by date','16:20','new2'],['Draft the reply to the landlord','12:20'],['Yesterday'],['Compare the two heat pump offers','16:20'],['Router drops the guest network','12:20'],['Weekly shopping from the fridge','09:05'],['December'],['Translate the lease into Italian','23'],['Which receipts are still missing','21'],['Summarize the energy bill','18'],['Reading list for the winter','14'],['Set up the new printer','11']]},
+ {name:'Forge',art:'cocles',mid:[560,293],k:.86,at:.60,y:58,s:'ask',since:38,doing:'wants to clear the cache',cmd:'rm -r build/cache',dir:'~/code/parser',chats:15,
+  rows:[['Today'],['Make the build fast again','38s','is'],['Release notes for the parser','14:38','new2'],['Move the tests to the new runner','11:02'],['Yesterday'],['Why is the lexer allocating','18:44'],['Speed up the gallery','15:10'],['December'],['Port the icons','22'],['Benchmark the two hash maps','19'],['Crash when a file is empty','15'],['Pick a license','9']]},
+ {name:'Scribe',art:'publius',mid:[500,283],k:.82,at:.52,y:62,s:'rest',since:0,doing:'nothing since 14:40',dir:'~/texts',chats:9,
+  rows:[['Pinned'],['Letter to the city',''],['Today'],['The garden, chapter two','14:40','is'],['Minutes of the club meeting','10:12'],['Yesterday'],['Titles for the garden story','20:31'],['November'],['Letter to the photo club','3'],['A speech for Marta','1']]},
+];
+const T=[
+ `<header><h1 class="big">Why did the backup take four hours</h1><div class="sub"><span>~/server/backup</span><span>made-up-1</span><span>24 % of memory used</span></div></header>
+  <div class="flow">
+   <div class="turn you"><div class="side"><span class="caps">You</span>18:20</div><div class="said">The backup took almost four hours last night. It used to take twenty minutes. What changed?</div></div>
+   <div class="turn"><div class="side"><span class="caps">Hermes</span><ul class="steps"><li><b>journalctl -n 80</b></li><li><b>du -sh /srv/*</b></li><li><b>read exclude.txt</b></li></ul></div>
+    <div class="prose"><p>The photo server started to write <strong>thumbnails</strong> two days ago, and the backup reads every one of them.</p>
+    <table><tr><th>Folder</th><th class="r">Files</th><th class="r">Size</th></tr><tr><td>photos</td><td class="r">48 210</td><td class="r">212 GB</td></tr><tr><td>thumbnails</td><td class="r">1 301 446</td><td class="r">88 GB</td></tr></table>
+    <p>They can be made again at any time, so there is no need to keep them:</p><pre>echo /srv/thumbnails >> exclude.txt</pre></div></div>
+   <div class="turn you"><div class="side"><span class="caps">You</span>18:24</div><div class="said">Do it, and write me a short report.</div></div>
+   <div class="turn" style="margin-bottom:22px"><div class="side"><ul class="steps"><li><b>edit exclude.txt</b></li><li><b>write report.md</b></li><li class="now"><b>du --inodes</b></li></ul></div>
+    <div class="prose"><p class="live"></p></div></div>
+  </div>`,
+ `<header><h1 class="big">Make the build fast again</h1><div class="sub"><span>~/code/parser</span><span>made-up-1</span><span>11 % of memory used</span></div></header>
+  <div class="flow">
+   <div class="turn you"><div class="side"><span class="caps">You</span>21:46</div><div class="said">A clean build takes six minutes since last week. Find out why and fix it.</div></div>
+   <div class="turn"><div class="side"><span class="caps">Forge</span><ul class="steps"><li><b>build --profile</b></li><li><b>read cache.toml</b></li><li><b>edit cache.toml</b></li><li><b>edit build.sh</b></li></ul></div>
+    <div class="prose"><p>The cache key holds the <strong>time of the build</strong>, so nothing in it is ever found again. It has grown to 31 GB, and each build searches all of it.</p><p>The key is made from the sources now. What is left of the old cache only gets in the way.</p></div></div>
+   <div class="turn" style="margin-bottom:22px;margin-top:2px"><div class="side"></div><div class="leave"><div class="big">May I delete this?</div><p>This cannot be undone. The next build makes a new cache.</p><pre>rm -r build/cache</pre><div class="acts"><button class="act yes">Allow once <kbd>Y</kbd></button><button class="act no">Refuse <kbd>N</kbd></button></div></div></div>
+  </div>`,
+ `<header><h1 class="big">The garden, chapter two</h1><div class="sub"><span>~/texts</span><span>made-up-1</span><span>40 % of memory used</span></div></header>
+  <div class="flow">
+   <div class="turn you"><div class="side"><span class="caps">You</span>14:31</div><div class="said">The second chapter drags. Cut a third of it, and keep the scene at the well.</div></div>
+   <div class="turn" style="margin-bottom:22px"><div class="side"><span class="caps">Scribe</span><ul class="steps"><li><b>read chapter-2.md</b></li><li><b>write chapter-2.md</b></li></ul></div>
+    <div class="prose"><p>It has 2 140 words now instead of 3 260.</p><p>The walk through the village is gone; what we learn there, the aunt says at the well. The scene at the well is untouched but for its first line, which had to carry the <strong>change of season</strong>.</p><p>Two sentences I liked and cut anyway are at the end of the file, in case you miss them.</p></div></div>
+  </div>`];
+const P=[
+ `<nav><b>Changes <i>2</i></b><span>Files</span><span>Terminal</span></nav><h2 class="big">Report</h2><div class="meta"><span>report.md</span><span>just now</span></div>
+  <p>The nightly backup read <b>1.3 million thumbnails</b> that the photo server has been writing since Thursday.</p>
+  <h3>What was changed</h3><ul><li>The folder is on the list of what is left out.</li><li>88 GB of it are gone from the last snapshot.</li></ul>
+  <h3>What to expect</h3><table><tr><th>Night</th><th class="r">Files</th><th class="r">Takes</th></tr><tr><td>Before</td><td class="r">48 210</td><td class="r">20 min</td></tr><tr><td>Last night</td><td class="r">1 349 656</td><td class="r">3 h 51</td></tr><tr><td>Tonight</td><td class="r">48 212</td><td class="r">21 min</td></tr></table>
+  <h3>One more thing</h3><p>The backup has no limit in time. If it ever takes this long again, you will only find out in the morning. I can have it tell you.</p>`,
+ `<nav><b>Changes <i>2</i></b><span>Files</span><span>Terminal</span></nav><h2 class="big">Cache<br>.toml</h2><div class="meta"><span>build/cache.toml</span><span>+3 −2</span></div>
+  <div class="diff"><div>[cache]</div><div>folder = "build/cache"</div><div class="d">key = "{target}-{time}"</div><div class="d">keep = "forever"</div><div class="a">key = "{target}-{sources}"</div><div class="a">keep = "30 days"</div><div class="a">most = "4 GB"</div><div> </div><div>[build]</div><div>jobs = 12</div><div>profile = "dev"</div></div>
+  <h3 style="margin-top:32px">Measured</h3><table><tr><th>Build</th><th class="r">Before</th><th class="r">After</th></tr><tr><td>From nothing</td><td class="r">6 min 04</td><td class="r">1 min 12</td></tr><tr><td>One file changed</td><td class="r">5 min 51</td><td class="r">2.1 s</td></tr></table>`,
+ `<nav><b>Changes <i>1</i></b><span>Files</span><span>Terminal</span></nav><h2 class="big">Chapter two</h2><div class="meta"><span>chapter-2.md</span><span>14:40</span></div>
+  <p style="font:21px/1.5 Fell">By the time she reached the well the leaves had come down, all of them, as if somebody had given a sign.</p>
+  <p style="font:21px/1.5 Fell;margin-top:14px">Her aunt was there already. She did not turn around. “You are late,” she said to the water, “but so is everything this year.”</p>
+  <p style="font:21px/1.5 Fell;margin-top:14px">They let the bucket down together, as they had when Ada was too small to do it alone, and neither of them spoke until it struck.</p>`];
+const LIVE='The thumbnails are left out from tonight on, and 88 GB of the last snapshot are free again. The report is on the right. I am counting once more to be sure that nothing else has grown';
+
+let look=new URLSearchParams(location.search).get('look')||document.documentElement.dataset.look||'loud', view='home', cur=0, over=-1, N=A.length;
+const plates=$('.plates');
+A.forEach((a,i)=>{ const b=document.createElement('button'); b.className='plate'; b.dataset.s=a.s; b.setAttribute('aria-label',a.name);
+  b.style.setProperty('--lx',a.mid[0]-26+'px'); b.style.setProperty('--ly',a.mid[1]-18+'px'); b.style.setProperty('--art-ink',`url(../assets/champions/${a.art}-ink.webp)`); b.style.setProperty('--art-body',`url(../assets/champions/${a.art}-body.webp)`); b.style.setProperty('--art-sky',`url(../assets/champions/${a.art}-sky.webp)`);
+  b.innerHTML=`<span class="bg"><span class="in"><span class="sky"><i></i></span><span class="name big">${a.name}</span></span><span class="tide"></span></span><span class="cut"><span class="fig"><b></b><i></i></span></span><span class="hint big">${i+1}</span><span class="foot"></span>`;
+  b.onclick=e=>{ if(e.target.closest('.act'))return; go('chat',i) }; b.onmouseenter=()=>{over=i;lay()}; b.onmouseleave=()=>{over=-1;lay()}; b.onfocus=()=>{if(view=='home'){over=i;lay()}};
+  plates.append(b); a.el=b; });
+
+function foot(a){ const m=String(Math.floor(a.since/60)).padStart(2,'0')+':'+String(a.since%60).padStart(2,'0');
+  const w={work:['At work',m],ask:['Needs you',''],rest:['At rest','']}[a.s];
+  return `<span class="full"><span class="nm big">${a.name}</span><span class="say1"><span class="state big">${w[0]}<span class="t num">${w[1]}</span></span><span class="doing" style="display:block">${a.s=='ask'?`${a.doing} <span class="cmd">${a.cmd}</span>`:a.doing}</span></span>${a.s=='ask'?`<span class="acts"><span class="act yes" role="button">Allow <kbd>Y</kbd></span><span class="act no" role="button">Refuse <kbd>N</kbd></span></span>`:''}<span class="last">${a.rows.filter(r=>r.length>1&&r[1]).slice(0,3).map(r=>`<span>${r[0]}<em>${r[1]}</em></span>`).join('')}</span></span><span class="slim"><span class="n big">${a.name}</span><span class="s num">${{work:m,ask:'Needs you',rest:'At rest'}[a.s]}</span></span>` }
+
+const WEIGHT={ask:1.42,work:1.06,rest:.82};
+function lay(){
+  stage.className='stage '+view+' '+look+(view=='chat'&&stage.classList.contains('fresh')?' fresh':'');
+  const H=900,TOP=34,SAY=128,h=H-TOP-SAY,sl=26;
+  const wt=A.map((a,i)=>WEIGHT[a.s]*(over<0||A[over].s=="ask"?1:i==over?1.34:.86)), sum=wt.reduce((a,b)=>a+b);
+  const night=look=='quiet', eight='polygon(0px 0px,100% 0px,100% 30%,100% 30%,100% 60%,100% 60%,100% 100%,0px 100%)'; $$('.looks button').forEach(b=>b.classList.toggle('is',b.dataset.look==look));
+  let x=0;
+  A.forEach((a,i)=>{ const s=a.el.style, set=(k,v)=>s.setProperty(k,v); a.el.dataset.s=a.s; a.el.classList.toggle('is',view=='chat'&&i==cur); a.el.classList.toggle('over',view=='home'&&i==over);
+    const n=$('.name',a.el); let w,ph,fk,fx,fy;
+    if(night){ ['--tl','--bl','--tr','--br','--foot-l','--foot-r'].forEach(k=>set(k,'0px')); $('.cut',a.el).style.clipPath=eight; s.zIndex=view=='home'?2:12;
+      if(view=='home'){ w=1440/N; ph=H-40-108; s.left=i*w+'px'; s.top='40px'; s.width=w+'px'; s.height=ph+'px'; fk=.78*(i==over?1.035:1); fx=w*.5-a.mid[0]*fk; fy=258-a.mid[1]*fk }
+      else { w=64; ph=76; s.left='12px'; s.top=54+i*122+'px'; s.width=w+'px'; s.height=ph+'px'; fk=.375; fx=w/2-a.mid[0]*fk; fy=40-a.mid[1]*fk }
+    } else if(view=='home'){ w=1440*wt[i]/sum; ph=h; s.left=x+'px'; s.top=TOP+'px'; s.width=w+'px'; s.height=ph+'px'; x+=w;
+      const L=i?sl:-2,Lb=i?-sl:-2,R=i<N-1?sl-6:2,Rb=i<N-1?-sl-6:2; const at=(t,b,y)=>t+(b-t)*y/h;
+      set('--tl',L+'px'); set('--bl',Lb+'px'); set('--tr',R+'px'); set('--br',Rb+'px');
+      const FH=i==over?390:270; set('--fh',FH+'px'); set('--foot-l',at(L,Lb,h-FH)+'px'); set('--foot-r',at(R,Rb,h-FH)+'px');
+      fk=a.k*(i==over?1.04:1); fx=w*a.at-a.mid[0]*fk; fy=a.y-(i==over?8:0);
+      const o=a.out&&i<N-1?a.out:null, y1=o?o[1]:300,y2=o?o[2]:301, ex=o?o[0]:0;
+      $('.cut',a.el).style.clipPath=`polygon(${L}px 0px,calc(100% + ${R}px) 0px,calc(100% + ${at(R,Rb,y1)}px) ${y1}px,calc(100% + ${at(R,Rb,y1)+ex}px) ${y1}px,calc(100% + ${at(R,Rb,y2)+ex}px) ${y2}px,calc(100% + ${at(R,Rb,y2)}px) ${y2}px,calc(100% + ${Rb}px) 100%,${Lb}px 100%)`;
+      const nw=n.offsetWidth||400, left=i?sl+12:20, want=w-left-(i<N-1?22:26), kx=want/nw, ky=Math.min(Math.max(kx*1.12,1.12),1.62); n.style.transform=`translate(${left}px,${18}px) scale(${kx},${ky})`; s.zIndex=i==over?6:a.out?4:2;
+    } else { w=104; ph=(H-TOP)/N; s.left='0px'; s.top=TOP+i*ph+'px'; s.width=w+(i==cur?10:0)+'px'; s.height=ph+1+'px'; ['--tl','--bl','--tr','--br','--foot-l','--foot-r'].forEach(k=>set(k,'0px'));
+      fk=.60; fx=w/2-a.mid[0]*fk; fy=ph*.40-a.mid[1]*fk; $('.cut',a.el).style.clipPath='polygon(0px 0px,100% 0px,100% 30%,100% 30%,100% 60%,100% 60%,100% 100%,0px 100%)'; s.zIndex=i==cur?16:12;
+    }
+    set('--fk',fk); set('--fx',fx+'px'); set('--fy',fy+'px'); });
+  const y=$('.say').style, a=A[view=='home'?(over<0?cur:over):cur];
+  if(night){ const h=view=='home'; y.left=h?'0px':'372px';y.top=H-(h?108:88)+'px';y.width=h?'1440px':'576px';y.height=(h?108:88)+'px' } else if(view=='home'){ y.left='0px';y.top=H-SAY+'px';y.width='1440px';y.height=SAY+'px';$('.send').style.width=SAY+'px' } else { y.left='384px';y.top=H-86+'px';y.width='596px';y.height='86px';$('.send').style.width='96px' }
+  $('.say .to').innerHTML=`<small>to</small>${a.name}`; $('.say input').placeholder=view=='home'?'What should be done?':`Write to ${a.name}…`; $('.dir').textContent=a.dir;
+  const c={work:0,ask:0}; A.forEach(a=>c[a.s]!=null&&c[a.s]++);
+  $('.sum').innerHTML=`<span><b>${N}</b> champions</span>`+(c.work?`<span><b>${c.work}</b> at work</span>`:'')+(c.ask?`<span style="color:var(--bone)"><b>${c.ask}</b> needs you</span>`:'');
+}
+function fill(){ A.forEach(a=>$('.foot',a.el).innerHTML=foot(a)); wire() }
+function pane(){ const a=A[cur]; $('.list').innerHTML=`<div class="who big">${a.name}</div><div class="about"><span>${a.chats} chats</span><span>·</span><span>made-up-1</span></div><button class="new"><span>New chat</span><span class="key">Ctrl N</span></button><label class="filter"><input placeholder="Filter"></label><div class="rows">${a.rows.map(r=>r.length==1?`<h4 class="caps">${r[0]}</h4>`:`<button class="row ${(r[2]||'').replace('work','')} ${a.s=='ask'&&(r[2]||'').startsWith('is')?'ask':''}"><span>${r[0]}</span>${(r[2]||'').includes('work')&&a.s=='work'?'<i class="beat"><i></i><i></i><i></i><i></i></i>':`<time class="num">${r[1]}</time>`}</button>`).join('')}</div><div class="end"><button>Scheduled <b>${[4,1,0][cur]}</b></button><button>Archive <b>${[31,12,6][cur]}</b></button><button>Settings</button></div>`;
+  $('.new').onclick=()=>fresh(); $$('.row').forEach(b=>b.onclick=()=>{ if(!b.classList.contains('is')){ $$('.row').forEach(x=>x.classList.remove('is','ask')); b.classList.add('is') } else pane() });
+  stage.classList.remove('fresh'); $('.talk').innerHTML=T[cur]; $('.talk').insertAdjacentHTML('beforeend','<div style="height:86px;flex:none"></div>'); $('.paper').innerHTML=P[cur]; wire(); live=0 }
+/* the engraver's sheet ended at the hilt: the rest of the sword, in his manner */
+function blade(){ const top=x=>191+x*.128,low=x=>234+x*.163,at=(x,t)=>top(x)+(low(x)-top(x))*t,tip=[-392,150]; let l=''; [[.05,3.4],[.12,3.6],[.19,3.4],[.26,3],[.33,2.6],[.40,2.2],[.465,3.4],[.60,.9],[.70,1.1],[.80,1.4],[.89,1.8],[.97,2.6]].forEach(([t,w],i)=>{ const e=-300-(i*37%46); l+=`<path d="M6 ${at(6,t)}L${e} ${at(e,t)}L${tip[0]+30} ${tip[1]+(t-.4)*7}" fill="none" stroke="#070304" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>` });
+  return `<svg style="position:absolute;left:0;top:0;overflow:visible" width="1000" height="1064"><path d="M6 ${top(6)}L-300 ${top(-300)}L${tip}L-300 ${low(-300)}L6 ${low(6)}Z" fill="#efe4d2" stroke="#070304" stroke-width="3" stroke-linejoin="miter"/>${l}</svg>` }
+function fresh(){ const a=A[cur]; stage.classList.add('fresh'); $$('.row').forEach(x=>x.classList.remove('is','ask'));
+  const tips=[['Look at last night’s backup','What needs me today?','Tidy the downloads folder'],['Run the tests and fix what fails','Explain this repository','Review the last commit'],['Cut this text by a third','Find a better title','Read it as a stranger would']][cur];
+  $('.talk').innerHTML=`<div class="wait" style="--lx:${a.mid[0]-26}px;--ly:${a.mid[1]-18}px;--art-ink:url(../assets/champions/${a.art}-ink.webp);--art-body:url(../assets/champions/${a.art}-body.webp)"><span class="fig"><b></b><i></i>${cur==1?blade():''}</span><h1 class="big">What<br>should<br>be done?</h1><div class="try">${tips.map(t=>`<button>${t}</button>`).join('')}</div></div>`; $('.say input').focus() }
+function wire(){ $$('.act.yes').forEach(b=>b.onclick=e=>{e.stopPropagation();settle(true)}); $$('.act.no').forEach(b=>b.onclick=e=>{e.stopPropagation();settle(false)}) }
+function settle(yes){ const a=A[1]; if(a.s!='ask'||a.el.classList.contains('pour'))return; if(yes&&look=='loud'&&!document.documentElement.classList.contains('still')){ a.el.classList.add('pour'); setTimeout(()=>{ settled(true); setTimeout(()=>a.el.classList.remove('pour'),60) },880) } else settled(yes) }
+function settled(yes){ const a=A[1]; a.s=yes?'work':'rest'; a.since=0; a.doing=yes?'clearing the old cache':'was told no at '+new Date().toTimeString().slice(0,5);
+  T[1]=T[1].replace(/<div class="turn" style="margin-bottom:22px;margin-top:2px">[\s\S]*<\/div>\s*<\/div>$/,`<div class="turn" style="margin-bottom:22px"><div class="side"><ul class="steps"><li class="${yes?'now':''}"><b>${yes?'rm -r build/cache':'refused'}</b></li></ul></div><div class="prose"><p>${yes?'Clearing it now. The first build after this takes a minute, the ones after it two seconds.':'Then I leave it where it is. The new key works all the same; the old files only take up room.'}</p></div></div></div>`);
+  fill(); lay(); if(view=='chat'&&cur==1) pane() }
+function go(v,i=cur){ const same=v==view&&i==cur; view=v; cur=i; over=-1; if(v=='chat'&&!same) pane(); lay() }
+
+let live=0; setInterval(()=>{ const p=$('.live'); if(!p||view!='chat')return; live=(live+1)%(LIVE.length+60); p.innerHTML=LIVE.slice(0,Math.min(live*2,LIVE.length))+'<span class="caret"></span>' },45);
+setInterval(()=>{ A.forEach(a=>{ if(a.s=='work'){ a.since++; const m=String(Math.floor(a.since/60)).padStart(2,'0')+':'+String(a.since%60).padStart(2,'0'); const t=$('.state .t',a.el),s=$('.slim .s',a.el); if(t)t.textContent=m; if(s)s.textContent=m } }) },1000);
+
+$$('.looks button').forEach(b=>b.onclick=()=>{ look=b.dataset.look; lay() }); $('.bar .home').onclick=()=>go('home'); const seek=$('.seek'); $('.find').onclick=()=>{seek.classList.add('is');$('input',seek).select()}; seek.onclick=e=>{ if(e.target==seek)seek.classList.remove('is'); if(e.target.closest('.hit')){seek.classList.remove('is');go('chat',0)} };
+$('.send').onclick=()=>{ if(view=='home') go('chat',cur) }; $('.say input').onkeydown=e=>{ if(e.key=='Enter'&&view=='home') go('chat',cur) };
+addEventListener('keydown',e=>{ if((e.ctrlKey||e.metaKey)&&e.key=='k'){e.preventDefault();$('.find').click();return} if(e.key=='Escape'){ if(seek.classList.contains('is'))seek.classList.remove('is'); else { document.activeElement.blur(); go('home') } return } if(e.target.tagName=='INPUT')return;
+  if('123'.includes(e.key)&&A[e.key-1]) go('chat',e.key-1); if(e.key=='0') go('home'); if(e.key=='l'){ look=look=='loud'?'quiet':'loud'; lay() } if(e.key=='y') settle(true); if(e.key=='n') settle(false) });
+
+{ const c=$('.grain'),g=c.getContext('2d'),W=c.width=1440,Hh=c.height=900,d=g.createImageData(W,Hh); let q=1; const rnd=()=>(q=(q*16807)%2147483647)/2147483647; for(let i=0;i<d.data.length;i+=4){ const v=rnd(); if(v<.018){ d.data[i]=239;d.data[i+1]=205;d.data[i+2]=190;d.data[i+3]=38+rnd()*34 } else { d.data[i]=14;d.data[i+1]=0;d.data[i+2]=3;d.data[i+3]=v<.55?0:rnd()*34 } } g.putImageData(d,0,0) }
+const framed=window.self!==window.top; function fit(){ const k=Math.min(document.body.clientWidth/1440,framed&&!location.search.includes('whole')?9:innerHeight/900); const f=$('.fit').style; f.width=1440*k+'px'; f.height=900*k+'px'; stage.style.transform=`scale(${k})` } addEventListener('resize',fit); fit();
+fill(); document.fonts.ready.then(()=>{ lay(); const q=new URLSearchParams(location.search); if(!q.has('still')) setTimeout(()=>document.documentElement.classList.remove('still'),160); if(q.has('over')){over=+q.get('over');lay()} if(q.has('chat')) go('chat',+q.get('chat')); if(q.has('fresh')) fresh(); if(q.has('find')) $('.find').click() }); lay();
+</script>
+</body>
+</html>

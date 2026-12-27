@@ -3,14 +3,14 @@ namespace khorne
 
 const KEYS: [(str, [(str, str); 8]); 3] = [
     ("Go somewhere", [
-        ("Ctrl K", "Find a chat, a message, or something to do")
+        ("Ctrl K", "Find a chat, a message, a command")
         ("Ctrl F", "Find in the list of chats")
         ("Ctrl 1–9", "Go to an agent, Ctrl 0 to all of them")
         ("Ctrl ↑ ↓", "The agent above or below")
         ("Alt ↑ ↓", "The chat above or below")
         ("PgUp PgDn", "Move through the chat")
         ("Ctrl B", "Hide or show the list of chats")
-        ("Ctrl E", "Changes, files and a terminal beside the chat")
+        ("Ctrl E", "Changes, files and a terminal")
     ])
     ("Write", [
         ("Ctrl N", "New chat")
@@ -29,44 +29,60 @@ const KEYS: [(str, [(str, str); 8]); 3] = [
         ("F1", "This sheet")
         ("Ctrl Q", "Quit")
         ("Right click", "What can be done with a chat")
-        ("Two clicks", "Select a word, three select a paragraph")
-        ("Ctrl held", "Shows the numbers of the agents")
+        ("Two clicks", "Select a word, three a paragraph")
+        ("Ctrl ,", "Settings")
     ])
 ]
 
-fn help_id() -> ui.Id { ui.key("root").child("frame").child("window").child("help").child("card").child("box") }
+fn help_id() -> ui.Id { ui.key("root").child("frame").child("window").child("help") }
 
 fn help(mut v: ui.View<Msg>, s: State, k: Ink) {
     if !s.help { return }
-    let wide = std.num.min(980.0, s.inner() - 48.0)
-    let columns: u64 = if wide > 860.0 { 3 } else if wide > 560.0 { 2 } else { 1 }
-    let each = (wide - 48.0 - 26.0 * (columns - 1).to_f32()) / columns.to_f32()
-    v.stack("help", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(k.rail.with_alpha(0.72)) }) }) { mut v =>
-        v.on_click(.Help)
-        v.col("card", ui.Box { w: .Fixed { pt: (s.inner() + wide) / 2.0 }, pad: side((s.inner() - wide) / 2.0, std.num.max(s.h * 0.12, 20.0), 0.0, 0.0) }) { mut v =>
-            v.col("box", ui.Box { gap: 18.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.5)), border_w: 1.0, radius: 16.0, pad: ui.Insets.all(24.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8, fade_enter: true, enter_dy: 6.0 }) }) { mut v =>
-                v.on_click(.Nothing)
-                v.text("title", "Keys", v.style(words(20.0, STRONG, k.text)))
-                v.row("columns", ui.Box { gap: 26.0 }) { mut v =>
-                    for c in 0..columns {
-                        v.col("c$c", ui.Box { w: .Fixed { pt: each }, gap: 7.0 }) { mut v =>
-                            for g in 0..KEYS.len() {
-                                if g % columns != c { continue }
-                                let (name, keys) = KEYS[g]
-                                v.text("g$g", name, v.style(ui.Style { pad: side(0.0, if g >= columns { 12.0 } else { 0.0 }, 0.0, 3.0), ..words(SMALL, MEDIUM, k.glow) }))
-                                for i in 0..keys.len() {
-                                    let (key, what) = keys[i]
-                                    v.row("g$g/$i", ui.Box { gap: 12.0 }) { mut v =>
-                                        v.row("key", ui.Box { w: .Fixed { pt: 74.0 }, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => keycap(mut v, "cap", key, k) }
-                                        v.text_box("what", what, .Fixed { pt: each - 86.0 }, .Hug, v.style(words(BODY - 1.0, PLAIN, k.muted)))
-                                    }
+    let wide = std.num.min(1060.0, s.inner() - 80.0)
+    let columns: u64 = if wide > 900.0 { 3 } else if wide > 600.0 { 2 } else { 1 }
+    let each = (wide - 44.0 * (columns - 1).to_f32()) / columns.to_f32()
+    page_over(mut v, s, "help", "Keys", wide, .Help, k) { mut v =>
+        v.row("columns", ui.Box { gap: 44.0 }) { mut v =>
+            for c in 0..columns {
+                v.col("c$c", ui.Box { w: .Fixed { pt: each } }) { mut v =>
+                    for g in 0..KEYS.len() {
+                        if g % columns != c { continue }
+                        let (name, keys) = KEYS[g]
+                        v.text("g$g", name, v.style(ui.Style { pad: side(0.0, if g >= columns { 26.0 } else { 0.0 }, 0.0, 9.0), ..words(SMALL, STRONG, k.muted) }))
+                        for i in 0..keys.len() {
+                            let (key, what) = keys[i]
+                            v.col("g$g/$i", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
+                                hair(mut v, "line", k.line)
+                                v.row("row", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                                    v.text_box("key", key, .Fixed { pt: 84.0 }, .Fixed { pt: 18.0 }, v.style(words(TINY, MONO, k.bone)))
+                                    label(mut v, "what", what, words(PLAINLY - 0.4, PLAIN, k.muted))
                                 }
                             }
                         }
                     }
                 }
             }
-            v.on_input { move e => if e.kind is .Key { key: .Escape | .Enter | .F { n: 1 }, .. } { .Send(.Help) } else { .Pass } }
+        }
+    }
+    v.on_input { move e => if e.kind is .Key { key: .Escape | .Enter | .F { n: 1 }, .. } { .Send(.Help) } else { .Pass } }
+}
+
+/// Something that takes the whole window below the bar, with a large title.
+fn page_over(mut v: ui.View<Msg>, s: State, key: str, title: str, wide: f32, shut: Msg, k: Ink, body: |mut ui.View<Msg>| -> ()) {
+    let x = std.num.max((s.inner() - wide) / 2.0, 0.0)
+    v.stack(key, ui.Box { h: .Fill, pad: side(0.0, s.cut().bar, 0.0, 0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v => v.on_click(shut.clone()) }
+        v.col("card", ui.Box { w: .Fixed { pt: wide + x }, h: .Fill, pad: side(x, std.num.clamp(s.h * 0.075, 16.0, 70.0), 0.0, 0.0) }) { mut v =>
+            v.col("box", ui.Box { h: .Fill }) { mut v =>
+                v.on_click(.Nothing)
+                v.row("head", ui.Box { h: .Fixed { pt: head_high(if k.loud { 104.0 } else { 66.0 }) }, align: .Center }) { mut v =>
+                    headline(mut v, "title", title, if k.loud { 104.0 } else { 66.0 }, .Fill, k.bone)
+                    plain_button(mut v, "shut", .Close, 16.0, k.muted, shut.clone(), k)
+                }
+                v.spacer("gap", .Fill, .Fixed { pt: 26.0 })
+                // Whoever has many agents, or a small window, gets to the end of it with the wheel.
+                v.scroll("pages", ui.Box { h: .Fill, pad: side(0.0, 0.0, 0.0, 24.0) }) { mut v => body(mut v) }
+            }
         }
     }
 }
@@ -74,7 +90,7 @@ fn help(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// A few words that go away by themselves, in the middle of the lower edge.
 fn toast(mut v: ui.View<Msg>, s: State, k: Ink) {
     if s.toast.len() == 0 { return }
-    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(s.left(), 0.0, s.beside(), 130.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.5)), border_w: 1.0, radius: 17.0, pad: side(16.0, 0.0, 16.0, 0.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v => v.text("text", s.toast, v.style(words(BODY - 1.0, MEDIUM, k.text))) }
+    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(if s.at_home() { 0.0 } else { s.left() }, 0.0, s.beside(), 130.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(16.0, 0.0, 16.0, 0.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v => v.text("text", s.toast, v.style(words(PLAINLY, MEDIUM, k.bright))) }
     }
 }

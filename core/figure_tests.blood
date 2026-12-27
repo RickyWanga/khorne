@@ -1,0 +1,85 @@
+namespace hermes
+
+/// A picture as a file: `look` says the color of each of its points.
+fn figure_file(w: u64, h: u64, look: (u64, u64) -> (u8, u8, u8, u8)) -> Vec<u8> {
+    let pixels: Vec<u8> = Vec.new()
+    for y in 0..h { for x in 0..w {
+        let (r, g, b, a) = look(x, y)
+        for c in [r, g, b, a] { pixels.push(c) }
+    } }
+    (try image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels })).ok() ?? Vec.new()
+}
+
+fn seen_at(p: image.Image, x: u64, y: u64) -> u8 { p.pixels[(y * p.w.to_u64() + x) * 4 + 3] }
+
+test "the light is full on the face and gone before the edge" {
+    assert light_at(0.0) == 1.0 && light_at(0.05) == 1.0
+    assert light_at(0.42) > 0.3 && light_at(0.42) < 0.34
+    assert light_at(0.78) == 0.0 && light_at(1.0) == 0.0
+}
+
+test "a figure in the light leaves its lines out and fades" {
+    let body = figure_file(100, 106, |x, _y| (0u8, 0u8, 0u8, if x < 80 { 255u8 } else { 0u8 }))
+    // One line down the middle.
+    let ink = figure_file(100, 106, |x, _y| (0u8, 0u8, 0u8, if x == 50 { 255u8 } else { 0u8 }))
+    let .Some(p) = printed(Print { key: "k", layer: .Lit, files: [body.clone(), ink.clone()], x: 48.0, y: 30.0, w: 100, h: 106 }) else { assert false; return }
+    assert seen_at(p, 48, 30) == 255
+    assert seen_at(p, 50, 30) == 0
+    assert seen_at(p, 90, 30) == 0
+    assert seen_at(p, 48, 105) < seen_at(p, 48, 60)
+    assert p.pixels[0] == 255
+    let .Some(i) = printed(Print { key: "k", layer: .Ink, files: [body, ink], w: 100, h: 106 }) else { assert false; return }
+    assert seen_at(i, 50, 30) == 255 && seen_at(i, 48, 30) == 0
+}
+
+test "a print has the size and the part that was asked for" {
+    let body = figure_file(100, 106, |x, _y| (0u8, 0u8, 0u8, if x < 50 { 255u8 } else { 0u8 }))
+    let .Some(p) = printed(Print { key: "k", layer: .Body, files: [body.clone()], left: 400, wide: 200, tall: 532, w: 40, h: 53 }) else { assert false; return }
+    assert p.w == 40 && p.h == 53
+    assert seen_at(p, 5, 20) == 255 && seen_at(p, 35, 20) == 0
+    assert printed(Print { key: "k", layer: .Body, files: [b"no picture"], w: 40, h: 53 }).is_none()
+}
+
+test "a picture of one's own is engraved without its plain ground" {
+    // Something dark and something bright on white.
+    let file = figure_file(140, 140, |x, y| if x < 40 || x > 100 || y < 30 { (250u8, 250u8, 250u8, 255u8) } else if x < 70 { (30u8, 30u8, 30u8, 255u8) } else { (190u8, 150u8, 120u8, 255u8) })
+    let .Some(body) = printed(Print { key: "k", layer: .Body, files: [file.clone()], own: true, w: FIGURE_W, h: FIGURE_H }) else { assert false; return }
+    let .Some(ink) = printed(Print { key: "k", layer: .Ink, files: [file], own: true, w: FIGURE_W, h: FIGURE_H }) else { assert false; return }
+    let (mid, top) = (OWN_X.to_u64(), OWN_Y.to_u64())
+    assert seen_at(body, mid + 20, top) == 255
+    assert seen_at(body, mid - 300, top) == 0
+    assert seen_at(body, mid, 1000) == 0
+    // Lines are thicker where it is dark.
+    let (dark, bright): (u64, u64) = (0, 0)
+    for x in 0..100u64 {
+        dark += seen_at(ink, mid - 120 + x, top).to_u64()
+        bright += seen_at(ink, mid + 20 + x, top).to_u64()
+    }
+    assert dark > 2 * bright
+}
+
+test "all champions have a place on their poster" {
+    for c in CHAMPIONS {
+        assert c.x > 300.0 && c.x < 700.0 && c.y > 150.0 && c.y < 400.0
+        assert c.scale > 0.5 && c.scale < 1.0
+    }
+}
+
+test "one that is to look the other way is the same figure, mirrored" {
+    let body = figure_file(100, 106, |x, _y| (0u8, 0u8, 0u8, if x < 30 { 255u8 } else { 0u8 }))
+    let ink = figure_file(100, 106, |x, _y| (0u8, 0u8, 0u8, if x == 10 { 255u8 } else { 0u8 }))
+    let p = printed(Print { key: "", layer: .Body, files: [body.clone(), ink.clone()], flip: true, w: 100, h: 106 })
+    assert p is .Some(i) && i.pixels[3] == 0 && i.pixels[69 * 4 + 3] == 0 && i.pixels[70 * 4 + 3] == 255 && i.pixels[99 * 4 + 3] == 255
+    let q = printed(Print { key: "", layer: .Ink, files: [body, ink], flip: true, w: 100, h: 106 })
+    assert q is .Some(i) && i.pixels[89 * 4 + 3] == 255 && i.pixels[10 * 4 + 3] == 0
+}
+
+test "the specks of a print need no file, and are the same every time" {
+    let p = Print { key: "", layer: .Grain, files: Vec.new(), w: 40, h: 30 }
+    let (a, b): (Vec<u8>, Vec<u8>) = (if printed(p) is .Some(i) { i.pixels.clone() } else { Vec.new() }, if printed(p) is .Some(i) { i.pixels.clone() } else { Vec.new() })
+    assert a.len() == 40 * 30 * 4 && a == b
+    // Most of the paper is clean.
+    let clean: u64 = 0
+    for i in 0..1200u64 { if a[i * 4 + 3] == 0 { clean += 1 } }
+    assert clean > 500 && clean < 800
+}

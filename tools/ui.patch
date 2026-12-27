@@ -1,3 +1,83 @@
+--- a/ui/gpu/abi.blood
++++ b/ui/gpu/abi.blood
+@@ -1176,6 +1176,45 @@
+     ui.engine.IconRun { kind, weight, ..ir }
+ }
+ 
++namespace ui
++
++/// khorne: how a picture is drawn. Its colors are multiplied by `ink`, so one that is white where it is not
++/// transparent takes that color. `u0`, `v0`, `u1` and `v1` say what of it is seen, from 0 to 1.
++/// With a `slope` it is cut off along two parallel lines: they are `left` and `right` of the place's left
++/// edge at its top, and go to the left by `slope` for each point down.
++@derive(Eq, Copy)
++pub struct Inked {
++    pub ink: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
++    pub u0: f32 = 0.0
++    pub v0: f32 = 0.0
++    pub u1: f32 = 1.0
++    pub v1: f32 = 1.0
++    pub slope: f32 = 0.0
++    pub left: f32 = 0.0
++    pub right: f32 = 0.0
++}
++
++namespace ui.engine
++
++/// The bit of `ImageInst.flags` that says its `clip` is two slanted lines: where they are at y 0, and the slope.
++const IMAGE_SLANTED: u32 = 64
++
++@budget(max_heap_allocs: 0)
++pub fn image_inst_inked(rect: ui.Rect, clip: ui.Rect, image: ui.ImageId, flags: u32, alpha: f32, how: ui.Inked) -> ui.engine.ImageInst {
++    ui.engine.ImageInst {
++        uv: std.simd.f32x4.from_array([how.u0, how.v0, how.u1, how.v1])
++        tint: premul(how.ink, alpha)
++        ..image_inst(rect, clip, image, flags, alpha)
++    }
++}
++
++/// Cuts `im`, which is at `rect`, along its two lines. Its clip has to be in `FrameBuffers.clips` already.
++@budget(max_heap_allocs: 0)
++pub fn ImageInst.slanted(im: ui.engine.ImageInst, rect: ui.Rect, how: ui.Inked) -> ui.engine.ImageInst {
++    let at = rect.x + how.slope * rect.y
++    ui.engine.ImageInst { clip: std.simd.f32x4.from_array([at + how.left, at + how.right, how.slope, 0.0]), flags: im.flags | IMAGE_SLANTED, ..im }
++}
++
+ /// The whole of image `image` stretched over `rect`, at opacity `alpha`.
+ @budget(max_heap_allocs: 0)
+ pub fn image_inst(rect: ui.Rect, clip: ui.Rect, image: ui.ImageId, flags: u32, alpha: f32) -> ui.engine.ImageInst {
+--- a/ui/gpu/encode.blood
++++ b/ui/gpu/encode.blood
+@@ -817,8 +817,11 @@
+                 }
+                 let flags: u32 = (if overlay { ui.engine.QUAD_OVERLAY } else { 0u32 })
+                     | (band << ui.engine.IMAGE_DRAW_BAND_SHIFT)
+-                let inst = ui.engine.image_inst(at, clip, im.image, flags, alpha)
+-                fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(node), mut fb))
++                let inst = ui.engine.image_inst_inked(at, clip, im.image, flags, alpha, im.how)
++                if im.how.slope == 0.0 { fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(node), mut fb)) } else {
++                    let slot = intern_fb_clip(mut fb, clip, shown.clip_radii_at(node))
++                    fb.images.push(inst.with_clip_ix(slot).slanted(at, im.how))
++                }
+             }
+         }
+     }
+--- a/ui/linux/shaders.wgsl.inc
++++ b/ui/linux/shaders.wgsl.inc
+@@ -784,6 +784,13 @@
+     } else if (clipped(m.clip, in.pt)) {
+         discard;
+     }
++    // khorne: cut off along two slanted lines; see ui.Inked.
++    if ((m.flags & 64u) != 0u) {
++        let n = 1.0 / sqrt(1.0 + m.clip.z * m.clip.z);
++        let inside = min(in.pt.x - m.clip.x + m.clip.z * in.pt.y, m.clip.y - m.clip.z * in.pt.y - in.pt.x) * n;
++        clip_cov = clip_cov * clamp(0.5 + inside * max(u.scale, 1.0), 0.0, 1.0);
++        if (clip_cov <= 0.0005) { discard; }
++    }
+     let c = textureSampleLevel(image_tex, image_samp, in.uv, 0.0);
+     let out_col = vec4<f32>(c.rgb * c.a, c.a) * f16x4(m.tint) * clip_cov;
+     if (out_col.a <= 0.0005) { discard; }
 --- a/ui/linux/shell_linux.c
 +++ b/ui/linux/shell_linux.c
 @@ -1216,6 +1216,10 @@
@@ -124,7 +204,16 @@
  UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
 --- a/ui/linux/text_linux.c
 +++ b/ui/linux/text_linux.c
-@@ -44,6 +44,9 @@
+@@ -20,6 +20,8 @@
+ #include <ft2build.h>
+ #include FT_FREETYPE_H
+ #include FT_TRUETYPE_TABLES_H
++// khorne: FT_New_Face, also for the fonts that are in the program (khorne_fonts.c).
++FT_Error ui_linux_open_face(FT_Library ft, const char *path, FT_Long index, FT_Face *face);
+ #include <hb.h>
+ #include <hb-ft.h>
+ 
+@@ -44,6 +46,9 @@
  #define GLYPH_SINGLE_BIN_PX 128u
  // The fallback face takes the slot after the last registrable one.
  #define FALLBACK_SLOT UI_FACE_SLOTS
@@ -134,7 +223,7 @@
  
  // Where a face slot's glyphs come from: a font file and the face inside it.
  typedef struct {
-@@ -72,12 +75,13 @@
+@@ -72,12 +77,13 @@
      bool     used;
  } GlyphEntry;
  
@@ -150,7 +239,7 @@
  } Shaped;
  
  // One cached shaped run: keyed by (font_key, fb_key, byte_len, bytes[0..byte_len]).
-@@ -107,6 +111,8 @@
+@@ -107,6 +113,8 @@
      float        scale;
      FaceFile     faces[UI_FACE_SLOTS];
      FaceFile     fallback;
@@ -159,7 +248,16 @@
      SizedFont    fonts[FONT_CACHE];
      uint64_t     clock;
      GlyphEntry   glyphs[GLYPH_CAP];
-@@ -276,22 +282,40 @@
+@@ -257,7 +265,7 @@
+     if (memchr(name, '/', (size_t)spec_len)) {
+         // A spec with a slash is a font file; it counts only when FreeType opens a face in it.
+         FT_Face probe = NULL;
+-        if (FT_New_Face(t->ft, name, 0, &probe) == 0) {
++        if (ui_linux_open_face(t->ft, name, 0, &probe) == 0) {
+             FT_Done_Face(probe);
+             snprintf(found.path, sizeof(found.path), "%s", name);
+             found.set = true;
+@@ -276,22 +284,40 @@
      return found.set;
  }
  
@@ -204,7 +302,16 @@
      uint32_t key = (slot << 16) | px_q4;
      uint32_t free_ix = FONT_CACHE, cold = FONT_CACHE;
      for (uint32_t i = 0; i < FONT_CACHE; i++) {
-@@ -493,12 +517,21 @@
+@@ -311,7 +337,7 @@
+     SizedFont *f = &t->fonts[free_ix < FONT_CACHE ? free_ix : cold];
+     if (f->used) drop_font(f);
+     FT_Face face = NULL;
+-    if (FT_New_Face(t->ft, ff->path, ff->index, &face) != 0) return NULL;
++    if (ui_linux_open_face(t->ft, ff->path, ff->index, &face) != 0) return NULL;
+     if (FT_Set_Char_Size(face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
+         FT_Done_Face(face);
+         return NULL;
+@@ -493,12 +519,21 @@
              .gid = info[i].codepoint, .cluster = info[i].cluster,
              .adv = (float)pos[i].x_advance / 64.0f,
              .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
@@ -228,7 +335,7 @@
              }
          }
          t->shaped[i] = g;
-@@ -572,7 +605,8 @@
+@@ -572,7 +607,8 @@
      float pen = x_px;
      for (uint32_t i = i0; i < i1; i++) {
          const Shaped *g = &shaped[i];
@@ -468,7 +575,34 @@
      // A shown window leaves the state it is in, so a refused request can be made again. A hidden one
 --- a/ui/linux/wgpu_linux.c
 +++ b/ui/linux/wgpu_linux.c
-@@ -2566,6 +2566,18 @@
+@@ -2192,6 +2192,8 @@
+ #include <fontconfig/fontconfig.h>
+ #include <ft2build.h>
+ #include FT_FREETYPE_H
++// khorne: FT_New_Face, also for the fonts that are in the program (khorne_fonts.c).
++FT_Error ui_linux_open_face(FT_Library ft, const char *path, FT_Long index, FT_Face *face);
+ #include <hb.h>
+ #include <hb-ft.h>
+ 
+@@ -2289,7 +2291,7 @@
+     memset(out, 0, sizeof(*out));
+     if (memchr(name, '/', len) != NULL) {
+         FT_Face probe = NULL;
+-        if (FT_New_Face(ft, name, 0, &probe) == 0) {
++        if (ui_linux_open_face(ft, name, 0, &probe) == 0) {
+             FT_Done_Face(probe);
+             if (len < sizeof(out->path)) {
+                 memcpy(out->path, name, len);
+@@ -2360,7 +2362,7 @@
+         memset(slot, 0, sizeof(*slot));
+     }
+     FT_Face ft_face = NULL;
+-    if (FT_New_Face(g_measure.ft, ff->path, ff->face_ix, &ft_face) != 0) return NULL;
++    if (ui_linux_open_face(g_measure.ft, ff->path, ff->face_ix, &ft_face) != 0) return NULL;
+     if (FT_Set_Char_Size(ft_face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
+         bool selected = false;
+         if (ft_face->num_fixed_sizes > 0 && ft_face->available_sizes) {
+@@ -2566,6 +2568,18 @@
                  continue;
              }
          }
@@ -487,3 +621,29 @@
          w_px += (double)pos[i].x_advance / 64.0;
      }
      float out_pt = w_px > 0.0 ? (float)(w_px / (double)sc) : 0.0f;
+--- a/ui/slab/slab.blood
++++ b/ui/slab/slab.blood
+@@ -1002,7 +1002,7 @@
+ 
+ /// Node `node` shows uploaded image `image`, stretched over its rect.
+ @derive(Eq, Copy)
+-pub struct ImageAt { node: u32, image: ui.ImageId }
++pub struct ImageAt { node: u32, image: ui.ImageId, how: ui.Inked = ui.Inked {} }
+ 
+ /// Node `node` carries shared tag `tag`: the node that takes the tag next grows out of its rect.
+ @derive(Eq, Copy)
+--- a/ui/view.blood
++++ b/ui/view.blood
+@@ -2903,6 +2903,12 @@
+     v.decl.images.push(ui.engine.ImageAt { node, image })
+ }
+ 
++/// khorne: like `View.image`, in a color of its own and cut off as `how` says.
++pub fn View.image_inked<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId, how: ui.Inked) {
++    let node = put_styled(mut v, key, ui.engine.Kind.Spacer, ui.Sizing.Fixed { pt: size.w }, ui.Sizing.Fixed { pt: size.h }, 0.0, Option<u32>.None, "", ui.StyleId.none())
++    v.decl.images.push(ui.engine.ImageAt { node, image, how })
++}
++
+ /// A native subview placeholder slot (`WKWebView`, `NSView`, etc.) sized like a leaf. Phase 3
+ /// resolves its rect, corner radii, clip, visibility, and overlay layer into `Shown.surfaces`
+ /// and emits accessibility role `Role.Embed`.

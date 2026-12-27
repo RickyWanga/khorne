@@ -1,0 +1,128 @@
+/// What `tools/robot.py` is told: what is on the window, and where. Nobody else asks for it.
+namespace khorne
+
+/// What is on the window, a line for each thing, for `tools/robot.py` to compare with what should be.
+fn State.told(s: State) -> str {
+    let quoted: fn(str) -> str = { x => std.json.encode(x.clone()) }
+    let b = s.bench
+    let lines: Vec<str> = [
+        "spot ${if s.desk.book.spot is .One { shelf } { s.desk.book.shelves[shelf].agent.name } else { "all" }}"
+        "chats ${s.lines.count(|l| l is .Row { .. })}"
+        "query ${quoted(s.desk.book.query)}"
+        "chat ${s.open_chat()}"
+        "to ${if s.desk.host() < s.desk.book.shelves.len() { s.desk.book.shelves[s.desk.host()].agent.name } else { "" }}"
+        "home ${s.at_home()}"
+        "news ${quoted(std.text.join([x.agent.name.clone() for x in s.desk.book.shelves if x.news.len() > 0], " "))}"
+        "draft ${quoted(s.draft.text)}"
+        "enclosed ${s.enclosed.len()}"
+        "editing ${s.editing.is_some()}"
+        "scroll ${points(s.list.offset()).to_i64()}"
+        "follow ${s.follow}"
+        "list ${points(s.shelf.offset()).to_i64()}"
+        "page ${points(s.page.offset()).to_i64()}"
+        "pan ${s.pan.to_i64()}"
+        "finds ${if s.palette is .Some(p) { p.finds.len() } else { 0 }}"
+        "found ${if s.palette is .Some(p) { p.finds.count(|f| f.sort is .Said) } else { 0 }}"
+        "lit ${s.lit.is_some()}"
+        "menu ${s.menu.is_some()}"
+        "doubt ${s.doubt.is_some()}"
+        "palette ${s.palette.is_some()}"
+        "peek ${if s.peek is .Some(w) { w.chat } else { "" }}"
+        "beside ${if !b.open { "" } else if b.doc is .Some(d) { d.path } else { "${b.side}" }}"
+        "narrow ${s.narrow}"
+        "drawer ${s.drawer}"
+        "keys ${s.was}"
+        "zoom ${s.zoom}"
+        "help ${s.help}"
+        "settings ${s.settings}"
+        "look ${s.look}"
+        "cast ${quoted(std.text.join(["${c.0}/${c.1}" for c in s.cast], " "))}"
+        "open ${s.unfolded.len()}"
+        "width ${s.beside().to_i64()}"
+        "figures ${s.prints.len()}"
+        "full ${s.frame.maximized}"
+        "margin ${s.frame.margin().to_i64()}"
+        "size ${s.inner().to_i64()}x${(s.h - 2.0 * s.frame.margin()).to_i64()}"
+        "faces ${s.faces.len()}"
+        "agents ${s.desk.book.shelves.count(|x| x.read)}"
+        "up ${s.desk.book.shelves.count(|x| x.reach is .Up)}"
+        "notice ${quoted(s.desk.notice)}"
+    ]
+    if s.desk.thread is .Some(t) { for x in ["title ${quoted(t.title)}", "said ${t.entries.len()}", "running ${t.running}", "problem ${quoted(t.problem)}", "asks ${t.questions.len()}"] { lines.push(x.clone()) } }
+    std.text.join(lines, "\n")
+}
+
+/// Where the parts are that somebody could click: a name, and the middle of it in points.
+fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
+    let window = ui.key("root").child("frame").child("window")
+    let main = inside().child("main")
+    let strip = window.child("home").child("say").child("strip")
+    let box = main.child("foot").child("box")
+    let bar = window.child("page").child("bar")
+    let bench = bench_id()
+    let sheet = settings_id().child("card").child("box").child("pages")
+    let b = s.desk.book
+    let loud = s.look is .Loud
+    let all: Vec<(str, ui.Id)> = [
+        ("writer", s.writer_id()), ("search", s.search_id())
+        ("send", if s.at_home() { strip.child("end").child("send") } else if loud { box.child("slab").child("send") } else { box.child("column").child("line").child("send") })
+        ("stop", box.child("column").child("line").child("stop")), ("to", strip.child("words").child("row").child("who"))
+        ("home", bar.child("logo")), ("find", bar.child("find")), ("close", bar.child("window").child("close")), ("bar", bar)
+        ("more", main.child("header").child("line").child("more")), ("beside", main.child("header").child("line").child("beside"))
+        ("latest", main.child("body").child("latest").child("button"))
+        ("sure", doubt_box().child("answers").child("yes")), ("never", doubt_box().child("answers").child("no"))
+        ("back", bench.child("title").child("about").child("back"))
+        ("start", s.shelf_at().child("body").child("away").child("do"))
+    ]
+    for t in ["attach", "with", "model", "effort"] { all.push((t.clone(), if s.at_home() { strip.child("words").child("tools").child(t) } else { box.child("column").child("tools").child(t) })) }
+    for t in ["changes", "files", "terminal"] { all.push(("side:$t", bench.child("tabs").child(t))) }
+    for t in ["quiet", "loud"] { all.push(("look:$t", sheet.child("cards").child(t))) }
+    for i in 0..b.shelves.len() {
+        let name = b.shelves[i].agent.name
+        let words = window.child("wall").child("captions")
+        all.push(("agent:$name", if !s.at_home() { inside().child("rail").child(name).child("cell") } else if loud { words.child("hit$i").child("in") } else { window.child("home").child("cell$i").child("in") }))
+        let foot = words.child("words$i").child("in").child("words").child("foot")
+        for key in ["yes", "no", "answer", "start"] {
+            all.push(("$key:$name", window.child("home").child("legend$i").child("in").child("words").child("answers").child(key)))
+            for at in [foot, foot.child("how")] { all.push(("$key:$name", at.child("answers").child("slabs").child(key))) }
+        }
+        for (at, _) in b.recent(i, 3) { all.push(("recent:$name/${b.chat(at).id}", window.child("home").child("legend$i").child("in").child("words").child("r-${b.chat(at).id}"))) }
+        for c in hermes.CHAMPIONS { all.push(("figure:$name/${c.file}", sheet.child("f-$name").child("t-${c.file}"))) }
+        all.push(("figure:$name/own", sheet.child("f-$name").child("t-own")))
+    }
+    for l in s.lines { if l is .Row { at, .. } && at.shelf < b.shelves.len() && at.chat < b.shelves[at.shelf].chats.len() {
+        let who = "${b.shelves[at.shelf].agent.name}/${b.chat(at).id}"
+        let row = s.shelf_id().child(who)
+        all.push(("chat:$who", row))
+        for key in ["yes", "no", "answer"] { all.push(("$key:$who", row.child("inside").child("answers").child(key))) }
+        all.push(("pin:$who", row.child("inside").child("end").child("pin").child("button")))
+    } }
+    if s.menu is .Some(m) { for i in 0..s.choices(m.about).len() { all.push(("menu:$i", menu_id().child("c$i"))) } }
+    if s.palette is .Some(p) { for i in 0..p.finds.len() { all.push(("find:$i", window.child("palette").child("card").child("box").child("finds").child("f$i"))) } }
+    for i in 0..s.strips.len() { all.push(("strip:$i", page_id().child("strip").index(i))) }
+    for key in ["source", "differs"] { for i in 0..2u64 { all.push(("$key:$i", bench.child("title").child("about").child(key).child("c$i"))) } }
+    if s.desk.thread is .Some(t) {
+        for q in t.questions { for i in 0..q.choices.len() { for from in 0..i + 1 { all.push(("ask:$i", main.child("foot").child("above").child("in").child("q${q.id}").child("in").child("choices").child("r$from").child("c$i"))) } } }
+        let rows = t.rows()
+        let at = s.list.shown()
+        for n in at.first..std.num.min(at.end, rows.len()) {
+            let said = list_id().child("row").index(n).child("said")
+            all.push(("steps:$n", said.child("aside").child("steps")))
+            for key in ["edit", "copy"] { for from in [said.child("aside"), said.child("aside").child("top")] { all.push(("$key:$n", from.child("do").child(key))) } }
+            if rows[n].says() is .Some(i) && t.entries[i].item is .Agent { text } {
+                let ps = hermes.paragraphs(hermes.with_formulas(hermes.with_media(text)))
+                for x in 0..ps.len() {
+                    let para = said.child("column").child("agent").child("text").index(x)
+                    all.push(("said:$n/$x", para.child("text")))
+                    // What can be opened in its first lines.
+                    for l in 0..4u64 { for i in 0..12u64 { all.push(("door:$n/$x", para.child("text").child("door$l-$i").child("door"))) } }
+                    all.push(("code:$n/$x", para.child("code").child("code")))
+                    all.push(("take:$n/$x", para.child("code").child("head").child("copy")))
+                }
+            } else { all.push(("said:$n/0", said.child("column").child("user").child("bubble").child("in").child("text").index(0).child("text"))) }
+        }
+    }
+    let out: Vec<str> = Vec.new()
+    for (name, id) in all { if scene.rect_of(id) is .Some(r) && r.w > 0.0 && r.h > 0.0 { out.push("at $name ${(r.x + r.w / 2.0).to_i64()} ${(r.y + r.h / 2.0).to_i64()} ${r.w.to_i64()} ${r.h.to_i64()}") } }
+    std.text.join(out, "\n")
+}

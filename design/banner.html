@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<!-- The banner of the readme (1600 × 640) and, with ?social, the picture of the repository (1280 × 640). See tools/pictures.sh. -->
+<head>
+<meta charset="utf-8">
+<title>khorne, the banner</title>
+<style>
+@font-face{font-family:League;src:url(type/league.woff2) format("woff2");font-stretch:75% 100%}
+@font-face{font-family:Fell;src:url(type/fell-italic.woff2) format("woff2")}
+@font-face{font-family:GMono;src:url(type/geistmono.woff2) format("woff2");font-weight:100 900}
+:root{--ink:#070304;--blood:#da1530;--bone:#efe4d2;--w:1600px;--cut:1140px;--lean:46px}
+.social{--w:1280px;--cut:902px}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--ink)}
+.stage{position:relative;width:var(--w);height:640px;overflow:hidden;background:var(--ink)}
+.plate{position:absolute;inset:0}
+.left{background:var(--blood);clip-path:polygon(0 0,calc(var(--cut) + var(--lean)) 0,calc(var(--cut) - var(--lean)) 100%,0 100%)}
+.right{background:var(--bone);clip-path:polygon(calc(var(--cut) + var(--lean) + 9px) 0,100% 0,100% 100%,calc(var(--cut) - var(--lean) + 9px) 100%)}
+.sky,.fig b,.fig i{position:absolute;inset:0}
+.at{position:absolute;left:0;top:0;width:1000px;height:1064px;transform-origin:0 0;transform:translate(var(--fx),var(--fy)) scale(var(--fk))}
+.stage{--fx:512px;--fy:-2px;--fk:.86} .social{--fx:316px;--fy:12px;--fk:.82}
+.sky{background:var(--ink);opacity:.34;-webkit-mask:url(../assets/champions/scaevola-sky.webp) 0 0/100% 100%;mask:url(../assets/champions/scaevola-sky.webp) 0 0/100% 100%}
+.wide{transform:translate(0,-60px) scale(1.24)}
+.fig b{background:var(--blood);-webkit-mask:url(../assets/champions/scaevola-body.webp) 0 0/100% 100%;mask:url(../assets/champions/scaevola-body.webp) 0 0/100% 100%}
+.fig i{background:url(../assets/champions/scaevola-ink.webp) 0 0/100% 100%}
+.name{position:absolute;left:40px;top:46px;font:400 590px/.8 League;font-stretch:75%;color:var(--bone);white-space:nowrap;transform-origin:0 0;transform:scale(var(--nx),1)}
+.stage{--nx:.93;--end:632px;--part:.9875} .social{--nx:.7;--end:603px;--part:.942}
+.over{position:absolute;inset:0;clip-path:polygon(calc(var(--cut) + var(--lean) - 2px) 0,100% 0,100% var(--end),calc(var(--cut) + var(--lean) - 2px - 2*var(--lean)*var(--part)) var(--end))}
+.fade{position:absolute;inset:auto 0 0 0;height:210px;background:linear-gradient(to top,var(--blood) 18%,transparent)}
+.say{position:absolute;left:calc(var(--cut) + 82px);right:24px;top:48px;color:var(--ink)}
+.social .say{left:calc(var(--cut) + 76px)}
+.say h1{font:400 112px/.86 League;font-stretch:75%;text-transform:uppercase}
+.say p{font:27px/1.2 Fell;margin-top:20px;color:#4a3b36}
+.social .say h1{font-size:104px} .social .say p{font-size:25px}
+.say small{display:block;font:600 14.5px/1 GMono;margin-top:22px}
+canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.7}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="plate left"><div class="at wide"><div class="sky"></div></div><div class="name">KHORNE</div><div class="at fig"><b></b><i></i></div><div class="fade"></div></div>
+  <div class="plate right"></div>
+  <div class="over"><div class="at fig"><b></b><i></i></div></div>
+  <canvas></canvas>
+  <div class="say"><h1>Every agent<br>a champion.</h1><p>A desktop app for people<br>with more than one<br>Hermes agent.</p><small>Linux · MIT · written in Blood</small></div>
+</div>
+<script>
+const stage=document.querySelector('.stage'); if(new URLSearchParams(location.search).has('social')) stage.classList.add('social');
+const c=document.querySelector('canvas'),g=c.getContext('2d'),W=c.width=stage.clientWidth,H=c.height=640,d=g.createImageData(W,H); let q=1; const rnd=()=>(q=(q*16807)%2147483647)/2147483647;
+for(let i=0;i<d.data.length;i+=4){ const v=rnd(); if(v<.018){ d.data[i]=239;d.data[i+1]=205;d.data[i+2]=190;d.data[i+3]=38+rnd()*34 } else { d.data[i]=14;d.data[i+2]=3;d.data[i+3]=v<.55?0:rnd()*34 } } g.putImageData(d,0,0);
+</script>
+</body>
+</html>

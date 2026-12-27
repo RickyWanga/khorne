@@ -22,6 +22,8 @@ pub enum Act {
     Models
     /// Lists the keys.
     Help
+    /// Shows what can be set.
+    Settings
 }
 
 @derive(std.Copy, std.Eq, std.Show)
@@ -35,6 +37,16 @@ pub struct Find {
     pub about: str
     /// The keys that do the same.
     pub keys: str = ""
+}
+
+/// Of each sort all together, in the order in which the best of each comes: one heading for one thing.
+fn gathered(all: Vec<Find>) -> Vec<Find> {
+    let out: Vec<Find> = Vec.new()
+    for i in 0..all.len() {
+        if all[0..i].any(|f| f.sort == all[i].sort) { continue }
+        for f in all { if f.sort == all[i].sort { out.push(f.clone()) } }
+    }
+    out
 }
 
 /// The most that is listed; whoever wants more types another letter.
@@ -67,7 +79,7 @@ pub fn Desk.find(d: Desk, query: str, narrow: bool) -> Vec<Find> {
     // Sorting keeps the order of what is worth the same, which is by time.
     if words.len() > 0 { out.sort_by { (x: (u64, Find), y: (u64, Find)) -> Ordering => y.0.cmp(x.0) } }
     if out.len() > MOST_FOUND { out.truncate(MOST_FOUND) }
-    [f.1.clone() for f in out]
+    gathered([f.1.clone() for f in out])
 }
 
 /// Puts messages that were found among what is called alike: after the best of that, before the rest. Each chat
@@ -93,7 +105,7 @@ pub fn Desk.with_said(d: Desk, move finds: Vec<Find>, hits: Vec<Hit>) -> Vec<Fin
         out.push(move f)
     }
     if n <= first { for x in move said { out.push(move x) } }
-    out
+    gathered(out)
 }
 
 /// The folders the messages of all agents are in.
@@ -133,11 +145,12 @@ priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
     let host = d.host()
     for i in 0..d.book.shelves.len() { out.push(Find { act: .Begin { shelf: i }, sort: .Action, title: "New chat with ${d.book.shelves[i].agent.title}", about: "", keys: if i == host { "Ctrl N" } else { "" } }) }
     if d.current() is .Some(at) { out.push(Find { act: .Pin { who: d.book.who(at) }, sort: .Action, title: if d.book.chat(at).pinned { "Unpin this chat" } else { "Pin this chat" }, about: "" }) }
-    for i in 0..d.book.shelves.len() { out.push(Find { act: .Go { spot: .One { shelf: i } }, sort: .Agent, title: d.book.shelves[i].agent.title.clone(), about: "Show the chats", keys: if i < 9 { "Ctrl ${i + 1}" } else { "" } }) }
-    if d.book.shelves.len() > 1 { out.push(Find { act: .Go { spot: .All }, sort: .Agent, title: "All agents", about: "Show the chats", keys: "Ctrl 0" }) }
+    for i in 0..d.book.shelves.len() { out.push(Find { act: .Go { spot: .One { shelf: i } }, sort: .Agent, title: d.book.shelves[i].agent.title.clone(), about: "Go there", keys: if i < 9 { "Ctrl ${i + 1}" } else { "" } }) }
+    if d.book.shelves.len() > 1 { out.push(Find { act: .Go { spot: .All }, sort: .Agent, title: "All agents", about: "The first page", keys: "Ctrl 0" }) }
     if d.book.shelves.any(|s| s.chats.any(|c| c.is_scheduled())) { out.push(Find { act: .Scheduled, sort: .Action, title: if d.book.scheduled { "Fold the scheduled runs" } else { "Show the scheduled runs" }, about: "" }) }
     if host < d.book.shelves.len() { out.push(Find { act: .Models, sort: .Action, title: "Choose another model", about: d.in_use(host).0, keys: "Ctrl M" }) }
     for (side, title) in [(Side.Changes, "Show what was changed"), (Side.Files, "Show the files of this folder"), (Side.Terminal, "Open a terminal here")] { out.push(Find { act: .Beside { side }, sort: .Action, title: title.clone(), about: "" }) }
+    out.push(Find { act: .Settings, sort: .Action, title: "Settings", about: "", keys: "Ctrl ," })
     out.push(Find { act: .Help, sort: .Action, title: "Show all keys", about: "", keys: "F1" })
     out.push(Find { act: .List, sort: .Action, title: if narrow { "Show the list of chats" } else { "Hide the list of chats" }, about: "", keys: "Ctrl B" })
     out

@@ -1,0 +1,229 @@
+/// The agents as champions: on the first page, and small beside a chat. They are the same ones, and walk from one
+/// place to the other. What they look like is made in `hermes.printed`; the light that falls on them, their state,
+/// is given here.
+namespace khorne
+
+/// A figure on the graphics card: which, for what, and how many pixels wide it was made.
+@derive(std.Eq)
+pub struct Printed { pub name: str, pub id: ui.ImageId, pub w: u64, pub h: u64 }
+
+/// A figure that is to be made.
+@derive(std.Eq)
+pub struct Want {
+    pub name: str
+    /// One of `hermes.CHAMPIONS`, or an agent's own picture.
+    pub figure: str
+    pub layer: hermes.Layer
+    pub left: u64 = 0
+    pub top: u64 = 0
+    pub wide: u64 = 1000
+    pub tall: u64 = 1064
+    /// How far the light on it reaches.
+    pub reach: f32 = 1.0
+    pub w: u64
+    pub h: u64
+}
+
+/// What the picture of its own that an agent has is called.
+const OWN: str = "own"
+
+/// The figure that stands for an agent: the one that was chosen, which can be its own picture, or the next champion.
+fn State.figure(s: State, shelf: u64) -> str {
+    let name = s.desk.book.shelves[shelf].agent.name
+    if s.cast.find_index(|c| c.0 == name) is .Some(i) {
+        let choice = s.cast[i].1
+        if choice == OWN && s.faces.any(|f| f.0 == name) { return "$OWN:$name" }
+        if champion_of(choice).is_some() { return choice.clone() }
+    }
+    hermes.CHAMPIONS[shelf % hermes.CHAMPIONS.len()].file.clone()
+}
+
+/// Which champion that is; none for a picture of its own.
+fn champion_of(figure: str) -> Option<u64> {
+    for i in 0..hermes.CHAMPIONS.len() { if hermes.CHAMPIONS[i].file == figure { return .Some(i) } }
+    .None
+}
+
+/// Where the face of a figure is.
+fn face_at(figure: str) -> (f32, f32) { if champion_of(figure) is .Some(i) { (hermes.CHAMPIONS[i].x, hermes.CHAMPIONS[i].y) } else { (hermes.OWN_X, hermes.OWN_Y) } }
+
+// Where they stand
+
+/// A window onto a figure, and how the figure lies behind it: how big, and where its corner is from that of the
+/// window. All in points, from the corner of the window's inside.
+@derive(std.Copy)
+struct Stand { x: f32, y: f32, w: f32, h: f32, scale: f32, left: f32, top: f32 }
+
+fn between(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+fn Stand.towards(a: Stand, b: Stand, t: f32) -> Stand {
+    Stand { x: between(a.x, b.x, t), y: between(a.y, b.y, t), w: between(a.w, b.w, t), h: between(a.h, b.h, t), scale: between(a.scale, b.scale, t), left: between(a.left, b.left, t), top: between(a.top, b.top, t) }
+}
+
+/// How the quiet first page is divided: agents in a row, how wide each is, and how high.
+fn State.grid(s: State) -> (u64, f32, f32) {
+    let n = std.num.max(s.desk.book.shelves.len(), 1)
+    let per = std.num.clamp((s.inner() / 270.0).to_u64(), 1, n)
+    let rows = (n + per - 1) / per
+    // Two full rows look better than one and a single one below.
+    if rows > 1 { per = (n + rows - 1) / rows }
+    (per, s.inner() / per.to_f32(), (s.high() - s.cut().say) / rows.to_f32())
+}
+
+/// Room for what is said about an agent on the first page.
+fn legend_high(cell: f32) -> f32 { if cell > 480.0 { 246.0 } else { 150.0 } }
+
+/// Where agent `i` stands on the quiet first page.
+fn State.at_page(s: State, i: u64) -> Stand {
+    let (per, w, h) = s.grid()
+    let (fx, fy) = face_at(s.figure(i))
+    let scale = std.num.clamp(std.num.min(if h > 480.0 { (h - 130.0) / 800.0 } else { (h - 60.0) / 860.0 }, w / 430.0), 0.2, 1.2)
+    let (x, y) = ((i % per).to_f32() * w, s.cut().bar + (i / per).to_f32() * h)
+    Stand { x, y, w, h, scale, left: w / 2.0 - fx * scale, top: h * 0.343 - fy * scale }
+}
+
+const TILE_W: f32 = 64.0
+const TILE_H: f32 = 76.0
+const TILE_SCALE: f32 = 0.375
+const TILE_TOP: f32 = 14.0
+const TILE_STEP: f32 = 122.0
+
+/// How far it is from one agent to the next in the rail; less when there are many.
+fn State.rail_step(s: State) -> f32 { std.num.clamp((s.high() - 2.0 * TILE_TOP) / std.num.max(s.desk.book.shelves.len(), 1).to_f32(), 58.0, TILE_STEP) }
+
+/// Where agent `i` stands beside a chat.
+fn State.at_rail(s: State, i: u64) -> Stand {
+    let (fx, fy) = face_at(s.figure(i))
+    let step = s.rail_step()
+    let h = std.num.min(TILE_H, step - if step > 100.0 { 34.0 } else if step > 76.0 { 22.0 } else { 6.0 })
+    Stand { x: (s.cut().rail - TILE_W) / 2.0, y: s.cut().bar + TILE_TOP + i.to_f32() * step, w: TILE_W, h, scale: TILE_SCALE, left: TILE_W / 2.0 - fx * TILE_SCALE, top: h * 0.53 - fy * TILE_SCALE }
+}
+
+// Which prints that takes
+
+fn State.print(s: State, name: str) -> Option<Printed> { if s.prints.find_index(|p| p.name == name) is .Some(i) { .Some(s.prints[i].clone()) } else { .None } }
+
+/// Has a print made, unless there is one of this size or it is on its way.
+fn State.want_print(mut s: State, move x: Want) {
+    if s.ordered.any(|o| o.0 == x.name && o.1 == x.w) { return }
+    s.ordered.retain(|o| o.0 != x.name)
+    s.ordered.push((x.name.clone(), x.w))
+    s.wanted.push(move x)
+}
+
+/// Asks for the figures as they are needed now.
+fn State.want_figures(mut s: State) {
+    s.want_thumbs()
+    if s.look is .Loud { return s.want_posters() }
+    for i in 0..s.desk.book.shelves.len() {
+        let f = s.figure(i)
+        let version = if s.faces.find_index(|x| "$OWN:${x.0}" == f) is .Some(a) { s.faces[a].2 } else { 0 }
+        let key = if version > 0 { "$f@$version" } else { f.clone() }
+        {
+            if s.at_home() {
+                // In steps, so that a window that is pulled larger does not ask for each size on the way.
+                let w = std.num.clamp((s.at_page(i).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
+                s.want_print(Want { name: "$key/page", figure: f.clone(), layer: .Lit, w, h: w * 1064 / 1000 })
+            } else if s.desk.host() == i && s.is_fresh() {
+                let w = std.num.clamp((s.at_fresh(i).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
+                s.want_print(Want { name: "$key/fresh", figure: f.clone(), layer: .Lit, reach: 1.28, w, h: w * 1064 / 1000 })
+            }
+            let t = s.at_rail(i)
+            let px = s.dots / TILE_SCALE
+            s.want_print(Want {
+                name: "$key/rail", figure: f, layer: .Lit, left: std.num.max(0.0 - t.left / TILE_SCALE, 0.0).to_u64(), top: std.num.max(0.0 - t.top / TILE_SCALE, 0.0).to_u64()
+                wide: (t.w / TILE_SCALE).to_u64(), tall: (t.h / TILE_SCALE).to_u64(), w: (t.w * s.dots).round().to_u64(), h: (t.h * s.dots).round().to_u64()
+            })
+        }
+    }
+}
+
+/// Takes a print that was made, and says which one it replaces.
+fn State.take_print(mut s: State, name: str, id: ui.ImageId, w: u64, h: u64) -> Vec<ui.ImageId> {
+    let gone: Vec<ui.ImageId> = [p.id for p in s.prints if p.name == name]
+    s.prints.retain(|p| p.name != name)
+    if !id.is_none() { s.prints.push(Printed { name: name.clone(), id, w, h }) }
+    gone
+}
+
+/// What a print of agent `i` is called.
+fn State.print_of(s: State, i: u64, use_of: str) -> str {
+    let f = s.figure(i)
+    let version = if s.faces.find_index(|x| "$OWN:${x.0}" == f) is .Some(a) { s.faces[a].2 } else { 0 }
+    if version > 0 { "$f@$version/$use_of" } else { "$f/$use_of" }
+}
+
+// The light
+
+/// What an agent's state looks like in the quiet look: the light on it, and the color of its name.
+fn light_of(mood: hermes.Mood) -> (ui.Color, ui.Color) {
+    match mood {
+        .Asking => (rgb(0xf4e9d8), rgb(0xf4e9d8))
+        .Working => (rgb(0xe42440), rgb(0xea2f48))
+        .Done => (rgb(0xa8283d), rgb(0xe9ddce))
+        .Resting => (rgb(0x6a1828), rgb(0x917e77))
+        .Away => (rgb(0x33101a), rgb(0x6d5b56))
+    }
+}
+
+/// `to`, or what is on the way there.
+fn eased(mut v: ui.View<Msg>, key: str, to: ui.Color) -> ui.Color {
+    ui.Color { r: v.spring("$key.r", to.r, ui.motion.DRIFT), g: v.spring("$key.g", to.g, ui.motion.DRIFT), b: v.spring("$key.b", to.b, ui.motion.DRIFT), a: v.spring("$key.a", to.a, ui.motion.DRIFT) }
+}
+
+/// Draws the part of a print of the whole figure that is seen through the window of `t`.
+fn seen_through(mut v: ui.View<Msg>, key: str, id: ui.ImageId, t: Stand, ink: ui.Color) {
+    let (w, h) = (1000.0 * t.scale, 1064.0 * t.scale)
+    let (x0, y0) = (std.num.max(t.left, 0.0), std.num.max(t.top, 0.0))
+    let (x1, y1) = (std.num.min(t.left + w, t.w), std.num.min(t.top + h, t.h))
+    if x1 <= x0 || y1 <= y0 { return }
+    placed(mut v, key, t.x + x0, t.y + y0) { mut v =>
+        v.image_inked("figure", ui.Size { w: x1 - x0, h: y1 - y0 }, id, ui.Inked { ink, u0: (x0 - t.left) / w, v0: (y0 - t.top) / h, u1: (x1 - t.left) / w, v1: (y1 - t.top) / h })
+    }
+}
+
+/// All agents in the quiet look, wherever they stand now.
+fn portraits(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let home = s.at_home()
+    let far = v.spring("walk", if home { 1.0 } else { 0.0 }, WALK)
+    v.stack("portraits", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..s.desk.book.shelves.len() {
+            let name = s.desk.book.shelves[i].agent.name
+            let mood = s.desk.book.scene(i).mood
+            let ink = eased(mut v, name, light_of(mood).0)
+            let (page, rail) = (s.at_page(i), s.at_rail(i))
+            let on = !home && s.desk.host() == i
+            // Those further to the right set out a little later.
+            let t = std.num.clamp(far * (1.0 + 0.12 * i.to_f32()) - if home { 0.0 } else { 0.0 }, 0.0, 1.0)
+            let at = rail.towards(page, t)
+            v.stack("a$i", ui.Box { h: .Fill }) { mut v =>
+                if t < 0.99 { sized(mut v, "ground", at.x, at.y, at.w, at.h) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x160a0d).with_alpha(1.0 - t)) }) }) } }
+                let large = s.print(s.print_of(i, "page"))
+                let small = s.print(s.print_of(i, "rail"))
+                let shade = if home || on || mood is .Asking { ink } else { ink.scale_alpha(between(0.72, 1.0, t)) }
+                if t < 0.02 && small is .Some(p) {
+                    placed(mut v, "small", at.x, at.y) { mut v => v.image_inked("figure", ui.Size { w: at.w, h: at.h }, p.id, ui.Inked { ink: shade }) }
+                } else if large is .Some(p) { seen_through(mut v, "large", p.id, at, shade) }
+                if t > 0.02 {
+                    // Towards its edges a figure melts into the dark.
+                    let none = k.bg.with_alpha(0.0)
+                    let dark = k.bg.with_alpha(std.num.clamp(t * 1.6 - 0.6, 0.0, 1.0))
+                    let soft = std.num.min(90.0, at.w * 0.2)
+                    sized(mut v, "melt", at.x, at.y, at.w, at.h) { mut v =>
+                        v.row("sides", ui.Box { h: .Fill }) { mut v =>
+                            v.rect("left", ui.Box { w: .Fixed { pt: soft }, h: .Fill, style: v.style(ui.Style { gradient: fade(dark, none, false) }) })
+                            v.space()
+                            v.rect("right", ui.Box { w: .Fixed { pt: soft }, h: .Fill, style: v.style(ui.Style { gradient: fade(none, dark, false) }) })
+                        }
+                        v.col("below", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                            v.rect("fade", ui.Box { h: .Fixed { pt: at.h * 0.26 }, style: v.style(ui.Style { gradient: fade(none, dark, true) }) })
+                            v.rect("dark", ui.Box { h: .Fixed { pt: at.h * 0.2 }, style: v.style(ui.Style { bg: .Some(dark) }) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const WALK: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.55, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.55, bounce: 0.0 } }

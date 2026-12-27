@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>khorne — Verdict</title>
+<style>
+@font-face{font-family:Card;src:url(../type/notoserif.woff2) format("woff2");font-weight:100 900;font-stretch:62.5% 100%}
+@font-face{font-family:Kanji;src:url(../type/kanji.woff2) format("woff2")}
+@font-face{font-family:Archivo;src:url(../type/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%}
+@font-face{font-family:GMono;src:url(../type/geistmono.woff2) format("woff2");font-weight:100 900}
+:root{--k:#050001;--ink:#0b0002;--red:#ff1a30;--mid:#8f0f1c;--low:#35060c;--amber:#ff8a2a;--bone:#f6eadb;--dim:#b78e86;--in:cubic-bezier(.16,1,.3,1)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:transparent}
+button,input{font:inherit;color:inherit;background:none;border:0;text-align:left} button{cursor:pointer}
+button:focus-visible{outline:2px solid var(--bone);outline-offset:3px}
+::selection{background:var(--red);color:#000}
+.fit{position:relative;overflow:hidden;margin:0 auto}
+.stage{position:absolute;left:0;top:0;width:1440px;height:900px;transform-origin:0 0;background:var(--k);color:var(--bone);font:500 15px/1.5 Archivo,sans-serif;overflow:hidden;user-select:none}
+.serif{font-family:Card;font-weight:900;font-stretch:62.5%;text-transform:uppercase;line-height:1;letter-spacing:-.03em;white-space:nowrap}
+.kanji{font-family:Kanji;font-weight:800;line-height:1.02;letter-spacing:0;white-space:nowrap}
+.lab{font:750 11px/1 Archivo;font-stretch:112%;letter-spacing:.06em;text-transform:uppercase}
+.mono{font-family:GMono;font-variant-numeric:tabular-nums}
+.a{position:absolute} svg.v,canvas{position:absolute;left:0;top:0;display:block;pointer-events:none}
+
+/* ------------------------------------------------------------ the edge of the glass */
+.top{position:absolute;left:0;right:0;top:0;height:40px;display:flex;align-items:center;z-index:30;padding-left:24px}
+.top .logo{font-size:36px;color:var(--red);transform:scaleX(.86);transform-origin:0 50%} .top .logo:hover{color:var(--bone)}
+.top .find{margin-left:auto;display:flex;gap:9px;align-items:center;color:var(--dim);font-size:12.8px;padding:0 14px} .top .find:hover{color:var(--bone)}
+.key{font:600 10.5px/1 GMono;border:1px solid var(--mid);padding:3px 5px;color:var(--dim)}
+.top i{width:44px;height:40px;display:grid;place-items:center;color:var(--dim)} .top i:hover{background:var(--low);color:var(--bone)} .top i svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.5}
+.alarm{position:absolute;left:0;top:40px;width:1440px;height:24px;overflow:hidden;z-index:29;background:repeating-linear-gradient(115deg,var(--red) 0 18px,var(--k) 18px 36px);background-size:39.7px 100%;animation:run 1.4s linear infinite;transition:opacity .3s;cursor:pointer;display:block} @keyframes run{to{background-position:39.7px 0}}
+.alarm span{position:absolute;top:0;height:24px;background:var(--red);color:var(--ink);display:flex;align-items:center;gap:12px;padding:0 16px;font:800 13px/1 Archivo;font-stretch:112%;text-transform:uppercase;white-space:nowrap} .alarm .kanji{position:static;font:800 17px/1 Kanji;padding:0;background:none}
+.calm .alarm{opacity:0;pointer-events:none}
+
+/* ------------------------------------------------------------ three who decide */
+.slab>*{z-index:3} .slab svg.v{z-index:1} .live{z-index:2}
+.slab .hit{position:absolute;cursor:pointer;z-index:4}
+.slab[data-s=work]{--fg:var(--ink);--soft:#2c0208} .slab[data-s=ask]{--fg:var(--bone);--soft:var(--bone)} .slab[data-s=rest]{--fg:#c9283a;--soft:#a8505a}
+.slab .serif,.slab .sign,.slab .t{color:var(--fg)} .slab .what{color:var(--soft);font:650 16.5px/1.35 Archivo} .slab .what .lab{color:var(--fg);font-size:12.5px;line-height:1.7}
+.slab[data-s=ask] .what{background:var(--ink);width:492px;padding:8px 14px 11px;margin:-8px 0 0 -4px}
+.slab .sign{position:absolute;writing-mode:vertical-rl}
+.verdict{position:absolute;display:flex;align-items:center;gap:13px;isolation:isolate;height:62px;padding:0 20px 0 16px;clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%);transition:background .12s,color .12s;z-index:6!important}
+.verdict .kanji{font-size:32px} .verdict .serif{font-size:35px;color:inherit!important;transform:scaleX(.88);transform-origin:0 50%;padding-bottom:3px} .verdict kbd{font:700 11px/1 GMono;margin-left:auto;opacity:.6}
+.verdict.yes{background:var(--bone);color:var(--ink)} .verdict.no{background:var(--ink);color:var(--bone);box-shadow:inset 0 0 0 2px var(--red)} .verdict:hover{background:var(--red);color:#000}
+.clock{position:absolute;left:58px;top:88px;transition:transform .6s var(--in),opacity .3s;width:310px} .clock .d{font-size:150px;color:var(--bone);font-variant-numeric:lining-nums tabular-nums;line-height:.86;transform-origin:0 0}
+.sum{margin-top:12px;font-size:15px;line-height:1.55;color:#e4d1c4} .sum b{color:#fff}
+.away{position:absolute;left:1086px;top:92px;width:296px;transition:transform .6s var(--in),opacity .3s} .away button{display:grid;grid-template-columns:50px 1fr;width:100%;padding:8px 0;border-top:1px solid var(--low);font-size:14px;line-height:1.3;color:#eedccd} .away button:hover{background:var(--red);color:#000} .away button:hover time{color:#000} .away time{font:600 11.5px/1.55 GMono;color:var(--amber)}
+.core{position:absolute;left:642px;top:510px;width:156px;height:170px;z-index:3}
+.home .col,.home .mid,.home .side2{opacity:0;pointer-events:none}
+.chat .clock,.chat .away,.chat .core{opacity:0;pointer-events:none} .chat .clock{transform:translateX(-80px)} .chat .away{transform:translateX(80px)}
+
+/* ------------------------------------------------------------ the list, as it used to be */
+.col{position:absolute;left:24px;top:0;width:336px;height:900px;transition:opacity .4s .12s;z-index:3}
+.col .h{position:absolute;left:0;top:238px;width:336px;height:74px} .col .h .serif{position:absolute;left:14px;top:-10px;font-size:88px;color:var(--ink);transform-origin:0 0} .col .h .sg{position:absolute;right:13px;top:5px;font-size:21px;color:var(--ink);writing-mode:vertical-rl}
+.new{position:absolute;left:0;top:320px;width:336px;height:37px;display:flex;align-items:center;gap:11px;padding:0 12px 0 14px;background:var(--low);clip-path:polygon(0 0,100% 0,100% calc(100% - 11px),calc(100% - 11px) 100%,0 100%);font-weight:700} .new .kanji{font-size:18px;color:var(--red)} .new .key{margin-left:auto;margin-right:6px} .new:hover{background:var(--red);color:#000} .new:hover *{color:#000;border-color:#0006}
+.rows{position:absolute;left:0;top:364px;width:336px} .rows h4{display:flex;align-items:center;gap:10px;color:var(--red);padding:13px 14px 6px} .rows h4::after{content:"";flex:1;height:5px;border:solid var(--low);border-width:1px 0}
+.row{display:flex;align-items:center;gap:10px;width:100%;height:28px;padding:0 14px;font-size:13.8px;color:#e4d1c4;position:relative} .row span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .row time{font:500 11.5px/1 GMono;color:#94655f}
+.row:hover{background:var(--low)} .row.is{background:var(--red);color:var(--ink);font-weight:750} .row.is time{color:var(--ink)} .row.is::before{content:"";position:absolute;left:-24px;top:0;bottom:0;width:19px;background:var(--red)} .row.hot{color:#fff;font-weight:700} .row.hot time{color:var(--amber)}
+
+/* ------------------------------------------------------------ the sitting */
+.mid{position:absolute;left:392px;top:0;width:600px;height:900px;transition:opacity .4s .12s;z-index:3}
+.card .one,.card .two{position:absolute;left:0;transform-origin:0 0}
+.flow{position:absolute;left:0;top:214px;width:592px}
+.said{display:grid;grid-template-columns:76px 1fr;margin-bottom:19px} .said .w{padding-top:4px;color:var(--red)} .said .w time{display:block;font:500 11px/1 GMono;color:#94655f;margin-top:6px}
+.said.me .x{font-weight:650;font-size:16.6px;line-height:1.42;color:#fff;border-left:6px solid var(--red);padding:1px 0 2px 15px} .said .x{font-size:15.5px;line-height:1.56;color:#ecdccd} .said .x strong{color:var(--red);font-weight:800}
+.said p+p,.said table+p{margin-top:10px}
+.seq{font:500 12px/1 GMono;margin-bottom:11px;border-top:1px solid var(--low)} .seq div{display:grid;grid-template-columns:30px auto 1fr 56px 34px;align-items:center;height:22px;border-bottom:1px solid var(--low);color:#cfa79c} .seq div::before{content:attr(data-n);color:#94655f} .seq u{height:1px;margin:0 10px;background:repeating-linear-gradient(90deg,var(--mid) 0 2px,transparent 2px 6px)} .seq em{font-style:normal;color:var(--amber);text-align:right} .seq b{color:var(--red);text-align:right;font-weight:700} .seq .now{color:var(--ink);background:var(--red)} .seq .now em,.seq .now b,.seq .now::before{color:var(--ink)} .seq .now u{background:none}
+.said table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px} .said th{color:var(--red);text-align:left;padding-bottom:6px;border-bottom:3px double var(--red)} .said td{padding:6px 0;border-bottom:1px solid var(--low)} .r{text-align:right!important} td.r{font-family:GMono;font-size:13px}
+.caret{display:inline-block;width:9px;height:18px;background:var(--red);vertical-align:-3px;margin-left:3px;animation:bl .7s steps(2) infinite} @keyframes bl{50%{opacity:0}}
+.court{position:absolute;left:0;top:458px;width:592px;height:328px} .court>*{position:absolute}
+.court .k{left:20px;top:20px;font-size:64px;color:var(--ink);background:var(--red);padding:6px 12px 10px} .court h2{left:182px;top:20px;width:390px;height:81px;background:var(--k);overflow:hidden} .court h2 span{position:absolute;left:12px;top:-13px;color:var(--bone);transform-origin:0 0} .court .why{left:20px;top:112px;width:552px;background:var(--k);padding:14px 16px 15px;font-weight:600} .court code{display:block;font:700 27px/1 GMono;color:var(--amber);margin-top:13px}
+
+/* ------------------------------------------------------------ the evidence */
+.side2{position:absolute;left:1016px;top:0;width:400px;height:900px;transition:opacity .4s .18s;z-index:3} .tabs{position:absolute;left:0;top:80px;display:flex;gap:5px} .tabs span{display:flex;align-items:center;gap:8px;height:36px;padding:0 14px;color:var(--dim);font-weight:650;font-size:13.5px} .tabs .kanji{font-style:normal;font-size:16px} .tabs .is{background:var(--red);color:var(--ink)}
+.doc{position:absolute;left:24px;top:132px;width:352px;color:#ecdccd} .doc h2{height:86px;position:relative} .doc h2 span{position:absolute;left:0;top:-12px;color:var(--bone);transform-origin:0 0} .doc .meta{font:500 11.5px/1 GMono;color:#94655f;margin:14px 0 16px} .doc h3{font:900 31px/1 Card;font-stretch:62.5%;letter-spacing:-.03em;text-transform:uppercase;color:var(--red);margin:18px 0 5px;transform:scaleX(.88);transform-origin:0 0;white-space:nowrap} .doc p,.doc li{font-size:14.5px;line-height:1.55} .doc li{margin-left:17px}
+.doc table{border-collapse:collapse;width:100%;font-size:13.8px;margin-top:9px} .doc th{color:var(--red);text-align:left;padding-bottom:6px;border-bottom:3px double var(--red)} .doc td{padding:6px 0;border-bottom:1px solid var(--low)}
+.diff{font:500 12.5px/1.8 GMono;margin:0 -24px} .diff div{padding:0 24px;white-space:pre} .diff .p{background:#ff1a3026;color:#fff;box-shadow:inset 5px 0 var(--red)} .diff .m{color:#94655f;text-decoration:line-through}
+
+/* ------------------------------------------------------------ the order */
+.say{position:absolute;left:58px;top:788px;width:1324px;height:78px;z-index:12;transition:left .55s var(--in),top .55s var(--in),width .55s var(--in),height .55s var(--in)} .say .in{position:absolute;inset:0 210px 0 0;display:flex;align-items:center;gap:2px;padding:0 24px;border:3px solid var(--red);background:var(--k)} .say .to{font-size:60px;color:var(--red);padding-bottom:5px;transform:scaleX(.84);transform-origin:0 50%} .say input{flex:1;min-width:0;height:50px;font-size:21px} .say input::placeholder{color:#96685f} .say input:focus{outline:0}
+.say .go{position:absolute;right:0;top:0;bottom:0;width:202px;background:var(--red);color:var(--ink);display:flex;align-items:center;justify-content:center;gap:13px;clip-path:polygon(0 0,100% 0,100% calc(100% - 24px),calc(100% - 24px) 100%,0 100%)} .say .go .kanji{font-size:38px} .say .go .serif{font-size:44px;transform:scaleX(.84);transform-origin:0 50%;padding-bottom:3px;margin-right:-14px} .say .go:hover{background:var(--bone)}
+.chat .say .to{display:none} .chat .say input{font-size:16px;height:40px} .chat .say .in{inset:0 116px 0 0;padding:0 18px;border-width:2px} .chat .say .go{width:108px} .chat .say .go .serif{display:none} .chat .say .go .kanji{font-size:34px}
+.opts{position:absolute;left:394px;top:873px;display:flex;gap:18px;font-size:12.4px;color:#94655f;z-index:12;opacity:0;transition:opacity .3s} .chat .opts{opacity:1} .opts b{color:var(--dim);font-weight:650}
+.still *{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="fit"><div class="stage home">
+  <div class="slabs"></div>
+  <canvas class="live" width="1440" height="900"></canvas>
+  <div class="clock"><div class="d serif">21:46</div><div class="lab" style="margin-top:16px;color:var(--red)">Saturday 26 December</div><div class="sum"></div></div>
+  <div class="away"><div class="lab" style="color:var(--red);padding-bottom:11px">While you were away</div><button data-i="0"><time>18:31</time><span>Backup report is written</span></button><button data-i="0"><time>16:20</time><span>312 photos from Lisbon renamed</span></button><button data-i="2"><time>14:40</time><span>Chapter two is a third shorter</span></button><button data-i="1"><time>14:38</time><span>Release notes for the parser</span></button><button data-i="2"><time>10:12</time><span>Minutes of the club meeting</span></button></div>
+  <svg class="core" viewBox="0 0 156 170"><polygon points="78,3 151,44 151,126 78,167 5,126 5,44" fill="#ff1a30"/><polygon points="78,12 143,49 143,121 78,158 13,121 13,49" fill="none" stroke="#0b0002" stroke-width="2"/><g transform="translate(6.5,20.5) scale(1.02)" fill="#0b0002"><path d="M34 30 L49 22 V106 L34 98 Z"/><path d="M56 61 L85 26 H104 L64 74 L56 69 Z"/><path d="M69 68 L79 57 L107 102 H87 Z"/></g></svg>
+  <button class="alarm"></button>
+  <div class="top"><button class="logo serif">Khorne</button><button class="find">Find anything <span class="key">Ctrl K</span></button><i><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></i><i><svg viewBox="0 0 12 12"><path d="M1.5 1.5h9v9h-9z"/></svg></i><i><svg viewBox="0 0 12 12"><path d="M1 1l10 10M11 1L1 11"/></svg></i></div>
+  <aside class="col"></aside><main class="mid"></main><section class="side2"></section>
+  <div class="say"><div class="in"><span class="to serif"></span><input aria-label="Message"></div><button class="go" aria-label="Send"><span class="kanji">実行</span><span class="serif">Send</span></button></div>
+  <div class="opts"><span>+ Attach</span><span>Model <b>made-up-1</b></span><span>Effort <b>high</b></span><span class="dir"></span></div>
+</div></div>
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)],stage=$('.stage'),Q=new URLSearchParams(location.search),still=Q.has('still'); if(still)document.documentElement.classList.add('still');
+const A=[{name:'Hermes',s:'work',since:163,say:'Counting what the backup reads',dir:'~/server/backup',
+ rows:[['Pinned'],['Plan the attic insulation',''],['Fix the failing test in the parser',''],['Today'],['Why did the backup take four hours','now','is'],['Rename the photos from Lisbon','16:20','hot'],['Draft the reply to the landlord','12:20'],['Yesterday'],['Compare the two heat pump offers','16:20'],['Router drops the guest network','12:20'],['Weekly shopping from the fridge','09:05'],['December'],['Translate the lease into Italian','23'],['Which receipts are still missing','21'],['Summarize the energy bill','18']]},
+ {name:'Forge',s:'ask',since:38,say:'Wants to clear the cache',cmd:'rm -r build/cache',dir:'~/code/parser',
+ rows:[['Today'],['Make the build fast again','38s','is'],['Release notes for the parser','14:38','hot'],['Move the tests to the new runner','11:02'],['Yesterday'],['Why is the lexer allocating','18:44'],['Speed up the gallery','15:10'],['December'],['Port the icons','22'],['Benchmark the two hash maps','19'],['Crash when a file is empty','15'],['Pick a license','9']]},
+ {name:'Scribe',s:'rest',since:0,say:'Nothing to do since 14:40',dir:'~/texts',
+ rows:[['Pinned'],['Letter to the city',''],['Today'],['The garden, chapter two','14:40','is'],['Minutes of the club meeting','10:12'],['Yesterday'],['Titles for the garden story','20:31'],['November'],['Letter to the photo club','3'],['A speech for Marta','1']]}];
+const SIGN={work:'作業中',ask:'承認待',rest:'待機'},WORD={work:'Working',ask:'Needs you',rest:'Idle'},clock=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+/* a line of large type: as high as it should be, then pressed into its width */
+function press(el,w,cap,right){ el.style.fontSize=cap/.714+'px'; el.style.transform='none'; const k=Math.min(w/el.offsetWidth,1.06); el.style.transformOrigin=right?'100% 0':'0 0'; el.style.transform=`scaleX(${k})` }
+const BIG=[[[392,88],[1048,88],[1048,296],[930,400],[510,400],[392,296]],[[58,432],[452,432],[592,556],[592,762],[58,762]],[[1382,432],[988,432],[848,556],[848,762],[1382,762]]];
+const MINI=p=>p.map(([x,y])=>[24+(x-58)*.2538,78+(y-88)*.215]);
+const pt=p=>p.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ');
+const inset=(p,d)=>{ const n=p.length,cx=p.reduce((a,q)=>a+q[0],0)/n,cy=p.reduce((a,q)=>a+q[1],0)/n; return p.map((q,i)=>{ const a=p[(i+n-1)%n],b=p[(i+1)%n],nu=[-(q[1]-a[1]),q[0]-a[0]],nv=[-(b[1]-q[1]),b[0]-q[0]],lu=Math.hypot(...nu),lv=Math.hypot(...nv),s=(nu[0]*(cx-q[0])+nu[1]*(cy-q[1]))<0?-1:1,m=[(nu[0]/lu+nv[0]/lv)*s,(nu[1]/lu+nv[1]/lv)*s],l=(m[0]*m[0]+m[1]*m[1])/2; return [q[0]+m[0]/l*d,q[1]+m[1]/l*d] }) };
+let view='home',cur=0;
+$('.slabs').innerHTML=A.map((a,i)=>`<div class="slab" data-i="${i}"></div>`).join('');
+function slabs(){ A.forEach((a,i)=>{ const el=$$('.slab')[i],home=view=='home',p=home?BIG[i]:MINI(BIG[i]),on=!home&&i==cur; el.dataset.s=a.s; const f={work:'#ff1a30',ask:'#0b0002',rest:'#0d0204'}[a.s],s={work:'#ff1a30',ask:'#f6eadb',rest:'#8f0f1c'}[a.s];
+  let h=`<svg class="v" width="1440" height="900"><polygon points="${pt(p)}" fill="${f}" stroke="${on?'#f6eadb':s}" stroke-width="${home?3:on?4:1.5}"/>${home?`<polygon points="${pt(inset(p,9))}" fill="none" stroke="${a.s=='work'?'#0b0002':s}" stroke-width="1.4" opacity="${a.s=='rest'?.6:.85}"/>`:''}</svg>`;
+  const xs=p.map(q=>q[0]),ys=p.map(q=>q[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,hh=Math.max(...ys)-y,R=i==2;
+  h+=`<div class="hit" style="left:${x}px;top:${y}px;width:${w}px;height:${hh}px;clip-path:polygon(${p.map(q=>`${q[0]-x}px ${q[1]-y}px`).join(',')})" title="${a.name} (${i+1})"></div>`;
+  if(home){ const n=[[416,78],[80,424],[0,424]][i],sg=[[966,110,58],[506,584,50],[884,588,58]][i],t=[[422,268],[84,588],[0,588]][i];
+   h+=`<div class="a serif nm" style="${R?'right:82px':`left:${n[0]}px`};top:${n[1]}px">${a.name}</div>`;
+   h+=`<div class="sign kanji" style="left:${sg[0]}px;top:${sg[1]}px;font-size:${sg[2]}px${i==1&&a.s=='ask'?';display:none':''}">${SIGN[a.s]}</div>`;
+   h+=`<div class="a what" style="${R?'right:84px;text-align:right':`left:${t[0]}px`};top:${t[1]}px"><span class="lab">${WORD[a.s]}${a.s=='work'?` <span class="tick mono" style="letter-spacing:0">${clock(a.since)}</span>`:''}</span><br>${a.say}${a.s=='ask'?`<div class="mono" style="font-size:20px;line-height:1;font-weight:700;color:var(--amber);margin-top:9px">${a.cmd}</div>`:''}</div>`;
+   if(a.s=='ask')h+=`<button class="verdict yes" style="left:80px;top:682px;width:238px"><span class="kanji">承認</span><span class="serif">Allow</span><kbd>Y</kbd></button><button class="verdict no" style="left:326px;top:682px;width:246px"><span class="kanji">否決</span><span class="serif">Refuse</span><kbd>N</kbd></button>` }
+  else { const c={work:'#0b0002',ask:'#f6eadb',rest:'#c9283a'}[a.s]; h+=`<div class="a serif nm" style="${R?`right:${1440-x-w+9}px`:`left:${x+(i==0?18:9)}px`};top:${y+(i==0?0:4)}px;color:${c}">${a.name}</div><div class="a lab ${a.s=='work'?'tick':''}" style="${R?`right:${1440-x-w+10}px`:`left:${x+(i==0?19:10)}px`};top:${y+(i==0?43:46)}px;font-size:10px;color:${c}">${a.s=='work'?clock(a.since):WORD[a.s]}</div>` }
+  el.innerHTML=h; press($('.nm',el),home?[530,384,384][i]:[132,98,98][i],home?[136,112,112][i]:[27,27,27][i],R); $('.hit',el).onclick=()=>go('chat',i) });
+  $$('.slab .verdict').forEach(b=>b.onclick=()=>settle(b.classList.contains('yes'))) }
+
+const TALK=[{one:'Why did the',two:'Backup take four hours',h:`
+ <div class="said me"><div class="w lab">You<time>18:20</time></div><div class="x">The backup took almost four hours last night. It used to take twenty minutes. What changed?</div></div>
+ <div class="said"><div class="w lab">Hermes</div><div class="x"><div class="seq"><div data-n="01">journalctl -u backup<u></u><em>0.4 s</em><b>OK</b></div><div data-n="02">du -sh /srv/*<u></u><em>12.1 s</em><b>OK</b></div><div data-n="03">read exclude.txt<u></u><em>0.1 s</em><b>OK</b></div></div><p>The photo server started to write <strong>thumbnails</strong> two days ago, and the backup reads every one of them.</p><table><tr><th class="lab">Folder</th><th class="lab r">Files</th><th class="lab r">Size</th></tr><tr><td>photos</td><td class="r">48 210</td><td class="r">212 GB</td></tr><tr><td>thumbnails</td><td class="r">1 301 446</td><td class="r">88 GB</td></tr></table></div></div>
+ <div class="said me"><div class="w lab">You<time>18:24</time></div><div class="x">Leave them out, and write me a short report.</div></div>
+ <div class="said"><div class="w lab">Hermes</div><div class="x"><div class="seq"><div data-n="04">edit exclude.txt<u></u><em>0.1 s</em><b>OK</b></div><div class="now" data-n=" 05">du --inodes<u></u><em>8.2 s</em><b>··· </b></div></div><p class="answer"></p></div></div>`},
+ {one:'Make the build',two:'Fast again',h:`
+ <div class="said me"><div class="w lab">You<time>21:46</time></div><div class="x">A clean build takes six minutes since last week. Find out why and fix it.</div></div>
+ <div class="said"><div class="w lab">Forge</div><div class="x"><div class="seq"><div data-n="01">build --profile<u></u><em>6:04 m</em><b>OK</b></div><div data-n="02">edit cache.toml<u></u><em>0.1 s</em><b>OK</b></div></div><p>The cache key holds the <strong>time of the build</strong>, so nothing in it is ever found again. The key is made from the sources now. What is left of the old cache only gets in the way.</p></div></div>`},
+ {one:'The garden,',two:'Chapter two',h:`
+ <div class="said me"><div class="w lab">You<time>14:31</time></div><div class="x">The second chapter drags. Cut a third of it, and keep the scene at the well.</div></div>
+ <div class="said"><div class="w lab">Scribe</div><div class="x"><div class="seq"><div data-n="01">read chapter-2.md<u></u><em>0.1 s</em><b>OK</b></div><div data-n="02">write chapter-2.md<u></u><em>0.1 s</em><b>OK</b></div></div><p>It has 2 140 words now instead of 3 260.</p><p>The walk through the village is gone; what we learn there, the aunt says at the well. The scene itself is untouched but for its first line, which had to carry the <strong>change of season</strong>.</p></div></div>`}];
+const DOC=[`<h2><span class="serif">Report</span></h2><div class="meta">report.md · just now</div><p>The nightly backup read <b>1.3 million thumbnails</b> that the photo server has been writing since Thursday.</p><h3>What was changed</h3><ul><li>The folder is on the list of what is left out.</li><li>88 GB of it are gone from the last snapshot.</li></ul><h3>What to expect</h3><table><tr><th class="lab">Night</th><th class="lab r">Files</th><th class="lab r">Takes</th></tr><tr><td>Before</td><td class="r">48 210</td><td class="r">20 min</td></tr><tr><td>Last night</td><td class="r">1 349 656</td><td class="r">3 h 51</td></tr><tr><td>Tonight</td><td class="r">48 212</td><td class="r">21 min</td></tr></table>`,
+ `<h2><span class="serif">Cache.toml</span></h2><div class="meta">build/cache.toml · +3 −2</div><div class="diff"><div>[cache]</div><div>folder = "build/cache"</div><div class="m">key = "{target}-{time}"</div><div class="m">keep = "forever"</div><div class="p">key = "{target}-{sources}"</div><div class="p">keep = "30 days"</div><div class="p">most = "4 GB"</div></div><h3 style="margin-top:26px">Measured</h3><table><tr><th class="lab">Build</th><th class="lab r">Before</th><th class="lab r">After</th></tr><tr><td>From nothing</td><td class="r">6 min 04</td><td class="r">1 min 12</td></tr><tr><td>One file changed</td><td class="r">5 min 51</td><td class="r">2.1 s</td></tr></table>`,
+ `<h2><span class="serif">Chapter two</span></h2><div class="meta">chapter-2.md · 14:40</div><p>By the time she reached the well the leaves had come down, all of them, as if somebody had given a sign.</p><p style="margin-top:10px">Her aunt was there already. She did not turn around. “You are late,” she said to the water, “but so is everything this year.”</p>`];
+const LIVE='They are left out from tonight on, and 88 GB of the last snapshot are free again. I am counting once more to be sure that nothing else has grown.';
+let live=0;
+function chat(){ const a=A[cur],c=TALK[cur]; $('.col').innerHTML=`<div class="h"><svg class="v" width="336" height="74"><polygon points="0,0 336,0 336,58 320,74 0,74" fill="${{ask:'#f6eadb',work:'#ff1a30',rest:'#8f0f1c'}[a.s]}"/></svg><span class="serif">${a.name}</span><span class="kanji sg">${SIGN[a.s]}</span></div><button class="new"><span class="kanji">新規</span>New chat<span class="key">Ctrl N</span></button><div class="rows">${a.rows.map(r=>r.length==1?`<h4 class="lab">${r[0]}</h4>`:`<button class="row ${r[2]||''}"><span>${r[0]}</span><time>${r[1]}</time></button>`).join('')}</div>`; press($('.col .h .serif'),268,58);
+  $('.mid').innerHTML=`<div class="card"><span class="one serif" style="top:76px">${c.one}</span><span class="two serif" style="top:91px">${c.two}</span></div><div class="flow">${c.h}${cur==1&&a.s!='ask'?`<div class="said"><div class="w lab">Forge</div><div class="x"><div class="seq"><div class="${a.s=='work'?'now':''}" data-n=" 03">${a.cmd}<u></u><em>${a.s=='work'?'1.2 s':''}</em><b>${a.s=='work'?'··· ':'NO'}</b></div></div><p>${a.s=='work'?'Clearing it now. The first build after this takes a minute, the ones after it two seconds.':'Then I leave it where it is. The new key works all the same.'}</p></div></div>`:''}</div>${cur==1&&a.s=='ask'?`<div class="court"><div class="k kanji">警告</div><h2><span class="serif">Forge wants to delete</span></h2><div class="why">This cannot be undone. The next build makes a new cache.<code>${a.cmd}</code></div><button class="verdict yes" style="left:20px;top:234px;width:270px;height:74px"><span class="kanji">承認</span><span class="serif">Allow</span><kbd>Y</kbd></button><button class="verdict no" style="left:302px;top:234px;width:270px;height:74px"><span class="kanji">否決</span><span class="serif">Refuse</span><kbd>N</kbd></button></div>`:''}`;
+  press($('.one'),300,21); press($('.two'),588,74); if($('.court h2 span'))press($('.court h2 span'),366,60);
+  $('.side2').innerHTML=`<svg class="v" width="400" height="900"><polygon points="1,116 399,116 399,852 375,876 1,876" fill="#0d0204" stroke="#8f0f1c" stroke-width="1.5"/></svg><div class="tabs"><span class="is"><i class="kanji">変更</i>Changes ${[2,2,1][cur]}</span><span><i class="kanji">記録</i>Files</span><span><i class="kanji">端末</i>Terminal</span></div><div class="doc">${DOC[cur]}</div>`; press($('.doc h2 span'),352,72); $$('.court .verdict').forEach(b=>b.onclick=()=>settle(b.classList.contains('yes'))); live=0 }
+function draw(){ const w=A.find(a=>a.s=='ask'); stage.className='stage '+view+(w?'':' calm'); if(w)$('.alarm').innerHTML=[110,560,1010].map(x=>`<span style="left:${x}px"><i class="kanji">警告</i>${w.name} needs you<i class="kanji">承認待</i></span>`).join(''); slabs(); if(view=='chat')chat(); const a=A[cur]; $('.say .to').textContent=a.name; $('.say .to').style.marginRight=-(($('.say .to').offsetWidth||0)*.16-20)+'px'; $('.say input').placeholder=view=='home'?'What should be done?':`Write to ${a.name}…`; $('.dir').innerHTML=`Folder <b>${a.dir}</b>`; $('.say').style.cssText=view=='home'?'':'left:392px;top:808px;width:592px;height:56px';
+  const n={work:0,ask:0,rest:0}; A.forEach(a=>n[a.s]++); $('.sum').innerHTML=(n.ask?`<b>${n.ask} needs you</b><br>`:'')+(n.work?`${n.work} working<br>`:'')+(n.rest?`${n.rest} idle`:''); press($('.clock .d'),292,104) }
+function settle(yes){ const a=A.find(a=>a.s=='ask'); if(!a)return; a.s=yes?'work':'rest'; a.since=0; a.say=yes?'Clearing the old cache':'Was told no'; draw() }
+function go(v,i=cur){ if(v==view&&i==cur)return; view=v; cur=i; draw() }
+
+/* ------------------------------ what moves */
+const L=$('.live').getContext('2d'),R0=25,hexes=[]; for(let r=-1;r<24;r++)for(let c=-1;c<30;c++)hexes.push([c*R0*1.732+(r&1)*R0*.866,r*R0*1.5]);
+function hexfield(x0,y0,w,h,clip,t){ L.save(); L.beginPath(); clip.forEach((p,i)=>i?L.lineTo(...p):L.moveTo(...p)); L.closePath(); L.clip(); L.textAlign='center'; L.textBaseline='middle'; L.font='800 16px Kanji';
+  for(const[hx,hy]of hexes){ if(hx>w+30||hy>h+30)continue; const x=x0+hx,y=y0+hy,v=Math.sin((hx*.9+hy*.6)/120-t*1.7)*.5+.5,k=v>.72?1:v>.4?.5:.12; L.beginPath(); for(let i=0;i<6;i++){ const a=Math.PI/3*i+Math.PI/6; L.lineTo(x+Math.cos(a)*(R0-2),y+Math.sin(a)*(R0-2)) } L.closePath(); if(k==1){ L.fillStyle='#ff1a30';L.fill();L.fillStyle='#0b0002';L.fillText('警告',x,y+1) } else { L.fillStyle=`rgba(255,26,48,${k*.3})`;L.fill();L.strokeStyle=`rgba(255,26,48,${.12+k*.8})`;L.lineWidth=1.3;L.stroke() } } L.restore() }
+function wave(x0,x1,y,t,h,col='#0b0002'){ for(let n=0;n<5;n++){ L.strokeStyle=col; L.globalAlpha=[1,.85,.6,.4,.25][n]; L.lineWidth=[4,2.6,2,1.5,1.2][n]; L.beginPath(); for(let x=x0;x<=x1;x+=3){ const u=(x-x0)/(x1-x0),e=Math.pow(Math.sin(u*Math.PI),1.4); L.lineTo(x,y+Math.sin(u*(15+n*6)+t*(3.2+n*1.1))*e*h*(1-n*.12)*(.62+.38*Math.sin(t*1.6+n*1.3))) } L.stroke() } L.globalAlpha=1 }
+function way(p,q,s,t){ L.strokeStyle={work:'#ff1a30',ask:'#f6eadb',rest:'#5d0b15'}[s]; L.lineWidth=s=='rest'?3:11; L.setLineDash(s=='rest'?[]:[9,6]); L.lineDashOffset=-t*(s=='work'?46:18); L.beginPath();L.moveTo(...p);L.lineTo(...q);L.stroke();L.setLineDash([]) }
+function frame(ms){ const t=ms/1000; L.clearRect(0,0,1440,900);
+  if(view=='home'){ way([720,401],[720,512],A[0].s,t); way([593,596],[646,596],A[1].s,t); way([847,596],[794,596],A[2].s,t);
+    A.forEach((a,i)=>{ if(a.s=='work')wave([524,84,1000][i],[916,486,1356][i],[356,706,706][i],t,[27,34,34][i]); if(a.s=='rest'){ L.strokeStyle='#8f0f1c';L.lineWidth=2.5;L.beginPath();L.moveTo([524,84,1000][i],[356,706,712][i]);L.lineTo([916,566,1356][i],[356,706,712][i]);L.stroke() }
+      if(a.s=='ask'){ const b=[[[392,88],[1048,88],[1048,296],[930,400],[510,400],[392,296]],[[68,442],[448,442],[582,560],[582,752],[68,752]],[[1372,442],[992,442],[858,560],[858,752],[1372,752]]][i]; hexfield(b[0][0]-4,b[0][1]+4,560,330,b,t) } }) }
+  else if(cur==1&&A[1].s=='ask'){ const x=392,y=458; hexfield(x+10,y+10,592,328,[[x,y],[x+592,y],[x+592,y+304],[x+568,y+328],[x,y+328]],t) }
+}
+if(still)setTimeout(()=>frame(2400),500); else { let last=0; const loop=ms=>{ if(ms-last>30){ last=ms; frame(ms) } requestAnimationFrame(loop) }; requestAnimationFrame(loop) }
+setInterval(()=>A.forEach((a,i)=>{ if(a.s=='work'){ a.since++; const t=$('.tick',$$('.slab')[i]); if(t)t.textContent=clock(a.since) } }),1000);
+setInterval(()=>{ const q=$('.answer'); if(!q)return; live=(live+1)%(LIVE.length+80); q.innerHTML=LIVE.slice(0,live*2)+'<span class="caret"></span>' },45);
+$('.logo').onclick=()=>go('home'); $$('.away button').forEach(b=>b.onclick=()=>go('chat',+b.dataset.i)); $('.go').onclick=()=>go('chat'); $('.alarm').onclick=()=>go('chat',A.findIndex(a=>a.s=='ask'));
+addEventListener('keydown',e=>{ if(e.target.tagName=='INPUT'){ if(e.key=='Enter')go('chat'); if(e.key=='Escape')e.target.blur(); return } if('123'.includes(e.key))go('chat',e.key-1); if(e.key=='Escape'||e.key=='0')go('home'); if(e.key=='y')settle(true); if(e.key=='n')settle(false) });
+const framed=window.self!==window.top; function fit(){ const k=Math.min(document.body.clientWidth/1440,framed&&!location.search.includes('whole')?9:innerHeight/900),f=$('.fit').style; f.width=1440*k+'px'; f.height=900*k+'px'; stage.style.transform=`scale(${k})` } addEventListener('resize',fit); fit();
+draw(); Promise.all(['900 20px Card','800 20px Kanji','600 20px Archivo','600 20px GMono'].map(f=>document.fonts.load(f,'承A'))).then(()=>{ if(Q.has('chat'))go('chat',+Q.get('chat')); else draw(); if(still)frame(2400) });
+</script>
+</body>
+</html>

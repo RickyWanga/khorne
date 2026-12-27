@@ -1,0 +1,381 @@
+/// The agents in the loud look: a poster for each, side by side with slanted edges. The state of an agent is the
+/// color of its whole poster, and the one that needs somebody gets the most room. A name stands behind its figure
+/// as on the cover of a magazine.
+namespace khorne
+
+/// The colors of a poster.
+@derive(std.Copy)
+struct Paint { ground: ui.Color, body: ui.Color, name: ui.Color, sky: ui.Color, text: ui.Color, soft: ui.Color }
+
+fn paint_of(mood: hermes.Mood) -> Paint {
+    let (red, bone, black) = (rgb(0xda1530), rgb(0xefe4d2), rgb(0x070304))
+    match mood {
+        .Working => Paint { ground: red, body: red, name: bone, sky: black.with_alpha(0.86), text: black, soft: rgb(0x2b0509) }
+        .Asking => Paint { ground: bone, body: bone, name: red, sky: black.with_alpha(0.72), text: black, soft: rgb(0x5b4a43) }
+        .Done => Paint { ground: rgb(0x3d0a15), body: rgb(0xb5182f), name: rgb(0x7a1529), sky: rgb(0x8a182c), text: bone, soft: rgb(0xcbb9a6) }
+        .Resting => Paint { ground: rgb(0x17080c), body: rgb(0x86172a), name: rgb(0x541020), sky: rgb(0x6b1424), text: bone, soft: rgb(0xa8968c) }
+        .Away => Paint { ground: rgb(0x0d0506), body: rgb(0x3a0d16), name: rgb(0x260a11), sky: rgb(0x2b0c13), text: rgb(0xa8968c), soft: rgb(0x7d6a65) }
+    }
+}
+
+/// How much further right the edges of a poster are at its top than at its bottom.
+const SLANT: f32 = 52.0
+/// How high a poster is in the design; what is on it grows and shrinks with it.
+const POSTER: f32 = 738.0
+
+/// A poster: its place as if it stood straight, and how much further right its top is than its foot.
+@derive(std.Copy)
+struct Board { x: f32, y: f32, w: f32, h: f32, first: bool, last: bool, lean: f32 = SLANT }
+
+fn Board.slope(b: Board) -> f32 { b.lean / b.h }
+/// Where its edges are, `y` below its top. The outer ones are those of the window.
+fn Board.left(b: Board, y: f32) -> f32 { if b.first { b.x - 1.0 } else { b.x + b.lean / 2.0 - b.slope() * y } }
+fn Board.right(b: Board, y: f32) -> f32 { if b.last { b.x + b.w + 1.0 } else { b.x + b.w + b.lean / 2.0 - b.slope() * y } }
+
+/// The way from a plate beside a chat to a poster on the wall.
+fn Board.towards(a: Board, b: Board, t: f32) -> Board {
+    Board { x: between(a.x, b.x, t), y: between(a.y, b.y, t), w: between(a.w, b.w, t), h: between(a.h, b.h, t), lean: between(a.lean, b.lean, t), ..b }
+}
+
+/// The specks of a cheap print over `w` by `h` points, `much` of them.
+fn grain(mut v: ui.View<Msg>, s: State, w: f32, h: f32, much: f32) {
+    let .Some(p) = s.print("grain") else { return }
+    let (y, n): (f32, u64) = (0.0, 0)
+    while y < h {
+        let x: f32 = 0.0
+        let tall = std.num.min(GRAIN_H, h - y)
+        while x < w {
+            let part = std.num.min(GRAIN_W, w - x)
+            placed(mut v, "grain$n", x, y) { mut v => v.image_inked("specks", ui.Size { w: part, h: tall }, p.id, ui.Inked { ink: rgb(0xffffff).with_alpha(much), u1: part / GRAIN_W, v1: tall / GRAIN_H }) }
+            x += GRAIN_W
+            n += 1
+        }
+        y += GRAIN_H
+    }
+}
+
+const GRAIN_W: f32 = 420.0
+const GRAIN_H: f32 = 380.0
+
+/// How much room an agent gets, next to the others.
+priv fn weight(mood: hermes.Mood) -> f32 { match mood { .Asking => 1.42, .Working => 1.06, .Done => 1.0, .Resting => 0.82, .Away => 0.74 } }
+
+/// All posters as they are to stand.
+fn State.boards(s: State) -> Vec<Board> {
+    let n = s.desk.book.shelves.len()
+    let per = std.num.clamp((s.inner() / 210.0).to_u64(), 1, std.num.max(n, 1))
+    let rows = (n + per - 1) / per
+    if rows > 1 { per = (n + rows - 1) / rows }
+    let h = (s.high() - s.cut().say) / std.num.max(rows, 1).to_f32()
+    let out: Vec<Board> = Vec.new()
+    for r in 0..rows {
+        let (from, to) = (r * per, std.num.min(r * per + per, n))
+        let all: f32 = 0.0
+        let parts: Vec<f32> = Vec.new()
+        // The one the pointer is at grows, unless it needs somebody: a button that decides something must not
+        // move while it is reached for.
+        let still = !(s.poised is .Some(p) && p >= from && p < to) || (s.poised is .Some(p) && s.desk.book.scene(p).mood is .Asking)
+        for i in from..to {
+            let part = weight(s.desk.book.scene(i).mood) * if still { 1.0 } else if s.poised == .Some(i) { 1.34 } else { 0.86 }
+            parts.push(part)
+            all += part
+        }
+        let x: f32 = 0.0
+        for i in from..to {
+            let w = s.inner() * parts[i - from] / all
+            out.push(Board { x, y: s.cut().bar + r.to_f32() * h, w, h, first: i == from, last: i + 1 == to })
+            x += w
+        }
+    }
+    out
+}
+
+/// How a figure stands on its poster.
+fn State.on_board(s: State, i: u64, b: Board) -> Stand {
+    let f = s.figure(i)
+    let (scale, across, down) = if champion_of(f) is .Some(c) { (hermes.CHAMPIONS[c].scale, hermes.CHAMPIONS[c].across, hermes.CHAMPIONS[c].down) } else { (0.86f32, 0.52f32, 60.0f32) }
+    let k = scale * b.h / POSTER
+    Stand { x: 0.0, y: b.y, w: s.inner(), h: b.h, scale: k, left: b.x + b.w * across - face_at(f).0 * k, top: down * b.h / POSTER }
+}
+
+/// Asks for the layers of the figures as the posters need them.
+fn State.want_posters(mut s: State) {
+    s.want_print(Want { name: "grain", figure: "", layer: .Grain, w: GRAIN_W.to_u64(), h: GRAIN_H.to_u64() })
+    let boards = s.boards()
+    for i in 0..s.desk.book.shelves.len() {
+        let f = s.figure(i)
+        let key = s.print_of(i, "loud")
+        if s.at_home() {
+            let w = std.num.clamp((s.on_board(i, boards[i]).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
+            s.want_print(Want { name: "$key/body", figure: f.clone(), layer: .Body, w, h: w * 1064 / 1000 })
+            s.want_print(Want { name: "$key/ink", figure: f.clone(), layer: .Ink, w, h: w * 1064 / 1000 })
+            if champion_of(f).is_some() { s.want_print(Want { name: "$key/sky", figure: f.clone(), layer: .Sky, w: w * 7 / 10, h: w * 7 / 10 * 1064 / 1000 }) }
+            let name = hermes.without_emoji(hermes.short_name(s.desk.book.shelves[i].agent.title)).upper()
+            if s.print("letters/$name").is_none() && !s.lettered.contains(name) {
+                s.lettered.push(name.clone())
+                s.to_letter.push(name)
+            }
+        } else if s.desk.host() == i && s.is_fresh() {
+            let w = std.num.clamp((s.at_fresh(i).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
+            s.want_print(Want { name: "$key/fresh/body", figure: f.clone(), layer: .Body, w, h: w * 1064 / 1000 })
+            s.want_print(Want { name: "$key/fresh/ink", figure: f.clone(), layer: .Ink, w, h: w * 1064 / 1000 })
+        }
+        let t = s.at_plate(i)
+        for (layer, name) in [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] {
+            s.want_print(Want {
+                name: "$key/rail/$name", figure: f.clone(), layer, left: std.num.max(0.0 - t.left / t.scale, 0.0).to_u64(), top: std.num.max(0.0 - t.top / t.scale, 0.0).to_u64()
+                wide: (t.w / t.scale).to_u64(), tall: std.num.min(t.h / t.scale, 1060.0).to_u64(), w: (t.w * s.dots).round().to_u64(), h: (t.h * s.dots).round().to_u64()
+            })
+        }
+    }
+}
+
+/// Where agent `i` stands beside a chat in this look: a plate of the rail, as high as its share.
+fn State.at_plate(s: State, i: u64) -> Stand {
+    let (fx, fy) = face_at(s.figure(i))
+    let n = std.num.max(s.desk.book.shelves.len(), 1).to_f32()
+    let h = std.num.min(s.high() / n, 420.0)
+    let (w, scale) = (s.cut().rail, 0.6f32)
+    Stand { x: 0.0, y: s.cut().bar + i.to_f32() * h, w, h, scale, left: w / 2.0 - fx * scale, top: std.num.min(h * 0.4, 130.0) - fy * scale }
+}
+
+/// All agents in the loud look, wherever they are now.
+fn posters(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let far = v.spring("walk", if s.at_home() { 1.0 } else { 0.0 }, WALK)
+    if far < 0.01 && !s.at_home() { plates(mut v, s, k) } else { at_the_wall(mut v, s, far, k) }
+}
+
+/// A figure or its lines, cut off along the edges of its poster.
+priv fn on_paper(mut v: ui.View<Msg>, key: str, id: ui.ImageId, t: Stand, b: Board, ink: ui.Color, from: f32, to: f32) {
+    let (w, h) = (1000.0 * t.scale, 1064.0 * t.scale)
+    let (y0, y1) = (std.num.max(t.top, 0.0), std.num.min(t.top + h, b.h))
+    if y1 <= y0 { return }
+    placed(mut v, key, std.num.max(t.left, 0.0), t.y + y0) { mut v =>
+        // What is left of the window is not drawn at all.
+        let cut = std.num.max(0.0 - t.left, 0.0)
+        let x = std.num.max(t.left, 0.0)
+        v.image_inked("figure", ui.Size { w: w - cut, h: y1 - y0 }, id, ui.Inked { ink, u0: cut / w, v0: (y0 - t.top) / h, u1: 1.0, v1: (y1 - t.top) / h, slope: b.slope(), left: from - b.slope() * y0 - x, right: to - b.slope() * y0 - x })
+    }
+}
+
+/// Posters side by side; `far` is 0 where they are plates beside a chat, and 1 at the wall.
+priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
+    let boards = s.boards()
+    let b = s.desk.book
+    let n = boards.len()
+    let stands: Vec<Stand> = Vec.new()
+    // What is only said at the wall comes last and goes first.
+    let there = std.num.clamp(far * 2.5 - 1.5, 0.0, 1.0)
+    for i in 0..n {
+        // They find their places like doors that are pushed open.
+        boards[i].x = v.spring("x$i", boards[i].x, ui.motion.REFLOW)
+        boards[i].w = v.spring("w$i", boards[i].w, ui.motion.REFLOW)
+        let at = s.on_board(i, boards[i])
+        if far < 0.999 {
+            let p = s.at_plate(i)
+            boards[i] = Board { x: p.x, y: p.y, w: p.w, h: p.h, first: true, last: true, lean: 0.0 }.towards(boards[i], far)
+            at = p.towards(at, far)
+        }
+        stands.push(at)
+    }
+    let scenes = [b.scene(i) for i in 0..n]
+    let paints: Vec<Paint> = Vec.new()
+    for i in 0..n {
+        let p = paint_of(scenes[i].mood)
+        paints.push(Paint { ground: eased(mut v, "g$i", p.ground), body: eased(mut v, "b$i", p.body), name: eased(mut v, "n$i", p.name), sky: eased(mut v, "s$i", p.sky), text: eased(mut v, "t$i", p.text), soft: eased(mut v, "o$i", p.soft) })
+    }
+    let (wide, high) = (s.inner(), s.high() - s.cut().say)
+    let top = s.cut().bar
+    let fit = if n > 0 { boards[0].h / POSTER } else { 1.0 }
+    v.stack("wall", ui.Box { h: .Fill }) { mut v =>
+        placed(mut v, "grounds", 0.0, top) { mut v =>
+            v.canvas("paper", ui.Size { w: wide, h: high }) { mut c, _t =>
+                for i in 0..n {
+                    let q = boards[i]
+                    let y = q.y - top
+                    shape(mut c, [pt(q.left(0.0), y), pt(q.right(0.0), y), pt(q.right(q.h), y + q.h), pt(q.left(q.h), y + q.h)], paints[i].ground)
+                }
+            }
+        }
+        for i in 0..n {
+            let (q, p, t) = (boards[i], paints[i], stands[i])
+            let key = s.print_of(i, "loud")
+            if there > 0.0 && s.print("$key/sky") is .Some(sky) {
+                // A wide poster needs more sky than there is behind the figure.
+                let (from, to) = (std.num.min(q.left(0.0), q.left(q.h)), std.num.max(q.right(0.0), q.right(q.h)))
+                let scale = std.num.max(t.scale, (to - from) / 1000.0)
+                let left = if scale > t.scale { from } else { std.num.clamp(t.left, to - 1000.0 * scale, from) }
+                on_paper(mut v, "sky$i", sky.id, Stand { scale, left, ..t }, q, p.sky.scale_alpha(there), q.left(0.0), q.right(0.0))
+            }
+            let name = hermes.without_emoji(hermes.short_name(b.shelves[i].agent.title)).upper()
+            if there > 0.0 && s.print("letters/$name") is .Some(l) && l.h > 0 {
+                // It is as wide as the poster lets it be, and then as high as looks good.
+                let (x, y) = (q.x + if q.first { 24.0 } else { q.lean / 2.0 + 12.0 }, 28.0 * fit)
+                let want = std.num.max(q.w - (x - q.x) - if q.last { 26.0 } else { 22.0 }, 10.0)
+                let natural = 216.0 * l.w.to_f32() / l.h.to_f32()
+                let tall = 216.0 * fit * std.num.clamp(want / natural * 1.12, 1.12, 1.62)
+                placed(mut v, "name$i", x, q.y + y) { mut v => v.image_inked("letters", ui.Size { w: want, h: tall }, l.id, ui.Inked { ink: p.name.scale_alpha(there), slope: q.slope(), left: q.left(y) - x, right: q.right(y) - x }) }
+            }
+            if s.print("$key/body") is .Some(body) { on_paper(mut v, "body$i", body.id, t, q, p.body, q.left(0.0), q.right(0.0)) }
+            if s.print("$key/ink") is .Some(ink) { on_paper(mut v, "ink$i", ink.id, t, q, k.black, q.left(0.0), q.right(0.0)) }
+        }
+        placed(mut v, "feet", 0.0, top) { mut v =>
+            v.canvas("feet", ui.Size { w: wide, h: high }) { mut c, _t =>
+                for i in 0..n {
+                    let q = boards[i]
+                    let foot = between(100.0, std.num.min(if s.poised == .Some(i) { 390.0 } else { 270.0 }, q.h * 0.55), far)
+                    let (y0, y1, y2) = (q.h - foot, q.h - foot * between(0.55, 0.4, far), q.h)
+                    let (none, full) = (paints[i].ground.with_alpha(0.0), paints[i].ground)
+                    let y = q.y - top
+                    c.tri(pt(q.left(y0), y + y0), pt(q.right(y0), y + y0), pt(q.right(y1), y + y1), none, none, full, 0)
+                    c.tri(pt(q.left(y0), y + y0), pt(q.right(y1), y + y1), pt(q.left(y1), y + y1), none, full, full, 0)
+                    shape(mut c, [pt(q.left(y1), y + y1), pt(q.right(y1), y + y1), pt(q.right(y2), y + y2), pt(q.left(y2), y + y2)], full)
+                }
+                // A black gap between two, which also hides that shapes end hard.
+                for i in 0..n {
+                    let q = boards[i]
+                    let y = q.y - top
+                    if !q.last { c.line(pt(q.right(0.0) - 3.0, y - 2.0), pt(q.right(q.h) - 3.0, y + q.h + 2.0), ui.canvas.StrokeStyle { width: 6.0 * far, ink: k.black }) }
+                    if y > 1.0 && q.first && far > 0.9 { c.line(pt(0.0, y), pt(wide, y), ui.canvas.StrokeStyle { width: 6.0, ink: k.black }) }
+                }
+            }
+        }
+        // What reaches out of one poster lies over the next.
+        for i in 0..n {
+            let q = boards[i]
+            let f = champion_of(s.figure(i)) ?? continue
+            let c = hermes.CHAMPIONS[f]
+            let t = stands[i]
+            if c.to <= c.from || q.last || s.poised == .Some(i + 1) || far < 0.98 { continue }
+            // It must not lie over what is said on the next one.
+            if t.top + c.to * t.scale > q.h - foot_high(scenes[i + 1], boards[i + 1]) - 8.0 { continue }
+            let key = s.print_of(i, "loud")
+            let (y0, y1) = (std.num.max(t.top + c.from * t.scale, 0.0), std.num.min(t.top + c.to * t.scale, q.h))
+            let (w, h) = (1000.0 * t.scale, 1064.0 * t.scale)
+            let x0 = q.right(y1) - 8.0
+            if x0 <= t.left || y1 <= y0 { continue }
+            let room = t.left + w - x0
+            for (name, ink) in [("body", paints[i].body), ("ink", k.black)] {
+                if s.print("$key/$name") is .Some(p) {
+                    placed(mut v, "over$i$name", x0, q.y + y0) { mut v =>
+                        v.image_inked("figure", ui.Size { w: room, h: y1 - y0 }, p.id, ui.Inked { ink, u0: (x0 - t.left) / w, v0: (y0 - t.top) / h, u1: 1.0, v1: (y1 - t.top) / h, slope: q.slope(), left: q.right(y0) - 7.0 - x0, right: 4000.0 })
+                    }
+                }
+            }
+        }
+        placed(mut v, "print", 0.0, top) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v => grain(mut v, s, wide, high, there) } }
+        if s.at_home() && there > 0.0 { v.stack("captions", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: there }) }) { mut v => for i in 0..n { caption(mut v, s, i, boards[i], scenes[i], paints[i], k) } } }
+    }
+}
+
+/// How large the state of an agent is written on its poster.
+priv fn state_size(q: Board) -> f32 { std.num.min(58.0, (q.w - 64.0) * 0.27) }
+/// Whether what is asked can be answered beside the words rather than below them.
+priv fn answers_beside(x: hermes.Scene, q: Board) -> bool { x.asks.is_some() && q.w > 494.0 }
+/// How high what is said at the foot of a poster is.
+priv fn foot_high(x: hermes.Scene, q: Board) -> f32 { head_high(state_size(q)) + 50.0 + if x.asks.is_some() && !answers_beside(x, q) { 56.0 } else { 0.0 } }
+
+/// What is said at the foot of a poster.
+priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene, p: Paint, k: Ink) {
+    let left = q.left(q.h) + if q.first { 34.0 } else { 34.0 }
+    let w = q.right(q.h) - left - 30.0
+    if w < 60.0 { return }
+    // All of the poster leads to its agent.
+    sized(mut v, "hit$i", std.num.max(q.x, 0.0), q.y, q.w, q.h) { mut v =>
+        v.on_click(.Enter { shelf: i })
+        v.on_input { move e => match e.kind {
+            .Move => if s.poised != .Some(i) { .Send(.Poise { at: .Some(i) }) } else { .Pass }
+            .Leave => if s.poised == .Some(i) { .Send(.Poise { at: .None }) } else { .Pass }
+            _ => .Pass
+        } }
+    }
+    let size = state_size(q)
+    let tall: f32 = 210.0
+    sized(mut v, "words$i", left, q.y + q.h - tall - 22.0, w, tall) { mut v =>
+        v.col("words", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            if s.poised == .Some(i) {
+                v.col("last", ui.Box { pad: side(0.0, 0.0, 0.0, 12.0), style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+                    for (at, note) in s.desk.book.recent(i, 3) {
+                        let c = s.desk.book.chat(at)
+                        v.col("r-${c.id}", ui.Box { h: .Fixed { pt: 27.0 } }) { mut v =>
+                            v.on_click(.Look { who: s.desk.book.who(at) })
+                            hair(mut v, "line", p.text.scale_alpha(0.3))
+                            v.row("row", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                                label(mut v, "title", c.title, words(PLAINLY, STRONG, p.text))
+                                v.text("note", note, v.style(words(SMALL, MEDIUM, p.soft)))
+                            }
+                        }
+                    }
+                }
+            }
+            let beside = answers_beside(x, q)
+            v.row("foot", ui.Box { align: .End, gap: 20.0 }) { mut v =>
+                v.col("how", ui.Box {}) { mut v =>
+                    v.row("state", ui.Box { h: .Fixed { pt: head_high(size) }, align: .Center, gap: 14.0 }) { mut v =>
+                        v.text_box("word", x.word.upper(), .Hug, .Fixed { pt: head_high(size) }, v.style(words(size, HEAD, p.text)))
+                        if x.time.len() > 0 && w > 230.0 { v.text_box("time", x.time, .Hug, .Fixed { pt: head_high(size) }, v.style(words(size, HEAD, p.text.scale_alpha(0.42)))) }
+                    }
+                    v.row("about", ui.Box { h: .Fixed { pt: 28.0 }, align: .End, gap: 8.0 }) { mut v =>
+                        if x.asks is .Some(q) && q.command.len() > 0 {
+                            v.text("wants", "wants to run", v.style(words(19.0, FELL, p.soft)))
+                            label(mut v, "command", hermes.first_line(q.command, 90), words(13.0, MONO, p.text))
+                        } else { label(mut v, "line", x.line, words(19.0, FELL, p.soft)) }
+                    }
+                    if x.asks is .Some(q) && !beside && x.who is .Some(who) { v.row("answers", ui.Box { pad: side(0.0, 12.0, 0.0, 0.0) }) { mut v => slabs(mut v, who, q, k) } }
+                }
+                if x.asks is .Some(q) && beside && x.who is .Some(who) { v.row("answers", ui.Box { w: .Hug }) { mut v => slabs(mut v, who, q, k) } }
+                if s.rescue(i).len() > 0 { v.row("answers", ui.Box { w: .Hug }) { mut v => v.row("slabs", ui.Box { w: .Hug }) { mut v => slab(mut v, "start", s.rescue(i), true, .Reach { shelf: i }, k.bone, k.black) } } }
+            }
+        }
+    }
+}
+
+/// Leave given or refused, in the loud look: black on bone.
+priv fn slabs(mut v: ui.View<Msg>, who: hermes.Who, q: hermes.Question, k: Ink) {
+    v.row("slabs", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+        let yes = q.choices.find(|x| x == "once") ?? "once"
+        let all: Vec<(str, str, bool, Msg)> = if q.approval { [("yes", "Allow", true, .Settle { who: who.clone(), question: q.id.clone(), choice: yes }), ("no", "Refuse", false, .Settle { who: who.clone(), question: q.id.clone(), choice: "deny" })] } else { [("answer", "Answer", true, .Look { who: who.clone() })] }
+        for (key, text, first, m) in all { slab(mut v, key, text, first, m.clone(), k.black, k.bone) }
+    }
+}
+
+/// A button in the font for headlines.
+fn slab(mut v: ui.View<Msg>, key: str, text: str, first: bool, move m: Msg, dark: ui.Color, light: ui.Color) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 44.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if first { dark } else { ui.Color.clear() }), hover_bg: .Some(if first { rgb(0xda1530) } else { dark }), border: .Some(dark), hover_border: .Some(if first { rgb(0xda1530) } else { dark }), border_w: 2.0, pad: side(16.0, 0.0, 16.0, 0.0) }) }) { mut v =>
+        v.on_click(move m)
+        v.text("text", text.upper(), v.style(ui.Style { hover_color: .Some(if first { dark } else { light }), inherit_hover: true, ..words(27.0, HEAD, if first { light } else { dark }) }))
+    }
+}
+
+/// Beside a chat the posters are plates, one below the other.
+priv fn plates(mut v: ui.View<Msg>, s: State, k: Ink) {
+    v.stack("plates", ui.Box { h: .Fill }) { mut v =>
+        let n = s.desk.book.shelves.len()
+        let host = s.desk.host()
+        // The one that is looked at lies over the others and over the list.
+        for i in [i for i in 0..n if i != host] { plate(mut v, s, i, false, k) }
+        if host < n { plate(mut v, s, host, true, k) }
+        placed(mut v, "print", 0.0, s.cut().bar) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: s.cut().rail }, h: .Fixed { pt: s.high() } }) { mut v => grain(mut v, s, s.cut().rail, if n > 0 { std.num.min(s.at_plate(0).h * n.to_f32(), s.high()) } else { 0.0 }, 0.9) } }
+    }
+}
+
+priv fn plate(mut v: ui.View<Msg>, s: State, i: u64, on: bool, k: Ink) {
+    let t = s.at_plate(i)
+    let x = s.desk.book.scene(i)
+    let p = paint_of(x.mood)
+    let ground = eased(mut v, "ground$i", p.ground)
+    let w = v.spring("wide$i", if on { t.w + 10.0 } else { t.w }, ui.motion.SETTLE)
+    let key = s.print_of(i, "loud")
+    sized(mut v, "p$i", t.x, t.y, w, t.h + 1.0) { mut v =>
+        v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ground) }) })
+        for (name, ink) in [("body", p.body), ("ink", k.black)] { if s.print("$key/rail/$name") is .Some(q) { v.image_inked(name, ui.Size { w: t.w, h: t.h }, q.id, ui.Inked { ink }) } }
+        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            v.rect("fade", ui.Box { h: .Fixed { pt: std.num.min(44.0, t.h * 0.3) }, style: v.style(ui.Style { gradient: fade(ground.with_alpha(0.0), ground, true) }) })
+            v.col("words", ui.Box { style: v.style(ui.Style { bg: .Some(ground) }), pad: side(11.0, 0.0, 6.0, 9.0) }) { mut v =>
+                let name = hermes.short_name(s.desk.book.shelves[i].agent.title)
+                headline(mut v, "name", name, fitting(mut v, name, 35.0, t.w - 20.0), .Fill, p.text)
+                label(mut v, "how", if x.time.len() > 0 { x.time } else { shortly(x) }, words(TINY, STRONG, p.text))
+            }
+        }
+    }
+}

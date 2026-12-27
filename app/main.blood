@@ -4,6 +4,7 @@
 ///     khorne --check                         says what of Hermes can be reached
 ///     khorne --demo SCENE                    the window with made-up agents and chats
 ///     khorne --demo SCENE --shot FILE        the same as a picture (PNG), without a window
+///     khorne --demo SCENE --film SCRIPT      the same as a film, without a window; see film.blood
 ///     khorne --tell FILE                     the window, which writes to a file what is on it (for tests)
 ///
 /// HERMES_HOME names another folder than ~/.hermes, KHORNE_HERMES another `hermes` command.
@@ -21,7 +22,7 @@ priv shareable extern service Bell {
     fn ring(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
 }
 
-struct Options { sized: bool = false, check: bool = false, demo: Option<str> = .None, shot: Option<str> = .None, tell: Option<str> = .None, w: f32 = 1240.0, h: f32 = 820.0 }
+struct Options { sized: bool = false, check: bool = false, demo: Option<str> = .None, shot: Option<str> = .None, film: Option<str> = .None, tell: Option<str> = .None, w: f32 = 1240.0, h: f32 = 820.0 }
 
 priv fn options() -> Option<Options> needs { std.sys.Env } {
     let o = Options {}
@@ -38,6 +39,7 @@ priv fn options() -> Option<Options> needs { std.sys.Env } {
         match args[i] {
             "--demo" => o.demo = .Some(x)
             "--shot" => o.shot = .Some(x)
+            "--film" => o.film = .Some(x)
             "--tell" => o.tell = .Some(x)
             "--size" => {
                 let parts = [p.clone() for p in x.split("x")]
@@ -89,6 +91,51 @@ priv fn copy_marked(s: State, mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = sh.clipboard_write(text)
 }
 
+/// What is to be done for a figure that is wanted: which files it is made of, and where its light is.
+fn order(s: State, w: Want) -> Option<hermes.Print> needs { Shell } {
+    if w.layer is .Grain { return .Some(hermes.Print { key: w.name.clone(), layer: .Grain, files: Vec.new(), w: w.w, h: w.h }) }
+    let files: Vec<Vec<u8>> = Vec.new()
+    let own = champion_of(w.figure).is_none()
+    if own { files = [f.1.clone() for f in s.faces if "$OWN:${f.0}" == w.figure] } else {
+        let parts: Vec<str> = if w.layer is .Sky { ["sky"] } else { ["body", "ink"] }
+        for part in parts {
+            let name = "${w.figure.replace("~", "")}-$part.webp"
+            let small = std.buf.filled<u8>(1, 0u8)
+            let n = Shell.asset(std.bytes.of_str(name).view_of(), mut std.buf.slice_mut<u8>(mut small, 0, 1))
+            let into = std.buf.filled<u8>(n, 0u8)
+            let _ = Shell.asset(std.bytes.of_str(name).view_of(), mut std.buf.slice_mut<u8>(mut into, 0, n))
+            files.push([into[i] for i in 0..n])
+        }
+    }
+    if files.len() == 0 { return .None }
+    let (x, y) = face_at(w.figure)
+    // The light comes from the left, and a little from above.
+    .Some(hermes.Print { key: w.name.clone(), layer: w.layer, files, own, flip: w.figure.ends_with("~"), x: x - 26.0, y: y - 18.0, reach: w.reach, left: w.left, top: w.top, wide: w.wide, tall: w.tall, w: w.w, h: w.h })
+}
+
+/// How many pixels of the screen a point has, before khorne's own zoom.
+fn pixels_of(sh: ui.Window) -> f32 needs { ui.WindowHost } { if sh.window_display() is .Some(d) && d.scale > 0.0 { d.scale } else { 1.0 } }
+
+/// Puts a figure that was made on the graphics card, in the place of the one before.
+fn hang(mut s: State, mut sh: ui.Window, name: str, w: u32, h: u32, pixels: Vec<u8>) needs { ui.WindowHost } {
+    let id = sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64())
+    for old in s.take_print(name, id, w.to_u64(), h.to_u64()) { sh.release_image(old) }
+}
+
+/// Draws the names that are wanted as large as on a poster.
+fn letter(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Shell } {
+    for name in std.mem.take(mut s.to_letter) {
+        let small = std.buf.filled<u8>(1, 0u8)
+        let size = Shell.letters(std.bytes.of_str(name).view_of(), 260, mut std.buf.slice_mut<u8>(mut small, 0, 1))
+        let (w, h) = (size >> 32, size & 0xffff_ffff)
+        if w == 0 || h == 0 { continue }
+        let into = std.buf.filled<u8>(w * h * 4, 0u8)
+        let _ = Shell.letters(std.bytes.of_str(name).view_of(), 260, mut std.buf.slice_mut<u8>(mut into, 0, w * h * 4))
+        let id = sh.upload_image(std.buf.slice<u8>(into, 0, w * h * 4), w, h)
+        for old in s.take_print("letters/$name", id, w, h) { sh.release_image(old) }
+    }
+}
+
 /// Runs until the window is closed. `slow` is for errands that take a program and its time, such as pages
 /// of paper and of the web; `asked` for those that wait for a person.
 priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Request>, heard: std.sync.Channel<hermes.Heard>, errands: std.sync.Channel<hermes.Errand>, slow: std.sync.Channel<hermes.Errand>, asked: std.sync.Channel<hermes.Errand>, fetched: std.sync.Channel<hermes.Fetched>, strokes: std.sync.Channel<Stroke>, echoes: std.sync.Channel<Echo>, host: std.sync.Atomic<u64>, tell: Option<str>, memory: str, full: bool) -> bool
@@ -96,21 +143,11 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
 {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
-    if (try std.sys.Fs.exists(FAMILY_FILE)).ok() ?? false {
-        r.font(PLAIN, FAMILY, 0)
-        r.font(MEDIUM, FAMILY, 1)
-        r.font(STRONG, FAMILY, 2)
-        r.font(SLANTED, if (try std.sys.Fs.exists(SLANTED_FILE)).ok() ?? false { SLANTED_FILE } else { FAMILY }, 0)
-    } else {
-        r.font(PLAIN, "sans-serif", 0)
-        r.font(MEDIUM, "sans-serif", 1)
-        r.font(STRONG, "sans-serif", 2)
-        r.font(SLANTED, "sans-serif", 0)
-    }
+    for (face, file) in FONTS { r.font(face, file, 0) }
     let ready = false
     let framed = false
     let missed: u64 = 0
-    let told = ""
+    let (told, places) = ("", "")
     let drawn_at: u64 = 100
     let kept = s.habits()
     let kept_at = std.sync.wait_clock_ns()
@@ -161,7 +198,14 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                 let _ = h.keep(memory)
             }
         }
-        let _ = r.with_window(.Main) { mut sh => host.store(sh.host_handle(), .SeqCst) }
+        let _ = r.with_window(.Main) { mut sh =>
+            host.store(sh.host_handle(), .SeqCst)
+            let dots = pixels_of(sh) * s.zoom.to_f32() / 100.0
+            if dots != s.dots {
+                s.dots = dots
+                s.arrange()
+            }
+        }
         let news = false
         let handle = host.load(.SeqCst)
         if handle != 0 {
@@ -207,6 +251,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             if f is .Chosen { paths } { s.take_files(paths) }
             if f is .Sought { query, paths, .. } { s.hear_files(query, paths) }
             if f is .Sifted { query, hits } { s.hear_hits(query, hits) }
+            if f is .Engraved { key, w: pw, h: ph, pixels } { let _ = r.with_window(.Main) { mut sh => hang(mut s, mut sh, key, pw, ph, pixels) } }
             s.bench.hear(f)
             news = true
         }
@@ -219,16 +264,13 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             s.tick_term(std.sync.wait_clock_ns())
         }
         for (name, file) in std.mem.take(mut s.desk.faces) {
-            let .Ok(p) = try image.decode(file.view_of(), image.Caps.default()) else { continue }
-            let _ = r.with_window(.Main) { mut sh =>
-                let id = sh.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())
-                if !id.is_none() {
-                    s.faces.retain(|f| f.0 != name)
-                    s.faces.push((name.clone(), id))
-                }
-            }
+            let times = if s.faces.find_index(|f| f.0 == name) is .Some(i) { s.faces[i].2 } else { 0 }
+            s.faces.retain(|f| f.0 != name)
+            s.faces.push((name.clone(), file.clone(), times + 1))
             news = true
         }
+        if s.to_letter.len() > 0 { let _ = r.with_window(.Main) { mut sh => letter(mut s, mut sh) } }
+        for w in std.mem.take(mut s.wanted) { if order(s, w) is .Some(p) { let _ = errands.send(.Engrave(p)) } }
         for text in std.mem.take(mut s.new_emoji) {
             let n = EMOJI_PX * EMOJI_PX * 4
             let pixels = std.buf.filled<u8>(n, 0u8)
@@ -251,6 +293,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
         }
         if r.find_slot(.Main) is .Some(ix) && r.take_slot(ix) is .Some(slot) {
             if s.settle(slot.session.scene) { news = true }
+            if tell.is_some() { places = s.places(slot.session.scene) }
             for t in std.mem.take(mut s.touches) {
                 touch_text(mut s, slot.session.scene, t, slot.sh)
                 news = true
@@ -275,9 +318,12 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             let _ = r.send(mut s, .Main, .Nothing) { mut st, move _m, mut cmds => for (ms, x) in std.mem.take(mut st.later) { cmds.after(std.time.millis(ms), x.clone()) } }
         }
         if news { r.invalidate(.Main) }
-        if tell is .Some(path) && s.told() != told {
-            told = s.told()
-            let _ = try std.sys.write_text(path, told)
+        if tell is .Some(path) {
+            let now = "${s.told()}\n$places"
+            if now != told {
+                told = now
+                let _ = try std.sys.write_text(path, told)
+            }
         }
     }
 }
@@ -417,6 +463,10 @@ pub fn main() -> u8 {
             return 2
         }
         if o.check { return check(place()) }
+        if o.film is .Some(path) {
+            let script = (try std.sys.Fs.read_text(path)).ok() ?? return 2
+            return if film(o.demo ?? "home", script, o.w, o.h) { 0 } else { 2 }
+        }
         if o.shot is .Some(path) { return if picture(o.demo ?? "chat", path, o.w, o.h) { 0 } else { 2 } }
         run(o)
     }

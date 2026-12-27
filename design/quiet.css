@@ -1,0 +1,101 @@
+/* Champions, the quiet look.
+   The same rooms with the lights down. The ground is always dark, and an agent's state is the light that falls
+   on its champion: embers at rest, blood at work, bone when it needs you. Nothing else is ever that bright.
+   Large type is kept for names and titles; everything else is plain text on hairlines. */
+
+.quiet{--hair:#2a171b;--faint:#8f7c75;--lift:#1c0c10;background:#0a0506}
+
+/* ---------------------------------------------------------------- top bar */
+.quiet .bar{height:40px;background:none}
+.quiet .bar .home{width:auto;padding:0 6px 0 24px;font-size:21px;color:var(--bone)} .quiet .bar .home:hover{background:none;color:var(--blood)}
+.quiet .bar .sum{padding:0 16px;gap:16px}
+.quiet .key{border-color:var(--hair);color:var(--faint)}
+
+/* ---------------------------------------------------------------- the light on them */
+.quiet .plate[data-s=work]{--plate:#0a0506;--lit:#e42440;--mid:#8f1125;--low:#0a0506;--tone:#ea2f48;--text:var(--bone);--soft:var(--dust)}
+.quiet .plate[data-s=ask]{--plate:#0a0506;--lit:#f4e9d8;--mid:#8f7e6d;--low:#0a0506;--tone:#f4e9d8;--text:var(--bone);--soft:#cbb9a6}
+.quiet .plate[data-s=rest]{--plate:#0a0506;--lit:#6a1828;--mid:#2f0c14;--low:#0a0506;--tone:#8f7c75;--text:#a3928a;--soft:var(--faint)}
+.quiet .plate .sky,.quiet .plate .name{opacity:0}
+.quiet .plate .foot::before,.quiet .plate .hint,.quiet .plate .tide{display:none}
+.quiet .plate .fig{animation:none!important}
+.quiet .fig i{background:#0a0506!important;-webkit-mask:var(--art-ink) 0 0/100% 100%;mask:var(--art-ink) 0 0/100% 100%}
+.quiet.home .plate .cut{-webkit-mask:linear-gradient(90deg,transparent,#000 90px,#000 calc(100% - 90px),transparent),linear-gradient(#000 54%,transparent 80%);-webkit-mask-composite:source-in;mask:linear-gradient(90deg,transparent,#000 90px,#000 calc(100% - 90px),transparent),linear-gradient(#000 54%,transparent 80%);mask-composite:intersect}
+.quiet.home .plate::after{content:"";position:absolute;left:0;top:22px;bottom:26px;width:1px;background:var(--hair)} .quiet.home .plate:first-child::after{display:none}
+
+.quiet.home .plate .foot{padding:0 40px;height:246px;justify-content:flex-start}
+.foot .nm{display:none} .quiet .foot .nm{display:block;width:100%;font-size:98px;line-height:.8;color:var(--tone);transition:color .6s}
+.quiet .foot .full{gap:0}
+.quiet .foot .say1{flex:0 0 100%;min-width:0;margin-top:15px}
+.quiet .foot .state,.quiet .foot .state .t{font:600 14.5px/1 Hanken;text-transform:none} .quiet .foot .state{gap:7px;color:var(--tone)} .quiet .foot .state .t{opacity:.8}
+.quiet .foot .doing{font-size:18.5px;margin-top:7px;color:var(--soft)!important}
+.quiet .foot .cmd{color:var(--bone);font-weight:500}
+.quiet .foot .acts{margin-top:16px}
+.quiet .foot .last{order:3;max-height:90px;opacity:1;margin:14px 0 0}
+.quiet .foot .last span{font-size:13.8px;font-weight:500;line-height:26px;color:var(--text);border-color:var(--hair)} .quiet .foot .last em{opacity:.7}
+.quiet .plate[data-s=ask] .last{display:none}
+.quiet .act{font:650 14px/1 Hanken;text-transform:none;letter-spacing:0;height:36px;padding:0 15px;gap:10px} .quiet .act kbd{opacity:.55}
+.quiet .act.yes{background:var(--bone);color:var(--ink)} .quiet .act.no{box-shadow:inset 0 0 0 1px #6b5850;color:var(--bone)} .quiet .act:hover{background:var(--blood);color:var(--ink);box-shadow:none}
+
+/* and in the rail: a small picture of each, its name under it */
+.quiet.chat .plate .bg{background:#160a0d}
+.quiet.chat .plate .foot{top:100%;bottom:auto;padding:8px 0 0;text-align:center;overflow:visible}
+.quiet.chat .plate .foot .slim{padding:0} .quiet.chat .plate .foot .slim::before{display:none}
+.quiet .foot .slim .n{font:600 12.3px/1 Hanken;text-transform:none;color:var(--dust)} .quiet .plate.is .slim .n{color:var(--bone)}
+.quiet .foot .slim .s{font:500 11.3px/1 Hanken;letter-spacing:0;color:var(--tone);margin-top:5px;white-space:nowrap}
+.quiet.chat .plate.is::before{content:"";position:absolute;left:-12px;top:0;bottom:0;width:3px;background:var(--bone)}
+
+/* ---------------------------------------------------------------- the list */
+.quiet .list{left:88px;top:40px;width:284px;background:none;border:solid var(--hair);border-width:0 1px}
+.quiet .list .who{font-size:58px;padding:22px 20px 0}
+.quiet .list .about{padding:9px 20px 16px;color:var(--faint)}
+.quiet .list .new{height:39px;padding:0 20px;background:none;color:var(--bone);border:solid var(--hair);border-width:1px 0;font:600 14px/1 Hanken;text-transform:none;letter-spacing:0} .quiet .list .new:hover{background:var(--lift)} .quiet .list .new .key{border-color:var(--hair);color:var(--faint);text-transform:none}
+.quiet .list .filter{padding:0 20px} .quiet .list .filter input::placeholder{color:var(--faint)}
+.quiet .rows h4{font:600 12.3px/1 Hanken;letter-spacing:0;text-transform:none;color:var(--faint);padding:14px 20px 7px} .quiet .rows h4::after{background:var(--hair)}
+.quiet .row{padding:0 20px;color:#d2c4b7} .quiet .row time{color:var(--faint)} .quiet .row:hover{background:#140a0c}
+.quiet .row.is,.quiet .row.ask{background:var(--lift);color:#fbf1e3;font-weight:600} .quiet .row.is time{color:var(--dust)}
+.quiet .row.is::after{left:0;right:auto;width:3px;background:var(--blood);clip-path:none} .quiet .row.ask::after{background:var(--bone)}
+.quiet .beat{color:var(--blood)} .quiet .list .end{padding:0 20px 16px;color:var(--faint)}
+
+/* ---------------------------------------------------------------- the talk */
+.quiet .talk{left:372px;top:40px;width:576px}
+.quiet .talk header{padding:26px 36px 0} .quiet .talk h1{font-size:46px} .quiet .talk .sub{color:var(--faint)}
+.quiet .flow{padding-right:36px} .quiet .turn{grid-template-columns:138px 1fr}
+.quiet .side{color:var(--faint)} .quiet .side .caps{font:600 12.3px/1.3 Hanken;letter-spacing:0;text-transform:none;color:var(--dust)}
+.quiet .steps li{color:var(--faint)} .quiet .steps li b{color:var(--faint)} .quiet .steps li.now b{color:var(--bone)} .quiet .steps li::after{background:#3c1a21} .quiet .steps li.now::after{background:var(--blood)}
+.quiet .you .said{background:var(--lift);color:#fbf1e3;font:500 15.6px/1.5 Hanken;padding:10px 16px 11px;clip-path:none}
+.quiet .prose th{font:600 12.3px/1 Hanken;letter-spacing:0;text-transform:none;color:var(--faint);border-bottom:1px solid #54313a} .quiet .prose td{border-color:var(--hair)}
+.quiet .prose pre{background:#150a0d;border-left:0}
+.quiet .leave{background:#120a0a;color:var(--bone);box-shadow:inset 0 0 0 1.5px var(--bone);clip-path:none;padding:17px 19px 18px}
+.quiet .leave .big{font-size:35px} .quiet .leave p{color:var(--dust);margin:7px 0 11px} .quiet .leave pre{background:var(--lift);color:var(--bone);font-weight:500;font-size:13.4px}
+
+/* ---------------------------------------------------------------- a chat that has not begun */
+.quiet.fresh .talk,.quiet.fresh .say{width:1068px!important}
+.quiet .wait{bottom:88px;background:#0a0506;animation:none;--lit:#e42440;--mid:#8f1125;--low:#0a0506}
+.quiet .wait .fig b{background:radial-gradient(ellipse 620px 760px at var(--lx) var(--ly),var(--lit) 8%,var(--mid) 40%,var(--low) 76%)} .quiet .wait .fig svg{display:none} .quiet .wait .fig{-webkit-mask:linear-gradient(#000 52%,transparent 80%);mask:linear-gradient(#000 52%,transparent 80%)}
+.quiet .wait h1{left:36px;bottom:184px;font-size:92px;color:var(--bone)}
+.quiet .try{left:36px;bottom:42px;width:330px;flex-direction:column;gap:0} .quiet .try button{background:none;color:var(--dust);font-weight:500;padding:0;line-height:38px;border-top:1px solid var(--hair)} .quiet .try button:hover{background:none;color:var(--bone)}
+
+/* ---------------------------------------------------------------- writing */
+.quiet .say{background:none}
+.quiet.home .say{box-shadow:inset 0 1px var(--hair)} .quiet.home .say .box{padding-left:40px}
+.quiet .say .to{font-size:46px;color:var(--bone)} .quiet .say .to small{font-size:18.5px;vertical-align:12px;margin-right:10px;color:var(--faint)}
+.quiet .say input{font-size:20px;height:44px} .quiet .say input::placeholder{color:var(--faint)}
+.quiet .say .opts{color:var(--faint);margin-top:1px}
+.quiet .say .send{width:44px!important;height:44px;margin:auto 40px auto 0;padding:0!important} .quiet .say .send svg{width:50%!important}
+.quiet.chat .say .box{padding-left:36px;border-color:var(--hair)} .quiet.chat .say .box{margin-right:-76px;padding-right:76px} .quiet.chat .say input{font-size:15.6px;height:38px} .quiet.chat .say .send{width:36px!important;height:36px;margin-right:36px}
+
+/* ---------------------------------------------------------------- the paper, at night */
+.quiet .paper{left:948px;top:40px;background:#0f0809;color:#e4d8c9;clip-path:polygon(0 0,100% 0,100% 100%,0 100%);padding:0 40px;border-left:1px solid var(--hair)}
+.quiet .paper nav{margin:0;color:var(--faint)} .quiet .paper nav b{color:var(--bone);font-weight:650} .quiet .paper nav i{color:#f0465d}
+.quiet .paper h2{font-size:58px;margin-top:20px;color:var(--bone)} .quiet .paper h2 br{display:none} .quiet .paper .meta{color:var(--faint);margin:11px 0 22px}
+.quiet .paper h3{font:650 15.4px/1.2 Hanken;text-transform:none;color:var(--bone);margin:24px 0 7px}
+.quiet .paper th{font:600 12.3px/1 Hanken;letter-spacing:0;text-transform:none;color:var(--faint);border-bottom:1px solid #54313a} .quiet .paper td{border-color:var(--hair)}
+.quiet .diff{margin:0 -40px} .quiet .diff .a{background:var(--lift);color:#fbf1e3} .quiet .diff .d{color:#a95863}
+.quiet .grain{opacity:0}
+
+/* ---------------------------------------------------------------- finding */
+.quiet .seek{inset:40px 0 0 0;background:#0a0506fa;padding:92px 300px}
+.quiet .seek input{font-size:66px;height:70px;border-bottom:1px solid #54313a}
+.quiet .seek h4{font:600 12.3px/1 Hanken;letter-spacing:0;text-transform:none;color:var(--faint);margin:26px 0 7px}
+.quiet .seek .hit{grid-template-columns:78px 1fr auto;padding:7px 16px} .quiet .seek .hit .big{font:500 13.8px/1 Hanken;text-transform:none;color:var(--faint)} .quiet .seek .hit b{font-size:15.6px} .quiet .seek .hit em{font-size:17px} .quiet .seek .hit mark{color:#f0465d}
+.quiet .seek .hit.is,.quiet .seek .hit:hover{background:var(--lift);color:var(--bone);box-shadow:inset 3px 0 var(--blood)} .quiet .seek .hit.is *,.quiet .seek .hit:hover *{color:inherit}

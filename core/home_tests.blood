@@ -13,52 +13,56 @@ priv fn two_agents() -> Book {
     b
 }
 
-/// The page, a line each.
-priv fn page(b: Book, most: u64 = 20) -> Vec<str> {
-    [match x {
-        .Head { text, more, .. } => if more > 0 { "# $text +$more" } else { "# $text" }
-        .Chat { at, note, .. } => "${b.chat(at).id} $note"
-        .Job { shelf, n, note } => "${b.shelves[shelf].jobs[n].name} $note"
-    } for x in b.first_page(most)]
+/// A scene in one line.
+priv fn told(b: Book, shelf: u64 = 0) -> str {
+    let s = b.scene(shelf)
+    "${"${s.mood}".replace("Mood.", "")}: ${s.word}|${s.time}|${s.line}|${if s.who is .Some(w) { w.chat } else { "" }}"
 }
 
 test "how an agent is, most pressing first" {
     let b = two_agents()
-    assert b.standing(0) == Standing { mood: .Resting, text: "Nothing yet" }
+    assert told(b) == "Resting: At rest||nothing yet|"
     b.shelves[0].chats = [said("a", 30), said("b", 5)]
-    assert b.standing(0) == Standing { mood: .Resting, text: "Quiet since 14:20" }
+    assert told(b) == "Resting: At rest||nothing since 14:20|"
     b.shelves[0].news.push("a")
-    assert b.standing(0) == Standing { mood: .Done, text: "1 new answer" }
-    b.shelves[0].chats[1].doing = .Working { since: DEMO_NOW - 48 }
-    assert b.standing(0) == Standing { mood: .Working, text: "Working, 48s" }
+    b.shelves[0].chats[0].reply = "**Done.** All of it.\nAnd more"
+    assert told(b) == "Done: 1 new answer||Done. All of it. And more|a"
+    b.shelves[0].chats[1].doing = .Working { since: DEMO_NOW - 163 }
+    assert told(b) == "Working: At work|02:43|Chat b|b"
     b.shelves[0].chats[0].doing = .Waiting { since: DEMO_NOW - 60 }
-    assert b.standing(0).mood is .Asking
+    assert told(b) == "Asking: Needs you||Chat a|a"
+    b.shelves[0].wants.push(("a", Question { id: "q", generation: 1, approval: false, text: "Which of the two?", command: "", choices: Vec.new() }))
+    assert told(b) == "Asking: Needs you||Which of the two?|a" && b.scene(0).asks.is_some()
     b.shelves[0].reach = .Down { absent: true }
-    assert b.standing(0) == Standing { mood: .Away, text: "Not connected" }
+    b.shelves[0].why = "Hermes is not running"
+    assert told(b) == "Away: Not connected||Hermes is not running|"
 }
 
-test "a page has what needs somebody first, and what is planned" {
+test "who rests says what comes next" {
     let b = two_agents()
-    b.shelves[0].chats = [said("a", 30), Chat { doing: .Working { since: DEMO_NOW - 100 }, ..said("b", 0) }, said("new", 2)]
-    b.shelves[1].chats = [Chat { doing: .Waiting { since: DEMO_NOW - 60 }, ..said("ask", 1) }]
-    b.shelves[0].news.push("new")
-    b.shelves[1].jobs = [Job { id: "1", name: "Letter", at: DEMO_NOW + 13 * 3600, local: DEMO_NOW + 13 * 3600 }, Job { id: "2", name: "Never", at: 0, local: 0 }]
-    assert page(b) == ["# Needs you", "ask 1m", "# Working", "b 1m", "# New", "new 17:20", "# Coming up", "Letter tomorrow 08:20"]
-    assert b.summary() == "1 chat needs you, 1 is being worked on, 1 new answer."
-    // What has no room is counted.
-    assert page(b, 5) == ["# Needs you", "ask 1m", "# Working", "b 1m"]
+    b.shelves[1].jobs = [Job { id: "2", name: "Never", at: 0, local: 0 }, Job { id: "3", name: "Later", at: DEMO_NOW + 20 * 3600, local: DEMO_NOW + 20 * 3600 }, Job { id: "1", name: "Letter", at: DEMO_NOW + 13 * 3600, local: DEMO_NOW + 13 * 3600 }]
+    assert told(b, 1) == "Resting: At rest||next Letter, tomorrow 08:20|"
+    b.shelves[1].jobs = [Job { id: "1", name: "Letter", at: DEMO_NOW + 40 * 3600, local: DEMO_NOW + 40 * 3600 }]
+    assert told(b, 1) == "Resting: At rest||nothing yet|"
 }
 
-test "a quiet page has what could be gone on with" {
+test "what could be gone on with, without runs nobody typed" {
     let b = two_agents()
-    b.shelves[0].chats = [said("a", 30), said("b", 5), Chat { source: "cron", ..said("c", 1) }]
-    b.shelves[1].chats = [said("d", 100)]
-    assert page(b) == ["# Pick up where you left off", "b 14:20", "a yesterday", "d Tue"] && b.summary() == "All is quiet."
+    b.shelves[0].chats = [said("a", 30), said("b", 5), Chat { source: "cron", ..said("c", 1) }, Chat { doing: .Working { since: 0 }, ..said("d", 40) }]
+    let shown = ["${b.chat(at).id} $note" for (at, note) in b.recent(0, 3)]
+    assert shown == ["b 14:20", "a yesterday", "d now"]
+    b.shelves[0].news.push("c")
+    assert b.recent(0, 1)[0].1 == "18:20"
 }
 
-test "days are counted from the oldest to today" {
+test "an agent is entered where something is up" {
     let b = two_agents()
-    b.shelves[0].chats = [said("a", 0), said("b", 1), said("c", 24), said("d", 24 * 13), said("e", 24 * 14)]
-    assert b.days(0, 14) == [1u64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]
-    assert good_day(DEMO_NOW) == "Good evening" && good_day(DEMO_NOW - 12 * 3600) == "Good morning"
+    b.shelves[0].chats = [said("a", 1), Chat { doing: .Working { since: 0 }, ..said("b", 9) }]
+    assert b.pressing(0) == .Some(At { shelf: 0, chat: 1 })
+    assert b.pressing(1).is_none()
+    assert b.badge() == Badge { working: 1 }
+}
+
+test "time goes on in digits" {
+    assert ticking(0) == "00:00" && ticking(163) == "02:43" && ticking(3763) == "1:02:43" && ticking(-5) == "00:00"
 }

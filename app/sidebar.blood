@@ -1,118 +1,72 @@
-/// The sidebar: a rail with the agents, and one list with the chats of the one that was picked. The two are
-/// one shape, so that it can be seen whose chats these are. What is in the list and in which order is
-/// decided in `hermes.Book`.
+/// What stands left of a chat: the agents, small, and the list of the chats of the one that is looked at. What is
+/// in the list and in which order is decided in `hermes.Book`; the agents' figures are drawn in champion.blood.
 namespace khorne
 
 /// The list is beside the rail or, where there is no room, in a drawer above the chat.
-priv fn State.shelf_at(s: State) -> ui.Id { if s.is_slim() { ui.key("root").child("frame").child("window").child("drawer").child("box").child("shelf") } else { inside().child("shelf") } }
+fn State.shelf_at(s: State) -> ui.Id { if s.is_slim() { ui.key("root").child("frame").child("window").child("drawer").child("box").child("shelf") } else { inside().child("shelf") } }
 fn State.shelf_id(s: State) -> ui.Id { s.shelf_at().child("body").child("list") }
-fn State.search_id(s: State) -> ui.Id { s.shelf_at().child("top").child("search").child("search").child("field") }
+fn State.search_id(s: State) -> ui.Id { s.shelf_at().child("search").child("field") }
 
 // The rail
 
-const TILE: f32 = 72.0
-const RAIL_TOP: f32 = 14.0
-/// The line below "All", with the room around it.
-const PART: f32 = 15.0
-
-/// Where the tile of `spot` starts.
-priv fn tile_top(b: hermes.Book, spot: hermes.Spot) -> f32 {
-    let all: f32 = if b.shelves.len() > 1 { TILE + PART } else { 0.0 }
-    match spot { .All => RAIL_TOP, .One { shelf } => RAIL_TOP + all + shelf.to_f32() * TILE }
-}
-
 fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.desk.book
-    v.stack("rail", ui.Box { w: .Fixed { pt: RAIL }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.rail), clip_children: true }) }) { mut v =>
-        if b.shelves.len() > 0 { tab(mut v, v.spring("tab", tile_top(b, b.spot), ui.motion.MORPH), if s.is_slim() && !s.drawer { k.bg } else { k.side }, k) }
-        v.col("tiles", ui.Box { h: .Fill, pad: side(0.0, RAIL_TOP, 0.0, 10.0) }) { mut v =>
-            if b.shelves.len() > 1 {
-                tile(mut v, s, "all", "All", b.spot is .All, false, hermes.Badge {}, 0, .Go { spot: .All }, k) { mut v =>
-                    v.row("face", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.raised), radius: 14.0 }), ..square(44.0) }) { mut v => icon(mut v, "icon", .Everyone, 21.0, if b.spot is .All { k.text } else { k.muted }) }
-                }
-                v.row("part", ui.Box { h: .Fixed { pt: PART }, justify: .Center, align: .Center }) { mut v =>
-                    v.rect("line", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) })
-                }
-            }
-            for i in 0..b.shelves.len() {
-                let x = b.shelves[i]
-                tile(mut v, s, x.agent.name, hermes.short_name(x.agent.title), b.spot == .One { shelf: i }, x.is_away(), x.badge(), i + 1, .Go { spot: .One { shelf: i } }, k) { mut v => face(mut v, "face", s, x.agent, 44.0, 14.0, k) }
-            }
-            v.space()
-            v.row("panel", ui.Box { justify: .Center }) { mut v =>
-                v.row("button", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { hover_bg: .Some(k.raised), bg: .Some(ui.Color.clear()), radius: 10.0 }), ..square(38.0) }) { mut v =>
-                    v.on_click(.Panel)
-                    icon(mut v, "icon", .Panel, 18.0, k.faint)
+    let c = s.cut()
+    let step = s.rail_step()
+    v.stack("rail", ui.Box { w: .Fixed { pt: c.rail }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
+        for i in 0..b.shelves.len() {
+            let x = b.shelves[i]
+            let on = s.desk.host() == i
+            let scene = b.scene(i)
+            let at = if k.loud { s.at_plate(i) } else { s.at_rail(i) }
+            let tone = light_of(scene.mood).1
+            placed(mut v, x.agent.name, 0.0, at.y - c.bar) { mut v =>
+                v.stack("cell", ui.Box { h: .Fixed { pt: if k.loud { at.h } else { step } } }) { mut v =>
+                    v.on_click(.Enter { shelf: i })
+                    if on && !k.loud { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: at.h }, style: v.style(ui.Style { bg: .Some(k.bone), animate: true }) }) }
+                    if step > 76.0 && !k.loud {
+                        v.col("words", ui.Box { gap: 1.0, pad: side(2.0, at.h + 6.0, 2.0, 0.0) }) { mut v =>
+                            label(mut v, "name", hermes.short_name(x.agent.title), ui.Style { text_align: .Some(.Center), hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, if on { k.bone } else { k.muted }) })
+                            if step > 100.0 { label(mut v, "how", if scene.time.len() > 0 { scene.time } else { shortly(scene) }, ui.Style { text_align: .Some(.Center), ..words(TINY, MEDIUM, tone) }) }
+                        }
+                    }
                 }
             }
         }
+        v.col("end", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 0.0, 10.0) }) { mut v => plain_button(mut v, "panel", .Panel, 16.0, k.faint, .Panel, k) }
+        if !k.loud { v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) } }
     }
     handle(mut v, s)
 }
 
-/// The shape that joins the agent that was picked to the list: a tab with hollow corners where they meet.
-priv fn tab(mut v: ui.View<Msg>, y: f32, color: ui.Color, k: Ink) {
-    let r: f32 = 14.0
-    let (top, high) = (y - 4.0, TILE - 2.0)
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, top, RAIL + 20.0, high), fill: color, radius: r })
-    for (at, turn) in [(top - r, 0.0f32), (top + high, 1.0)] {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(RAIL - r, at, r, r), fill: color })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(RAIL - 2.0 * r, at - r + turn * r, 2.0 * r, 2.0 * r), fill: k.rail, radius: r })
-    }
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y + 6.0, 3.0, 36.0), fill: k.red, radius: 1.5 })
-    // After what is painted, as that belongs below everything that is in the rail.
-    glow(mut v, "light", RAIL, 10.0, RAIL / 2.0, y + 23.0, 62.0, k.red, 0.34)
-}
+/// How an agent is, where there is room for two words.
+fn shortly(x: hermes.Scene) -> str { match x.mood { .Away => if x.word.ends_with("…") { "…" } else { "Away" }, .Asking => "Needs you", .Working => "At work", .Done => "New", .Resting => "At rest" } }
 
-/// One place to go to: a picture with its name below, and what it wants to be noticed for.
-priv fn tile(mut v: ui.View<Msg>, s: State, key: str, name: str, on: bool, away: bool, b: hermes.Badge, n: u64, move m: Msg, k: Ink, picture: |mut ui.View<Msg>| -> ()) {
-    v.col(key, ui.Box { h: .Fixed { pt: TILE }, align: .Center, gap: 4.0 }) { mut v =>
-        v.on_click(move m)
-        v.stack("picture", ui.Box { style: v.style(ui.Style { opacity: if away { 0.3 } else if on { 1.0 } else { 0.7 }, hover_opacity: .Some(if away { 0.5 } else { 1.0 }), inherit_hover: true }), ..square(46.0) }) { mut v =>
-            v.col("middle", ui.Box { pad: ui.Insets.all(1.0), ..square(46.0) }) { mut v => picture(mut v) }
-            // Whoever holds Ctrl sees which number goes where.
-            if s.ctrl && n < 10 {
-                v.row("number", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.rail.with_alpha(0.88)), radius: 14.0 }), ..square(46.0) }) { mut v => v.text("n", "$n", v.style(words(19.0, STRONG, k.text))) }
-            } else { badge(mut v, b, on, k) }
+/// Whoever holds Ctrl sees which number goes where.
+fn numbers(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if !s.ctrl { return }
+    for i in 0..std.num.min(s.desk.book.shelves.len(), 9) {
+        let at = if k.loud { s.at_plate(i) } else { s.at_rail(i) }
+        sized(mut v, "number$i", at.x, at.y, at.w, at.h) { mut v =>
+            v.row("n", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.bg.with_alpha(0.78)), fade_enter: true }) }) { mut v => v.text("n", "${i + 1}", v.style(words(34.0, HEAD, k.bone))) }
         }
-        label(mut v, "name", name, ui.Style { text_align: .Some(.Center), pad: side(4.0, 0.0, 4.0, 0.0), ..words(TINY, if on { MEDIUM } else { PLAIN }, if on { k.text } else { k.faint }) })
-    }
-}
-
-priv fn badge(mut v: ui.View<Msg>, b: hermes.Badge, on: bool, k: Ink) {
-    if b.waiting + b.working + b.news == 0 { return }
-    v.col("badge", ui.Box { align: .End, justify: .End, ..square(48.0) }) { mut v =>
-        // It stands out from the picture by a ring in the color behind it.
-        v.row("ring", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { k.side } else { k.rail }), radius: 10.0 }), ..square(20.0) }) { mut v =>
-            if b.waiting > 0 {
-                v.row("count", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.brass), radius: 8.0 }), ..square(16.0) }) { mut v =>
-                    v.text("n", "${b.waiting}", v.style(words(TINY, STRONG, k.rail)))
-                }
-            } else if b.working > 0 { pulse(mut v, "working", 12.0, k.glow) } else { dot(mut v, "news", 9.0, k.glow) }
-        }
-    }
-}
-
-/// An agent's picture, or the first letter of its name.
-fn face(mut v: ui.View<Msg>, key: str, s: State, a: hermes.Agent, pt: f32, radius: f32, k: Ink) {
-    if s.face(a.name) is .Some(id) {
-        v.stack(key, ui.Box { style: v.style(ui.Style { radius, clip_children: true }), ..square(pt) }) { mut v => v.image("picture", ui.Size { w: pt, h: pt }, id) }
-        return
-    }
-    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { gradient: fade(ui.Color.mix_srgb(k.picked, k.red, 0.5), k.picked, true), radius }), ..square(pt) }) { mut v =>
-        v.text("letter", hermes.initial(a.title), v.style(words(pt * 0.44, STRONG, k.text)))
     }
 }
 
 // The list
 
-/// How high everything above the list is.
-const TOP: f32 = 176.0
+/// How high what stands above the list is, without the search.
+priv fn State.top_high(s: State) -> f32 { if s.look is .Loud { 191.0 } else { 151.0 } }
+const SEEK: f32 = 38.0
+/// How far down in the window the list starts.
+fn State.list_top(s: State) -> f32 { s.cut().bar + s.top_high() + SEEK }
 
 fn shelf(mut v: ui.View<Msg>, s: State, k: Ink) {
-    v.col("shelf", ui.Box { w: .Fixed { pt: SHELF }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.side), clip_children: true }) }) { mut v =>
-        v.stack("top", ui.Box { h: .Fixed { pt: TOP }, style: v.style(ui.Style { clip_children: true }) }) { mut v => top(mut v, s, k) }
+    let c = s.cut()
+    v.col("shelf", ui.Box { w: .Fixed { pt: c.shelf }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.side), clip_children: true }) }) { mut v =>
+        v.col("top", ui.Box { h: .Fixed { pt: s.top_high() }, style: v.style(ui.Style { clip_children: true }) }) { mut v => top(mut v, s, k) }
         handle(mut v, s)
+        seek(mut v, s, k)
         v.stack("body", ui.Box { h: .Fill }) { mut v => body(mut v, s, k) }
         v.on_input { move e => match e.kind {
             .Wheel { dy, precise, .. } => .Send(.Roll { by: if precise { dy } else { dy * 3.0 }, ease: !precise })
@@ -122,94 +76,87 @@ fn shelf(mut v: ui.View<Msg>, s: State, k: Ink) {
             _ => .Pass
         } }
         elsewhere(mut v, s, k)
+        v.row("end", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 18.0, pad: side(20.0, 0.0, 20.0, 4.0) }) { mut v =>
+            for (key, text, m) in [("settings", "Settings", Msg.Settings), ("keys", "Keys", Msg.Help)] {
+                v.row(key, ui.Box { w: .Hug }) { mut v =>
+                    v.on_click(m.clone())
+                    v.text("word", text, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.3, PLAIN, k.faint) }))
+                }
+            }
+        }
     }
+    if !k.loud { v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
 }
 
 /// The list over the chat, until something was picked from it.
 fn drawer(mut v: ui.View<Msg>, s: State, k: Ink) {
-    if !s.is_slim() || !s.drawer { return }
-    v.stack("drawer", ui.Box { h: .Fill, pad: side(RAIL, 0.0, 0.0, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.row("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.rail.with_alpha(0.5)), fade_enter: true }) }) { mut v => v.on_click(.Panel) }
-        v.row("box", ui.Box { w: .Fixed { pt: SHELF }, h: .Fill, style: v.style(ui.Style { shadow_blur: 40.0, shadow_dy: 0.0, shadow_alpha: 0.8 }) }) { mut v => shelf(mut v, s, k) }
+    if !s.is_slim() || !s.drawer || s.at_home() { return }
+    let c = s.cut()
+    v.stack("drawer", ui.Box { h: .Fill, pad: side(c.rail, c.bar, 0.0, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.row("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg.with_alpha(0.7)), fade_enter: true }) }) { mut v => v.on_click(.Panel) }
+        v.row("box", ui.Box { w: .Fixed { pt: c.shelf + 1.0 }, h: .Fill, style: v.style(ui.Style { shadow_blur: 40.0, shadow_dy: 0.0, shadow_alpha: 0.8 }) }) { mut v => shelf(mut v, s, k) }
     }
 }
 
-/// Whose chats these are, a new one, and the search.
+/// Whose chats these are, and a new one.
 priv fn top(mut v: ui.View<Msg>, s: State, k: Ink) {
-    let b = s.desk.book
-    let busy: u64 = 0
-    // Where there is only one, all of them is that one.
-    let spot: hermes.Spot = if b.shelves.len() == 1 { .One { shelf: 0 } } else { b.spot }
-    let away = match spot { .All => b.shelves.len() > 0 && !b.shelves.any(|x| !x.is_away()), .One { shelf } => b.shelves[shelf].is_away() }
-    let (name, about): (str, str) = match spot {
-        .All => {
-            let n: u64 = 0
-            for x in b.shelves { n += x.count() }
-            ("All agents", "${b.shelves.len()} agents, $n chats")
-        }
-        .One { shelf } => {
-            let x = b.shelves[shelf]
-            busy = x.badge().working
-            (x.agent.title.clone(), if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.agent.model}, ${x.count()} chats" } else { "${x.count()} chats" } } else { "" })
-        }
-    }
-    glow(mut v, "light", SHELF, TOP, SHELF * 0.3, -20.0, 215.0, k.red, 0.24)
-    v.col("words", ui.Box { gap: 9.0, pad: side(12.0, 18.0, 12.0, 0.0) }) { mut v =>
-        v.col("name", ui.Box { gap: 0.0, pad: side(8.0, 0.0, 8.0, 4.0) }) { mut v =>
-            label(mut v, "name", name, words(23.0, STRONG, k.text))
-            v.row("about", ui.Box { align: .Center, gap: 7.0, h: .Fixed { pt: 18.0 } }) { mut v =>
-                if away { spinner(mut v, "away", 10.0, k.trouble) } else if busy > 0 { pulse(mut v, "busy", 8.0, k.glow) }
-                label(mut v, "text", if away { "Not connected, trying again" } else { about }, words(SMALL, PLAIN, if away { k.trouble } else { k.faint }))
-            }
-        }
-        begin(mut v, s, k)
-    }
-    placed(mut v, "search", 12.0, TOP - 42.0) { mut v =>
-        v.stack("search", ui.Box { w: .Fixed { pt: SHELF - 24.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
-            v.field("field", "Find in this list", b.query, ui.FieldSpec {
-                style: v.style(ui.Style { bg: .Some(k.rail.with_alpha(0.7)), border: .Some(if b.query.len() > 0 { ui.Color.mix_srgb(k.line, k.red, 0.6) } else { k.line }), border_w: 1.0, radius: 10.0, pad: side(33.0, 7.0, 10.0, 7.0), caret_ink: .Some(k.glow), ..words(BODY, PLAIN, if b.query.len() > 0 { k.text } else { k.faint }) })
-            }) { move t => .Search { text: t } }
-            v.on_key(.Escape, ui.Mods {}, .Unseek)
-            v.on_key(.Enter, ui.Mods {}, .Pick)
-            v.row("icon", ui.Box { h: .Fill, w: .Fixed { pt: 32.0 }, align: .Center, pad: side(11.0, 0.0, 0.0, 0.0) }) { mut v => icon(mut v, "icon", .Search, 14.0, k.faint) }
-        }
-    }
-}
-
-/// Nothing can be begun without Hermes, so its place is for getting that back.
-priv fn start_again(mut v: ui.View<Msg>, shelf: u64, k: Ink) {
-    v.row("start", ui.Box { h: .Fixed { pt: 42.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.side, k.trouble, 0.14)), hover_bg: .Some(ui.Color.mix_srgb(k.side, k.trouble, 0.26)), border: .Some(ui.Color.mix_srgb(k.side, k.trouble, 0.5)), border_w: 1.0, radius: 11.0, pad: side(12.0, 0.0, 10.0, 0.0) }) }) { mut v =>
-        v.on_click(.Reach { shelf })
-        icon(mut v, "icon", .Again, 15.0, k.trouble)
-        label(mut v, "text", "Start Hermes", words(BODY, MEDIUM, k.text))
-    }
-}
-
-/// The button for a new chat says with whom, so that there is nothing to choose.
-priv fn begin(mut v: ui.View<Msg>, s: State, k: Ink) {
     let host = s.desk.host()
-    if host < s.desk.book.shelves.len() && s.desk.book.shelves[host].is_lost(s.desk.time) { return start_again(mut v, host, k) }
-    let with = if host < s.desk.book.shelves.len() { " with ${hermes.short_name(s.desk.book.shelves[host].agent.title)}" } else { "" }
-    let warm = ui.Color.mix_srgb(k.picked, k.red, 0.42)
-    v.stack("new", ui.Box { h: .Fixed { pt: 42.0 }, style: v.style(ui.Style { gradient: fade(ui.Color.mix_srgb(k.picked, k.red, 0.24), k.picked, true), border: .Some(warm), border_w: 1.0, radius: 11.0 }) }) { mut v =>
-        v.on_click(.Begin)
-        // It lights up as a whole.
-        v.rect("lit", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(ui.Color.mix_srgb(k.picked, k.red, 0.62), warm, true), radius: 11.0, opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(0.7), inherit_hover: true }) })
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: side(11.0, 0.0, 10.0, 0.0) }) { mut v =>
-            v.row("plus", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.red), radius: 6.0 }), ..square(20.0) }) { mut v => icon(mut v, "icon", .Plus, 12.0, k.white) }
-            label(mut v, "text", "New chat$with", words(BODY, MEDIUM, k.text))
-            keycaps(mut v, "keys", "Ctrl N", k)
+    if host >= s.desk.book.shelves.len() { return }
+    let x = s.desk.book.shelves[host]
+    let name = hermes.short_name(x.agent.title)
+    let room = s.cut().shelf - 40.0
+    let away = x.is_away()
+    v.spacer("above", .Fill, .Fixed { pt: if k.loud { 20.0 } else { 22.0 } })
+    v.row("name", ui.Box { h: .Fixed { pt: head_high(if k.loud { 104.0 } else { 58.0 }) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 16.0, 0.0) }) { mut v => headline(mut v, "name", name, fitting(mut v, name, if k.loud { 104.0 } else { 58.0 }, room), .Fill, k.bone) }
+    v.row("about", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 7.0, pad: side(20.0, 0.0, 16.0, 7.0) }) { mut v =>
+        if away { spinner(mut v, "away", 10.0, k.trouble) }
+        label(mut v, "text", if away { "Not connected, trying again" } else if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.count()} chats · ${x.agent.model}" } else { "${x.count()} chats" } } else { "" }, words(SMALL, PLAIN, if away { k.trouble } else { k.faint }))
+    }
+    begin(mut v, s, host, k)
+}
+
+/// A new chat or, when nothing can be begun without it, Hermes itself.
+priv fn begin(mut v: ui.View<Msg>, s: State, host: u64, k: Ink) {
+    let lost = s.desk.book.shelves[host].is_lost(s.desk.time)
+    let (text, m): (str, Msg) = if lost { ("Start Hermes", .Reach { shelf: host }) } else { ("New chat", .Begin) }
+    if k.loud {
+        v.row("new", ui.Box { h: .Fixed { pt: 46.0 }, align: .Center, pad: side(21.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(k.red), hover_bg: .Some(k.bone) }) }) { mut v =>
+            v.on_click(move m)
+            v.text("text", text.upper(), v.style(words(29.0, HEAD, k.black)))
+            v.space()
+            v.row("key", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: v.style(ui.Style { border: .Some(k.black.with_alpha(0.5)), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v => v.text("text", "Ctrl N", v.style(words(10.4, MONO, k.black))) }
         }
+        return
+    }
+    hair(mut v, "over", k.line)
+    v.row("new", ui.Box { h: .Fixed { pt: 37.0 }, align: .Center, pad: side(20.0, 0.0, 20.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.picked) }) }) { mut v =>
+        v.on_click(move m)
+        v.text("text", text, v.style(words(14.0, STRONG, if lost { k.trouble } else { k.bone })))
+        v.space()
+        keycap(mut v, "keys", "Ctrl N", k)
+    }
+    hair(mut v, "under", k.line)
+}
+
+priv fn seek(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let b = s.desk.book
+    v.stack("search", ui.Box { h: .Fixed { pt: SEEK } }) { mut v =>
+        v.field("field", "Filter", b.query, ui.FieldSpec {
+            h: .Fixed { pt: SEEK }
+            style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(20.0, 10.0, 34.0, 8.0), caret_ink: .Some(k.glow), ..words(PLAINLY, PLAIN, if b.query.len() > 0 { k.bright } else { k.faint }) })
+        }) { move t => .Search { text: t } }
+        v.on_key(.Escape, ui.Mods {}, .Unseek)
+        v.on_key(.Enter, ui.Mods {}, .Pick)
+        if b.query.len() > 0 { v.row("clear", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 12.0, 0.0) }) { mut v => plain_button(mut v, "clear", .Close, 12.0, k.faint, .Unseek, k) } }
     }
 }
 
 priv fn body(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.desk.book
-    if b.shelves.len() == 0 { return }
-    if b.spot is .One { shelf } && !(b.shelves[shelf].reach is .Up) && !b.shelves[shelf].read { return away(mut v, b.shelves[shelf], shelf, k) }
-    // Which agents there are is known from the first one only.
-    if s.lines.len() == 0 && !b.shelves.any(|x| x.read) { return away(mut v, b.shelves[0], 0, k) }
-    if s.lines.len() == 0 { return v.text("none", "No chats yet", v.style(ui.Style { pad: side(20.0, 14.0, 20.0, 0.0), ..words(BODY, PLAIN, k.faint) })) }
+    let host = s.desk.host()
+    if host >= b.shelves.len() { return }
+    if !(b.shelves[host].reach is .Up) && !b.shelves[host].read { return away(mut v, b.shelves[host], host, k) }
+    if s.lines.len() == 0 { return v.text("none", "No chats yet", v.style(ui.Style { pad: side(20.0, 14.0, 20.0, 0.0), ..words(PLAINLY, PLAIN, k.faint) })) }
     let at = gliding(s.shelf, s.eased_shelf, v.spring("glide", s.eased_shelf, ui.motion.LEAD))
     v.list("list", ui.Box { h: .Fill }, at) { mut v =>
         for n in at.first..std.num.min(at.end, s.lines.len()) {
@@ -228,14 +175,14 @@ fn scrollbar(mut v: ui.View<Msg>, l: ui.VList, k: Ink) {
     if all <= view + 1.0 || view < 40.0 { return }
     let high = std.num.max(view * view / all, 28.0)
     let y = l.offset().to_f32() / 64.0 / (all - view) * (view - high - 8.0) + 4.0
-    v.row("bar", ui.Box { h: .Fill, justify: .End, pad: side(0.0, y, 3.0, 0.0) }) { mut v =>
-        v.rect("thumb", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(k.faint.with_alpha(0.28)), radius: 2.0 }) })
+    v.row("bar", ui.Box { h: .Fill, justify: .End, pad: side(0.0, y, 2.0, 0.0) }) { mut v =>
+        v.rect("thumb", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(k.faint.with_alpha(0.3)) }) })
     }
 }
 
 /// What to do about an agent that cannot be reached.
 priv fn away(mut v: ui.View<Msg>, x: hermes.Shelf, shelf: u64, k: Ink) {
-    v.col("away", ui.Box { gap: 12.0, pad: side(20.0, 16.0, 20.0, 0.0) }) { mut v =>
+    v.col("away", ui.Box { gap: 14.0, pad: side(20.0, 16.0, 20.0, 0.0) }) { mut v =>
         let (text, button): (str, str) = match x.reach {
             .Coming | .Up => ("Connecting…", "")
             .Starting => ("Starting Hermes…", "")
@@ -243,23 +190,22 @@ priv fn away(mut v: ui.View<Msg>, x: hermes.Shelf, shelf: u64, k: Ink) {
         }
         v.row("what", ui.Box { gap: 9.0, align: .Center }) { mut v =>
             if button.len() == 0 { spinner(mut v, "wait", 14.0, k.glow) }
-            v.text_box("text", text, .Fill, .Hug, v.style(words(BODY, PLAIN, k.muted)))
+            v.text_box("text", text, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
         }
-        if button.len() > 0 {
-            v.button_styled("do", button, v.style(ui.Style { bg: .Some(k.red), hover_bg: .Some(ui.Color.mix_srgb(k.red, k.white, 0.14)), radius: 9.0, pad: ui.Insets.xy(14.0, 8.0), ..words(BODY, MEDIUM, k.white) }), .Reach { shelf })
-        }
+        if button.len() > 0 { act(mut v, "do", button, true, .Reach { shelf }, k) }
     }
 }
 
 priv fn heading(mut v: ui.View<Msg>, n: u64, kind: hermes.Heading, text: str, count: u64, open: bool, k: Ink) {
-    let color = match kind { .Waiting => k.brass, .Working => k.glow, _ => k.faint }
+    let color = match kind { .Waiting => k.bone, .Working => k.glow, _ => if k.loud { k.red } else { k.faint } }
     let folds = kind is .Pinned | .Scheduled
-    v.row_at("head", n, ui.Box { h: .Fixed { pt: HEAD }, align: .End, gap: 6.0, pad: side(20.0, 0.0, 16.0, 6.0) }) { mut v =>
+    v.row_at("head", n, ui.Box { h: .Fixed { pt: HEADING }, align: .End, pad: side(20.0, 0.0, 20.0, 6.0) }) { mut v =>
         if folds { v.on_click(.Group { kind }) }
-        v.text("text", text, v.style(words(SMALL, MEDIUM, color)))
-        if folds {
-            v.text("count", "$count", v.style(words(SMALL, PLAIN, k.faint)))
-            icon(mut v, "fold", if open { .Open } else { .Shut }, 14.0, k.faint)
+        v.row("words", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            v.text("text", if k.loud { text.upper() } else { text }, v.style(words(if k.loud { TINY } else { SMALL }, STRONG, color)))
+            if folds && !open { v.text("count", "$count", v.style(words(SMALL, PLAIN, k.faint))) }
+            hair(mut v, "line", if k.loud { rgb(0x3a1319) } else { k.line })
+            if folds { icon(mut v, "fold", if open { .Open } else { .Shut }, 12.0, k.faint) }
         }
     }
 }
@@ -267,8 +213,8 @@ priv fn heading(mut v: ui.View<Msg>, n: u64, kind: hermes.Heading, text: str, co
 /// How high a line of the list is.
 fn line_height(l: hermes.Line) -> f32 {
     match l {
-        .Head { .. } => HEAD
-        .Row { shape, .. } => match shape { .Plain => ROW, .Busy => 58.0, .Card => 126.0 }
+        .Head { .. } => HEADING
+        .Row { shape, .. } => match shape { .Plain | .Busy => ROW, .Card => 112.0 }
     }
 }
 
@@ -277,81 +223,59 @@ priv fn row(mut v: ui.View<Msg>, s: State, at: hermes.At, note: str, shape: herm
     let a = s.desk.book.shelves[at.shelf].agent
     let on = s.desk.current() == .Some(at)
     let news = s.desk.book.shelves[at.shelf].news.contains(c.id)
-    let card = shape is .Card
+    let waits = c.doing is .Waiting { .. }
+    let (bg, ink, soft): (ui.Color, ui.Color, ui.Color) = if on && k.loud { (if waits { k.bone } else { k.red }, k.black, k.black.with_alpha(0.7)) } else if on { (k.picked, k.bright, k.muted) } else { (k.side, if news || !(c.doing is .Idle) { k.bright } else { rgb(0xd2c4b7) }, k.faint) }
     // Known by its name, not its place, so that a click never lands on what has just moved there.
-    v.row("${a.name}/${c.id}", ui.Box { h: .Fixed { pt: line_height(.Row { at, note: "", shape }) }, pad: ui.Insets.xy(8.0, 1.0) }) { mut v =>
-        v.stack("row", ui.Box { h: .Fill, style: v.style(ui.Style {
-            bg: .Some(if card { ui.Color.mix_srgb(k.side, k.brass, 0.09) } else { k.side }), hover_bg: .Some(if card { ui.Color.mix_srgb(k.side, k.brass, 0.13) } else { k.hover }), radius: 10.0
-            border: .Some(if card { ui.Color.mix_srgb(k.side, k.brass, 0.42) } else { ui.Color.clear() }), border_w: if card { 1.0 } else { 0.0 }
-        }) }) { mut v =>
-            v.on_click(.Look { who: s.desk.book.who(at) })
-            if on && !card {
-                // The light moves over from the chat that was open before.
-                v.rect("pick", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(ui.Color.mix_srgb(k.side, k.red, 0.42), ui.Color.mix_srgb(k.side, k.red, 0.13), false), radius: 10.0, animate: true }) })
-                v.shared("pick")
-                v.col("bar", ui.Box { h: .Fill, w: .Fixed { pt: 3.0 }, pad: ui.Insets.xy(0.0, 9.0) }) { mut v => v.rect("red", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.red), radius: 1.5 }) }) }
-            }
-            match shape {
-                .Plain => v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: side(12.0, 0.0, 8.0, 0.0) }) { mut v => title(mut v, s, at, c, a, note, on, news, k) }
-                .Busy => busy(mut v, s, at, c, a, note, on, k)
-                .Card => wish(mut v, s, at, c, a, note, k)
-            }
-        }
+    v.stack("${a.name}/${c.id}", ui.Box { h: .Fixed { pt: line_height(.Row { at, note: "", shape }) }, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
+        v.on_click(.Look { who: s.desk.book.who(at) })
+        if shape is .Card { return wish(mut v, s, at, c, note, on, k) }
+        if on && !k.loud { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(if waits { k.bone } else { k.red }) }) }) }
+        if news && !on { placed(mut v, "news", 8.0, ROW / 2.0 - 2.5) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: side(20.0, 0.0, if on && k.loud { 24.0 } else { 16.0 }, 0.0) }) { mut v => title(mut v, s, at, c, a, note, on, news, ink, soft, k) }
+        if on && k.loud { slanted_end(mut v, 14.0, ROW, k.side) }
     }
 }
 
-priv fn title(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, on: bool, news: bool, k: Ink) {
+priv fn title(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, on: bool, news: bool, ink: ui.Color, soft: ui.Color, k: Ink) {
     // As wide as what it says, but with room for the pin.
-    let end = std.num.max(v.measure_text(note, font(SMALL, PLAIN)) + 2.0, 24.0)
-    if s.desk.book.spot is .All { face(mut v, "face", s, a, 18.0, 5.0, k) }
-    label(mut v, "title", c.title, words(BODY, if on || news { MEDIUM } else { PLAIN }, if on || news || !(c.doing is .Idle) { k.text } else { k.muted }))
-    if s.has_draft(a.name, c.id) { v.text("draft", "Draft", v.style(words(TINY, MEDIUM, k.brass))) }
-    if news { dot(mut v, "mark", 7.0, k.glow) }
+    let end = std.num.max(v.measure_text(note, font(SMALL, PLAIN)) + 2.0, 26.0)
+    label(mut v, "title", c.title, ui.Style { hover_color: .Some(if on && k.loud { ink } else { k.bright }), inherit_hover: true, ..words(PLAINLY, if on || news { STRONG } else { PLAIN }, ink) })
+    if s.has_draft(a.name, c.id) { v.text("draft", "Draft", v.style(words(TINY, MEDIUM, k.bone))) }
+    if c.doing is .Waiting { .. } { v.text("asks", "asks you", v.style(words(SMALL, STRONG, if on && k.loud { ink } else { k.bone }))) } else if c.doing is .Working { .. } { beat(mut v, "beat", if on && k.loud { ink } else { k.red }) }
     v.stack("end", ui.Box { w: .Fixed { pt: end }, h: .Fill }) { mut v =>
         v.row("note", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
-            v.text("text", note, v.style(ui.Style { hover_opacity: .Some(0.0), inherit_hover: true, ..words(SMALL, PLAIN, if on { k.muted } else { k.faint }) }))
+            v.text("text", note, v.style(ui.Style { hover_opacity: .Some(0.0), inherit_hover: true, ..words(SMALL, PLAIN, soft) }))
         }
         v.row("pin", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
-            v.row("button", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true, radius: 6.0, hover_bg: .Some(k.line) }), ..square(24.0) }) { mut v =>
+            v.row("button", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true }), ..square(24.0) }) { mut v =>
                 v.on_click(.Pin { who: s.desk.book.who(at) })
-                icon(mut v, "icon", .Pin, 14.0, if c.pinned { k.glow } else { k.muted })
+                icon(mut v, "icon", .Pin, 13.0, if on && k.loud { ink } else if c.pinned { k.glow } else { k.muted })
             }
         }
-    }
-}
-
-/// A chat something is going on in: what, for how long, and a light that runs along below.
-priv fn busy(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, on: bool, k: Ink) {
-    let waits = c.doing is .Waiting { .. }
-    let what = if waits { "Has a question for you" } else if on && s.desk.thread is .Some(t) && t.doing.len() > 0 { t.doing.clone() } else { "Working" }
-    v.col("inside", ui.Box { h: .Fill, gap: 1.0, pad: side(12.0, 6.0, 8.0, 0.0) }) { mut v =>
-        v.row("title", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }) { mut v => title(mut v, s, at, c, a, "", on, false, k) }
-        v.row("what", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center, gap: 7.0, pad: side(0.0, 0.0, 4.0, 0.0) }) { mut v =>
-            pulse(mut v, "mark", 8.0, if waits { k.brass } else { k.glow })
-            label(mut v, "text", what, words(SMALL, PLAIN, if waits { k.brass } else { k.muted }))
-            v.text("time", note, v.style(words(SMALL, PLAIN, k.faint)))
-        }
-        v.space()
-        running(mut v, "light", SHELF - 40.0, if waits { k.brass } else { k.red })
     }
 }
 
 /// A chat that wants leave for something, which can be given right here.
-priv fn wish(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, k: Ink) {
+priv fn wish(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, note: str, on: bool, k: Ink) {
     let .Some(q) = s.desk.book.shelves[at.shelf].want(c.id) else { return }
-    v.col("inside", ui.Box { h: .Fill, gap: 4.0, pad: side(12.0, 8.0, 10.0, 9.0) }) { mut v =>
-        v.row("title", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center, gap: 8.0 }) { mut v =>
-            if s.desk.book.spot is .All { face(mut v, "face", s, a, 18.0, 5.0, k) }
-            label(mut v, "title", c.title, words(BODY, MEDIUM, k.text))
-            v.text("time", note, v.style(words(SMALL, PLAIN, k.muted)))
+    v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bone) }) })
+    v.col("inside", ui.Box { h: .Fill, pad: side(20.0, 8.0, 16.0, 10.0) }) { mut v =>
+        v.row("title", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            label(mut v, "title", c.title, words(PLAINLY, STRONG, if on && k.loud { k.black } else { k.bright }))
+            v.text("time", note, v.style(words(SMALL, PLAIN, k.faint)))
         }
-        label(mut v, "what", if q.command.len() > 0 { "Wants to run" } else { q.text }, words(SMALL, PLAIN, k.brass))
-        v.row("command", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.rail), radius: 6.0, pad: side(8.0, 0.0, 8.0, 0.0) }) }) { mut v => label(mut v, "text", hermes.first_line(if q.command.len() > 0 { q.command } else { q.text }, 120), words(TINY, ui.FACE_MONO, k.text)) }
+        v.row("what", ui.Box { h: .Fixed { pt: 23.0 }, align: .Center }) { mut v => label(mut v, "text", hermes.first_line(if q.command.len() > 0 { q.command } else { q.text }, 120), if q.command.len() > 0 { words(TINY, MONO, k.bone) } else { words(SMALL, PLAIN, k.bone) }) }
         v.space()
-        v.row("answers", ui.Box { gap: 7.0 }) { mut v =>
-            let yes = q.choices.find(|x| x == "once") ?? "once"
-            v.button_box("yes", "Allow once", .Fill, .Fixed { pt: 27.0 }, v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.side, k.brass, 0.78)), hover_bg: .Some(k.brass), radius: 7.0, text_align: .Some(.Center), ..words(SMALL, STRONG, k.rail) }), .Settle { who: s.desk.book.who(at), question: q.id.clone(), choice: yes })
-            v.button_box("no", "Don't allow", .Fill, .Fixed { pt: 27.0 }, v.style(ui.Style { bg: .Some(k.raised), hover_bg: .Some(k.line), radius: 7.0, text_align: .Some(.Center), ..words(SMALL, MEDIUM, k.text) }), .Settle { who: s.desk.book.who(at), question: q.id.clone(), choice: "deny" })
+        answers(mut v, "answers", s.desk.book.who(at), q, k)
+    }
+}
+
+/// Something is going on: four bars, each with a beat of its own.
+fn beat(mut v: ui.View<Msg>, key: str, color: ui.Color) {
+    v.canvas(key, ui.Size { w: 22.0, h: 9.0 }) { mut c, _t =>
+        for i in 0..4u64 {
+            let x = 2.5 + i.to_f32() * 5.8
+            c.line(pt(x, 0.0), pt(x, 9.0), ui.canvas.StrokeStyle { width: 4.0, ink: color, drift: .Breathe { period_ns: 700_000_000 + i * 230_000_000, low: 0.22 } })
         }
     }
 }
@@ -360,8 +284,9 @@ priv fn wish(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: he
 priv fn elsewhere(mut v: ui.View<Msg>, s: State, k: Ink) {
     let n = s.desk.book.found_elsewhere()
     if n == 0 { return }
-    v.row("elsewhere", ui.Box { pad: side(12.0, 8.0, 12.0, 12.0) }) { mut v =>
-        v.button_box("all", "$n more with other agents", .Fill, .Fixed { pt: 36.0 }, v.style(ui.Style { bg: .Some(k.raised), hover_bg: .Some(k.hover), radius: 9.0, text_align: .Some(.Center), ..words(BODY, PLAIN, k.muted) }), .Go { spot: .All })
+    v.row("elsewhere", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, pad: side(20.0, 0.0, 20.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+        v.on_click(.Everywhere)
+        v.text("text", "$n more with other agents", v.style(words(PLAINLY, PLAIN, k.glow)))
     }
 }
 
@@ -375,21 +300,19 @@ fn peek(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(at) = s.desk.book.at(who) else { return }
     let c = s.desk.book.chat(at)
     let a = s.desk.book.shelves[at.shelf].agent
-    let y = std.num.clamp(TOP + s.row_top(at) - 14.0, 12.0, std.num.max(s.h - 2.0 * s.frame.margin() - 270.0, 12.0))
-    v.col("peek", ui.Box { h: .Fill, pad: side(RAIL + SHELF + 10.0, y, 0.0, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+    let c0 = s.cut()
+    let y = std.num.clamp(s.list_top() + s.row_top(at) - 14.0, c0.bar + 12.0, std.num.max(s.h - 2.0 * s.frame.margin() - 270.0, c0.bar + 12.0))
+    v.col("peek", ui.Box { h: .Fill, pad: side(c0.rail + c0.shelf + 12.0, y, 0.0, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.col("card", ui.Box { w: .Fixed { pt: PEEK }, gap: 11.0, style: v.style(ui.Style {
-            bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.3)), border_w: 1.0, radius: 14.0, pad: ui.Insets.all(16.0)
+            bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.all(18.0)
             shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.7, fade_enter: true, enter_dy: 6.0
         }) }) { mut v =>
-            v.row("who", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                face(mut v, "face", s, a, 20.0, 6.0, k)
-                label(mut v, "name", if c.model.len() > 0 { "${a.title}, ${c.model}" } else { a.title }, words(SMALL, PLAIN, k.muted))
-            }
-            v.text_box("title", hermes.without_emoji(c.title), .Fill, .Hug, v.style(words(15.0, STRONG, k.text)))
+            v.text_box("title", hermes.without_emoji(c.title), .Fill, .Hug, v.style(words(15.0, STRONG, k.bright)))
             if c.ask.len() > 0 && c.ask != c.title { said(mut v, "ask", "You", hermes.bare(c.ask), k.muted, k) }
             if c.reply.len() > 0 { said(mut v, "reply", hermes.short_name(a.title), hermes.bare(c.reply), k.text, k) }
             let facts: Vec<str> = Vec.new()
             if c.count > 0 { facts.push("${c.count} messages") }
+            if c.model.len() > 0 { facts.push(c.model.clone()) }
             if c.folder.len() > 0 { facts.push(short_folder(c.folder)) }
             if c.branch.len() > 0 { facts.push(c.branch.clone()) }
             if facts.len() > 0 { label(mut v, "facts", std.text.join(facts, "   "), words(TINY, PLAIN, k.faint)) }
@@ -399,7 +322,7 @@ fn peek(mut v: ui.View<Msg>, s: State, k: Ink) {
 
 priv fn said(mut v: ui.View<Msg>, key: str, who: str, text: str, color: ui.Color, k: Ink) {
     v.col(key, ui.Box { gap: 2.0 }) { mut v =>
-        v.text("who", who, v.style(words(TINY, MEDIUM, k.glow)))
-        v.text_box("text", text, .Fill, .Hug, v.style(words(BODY - 1.0, PLAIN, color)))
+        v.text("who", who, v.style(words(TINY, STRONG, k.faint)))
+        v.text_box("text", text, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, color)))
     }
 }

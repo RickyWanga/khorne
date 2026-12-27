@@ -11,7 +11,24 @@ set -eu
 cd "$(dirname "$0")/.."
 tag="v$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)"
 patched="$tag $(cat tools/ui.patch tools/ui-fonts.c tools/vendor-ui.sh | cksum)"
-if [ "$(cat pkg/VERSION 2>/dev/null || true)" = "$patched" ]; then exit 0; fi
+# Fonts and figures are part of the program: this lists them for tools/ui-fonts.c. The checksum has them
+# compiled again when one changes.
+assets() {
+    list=pkg/ui/linux/khorne_assets.h
+    sum="// $(cat assets/fonts/*.ttf assets/champions/*.webp | cksum)"
+    if [ "$(head -n 1 $list 2>/dev/null || true)" = "$sum" ]; then return; fi
+    {
+        echo "$sum"
+        echo 'static const struct khorne_asset { const char *name; const unsigned char *at; unsigned long size; } khorne_assets[] = {'
+        for file in assets/fonts/*.ttf assets/champions/*.webp; do
+            echo "{ \"$(basename "$file")\", (const unsigned char[]){"
+            echo "#embed \"../../../$file\""
+            echo "}, $(wc -c < "$file") },"
+        done
+        echo '};'
+    } > $list
+}
+if [ "$(cat pkg/VERSION 2>/dev/null || true)" = "$patched" ]; then assets; exit 0; fi
 rm -rf pkg
 git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" --filter=blob:none --sparse \
     https://github.com/anomalyco/blood pkg/blood
@@ -26,9 +43,11 @@ find pkg -name package.blood -exec sed -i \
 # What the terminal needs besides comes with Blood.
 sed -i -e 's/Dep { name: "\(image\|http\)"/Dep { name: "\1", source: .Blood/' pkg/ui/terminal/package.blood
 # GNOME draws no frame around a Wayland window, and `ui` has none of its own yet: this adds what khorne
-# needs to draw one and to be moved and resized by it. And text gets a font for what `ui`'s two fonts lack.
+# needs to draw one and to be moved and resized by it. Text gets khorne's fonts and one for what they lack, and
+# pictures can be drawn in one color.
 [ "${1:-}" = --plain ] && exit 0
 patch -s -p1 -d pkg < tools/ui.patch
 cp tools/ui-fonts.c pkg/ui/linux/khorne_fonts.c
+assets
 sed -i 's|"linux/text_linux.c", |&"linux/khorne_fonts.c", |' pkg/ui/package.blood
 echo "$patched" > pkg/VERSION

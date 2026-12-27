@@ -4,10 +4,13 @@
     tools/sandbox.py start          first: the disposable Hermes it is tried on
     tools/robot.py [SCENARIO...]    all of them when none is named; pictures go to build/robot/
 
+A scenario with ":loud" behind its name is played in the loud look.
+
 KHORNE_BIN names another program to try than build/khorne.
 
 Each scenario runs build/khorne on `mutter --headless` with a D-Bus of its own, a few at the same time. It
-moves the pointer, types, looks at the screen and asks the sandbox's gateway what has arrived. Your
+moves the pointer, types, looks at the screen and asks the sandbox's gateway what has arrived. Where things
+are khorne says itself, with `--tell`; what is clicked is still whatever lies there. Your
 desktop and your Hermes are not touched. Needs mutter, PyGObject, GStreamer's PipeWire source and
 ImageMagick.
 """
@@ -35,12 +38,13 @@ KEYS = {"Enter": 0xFF0D, "Escape": 0xFF1B, "Ctrl": 0xFFE3, "Alt": 0xFFE9, "Shift
 class Screen:
     """The compositor: its picture, and a hand on its mouse and keyboard."""
 
-    def __init__(self, name):
+    def __init__(self, name, look="quiet"):
         import gi
         gi.require_version("Gst", "1.0")
         from gi.repository import Gio, GLib, Gst
         self.Gio, self.GLib, self.Gst = Gio, GLib, Gst
-        self.name = name
+        self.name, self.look_of_it, self.corner = name.replace(":", "-"), look, None
+        name = self.name
         env = {**os.environ, "GSETTINGS_BACKEND": "memory"}
         for gone in ("DISPLAY", "WAYLAND_DISPLAY"):
             env.pop(gone, None)
@@ -98,6 +102,29 @@ class Screen:
             self.tell("NotifyPointerButton", "(ib)", button, False)
             time.sleep(0.05)
         time.sleep(0.15)
+
+    def place(self, name, seconds=5):
+        """Where the middle of something is on the screen, once it is there and stays where it is."""
+        end, was = time.time() + seconds, None
+        while time.time() < end:
+            at = self.told().get("at", {}).get(name)
+            if at and at == was:
+                zoom = self.told()["zoom"] / 100
+                return self.corner[0] + at[0] * zoom, self.corner[1] + at[1] * zoom
+            was = at
+            time.sleep(0.08)
+        raise SystemExit(f"  NO  there is no {name}, but {' '.join(sorted(self.told().get('at', {})))}")
+
+    def press(self, name, times=1, button=0x110):
+        self.click(*self.place(name), times, button)
+
+    def over(self, name):
+        self.move(*self.place(name))
+
+    def listed(self):
+        """The chats of the list that are on the screen, from the top."""
+        at = self.told().get("at", {})
+        return sorted((n for n in at if n.startswith("chat:")), key=lambda n: at[n][1])
 
     def drag(self, x, y, to_x, to_y):
         self.move(x, y)
@@ -174,12 +201,15 @@ class Screen:
         memory = OUT / f"{self.name}.state"
         if not more.pop("remember", False):
             shutil.rmtree(memory, ignore_errors=True)
+            if self.look_of_it != "quiet":
+                (memory / "khorne").mkdir(parents=True)
+                (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it}))
         env["XDG_STATE_HOME"] = str(memory)
         app = subprocess.Popen([os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne")), "--tell", str(self.tell_file), *args], env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT)
         try:
-            # The rail is as good as black, and nothing else on this screen is.
+            # The bar is as good as black, and nothing else on this screen is.
             began = time.time()
-            while sum(self.pixel(172, 700)) > 40:
+            while sum(self.pixel(740, 97)) > 40:
                 if time.time() - began > 15 or app.poll() is not None:
                     raise SystemExit(f"  NO  no window: {log.read_text()[-2000:]}")
             print(f"  ok  the window is there after {time.time() - began:.2f} s")
@@ -187,6 +217,9 @@ class Screen:
             while env["HERMES_HOME"] == str(HOME) and not (self.told().get("chats") and ("--demo" in args or (self.told().get("faces") == 3 and self.told().get("agents") == 3))) and time.time() - began < 8:
                 time.sleep(0.02)
             print(f"  ok  the chats are there after {time.time() - began:.2f} s")
+            # New windows come up in the middle of the screen. What khorne tells are points, from the corner of its shadow.
+            (w, h), zoom = (int(n) for n in self.told()["size"].split("x")), self.told()["zoom"] / 100
+            self.corner = [(SIZE[i] - n * zoom) / 2 - self.told()["margin"] * zoom for i, n in enumerate((w, h))]
             time.sleep(0.2)
             yield app
             if app.poll() is not None and app.returncode != 0:
@@ -235,7 +268,9 @@ class Screen:
         def value(x):
             return {"true": True, "false": False}.get(x, json.loads(x) if x[:1] == '"' or x.lstrip("-").isdigit() else x)
         with contextlib.suppress(FileNotFoundError):
-            return {k: value(v) for k, _, v in (line.partition(" ") for line in self.tell_file.read_text().split("\n")) if k}
+            lines = [line.partition(" ") for line in self.tell_file.read_text().split("\n")]
+            at = {name: tuple(map(int, where.split())) for name, _, where in (v.partition(" ") for k, _, v in lines if k == "at")}
+            return {k: value(v) for k, _, v in lines if k and k != "at"} | {"at": at}
         return {}
 
     def sees(self, what, seconds=5, **want):
@@ -301,10 +336,11 @@ def until(what, done, seconds=20):
 def play(name):
     """One scenario, on a screen of its own."""
     import robot_scenarios
-    screen = Screen(name)
+    scenario, _, look = name.partition(":")
+    screen = Screen(name, look or "quiet")
     os.environ["KHORNE_SCREEN"] = DISPLAY
     try:
-        getattr(robot_scenarios, name)(screen)
+        getattr(robot_scenarios, scenario)(screen)
     finally:
         screen.close()
 
@@ -321,7 +357,7 @@ def main(names):
         return name, done.returncode, done.stdout
     failed = 0
     # Each takes a compositor and a window: a few at a time. Those that would disturb the others come last.
-    alone = [n for n in names if n in robot_scenarios.ALONE]
+    alone = [n for n in names if n.partition(":")[0] in robot_scenarios.ALONE]
     with ThreadPoolExecutor(6) as pool:
         for name, code, said in (*pool.map(run, [n for n in names if n not in alone]), *map(run, alone)):
             failed += code != 0

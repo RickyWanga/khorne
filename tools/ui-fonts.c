@@ -1,5 +1,6 @@
-// What khorne adds to the way Blood's `ui` draws text on Linux: a font for every character some font on this
-// computer has, and emoji in their colors. tools/vendor-ui.sh puts it beside the toolkit's own files.
+// What khorne adds to the way Blood's `ui` draws text on Linux: its own fonts, which are in the program, a font
+// for every character some font on this computer has, emoji in their colors, and names large enough for a
+// poster. tools/vendor-ui.sh puts it beside the toolkit's own files, with a list of what is in assets/.
 #include "ui_linux.h"
 #include <math.h>
 #include <pthread.h>
@@ -11,8 +12,35 @@
 #include <hb.h>
 #include <hb-ft.h>
 
+// `khorne_assets`: name, bytes and size of each file of assets/fonts and assets/champions.
+#include "khorne_assets.h"
+
 #define MOST_FACES 12u
 #define PATH_BYTES 1024u
+
+static const struct khorne_asset *asset(const char *name, size_t len) {
+    for (size_t i = 0; i < sizeof(khorne_assets) / sizeof(khorne_assets[0]); i++) {
+        if (strlen(khorne_assets[i].name) == len && memcmp(khorne_assets[i].name, name, len) == 0) return &khorne_assets[i];
+    }
+    return NULL;
+}
+
+// Copies the file 'name' that is in the program into 'out', when it is big enough. Answers how big the file
+// is; 0 when there is none.
+uint64_t blood_ui_asset(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap) {
+    const struct khorne_asset *a = asset((const char *)name, (size_t)len);
+    if (!a) return 0;
+    if (out && cap >= a->size) memcpy(out, a->at, a->size);
+    return a->size;
+}
+
+// FT_New_Face, for which "khorne:/league.ttf" is a font in the program.
+FT_Error ui_linux_open_face(FT_Library ft, const char *path, FT_Long index, FT_Face *face) {
+    static const char own[] = "khorne:/";
+    if (strncmp(path, own, sizeof(own) - 1u) != 0) return FT_New_Face(ft, path, index, face);
+    const struct khorne_asset *a = asset(path + sizeof(own) - 1u, strlen(path) - sizeof(own) + 1u);
+    return a ? FT_New_Memory_Face(ft, a->at, (FT_Long)a->size, index, face) : FT_Err_Cannot_Open_Resource;
+}
 
 static bool answer(FcPattern *m, char *path, size_t cap, int *index) {
     FcChar8 *file = NULL;
@@ -143,4 +171,84 @@ uint64_t blood_ui_emoji(const uint8_t *text, uint64_t len, uint64_t px, uint8_t 
     }
     pthread_mutex_unlock(&mu);
     return done;
+}
+
+// Draws a word in the font for headlines into 'out', white on nothing, capitals 'cap_px' pixels high and cut
+// close on all sides. Answers its width << 32 | height, also when 'cap' bytes are too few for it: ask first,
+// then draw. A character the font lacks comes from another one of the same height.
+uint64_t blood_ui_letters(const uint8_t *text, uint64_t len, uint64_t cap_px, uint8_t *out, uint64_t cap) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static FT_Library ft;
+    static FT_Face own;
+    if (!text || len == 0 || len > 256 || cap_px < 8 || cap_px > 1024) return 0;
+    uint64_t answer_size = 0;
+    pthread_mutex_lock(&mu);
+    if (!ft && FT_Init_FreeType(&ft) != 0) ft = NULL;
+    if (ft && !own && ui_linux_open_face(ft, "khorne:/league.ttf", 0, &own) != 0) own = NULL;
+    hb_buffer_t *buf = own ? hb_buffer_create() : NULL;
+    if (buf) {
+        // Two rounds: the first finds out how large it is.
+        FT_Set_Pixel_Sizes(own, 0, 1000);
+        FT_Load_Char(own, 'H', FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING);
+        double high = (double)own->glyph->metrics.horiBearingY / 64.0;
+        FT_Set_Char_Size(own, 0, (FT_F26Dot6)(1000.0 * (double)cap_px / (high > 0 ? high : 700.0) * 64.0), 72, 72);
+        hb_font_t *hb = hb_ft_font_create_referenced(own);
+        hb_buffer_add_utf8(buf, (const char *)text, (int)len, 0, (int)len);
+        hb_buffer_guess_segment_properties(buf);
+        hb_shape(hb, buf, NULL, 0);
+        unsigned int n = 0;
+        const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &n);
+        const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(buf, NULL);
+        int x0 = 1 << 24, y0 = 1 << 24, x1 = -(1 << 24), y1 = -(1 << 24);
+        for (int round = 0; round < 2; round++) {
+            int w = x1 - x0, h = y1 - y0;
+            if (round == 1) {
+                if (w <= 0 || h <= 0 || w > 16384 || h > 4096) break;
+                answer_size = ((uint64_t)w << 32) | (uint64_t)h;
+                if (!out || cap < (uint64_t)w * (uint64_t)h * 4u) break;
+                for (uint64_t i = 0; i < (uint64_t)w * (uint64_t)h; i++) { memset(out + i * 4u, 255, 3); out[i * 4u + 3u] = 0; }
+            }
+            double pen = 0;
+            for (unsigned int i = 0; i < n; i++) {
+                FT_Face face = own, other = NULL;
+                FT_UInt gid = info[i].codepoint;
+                double step = (double)pos[i].x_advance / 64.0;
+                if (gid == 0) {
+                    char path[PATH_BYTES];
+                    int index = 0;
+                    hb_codepoint_t cp = 0;
+                    const uint8_t *c = text + info[i].cluster;
+                    cp = c[0] < 0x80 ? c[0] : c[0] < 0xe0 ? (c[0] & 31u) << 6 | (c[1] & 63u) : c[0] < 0xf0 ? (c[0] & 15u) << 12 | (c[1] & 63u) << 6 | (c[2] & 63u) : (c[0] & 7u) << 18 | (c[1] & 63u) << 12 | (c[2] & 63u) << 6 | (c[3] & 63u);
+                    if (!ui_linux_face_for(cp, path, sizeof(path), &index) || FT_New_Face(ft, path, index, &other) != 0) continue;
+                    FT_Set_Pixel_Sizes(other, 0, (FT_UInt)((double)cap_px * 1.38));
+                    face = other;
+                    gid = FT_Get_Char_Index(face, cp);
+                }
+                if (FT_Load_Glyph(face, gid, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING) == 0 && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0) {
+                    const FT_Bitmap *bm = &face->glyph->bitmap;
+                    int left = (int)floor(pen + (double)pos[i].x_offset / 64.0) + face->glyph->bitmap_left, top = -face->glyph->bitmap_top;
+                    if (other) step = (double)face->glyph->metrics.horiAdvance / 64.0;
+                    if (round == 0 && bm->width > 0 && bm->rows > 0) {
+                        if (left < x0) x0 = left;
+                        if (top < y0) y0 = top;
+                        if (left + (int)bm->width > x1) x1 = left + (int)bm->width;
+                        if (top + (int)bm->rows > y1) y1 = top + (int)bm->rows;
+                    }
+                    if (round == 1 && bm->pixel_mode == FT_PIXEL_MODE_GRAY && bm->pitch > 0) {
+                        for (unsigned int y = 0; y < bm->rows; y++) for (unsigned int x = 0; x < bm->width; x++) {
+                            uint8_t *o = out + ((uint64_t)(top - y0 + (int)y) * (uint64_t)w + (uint64_t)(left - x0 + (int)x)) * 4u + 3u;
+                            unsigned int a = *o + bm->buffer[y * (unsigned int)bm->pitch + x];
+                            *o = (uint8_t)(a > 255u ? 255u : a);
+                        }
+                    }
+                }
+                pen += step;
+                if (other) FT_Done_Face(other);
+            }
+        }
+        hb_font_destroy(hb);
+        hb_buffer_destroy(buf);
+    }
+    pthread_mutex_unlock(&mu);
+    return answer_size;
 }

@@ -1,28 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2a0c12"/>
-      <stop offset="1" stop-color="#070304"/>
-    </linearGradient>
-    <radialGradient id="light" cx="0.5" cy="0.42" r="0.6">
-      <stop offset="0" stop-color="#d3122e" stop-opacity="0.75"/>
-      <stop offset="0.5" stop-color="#a00d22" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#d3122e" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="blade" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff3f1"/>
-      <stop offset="1" stop-color="#ff9aa3"/>
-    </linearGradient>
-    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ff5565"/>
-      <stop offset="1" stop-color="#c20f29"/>
-    </linearGradient>
-  </defs>
-  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#ground)"/>
-  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#light)"/>
-  <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="28.25" fill="none" stroke="#ff5565" stroke-opacity="0.35" stroke-width="1.5"/>
-  <!-- A K of three blades, the middle one of light. -->
-  <path d="M34 30 L49 22 V106 L34 98 Z" fill="url(#blade)"/>
-  <path d="M56 61 L85 26 H104 L64 74 L56 69 Z" fill="url(#edge)"/>
-  <path d="M69 68 L79 57 L107 102 H87 Z" fill="url(#edge)"/>
+  <!-- A K across two plates, one of blood and one of bone, as agents stand side by side in khorne. -->
+  <clipPath id="edge"><rect x="5" y="5" width="118" height="118" rx="27"/></clipPath>
+  <g clip-path="url(#edge)">
+    <rect width="128" height="128" fill="#070304"/>
+    <path fill="#da1530" d="M5 5 L67.5 5 L49.5 123 L5 123 Z"/>
+    <path fill="#efe4d2" d="M74.5 5 L123 5 L123 123 L56.5 123 Z"/>
+    <path fill="#efe4d2" d="M29 24 L59.6017 24 L47.3983 104 L29 104 Z"/>
+    <path fill="#da1530" d="M91.6017 24 L112 24 L80 62 L113 104 L93.3983 104 L63.6695 76 L66.7203 56 Z"/>
+  </g>
 </svg>

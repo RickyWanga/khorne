@@ -11,7 +11,7 @@ pub struct Menu { pub about: About, pub x: f32, pub y: f32, pub pick: u64 = NONE
 const NONE: u64 = 1_000_000
 
 /// A line of a menu.
-pub struct Choice { pub text: str, pub msg: Msg, pub icon: Option<Icon> = .None, pub face: Option<u64> = .None, pub on: bool = false, pub bad: bool = false, pub about: str = "" }
+pub struct Choice { pub text: str, pub msg: Msg, pub icon: Option<Icon> = .None, pub on: bool = false, pub bad: bool = false, pub about: str = "" }
 
 /// Something to be answered before it goes on.
 @derive(std.Eq)
@@ -43,7 +43,7 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
         }
         .Agents => {
             let host = s.desk.host()
-            [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), face: .Some(i), about: s.desk.book.standing(i).text, on: i == host, msg: .Address { agent: s.desk.book.shelves[i].agent.name.clone() } } for i in 0..s.desk.book.shelves.len()]
+            [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), about: s.desk.book.scene(i).word, on: i == host, msg: .Address { agent: s.desk.book.shelves[i].agent.name.clone() } } for i in 0..s.desk.book.shelves.len()]
         }
         .Effort => {
             let now = s.effort()
@@ -87,19 +87,20 @@ fn menu(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.on_click(.Menu { menu: .None })
         placed(mut v, "at", x, y) { mut v =>
-            v.col("card", ui.Box { w: .Fixed { pt: MENU }, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.35)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(6.0), shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: MENU }, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.xy(0.0, 6.0), shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
                 // Between two lines of it is still in it.
                 v.on_click(.Nothing)
                 for i in 0..all.len() {
                     let c = all[i]
                     let color = if c.bad { k.trouble } else { k.text }
-                    v.row("c$i", ui.Box { h: .Fixed { pt: CHOICE }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(if i == m.pick { k.picked } else { k.raised }), hover_bg: .Some(if c.bad { ui.Color.mix_srgb(k.raised, k.trouble, 0.16) } else { k.picked }), radius: 8.0, pad: side(10.0, 0.0, 10.0, 0.0) }) }) { mut v =>
+                    let lit = i == m.pick
+                    let ink = if lit && k.loud { k.black } else { color }
+                    v.row("c$i", ui.Box { h: .Fixed { pt: CHOICE }, align: .Center, gap: 11.0, style: v.style(ui.Style { bg: .Some(if lit { k.picked } else { ui.Color.clear() }), hover_bg: .Some(if k.loud { k.hover } else { k.picked }), pad: side(14.0, 0.0, 14.0, 0.0) }) }) { mut v =>
                         v.on_click(.Chosen { msg: i })
-                        if c.icon is .Some(i) { icon(mut v, "icon", i, 15.0, if c.bad { k.trouble } else { k.muted }) }
-                        if c.face is .Some(a) && a < s.desk.book.shelves.len() { face(mut v, "face", s, s.desk.book.shelves[a].agent, 20.0, 6.0, k) }
-                        label(mut v, "text", c.text, words(BODY - 0.5, if c.on { MEDIUM } else { PLAIN }, color))
-                        if c.about.len() > 0 { v.text("about", c.about, v.style(words(TINY, PLAIN, k.faint))) }
-                        if c.on { icon(mut v, "on", .Done, 14.0, k.glow) }
+                        if c.icon is .Some(i) { icon(mut v, "icon", i, 14.0, if c.bad { k.trouble } else if lit && k.loud { k.black } else { k.faint }) }
+                        label(mut v, "text", c.text, words(PLAINLY, if c.on { STRONG } else { PLAIN }, ink))
+                        if c.about.len() > 0 { v.text("about", c.about, v.style(words(TINY, PLAIN, if lit && k.loud { k.black } else { k.faint }))) }
+                        if c.on { icon(mut v, "on", .Done, 13.0, if lit && k.loud { k.black } else { k.glow }) }
                     }
                 }
             }
@@ -115,31 +116,31 @@ fn doubt_field() -> ui.Id { doubt_box().child("field") }
 fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(d) = s.doubt else { return }
     let wide: f32 = 420.0
-    v.stack("doubt", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(k.rail.with_alpha(0.66)) }) }) { mut v =>
+    v.stack("doubt", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(k.bg.with_alpha(0.8)) }) }) { mut v =>
         v.on_click(.Doubt { what: .None })
         v.col("card", ui.Box { w: .Fixed { pt: (s.inner() + wide) / 2.0 }, pad: side((s.inner() - wide) / 2.0, std.num.max(s.h * 0.24, 24.0), 0.0, 0.0) }) { mut v =>
-            v.col("box", ui.Box { gap: 14.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.5)), border_w: 1.0, radius: 16.0, pad: ui.Insets.all(20.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8 }) }) { mut v =>
+            v.col("box", ui.Box { gap: 14.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.all(24.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8 }) }) { mut v =>
                 v.on_click(.Nothing)
                 let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { .. } => ("Delete this chat?", "Delete") }
-                v.text("title", title, v.style(words(17.0, STRONG, k.text)))
+                headline(mut v, "title", title, 40.0, .Fill, k.bone)
                 match d {
                     .Rename { who, title } => {
                         let whose = who.clone()
                         v.field("field", "Name", title, ui.FieldSpec {
                             h: .Fixed { pt: 40.0 }
-                            style: v.style(ui.Style { bg: .Some(k.rail), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.5)), border_w: 1.0, radius: 10.0, pad: side(12.0, 10.0, 12.0, 10.0), caret_ink: .Some(k.glow), ..words(BODY, PLAIN, k.text) })
+                            style: v.style(ui.Style { bg: .Some(k.bg), border: .Some(k.line), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY, PLAIN, k.bright) })
                         }) { move t => .Doubt { what: .Some(.Rename { who: whose.clone(), title: t }) } }
                         v.on_key(.Enter, ui.Mods {}, .Sure)
                         v.on_key(.Escape, ui.Mods {}, .Doubt { what: .None })
                     }
                     .Delete { who } => {
                         let name = if s.desk.book.at(who) is .Some(at) { s.desk.book.chat(at).title.clone() } else { "" }
-                        v.text_box("about", "“$name” and everything said in it are gone for good. To only put it away, archive it.", .Fill, .Hug, v.style(words(BODY, PLAIN, k.muted)))
+                        v.text_box("about", "“$name” and everything said in it are gone for good. To only put it away, archive it.", .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                     }
                 }
-                v.row("answers", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
-                    v.button_styled("no", "Cancel", v.style(ui.Style { bg: .Some(k.hover), hover_bg: .Some(k.line), radius: 9.0, pad: ui.Insets.xy(15.0, 8.0), ..words(BODY, MEDIUM, k.text) }), .Doubt { what: .None })
-                    v.button_styled("yes", yes, v.style(ui.Style { bg: .Some(k.red), hover_bg: .Some(ui.Color.mix_srgb(k.red, k.white, 0.14)), radius: 9.0, pad: ui.Insets.xy(15.0, 8.0), ..words(BODY, MEDIUM, k.white) }), .Sure)
+                v.row("answers", ui.Box { gap: 8.0, pad: side(0.0, 4.0, 0.0, 0.0) }) { mut v =>
+                    act(mut v, "yes", yes, true, .Sure, k)
+                    act(mut v, "no", "Cancel", false, .Doubt { what: .None }, k)
                 }
             }
             // The key that has opened it may still be held.
@@ -245,15 +246,15 @@ fn hints(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(h) = s.hints else { return }
     if h.all.len() == 0 { return }
     let first = if h.pick >= MOST_HINTS { h.pick + 1 - MOST_HINTS } else { 0 }
-    v.col("hints", ui.Box { style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(ui.Color.mix_srgb(k.line, k.red, 0.4)), border_w: 1.0, radius: 13.0, pad: ui.Insets.all(6.0), shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: 0.6 }) }) { mut v =>
+    v.col("hints", ui.Box { style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.xy(0.0, 6.0), shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: 0.6 }) }) { mut v =>
         for i in first..std.num.min(h.all.len(), first + MOST_HINTS) {
             let x = h.all[i]
-            v.row("h$i", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 12.0, style: v.style(ui.Style { bg: .Some(if i == h.pick { k.picked } else { k.raised }), hover_bg: .Some(k.hover), radius: 8.0, pad: side(10.0, 0.0, 10.0, 0.0) }) }) { mut v =>
+            v.row("h$i", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 12.0, style: v.style(ui.Style { bg: .Some(if i == h.pick { k.picked } else { ui.Color.clear() }), hover_bg: .Some(if i == h.pick { k.picked } else { k.hover }), pad: side(14.0, 0.0, 14.0, 0.0) }) }) { mut v =>
                 v.on_click(.Accept { n: i })
                 if x.path.len() > 0 { file_icon(mut v, "icon", x.path, 15.0, k) }
-                v.text("text", x.text, v.style(words(BODY - 0.5, MEDIUM, k.text)))
-                label(mut v, "about", x.about, words(SMALL, PLAIN, k.faint))
-                if i == h.pick { keycap(mut v, "tab", "Tab", k) }
+                v.text("text", x.text, v.style(words(PLAINLY, STRONG, if i == h.pick { k.on_picked } else { k.text })))
+                label(mut v, "about", x.about, words(SMALL, PLAIN, if i == h.pick && k.loud { k.black } else { k.faint }))
+                if i == h.pick && !k.loud { keycap(mut v, "tab", "Tab", k) }
             }
         }
     }

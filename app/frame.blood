@@ -9,6 +9,11 @@ extern service Shell {
     fn op(host: u64, op: u64) -> u64 = "blood_ui_window_op"
     /// Draws an emoji into `out`, `px` by `px` pixels. 0 when no font here has it. See tools/ui-fonts.c.
     fn emoji(text: [u8], px: u64, mut out: [u8]) -> u64 = "blood_ui_emoji"
+    /// Copies a file that is in the program into `out`, when it has room for it. Says how big it is.
+    fn asset(name: [u8], mut out: [u8]) -> u64 = "blood_ui_asset"
+    /// Draws a word in the font for headlines into `out`, white on nothing, its capitals `px` pixels high. Says
+    /// how wide and high that is, as `wide << 32 | high`.
+    fn letters(text: [u8], px: u64, mut out: [u8]) -> u64 = "blood_ui_letters"
 }
 
 /// Room for the shadow around the window.
@@ -16,7 +21,7 @@ const MARGIN: f32 = 26.0
 /// How far from its edge the window can be taken to resize it, outside and inside.
 const GRIP: f32 = 10.0
 const INSIDE: f32 = 4.0
-const CORNER: f32 = 14.0
+const CORNER: f32 = 12.0
 
 const OP_MOVE: u64 = 1
 const OP_MINIMIZE: u64 = 2
@@ -81,12 +86,11 @@ fn handle(mut v: ui.View<Msg>, s: State) {
 /// Minimize, maximize and close.
 fn window_buttons(mut v: ui.View<Msg>, f: Frame, k: Ink) {
     if !f.own { return }
-    v.row("window", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+    v.row("window", ui.Box { w: .Hug, h: .Fill, pad: side(2.0, 0.0, 0.0, 0.0) }) { mut v =>
         for (key, i, m) in [("less", Icon.Less, Msg.Window { op: OP_MINIMIZE }), ("more", if f.maximized { Icon.Smaller } else { Icon.Larger }, Msg.Window { op: OP_MAXIMIZE }), ("close", Icon.Close, Msg.Quit)] {
-            let close = i is .Close
-            v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if close { k.red } else { k.hover }), radius: 8.0 }), ..square(30.0) }) { mut v =>
+            v.row(key, ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if i is .Close { k.red } else { k.hover }) }) }) { mut v =>
                 v.on_click(m.clone())
-                icon(mut v, "icon", i, 15.0, k.muted)
+                icon(mut v, "icon", i, 14.0, k.muted)
             }
         }
     }

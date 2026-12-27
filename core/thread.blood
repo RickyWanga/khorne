@@ -315,7 +315,7 @@ pub fn Thread.row_of(t: Thread, row: u64) -> (Option<u64>, u64) {
     (at, first)
 }
 
-/// What is drawn as one: an entry, or the steps between two messages.
+/// What is drawn as one: an entry, and before an answer the steps that led to it.
 @derive(std.Copy, std.Eq, std.Show)
 pub struct Row {
     /// Of the first entry, so that it stays when the row grows.
@@ -323,23 +323,45 @@ pub struct Row {
     pub first: u64
     /// The last entry of it.
     pub last: u64
-    /// Whether these are things done rather than said.
-    pub steps: bool
+    /// How many of its entries are things done; they are the first ones.
+    pub did: u64
     pub rev: u64
 }
+
+/// The entry of it that says something; none while there are only steps.
+pub fn Row.says(r: Row) -> Option<u64> { if r.first + r.did <= r.last { .Some(r.last) } else { .None } }
 
 pub fn Thread.rows(t: Thread) -> Vec<Row> {
     let out: Vec<Row> = Vec.new()
     for i in 0..t.entries.len() {
         let e = t.entries[i]
-        let steps = e.item is .Tool { .. } | .Thought { .. }
+        let step = e.item is .Tool { .. } | .Thought { .. }
         let n = out.len()
-        if steps && n > 0 && out[n - 1].steps {
+        // Steps gather until something is said about them.
+        if n > 0 && out[n - 1].says().is_none() && (step || e.item is .Agent { .. }) {
             out[n - 1].last = i
+            if step { out[n - 1].did += 1 }
             out[n - 1].rev += e.rev + 1
-        } else { out.push(Row { key: e.key, first: i, last: i, steps, rev: e.rev }) }
+        } else { out.push(Row { key: e.key, first: i, last: i, did: if step { 1 } else { 0 }, rev: e.rev }) }
     }
     out
+}
+
+/// A step in as few words as say what it was: the command itself, or what was done with which file.
+pub fn step_words(name: str, about: str) -> str {
+    let what = first_line(about, 80)
+    let verb: str = match name {
+        "terminal" | "process" | "execute_code" => return if what.len() > 0 { what } else { spoken(name).lower() }
+        "read_file" => "read"
+        "write_file" => "write"
+        "patch" => "edit"
+        "search_files" => "find"
+        "web_search" => "search"
+        _ => spoken(name).lower()
+    }
+    if what.len() == 0 { return verb }
+    // Of a path the last part is enough.
+    "$verb ${if what.contains("/") && !what.contains(" ") && !what.contains("://") { leaf_name(what) } else { what }}"
 }
 
 /// The steps of a row in a few words.

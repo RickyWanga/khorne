@@ -16,16 +16,23 @@ priv fn replayed(name: str, asked: str) -> Thread needs { std.sys.Fs } fails { s
     t
 }
 
-/// Its rows, one line each.
+/// Its rows, a line for what was done and one for what was said.
 priv fn shown(t: Thread) -> Vec<str> {
-    [match t.entries[r.first].item {
-        .User { text } => "you: $text"
-        .Agent { text } => "it: ${first_line(text, 24)}"
-        .Thought { .. } | .Tool { .. } => "steps: ${t.summary(r).text}${if t.summary(r).about.len() > 0 { " | ${t.summary(r).about}" } else { "" }}"
-        .Note { text } => "note: $text"
-        .Trouble { text } => "trouble: ${first_line(text, 60)}"
-        .Answer { command, text } => "$command: ${first_line(text, 60)}"
-    } for r in t.rows()]
+    let out: Vec<str> = Vec.new()
+    for r in t.rows() {
+        let s = t.summary(r)
+        if r.did > 0 { out.push("steps: ${s.text}${if s.about.len() > 0 { " | ${s.about}" } else { "" }}") }
+        let .Some(i) = r.says() else { continue }
+        out.push(match t.entries[i].item {
+            .User { text } => "you: $text"
+            .Agent { text } => "it: ${first_line(text, 24)}"
+            .Thought { .. } | .Tool { .. } => "?"
+            .Note { text } => "note: $text"
+            .Trouble { text } => "trouble: ${first_line(text, 60)}"
+            .Answer { command, text } => "$command: ${first_line(text, 60)}"
+        })
+    }
+    out
 }
 
 test "a plain answer arrives in pieces and is one entry" {
@@ -40,14 +47,16 @@ test "a plain answer arrives in pieces and is one entry" {
     }
 }
 
-test "tools between two messages are one row" {
+test "an answer has the steps that led to it in its row" {
     provide { std.sys.Host } {
         let t = replayed("tools", "Take a look around")?
         let rows = shown(t)
         assert rows[rows.len() - 3] == "it: Let me look."
         assert rows[rows.len() - 2] == "steps: Terminal ×2"
         assert rows[rows.len() - 1] == "it: Done. Here is what I fou…"
-        let s = t.summary(t.rows()[rows.len() - 2])
+        let last = t.rows()[t.rows().len() - 1]
+        assert last.did == 2 && last.says() == .Some(last.last)
+        let s = t.summary(last)
         assert !s.running && s.failed == 0 && s.millis > 0
     }
 }
@@ -150,5 +159,27 @@ test "of a turn too long to be read again only the end is added" {
 test "a message is found by its number, or the one before it" {
     let t = Thread.new("a", "c", "")
     t.open(Opening { chat: "c", items: [.User { text: "one", row: 10 }, .Tool { id: "1", name: "web", about: "", state: .Done, millis: 0, result: "" }, .Agent { text: "two", row: 14 }, .User { text: "three", row: 20 }] }, 1)
-    assert t.row_of(14) == (Option<u64>.Some(2), 10) && t.row_of(17) == (Option<u64>.Some(2), 10) && t.row_of(20) == (Option<u64>.Some(3), 10) && t.row_of(3) == (Option<u64>.None, 10)
+    assert t.row_of(14) == (Option<u64>.Some(1), 10) && t.row_of(17) == (Option<u64>.Some(1), 10) && t.row_of(20) == (Option<u64>.Some(2), 10) && t.row_of(3) == (Option<u64>.None, 10)
+}
+
+test "a step says what it was in few words" {
+    assert step_words("terminal", "du -sh /srv/*\nls") == "du -sh /srv/*"
+    assert step_words("read_file", "/etc/backup/exclude.txt") == "read exclude.txt"
+    assert step_words("patch", "core/thread.blood") == "edit thread.blood"
+    assert step_words("web_search", "heat pumps and/or gas") == "search heat pumps and/or gas"
+    assert step_words("session_search", "") == "session search"
+}
+
+test "steps wait for what is said about them, and nothing else joins them" {
+    let t = Thread.new("default", "a", "A")
+    t.step(1, .Started, 1)
+    t.step(1, .ToolStarted { id: "1", name: "terminal", about: "ls" }, 1)
+    assert t.rows().len() == 1 && t.rows()[0].says().is_none()
+    t.step(1, .More { text: "Here" }, 2)
+    let key = t.rows()[0].key
+    assert t.rows().len() == 1 && t.rows()[0].did == 1 && t.rows()[0].says() == .Some(1)
+    t.step(1, .ToolStarted { id: "2", name: "terminal", about: "pwd" }, 3)
+    assert t.rows().len() == 2 && t.rows()[0].key == key && t.rows()[1].did == 1
+    t.step(1, .Ended { text: "Here", trouble: .Some("It broke"), row: 0 }, 4)
+    assert t.rows().len() == 3 && t.rows()[2].did == 0
 }

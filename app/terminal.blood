@@ -244,7 +244,7 @@ fn terminal_view(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0607, 1.0)), clip_children: true }) }) { mut v => ui.terminal.view_pane(t.pane, mut v) }
     v.on_input { move e => struck(move e, m.cell_w, m.cell_h, m.pad_x, m.pad_y) }
     if t.over {
-        v.col("over", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(0.0, 0.0, 0.0, 18.0) }) { mut v => v.text("text", "The shell has ended. Any key starts another.", v.style(ui.Style { bg: .Some(k.raised), radius: 9.0, pad: ui.Insets.xy(13.0, 7.0), ..words(SMALL, MEDIUM, k.muted) })) }
+        v.col("over", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(0.0, 0.0, 0.0, 18.0) }) { mut v => v.text("text", "The shell has ended. Any key starts another.", v.style(ui.Style { bg: .Some(k.raised), pad: ui.Insets.xy(13.0, 7.0), ..words(SMALL, MEDIUM, k.muted) })) }
     }
 }
 

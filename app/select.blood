@@ -109,40 +109,46 @@ priv fn in_word(c: u8) -> bool { c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a
 
 /// Text as it is drawn: where, and in which lines.
 struct Block { id: ui.Id, place: Place, high: f32, top: f32 = 0.0, left: f32 = 0.0, look: Lines, mark: str = "", tight: bool = false }
-enum Lines { Words { lines: Vec<Vec<hermes.Piece>>, pt: f32, strong: bool }, Code { lines: Vec<str>, advance: f32 } }
+enum Lines { Words { lines: Vec<Vec<hermes.Piece>>, hand: Hand }, Code { lines: Vec<str>, advance: f32 } }
 
 fn Block.count(b: Block) -> u64 { match b.look { .Words { lines, .. } => lines.len(), .Code { lines, .. } => lines.len() } }
 fn Block.text(b: Block, n: u64) -> str { match b.look { .Words { lines, .. } => line_text(lines[n]), .Code { lines, .. } => lines[n].clone() } }
 
 /// The text of one paragraph as [[Block]]; none for what has no text of its own.
-priv fn block_of(p: hermes.Para, id: ui.Id, place: Place, width: f32, measure: (str, ui.Font) -> f32) -> Option<Block> {
+priv fn block_of(p: hermes.Para, id: ui.Id, place: Place, width: f32, loud: bool, measure: (str, ui.Font) -> f32) -> Option<Block> {
     match p.kind {
         .Text | .Heading { .. } => {
-            let (pt, high, strong) = para_size(p)
-            let lines = hermes.broken(p.words, width, |x, look| if look.emoji { emoji_width(pt) } else { measure(x, font_of(if strong { hermes.Look { bold: true, ..look } } else { look }, pt)) })
-            .Some(Block { id: id.child("text"), place, high, look: .Words { lines, pt, strong }, mark: if p.mark == "•" { "-" } else { p.mark.clone() }, tight: p.tight })
+            let hand = hand_of(p, loud)
+            let lines = hermes.broken(p.words, width, |x, look| hand.wide(x, look, |t, f| measure(t, f)))
+            .Some(Block { id: id.child("text"), place, high: hand.high, look: .Words { lines, hand }, mark: if p.mark == "•" { "-" } else { p.mark.clone() }, tight: p.tight })
         }
         .Code => {
-            let advance = measure("MMMMMMMMMM", font(CODE, ui.FACE_MONO)) / 10.0
-            let parts = hermes.visual(p.code, width - 28.0, |x| std.text.str_width(x).to_f32() * advance)
-            .Some(Block { id: id.child("code").child("code"), place, high: CODE_LINE, top: 10.0, left: 14.0, look: .Code { lines: [p.code[a..b].clone() for (a, b) in parts], advance } })
+            let advance = measure("MMMMMMMMMM", font(CODE, MONO)) / 10.0
+            let parts = hermes.visual(p.code, width - 2.0 * CODE_LEFT, |x| std.text.str_width(x).to_f32() * advance)
+            .Some(Block { id: id.child("code").child("code"), place, high: CODE_LINE, top: code_top("named"), left: CODE_LEFT, look: .Code { lines: [p.code[a..b].clone() for (a, b) in parts], advance } })
         }
         _ => .None
     }
+}
+
+/// How wide a message of one's own gets; see `prose_width`.
+priv fn said_width(text: str, most: f32, measure: (str, ui.Font) -> f32) -> f32 {
+    let hand = Hand { pt: BODY, high: LINE }
+    widest(text, most, |x, look| hand.wide(x, look, |t, f| measure(t, f)))
 }
 
 /// The blocks of a message.
 priv fn State.blocks_of(s: State, n: u64, i: u64, measure: (str, ui.Font) -> f32) -> Vec<Block> {
     let out: Vec<Block> = Vec.new()
     let .Some(t) = s.desk.thread else { return out }
-    let row = list_id().child("row").index(n).child("column").child("entry")
+    let row = list_id().child("row").index(n).child("said").child("column")
     let width = s.column()
     let (text, id, wide): (str, ui.Id, f32) = match t.entries[i].item {
         .Agent { text } => (hermes.with_formulas(hermes.with_media(text)), row.child("agent").child("text"), width)
         .User { text, .. } => {
             let said = hermes.typed(text)
-            let w = widest(said, width * 0.8 - 32.0, |x, look| if look.emoji { emoji_width(BODY) } else { measure(x, font_of(look, BODY)) })
-            (said, row.child("user").child("bubble").child("text"), w)
+            let w = said_width(said, width - 32.0, measure)
+            (said, row.child("user").child("bubble").child("in").child("text"), w)
         }
         .Answer { text, .. } => (hermes.typed(text), row.child("answer").child("text"), width - 32.0)
         _ => return out
@@ -150,7 +156,7 @@ priv fn State.blocks_of(s: State, n: u64, i: u64, measure: (str, ui.Font) -> f32
     let ps = hermes.paragraphs(text)
     for k in 0..ps.len() {
         let left = ps[k].depth.to_f32() * 20.0 + if ps[k].quoted { 14.0 } else { 0.0 }
-        if block_of(ps[k], id.index(k), Place { block: i, para: k }, wide - left, measure) is .Some(b) { out.push(b) }
+        if block_of(ps[k], id.index(k), Place { block: i, para: k }, wide - left, s.look is .Loud, measure) is .Some(b) { out.push(b) }
     }
     out
 }
@@ -159,18 +165,18 @@ priv fn State.blocks_of(s: State, n: u64, i: u64, measure: (str, ui.Font) -> f32
 priv fn State.blocks_beside(s: State, from: u64, to: u64, measure: (str, ui.Font) -> f32) -> Vec<Block> {
     let out: Vec<Block> = Vec.new()
     let x = s.sheet
-    let width = s.beside()
+    let width = s.page_w()
     for n in from..to {
         let row = page_id().child("row").index(n)
         if n < x.lines.len() {
-            let advance = measure("MMMMMMMMMM", font(CODE, ui.FACE_MONO)) / 10.0
+            let advance = measure("MMMMMMMMMM", font(CODE, MONO)) / 10.0
             let gutter = x.gutter(advance)
             let parts = hermes.visual(x.lines[n], std.num.max(width - gutter - 22.0, 40.0), |t| std.text.str_width(t).to_f32() * advance)
             out.push(Block { id: row.child("line"), place: Place { block: n }, high: CODE_LINE, left: gutter, look: .Code { lines: [x.lines[n][a..b].clone() for (a, b) in parts], advance } })
         } else if n < x.paras.len() {
             let p = x.paras[n]
             let left = p.depth.to_f32() * 20.0 + if p.quoted { 14.0 } else { 0.0 }
-            if block_of(p, row, Place { block: n }, width - 44.0 - left, measure) is .Some(b) { out.push(b) }
+            if block_of(p, row, Place { block: n }, width - 2.0 * PAGE_EDGE - left, s.look is .Loud, measure) is .Some(b) { out.push(b) }
         }
     }
     out
@@ -185,7 +191,7 @@ fn State.find_place(s: State, scene: ui.Scene<Msg>, t: Touch, measure: (str, ui.
     } else if s.desk.thread is .Some(thread) {
         let rows = thread.rows()
         let at = s.list.shown()
-        for n in at.first..std.num.min(at.end, rows.len()) { if !rows[n].steps { for b in move s.blocks_of(n, rows[n].first, measure) { all.push(move b) } } }
+        for n in at.first..std.num.min(at.end, rows.len()) { if rows[n].says() is .Some(i) { for b in move s.blocks_of(n, i, measure) { all.push(move b) } } }
     }
     let best: Option<u64> = .None
     let least: f32 = 1.0e9
@@ -206,7 +212,7 @@ fn State.find_place(s: State, scene: ui.Scene<Msg>, t: Touch, measure: (str, ui.
     let line = std.num.min((std.num.max(t.y - r.y - b.top, 0.0) / b.high).to_u64(), b.count() - 1)
     let x = t.x - r.x - b.left
     let at = match b.look {
-        .Words { lines, pt, strong } => byte_at(lines[line], x, |t, look| if look.emoji { emoji_width(pt) } else { measure(t, font_of(if strong { hermes.Look { bold: true, ..look } } else { look }, pt)) })
+        .Words { lines, hand } => byte_at(lines[line], x, |t, look| hand.wide(t, look, |x, f| measure(x, f)))
         .Code { lines, advance } => column_byte(lines[line], x / advance)
     }
     .Some((Place { line, at, ..b.place }, b.text(line)))

@@ -8,9 +8,9 @@ test "with nothing typed: the last chats of all agents, then what can be done" {
     let t = titles(d, "")
     // The open chat is not offered.
     assert !t.contains("Why did the backup take four hours")
-    assert t[0] == "Sort the scanned documents into folders" && t[1] == "Free some space on the server"
-    assert t.contains("Index the letters of 1974") && t[6] == "New chat with Hermes"
-    assert t.contains("Night Watch") && t.contains("Hide the list of chats")
+    assert t[0] == "Make the build fast again" && t[1] == "Rename the photos from Lisbon by date"
+    assert t.contains("The garden, chapter two") && t[6] == "Stop this turn" && t[7] == "New chat with Hermes"
+    assert t.contains("Scribe") && t.contains("Hide the list of chats") && t.contains("Settings")
 }
 
 test "words in any order, best where a word starts" {
@@ -23,15 +23,15 @@ test "words in any order, best where a word starts" {
 
 test "an agent's name finds its chats, itself, and a new chat with it" {
     let d = demo("chat")
-    let t = titles(d, "archiv")
-    assert t.contains("Archivist") && t.contains("New chat with Archivist") && t.contains("Who is in the wedding picture")
+    let t = titles(d, "scri")
+    assert t.contains("Scribe") && t.contains("New chat with Scribe") && t.contains("Minutes of the club meeting")
     assert titles(d, "zzz").len() == 0
 }
 
 test "what is offered fits what is going on" {
     let d = demo("question")
     assert titles(d, "stop") == ["Stop this turn"]
-    assert titles(demo("chat"), "stop").len() == 0
+    assert titles(demo("fresh"), "stop").len() == 0
     assert titles(d, "pin")[0] == "Pin this chat"
 }
 

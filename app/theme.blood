@@ -1,79 +1,139 @@
 /// Colors, fonts and measures. Nothing else in the window names a color or a size of text.
 ///
-/// Black, with blood red for what is chosen or alive and brass for what needs somebody. Red never means
-/// "broken" here; that is orange, and says so in words.
+/// It has two looks. In the quiet one everything is dark, and an agent's state is the light that falls on its
+/// champion: embers at rest, blood at work, bone when it needs somebody. In the loud one the state fills whole
+/// posters. Red never means "broken"; that is orange, and says so in words.
 namespace khorne
 
-const BODY: f32 = 14.0
-const SMALL: f32 = 12.0
-const TINY: f32 = 11.0
-const LINE: f32 = 21.0
-const CODE: f32 = 12.5
-const CODE_LINE: f32 = 18.0
+/// What is read: messages, and what is being written.
+const BODY: f32 = 15.2
+const LINE: f32 = 24.0
+/// Rows, buttons and the like.
+const PLAINLY: f32 = 13.8
+const SMALL: f32 = 12.4
+const TINY: f32 = 11.4
+const CODE: f32 = 12.8
+const CODE_LINE: f32 = 20.0
 
-/// The rail with the agents.
-const RAIL: f32 = 84.0
-/// The list of chats beside it.
-const SHELF: f32 = 300.0
 /// What stands beside the chat is no narrower than this, and leaves the chat at least that much.
 const BENCH_LEAST: f32 = 340.0
 const CHAT_LEAST: f32 = 400.0
 /// The widest a transcript gets; longer lines are hard to read.
-const COLUMN: f32 = 760.0
-const GUTTER: f32 = 28.0
+const COLUMN: f32 = 720.0
+
+/// How loud it is.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Look { Quiet, Loud }
+
+/// The measures that differ between the looks.
+@derive(std.Copy)
+struct Cut {
+    /// The bar over the whole window.
+    bar: f32
+    /// The agents beside the chat, and the list of its chats.
+    rail: f32
+    shelf: f32
+    /// The message on the first page, and below a chat when it has one line.
+    say: f32
+    foot: f32
+    /// The steps and names left of what was said, and the room between the two.
+    aside: f32
+    gap: f32
+    gutter: f32
+}
+
+fn Look.cut(l: Look) -> Cut {
+    match l {
+        .Quiet => Cut { bar: 40.0, rail: 88.0, shelf: 284.0, say: 108.0, foot: 88.0, aside: 138.0, gap: 18.0, gutter: 36.0 }
+        .Loud => Cut { bar: 34.0, rail: 104.0, shelf: 280.0, say: 128.0, foot: 86.0, aside: 148.0, gap: 18.0, gutter: 34.0 }
+    }
+}
 
 @derive(std.Copy)
 struct Ink {
-    rail: ui.Color
-    side: ui.Color
+    loud: bool
+    /// What it is drawn on is bright.
+    paper: bool
     bg: ui.Color
+    side: ui.Color
+    /// Menus and cards, which lie above the rest.
     raised: ui.Color
     hover: ui.Color
-    /// What is chosen.
+    /// What is chosen, and what oneself has said.
     picked: ui.Color
+    /// Text on that.
+    on_picked: ui.Color
+    /// Where code stands.
+    well: ui.Color
     line: ui.Color
+    /// Below the head of a table.
+    rule: ui.Color
     text: ui.Color
+    bright: ui.Color
     muted: ui.Color
     faint: ui.Color
     red: ui.Color
     /// Red that can be read.
     glow: ui.Color
-    brass: ui.Color
+    /// Whatever needs somebody.
+    bone: ui.Color
+    /// Text on bone, and on red.
+    black: ui.Color
     trouble: ui.Color
+    good: ui.Color
     select: ui.Color
-    white: ui.Color
 }
 
-fn ink() -> Ink {
-    Ink {
-        rail: ui.Color.from_rgb(0x060304, 1.0)
-        side: ui.Color.from_rgb(0x170e10, 1.0)
-        bg: ui.Color.from_rgb(0x0e090a, 1.0)
-        raised: ui.Color.from_rgb(0x1e1315, 1.0)
-        hover: ui.Color.from_rgb(0x26191b, 1.0)
-        picked: ui.Color.from_rgb(0x36111b, 1.0)
-        line: ui.Color.from_rgb(0x33201f, 1.0)
-        text: ui.Color.from_rgb(0xf3eae8, 1.0)
-        muted: ui.Color.from_rgb(0xb9a5a4, 1.0)
-        faint: ui.Color.from_rgb(0x998585, 1.0)
-        red: ui.Color.from_rgb(0xd3122e, 1.0)
-        glow: ui.Color.from_rgb(0xff5565, 1.0)
-        brass: ui.Color.from_rgb(0xdfae55, 1.0)
-        trouble: ui.Color.from_rgb(0xff9466, 1.0)
-        select: ui.Color.from_rgb(0xd3122e, 0.22)
-        white: ui.Color.from_rgb(0xffffff, 1.0)
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+fn Look.ink(l: Look) -> Ink {
+    let quiet = Ink {
+        loud: false, paper: false
+        bg: rgb(0x0a0506), side: rgb(0x0a0506), raised: rgb(0x150b0d), hover: rgb(0x160b0e), picked: rgb(0x1e0d11), on_picked: rgb(0xfbf1e3), well: rgb(0x150a0d)
+        line: rgb(0x2a171b), rule: rgb(0x54313a)
+        text: rgb(0xe4d8c9), bright: rgb(0xfbf1e3), muted: rgb(0xb3a298), faint: rgb(0x917e77)
+        red: rgb(0xda1530), glow: rgb(0xf0465d), bone: rgb(0xefe4d2), black: rgb(0x070304)
+        trouble: rgb(0xff9466), good: rgb(0x9ccf8f), select: ui.Color.from_rgb(0xda1530, 0.34)
+    }
+    match l {
+        .Quiet => quiet
+        .Loud => Ink {
+            loud: true
+            bg: rgb(0x070304), side: rgb(0x0d0608), raised: rgb(0x16090c), hover: rgb(0x1a0c0f), picked: rgb(0xda1530), on_picked: rgb(0x070304), well: rgb(0x14080b)
+            line: rgb(0x2b1317), rule: rgb(0xda1530)
+            faint: rgb(0x8c7871)
+            ..quiet
+        }
     }
 }
 
-/// GNOME's own font, when it is there; the system's otherwise. It is one file with all weights, which
-/// Fontconfig knows by name.
-const FAMILY: str = "Adwaita Sans"
-const FAMILY_FILE: str = "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf"
+/// The colors of what stands beside the chat: in the loud look that is a sheet of paper.
+fn Look.sheet(l: Look) -> Ink {
+    let k = l.ink()
+    match l {
+        .Quiet => Ink { bg: rgb(0x0f0809), side: rgb(0x0f0809), ..k }
+        .Loud => Ink {
+            loud: true, paper: true
+            bg: rgb(0xefe4d2), side: rgb(0xefe4d2), raised: rgb(0xe4d6c0), hover: rgb(0xe4d6c0), picked: rgb(0xdccbb0), on_picked: rgb(0x070304), well: rgb(0xe4d6c0)
+            line: rgb(0xcbbba4), rule: rgb(0x070304)
+            text: rgb(0x1a0f10), bright: rgb(0x070304), muted: rgb(0x54433d), faint: rgb(0x7b675e)
+            red: rgb(0xda1530), glow: rgb(0xb00f26), bone: rgb(0x070304), black: rgb(0xefe4d2)
+            trouble: rgb(0xa8430f), good: rgb(0x2f6b2a), select: ui.Color.from_rgb(0xda1530, 0.24)
+        }
+    }
+}
+
+/// Fonts that are in the program; see tools/ui-fonts.c.
 const PLAIN: u8 = 16
 const MEDIUM: u8 = 17
 const STRONG: u8 = 18
 const SLANTED: u8 = 19
-const SLANTED_FILE: str = "/usr/share/fonts/Adwaita/AdwaitaSans-Italic.ttf"
+/// Headlines, in capitals.
+const HEAD: u8 = 20
+const MONO: u8 = 21
+/// What an agent is doing right now.
+const FELL: u8 = 22
+const FONTS: [(u8, str); 7] = [(PLAIN, "khorne:/hanken-regular.ttf"), (MEDIUM, "khorne:/hanken-medium.ttf"), (STRONG, "khorne:/hanken-strong.ttf"), (SLANTED, "khorne:/hanken-italic.ttf"), (HEAD, "khorne:/league.ttf"), (MONO, "khorne:/geistmono.ttf"), (FELL, "khorne:/fell-italic.ttf")]
 
 /// How wide an emoji is, next to letters of `pt` points.
 fn emoji_width(pt: f32) -> f32 { pt * 1.26 }
@@ -81,7 +141,7 @@ fn emoji_width(pt: f32) -> f32 { pt * 1.26 }
 fn font(pt: f32, face: u8) -> ui.Font { ui.Font.sized(pt, face) }
 
 fn font_of(look: hermes.Look, pt: f32) -> ui.Font {
-    if look.code { font(pt - 1.0, ui.FACE_MONO) } else if look.bold { font(pt, STRONG) } else if look.italic { font(pt, SLANTED) } else { font(pt, PLAIN) }
+    if look.code { font(pt * 0.87, MONO) } else if look.bold { font(pt, STRONG) } else if look.italic { font(pt, SLANTED) } else { font(pt, PLAIN) }
 }
 
 /// Plain text in one color.
@@ -94,57 +154,79 @@ fn label(mut v: ui.View<Msg>, key: str, text: str, st: ui.Style) {
     v.text_box(key, hermes.without_emoji(text), .Fill, .Fixed { pt: std.num.max(st.font.size_pt, 10.0) * 1.45 }, v.style(st))
 }
 
-/// A light behind things: brightest at `x`, `y` of a place `w` by `h`, gone `r` from there. It reaches as far
-/// as whatever clips it.
-fn glow(mut v: ui.View<Msg>, key: str, w: f32, h: f32, x: f32, y: f32, r: f32, color: ui.Color, strength: f32) {
-    // It fades like light does, fast at first and then ever slower, so that no edge is seen.
-    let steps: [(f32, f32); 5] = [(0.0, 1.0), (0.2, 0.62), (0.42, 0.27), (0.68, 0.07), (1.0, 0.0)]
-    // One canvas holds no more than two of its rings.
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
-        for part in 0..2u64 {
-            v.canvas_static(if part == 0 { "in" } else { "out" }, ui.Size { w, h }) { mut c =>
-                for ring in part * 2..part * 2 + 2 {
-                    let ((r0, a0), (r1, a1)) = (steps[ring], steps[ring + 1])
-                    let (near, far) = (color.with_alpha(strength * a0), color.with_alpha(strength * a1))
-                    for i in 0..28u64 {
-                        let (a, b) = (around(i, 28), around(i + 1, 28))
-                        let (o, u) = (spoke(x, y, a, r1 * r), spoke(x, y, b, r1 * r))
-                        c.tri(spoke(x, y, a, r0 * r), o, u, near, far, far, 0)
-                        if ring > 0 { c.tri(spoke(x, y, a, r0 * r), u, spoke(x, y, b, r0 * r), near, far, near, 0) }
-                    }
-                }
-            }
-        }
-    }
+/// A line of capitals in the font for headlines, `pt` points large, cut close above and below.
+fn headline(mut v: ui.View<Msg>, key: str, text: str, pt: f32, w: ui.Sizing, color: ui.Color) {
+    v.text_box(key, hermes.without_emoji(text).upper(), w, .Fixed { pt: head_high(pt) }, v.style(words(pt, HEAD, color)))
 }
 
-priv fn spoke(x: f32, y: f32, at: (f32, f32), r: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: x + at.0 * r, y: y + at.1 * r } }
+/// How high such a line is.
+fn head_high(pt: f32) -> f32 { pt * 0.86 }
 
-priv fn around(i: u64, n: u64) -> (f32, f32) {
-    let t = i.to_f32() / n.to_f32() * 6.2831855
-    (std.f32.cos(t), std.f32.sin(t))
-}
+/// A thin line across.
+fn hair(mut v: ui.View<Msg>, key: str, color: ui.Color) { v.rect(key, ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(color) }) }) }
 
 /// Something at a place of its own in a stack.
 fn placed(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { h: .Fill, pad: side(x, y, 0.0, 0.0) }) { mut v => body(mut v) }
 }
 
+/// The same, as big as it is said to be.
+fn sized(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: |mut ui.View<Msg>| -> ()) {
+    placed(mut v, key, x, y) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => body(mut v) } }
+}
+
 fn fade(from: ui.Color, to: ui.Color, vertical: bool) -> Option<ui.Gradient> { .Some(ui.Gradient { from, to, vertical }) }
 
 /// A key as it looks on a keyboard.
 fn keycap(mut v: ui.View<Msg>, key: str, text: str, k: Ink) {
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.rail), border: .Some(k.line), border_w: 1.0, radius: 5.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v =>
-        v.text("text", text, v.style(words(10.0, MEDIUM, k.faint)))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { border: .Some(k.line), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v =>
+        v.text("text", text, v.style(words(10.4, MONO, k.faint)))
     }
 }
 
-/// `Ctrl K` as two keys.
-fn keycaps(mut v: ui.View<Msg>, key: str, keys: str, k: Ink) {
-    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 3.0 }) { mut v =>
-        let parts = keys.split(" ")
-        for i in 0..parts.len() { keycap(mut v, "k$i", parts[i], k) }
-    }
-}
+/// `Ctrl K` in one frame.
+fn keycaps(mut v: ui.View<Msg>, key: str, keys: str, k: Ink) { keycap(mut v, key, keys, k) }
 
 fn square(pt: f32) -> ui.Box { ui.Box { w: .Fixed { pt }, h: .Fixed { pt } } }
+
+// Shapes with slanted edges
+
+/// Lets the right end of whatever it is laid over lean, as everything loud does.
+fn slanted_end(mut v: ui.View<Msg>, w: f32, h: f32, ground: ui.Color) {
+    v.row("end", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.canvas_static("cut", ui.Size { w, h }) { mut c => shape(mut c, [pt(w, 0.0), pt(w, h), pt(0.0, h)], ground) }
+    }
+}
+
+/// Cuts a lower corner off whatever it is laid over: the right one or the left one.
+fn corner(mut v: ui.View<Msg>, pt_: f32, right: bool, ground: ui.Color) {
+    v.col("corner", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.row("cut", ui.Box { h: .Fixed { pt: pt_ }, justify: if right { .End } else { .Start } }) { mut v =>
+            v.canvas_static("cut", ui.Size { w: pt_, h: pt_ }) { mut c => shape(mut c, if right { [pt(pt_, 0.0), pt(pt_, pt_), pt(0.0, pt_)] } else { [pt(0.0, 0.0), pt(pt_, pt_), pt(0.0, pt_)] }, ground) }
+        }
+    }
+}
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// A shape with straight edges and no hollows, filled with one color. Its edges are soft by a pixel.
+fn shape(mut c: ui.canvas.Ctx, p: [ui.canvas.Pt], color: ui.Color) {
+    for i in 1..p.len() - 1 { c.tri_solid(p[0], p[i], p[i + 1], color, 0) }
+    let none = color.with_alpha(0.0)
+    // Which side is outside depends on the way round.
+    let area: f32 = 0.0
+    for i in 0..p.len() {
+        let (a, b) = (p[i], p[(i + 1) % p.len()])
+        area += a.x * b.y - b.x * a.y
+    }
+    let out: f32 = if area > 0.0 { 0.7 } else { -0.7 }
+    for i in 0..p.len() {
+        let (a, b) = (p[i], p[(i + 1) % p.len()])
+        // Straight ones are sharp by themselves.
+        if a.x == b.x || a.y == b.y { continue }
+        let long = std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+        let (nx, ny) = ((b.y - a.y) / long * out, (a.x - b.x) / long * out)
+        c.tri(a, b, pt(a.x + nx, a.y + ny), color, color, none, 0)
+        c.tri(b, pt(b.x + nx, b.y + ny), pt(a.x + nx, a.y + ny), color, none, none, 0)
+    }
+}
