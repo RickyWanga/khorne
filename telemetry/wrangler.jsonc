@@ -1,0 +1,12 @@
+{
+    "name": "khorne-ping",
+    "main": "worker.js",
+    "compatibility_date": "2026-12-01",
+    "workers_dev": true,
+    // Nothing about a request is logged.
+    "observability": { "enabled": false },
+    "triggers": { "crons": ["17 4 * * *"] },
+    "d1_databases": [{ "binding": "DB", "database_name": "khorne-ping", "database_id": "00000000-0000-0000-0000-000000000000" }],
+    // Counted in memory for a minute, to keep one computer from sending thousands. Not stored.
+    "ratelimits": [{ "name": "LIMIT", "namespace_id": "1586", "simple": { "limit": 10, "period": 60 } }]
+}

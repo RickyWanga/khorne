@@ -205,7 +205,7 @@ class Screen:
         """The program, on this screen. It is an error when it ends by itself."""
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
         # Its home is the sandbox's, so that no picture shows what is in yours.
-        env.update({"WAYLAND_DISPLAY": DISPLAY, "HERMES_HOME": str(HOME), "HOME": str(HOME.parent)} | {k: v for k, v in more.items() if k != "remember"})
+        env.update({"WAYLAND_DISPLAY": DISPLAY, "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1"} | {k: v for k, v in more.items() if k != "remember"})
         log = OUT / f"{self.name}.log"
         self.tell_file = OUT / f"{self.name}.told"
         self.tell_file.unlink(missing_ok=True)

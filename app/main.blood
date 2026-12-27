@@ -7,7 +7,8 @@
 ///     khorne --demo SCENE --film SCRIPT      the same as a film, without a window; see film.blood
 ///     khorne --tell FILE                     the window, which writes to a file what is on it (for tests)
 ///
-/// HERMES_HOME names another folder than ~/.hermes, KHORNE_HERMES another `hermes` command.
+/// KHORNE_NO_PING=1 or DO_NOT_TRACK=1 keep it from being counted as an installation, KHORNE_PING_URL names another place
+/// that counts. HERMES_HOME names another folder than ~/.hermes, KHORNE_HERMES another `hermes` command.
 namespace khorne
 
 @derive(std.Copy, std.Eq)
@@ -56,6 +57,9 @@ priv fn options() -> Option<Options> needs { std.sys.Env } {
     }
     .Some(o)
 }
+
+/// Whether a variable is set to anything but no.
+priv fn is_said(name: str) -> bool needs { std.sys.Env } { let x = std.sys.Env.var(name) ?? ""; x.len() > 0 && x != "0" && x.lower() != "false" }
 
 /// Where Hermes keeps its things.
 priv fn place() -> hermes.Place needs { std.sys.Env, std.sys.Random } {
@@ -161,8 +165,9 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             s.desk.time = wall()
             s.desk.book.now = hermes.local_time(s.desk.time)
         }
+        s.report()
         s.arrange()
-        for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } { slow.send(move e) } else { errands.send(move e) } }
+        for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } | .Ping { .. } { slow.send(move e) } else { errands.send(move e) } }
         for x in std.mem.take(mut s.strokes) { let _ = strokes.send(x.clone()) }
         // What changes something keeps its order; what is only asked may overtake.
         for q in std.mem.take(mut s.quests) { if real { let _ = if q.chore.changes() { changes.send(q.clone()) } else { questions.send(q.clone()) } } }
@@ -244,6 +249,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             news = true
         }
         while fetched.try_recv() is .Ok(f) {
+            if f is .Pinged { s.pinged = VERSION }
             if f is .Drawn { path, page, w: pw, h: ph, full, pixels, .. } {
                 let _ = r.with_window(.Main) { mut sh =>
                     let id = sh.upload_image(pixels.view_of(), pw.to_u64(), ph.to_u64())
@@ -355,6 +361,12 @@ priv fn run(o: Options) -> u8
             s.w = habits.w.to_f32()
             s.h = habits.h.to_f32()
         }
+    }
+    if real && !is_said("KHORNE_NO_PING") && !is_said("DO_NOT_TRACK") {
+        s.ping_to = std.sys.Env.var("KHORNE_PING_URL") ?? hermes.PING_URL
+        for b in (try std.sys.Random.bytes(16)).ok() ?? Vec.new() { for n in [b / 16, b % 16] { s.fresh_install.push("0123456789abcdef"[n.to_u64()..n.to_u64() + 1]) } }
+        // Without chance there is no number, and without a number nothing to tell.
+        if s.fresh_install.len() != 32 { s.ping_to = "" }
     }
     s.home = std.sys.Env.var("HOME") ?? "/"
     if real { s.desk.start(p.root) }

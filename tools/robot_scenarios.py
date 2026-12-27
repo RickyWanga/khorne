@@ -1,11 +1,13 @@
 """What `tools/robot.py` does with khorne. Most places are asked for by name; see `State.places`. Where a scenario
 is about the window itself they are points of the screen: it is 1240 by 820 and in the middle, so its corner is at
 130, 70."""
+import http.server
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 from robot import HOME, OUT, SIZE, asks, chats, gateway, until
@@ -1216,6 +1218,47 @@ def unlocks(screen):
         until("the key is gone", lambda: not key()["is_set"])
 
 
+def counts(screen):
+    """Is counted once when it is new here, but not by those who do not want that."""
+    got = []
+
+    class Counter(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Counter)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = {"KHORNE_NO_PING": "", "DO_NOT_TRACK": "", "KHORNE_PING_URL": f"http://127.0.0.1:{server.server_port}/ping"}
+    with screen.khorne(**here):
+        screen.sees("it says so first", counting=True)
+        screen.shot("1-asks", 0.5)
+        assert not got, got
+        screen.press("count:yes")
+        screen.sees("and goes on", counting=False)
+        until("it was told of", lambda: got)
+        assert sorted(got[0]) == ["id", "os", "version"] and re.fullmatch("[0-9a-f]{32}", got[0]["id"]), got
+        time.sleep(4)
+        screen.key("Ctrl", ",")
+        screen.shot("2-settings", 0.6)
+    with screen.khorne(remember=True, **here):
+        screen.sees("it does not ask again", counting=False)
+        time.sleep(1.5)
+        assert len(got) == 1, got
+    with screen.khorne(**here):
+        screen.press("count:no")
+        screen.sees("somebody turns it off", counting=False)
+        time.sleep(1.5)
+    with screen.khorne(**here | {"DO_NOT_TRACK": "1"}):
+        time.sleep(1.5)
+        screen.sees("or has said so for all programs", counting=False)
+    assert len(got) == 1, got
+    server.shutdown()
+
+
 def rules(screen):
     """Changes what an agent may do without asking."""
     now = lambda: asks("/api/config", agent="scribe")
@@ -1298,7 +1341,7 @@ def recruits(screen):
         screen.sees("and the others are there", home=True, agents=3, setup="", seconds=20)
 
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "rules", "recalls", "recruits",
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "rules", "recalls", "recruits",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
        "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud"]
 # While these run, nothing else can.

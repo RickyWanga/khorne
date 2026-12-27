@@ -42,6 +42,8 @@ pub enum Msg {
     Hover { who: Option<hermes.Who> }
     /// The pointer went to a poster, or left it.
     Poise { at: Option<u64> }
+    /// Whether this installation may be counted.
+    Count { on: bool }
     /// The pointer went to another message of the chat, or to none.
     Near { row: Option<u64> }
     /// The light on a message that was searched for goes out.
@@ -346,6 +348,16 @@ pub struct State {
     /// In percent.
     pub zoom: u64 = 100
     pub toast: str = ""
+    /// Counting installations: where to, empty for nowhere; whether that is fine, and was read; the version that was
+    /// counted last; the number of this installation, and one to begin with; since when it can be read; and that it is under way.
+    pub ping_to: str = ""
+    pub ping: bool = true
+    pub ping_read: bool = false
+    pub pinged: str = ""
+    pub install: str = ""
+    pub fresh_install: str = ""
+    priv ping_seen: i64 = 0
+    priv pinging: bool = false
     /// Where a pointer is drawn; only on film.
     pub pointer: Option<(f32, f32)> = .None
     priv toasted: u64 = 0
@@ -474,8 +486,24 @@ fn State.habits(s: State) -> hermes.Habits {
         w: (s.plain_w * s.zoom.to_f32() / 100.0).round().to_u64(), h: (s.plain_h * s.zoom.to_f32() / 100.0).round().to_u64()
         full: s.frame.maximized, zoom: s.zoom, narrow: s.narrow, beside: s.bench_w.to_u64(), left: s.desk.time, undone
         look: if s.look is .Loud { "loud" } else { "quiet" }, figures: ["${c.0}/${c.1}" for c in s.cast]
+        ping: s.ping, ping_read: s.ping_read, pinged: s.pinged.clone(), install: if s.ping { s.install.clone() } else { "" }
     }
 }
+
+/// Whether somebody still has to read that installations are counted.
+pub fn State.asks_to_count(s: State) -> bool { s.ping_to.len() > 0 && s.ping && !s.ping_read }
+
+/// Tells of this installation, once for each version, and never before that could be read for a while.
+pub fn State.report(mut s: State) {
+    if s.ping_to.len() == 0 || !s.ping || s.pinging || s.pinged == VERSION { return }
+    if s.ping_seen == 0 { s.ping_seen = s.desk.time }
+    if !s.ping_read && s.desk.time - s.ping_seen < PING_AFTER { return }
+    if s.install.len() == 0 { s.install = s.fresh_install.clone() }
+    s.pinging = true
+    s.bench.errands.push(.Ping { url: s.ping_to.clone(), body: hermes.ping_body(s.install, VERSION) })
+}
+/// In seconds.
+const PING_AFTER: i64 = 20
 
 /// Goes on as it was the last time.
 fn State.remember(mut s: State, h: hermes.Habits) {
@@ -486,6 +514,10 @@ fn State.remember(mut s: State, h: hermes.Habits) {
     s.plain_h = h.h.to_f32()
     s.desk.left = h.left
     s.look = if h.look == "loud" { .Loud } else { .Quiet }
+    s.ping = h.ping
+    s.ping_read = h.ping_read
+    s.pinged = h.pinged.clone()
+    s.install = h.install.clone()
     for x in h.figures { if (try x.find("/")).ok() is .Some(i) { s.cast.push((x[0..i].clone(), x[i + 1..x.len()].clone())) } }
     for x in h.undone { if (try x.find("/")).ok() is .Some(i) { s.desk.undone.push(hermes.Who { agent: x[0..i].clone(), chat: x[i + 1..x.len()].clone() }) } }
 }
@@ -665,6 +697,12 @@ priv fn State.take(mut s: State, move m: Msg) {
             s.settings = !s.settings
             s.peek = .None
             s.aim = if s.settings { .Settings } else { s.was }
+        }
+        .Count { on } => {
+            s.ping = on
+            s.ping_read = true
+            // Whoever turns it off and on again is somebody new.
+            if !on { s.install = "" }
         }
         .Dress { look } => {
             s.look = look
@@ -1414,6 +1452,8 @@ fn State.keep(mut s: State, move p: Photo) -> Vec<ui.ImageId> {
 /// Whether the seconds on the screen have to go on.
 pub fn State.is_alive(s: State) -> bool {
     if s.desk.thread is .Some(t) && t.running { return true }
+    // It is about to be told of.
+    if s.asks_to_count() && !s.pinging && s.pinged != VERSION { return true }
     s.desk.book.shelves.any(|x| { let b = x.badge(); b.working + b.waiting > 0 })
 }
 

@@ -98,6 +98,11 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
                 let _ = ran("notify-send", ["--app-name=khorne", "--icon=khorne", if urgent { "--urgency=critical" } else { "--urgency=normal" }, "--", title.clone(), text.clone()], 10)
                 continue
             }
+            // Without what curl may be told in ~/.curlrc. If it does not work, it is tried again the next time khorne is opened.
+            .Ping { url, body } => {
+                if ran("curl", ["-q", "-fsS", "-m", "4", "-o", "/dev/null", "-A", "khorne", "-H", "content-type: application/json", "--data-raw", body.clone(), "--", url.clone()], 5).is_none() { continue }
+                .Pinged
+            }
             .Engrave(p) => {
                 let .Some(i) = printed(p) else { continue }
                 .Engraved { key: p.key.clone(), w: i.w, h: i.h, pixels: std.mem.take(mut i.pixels) }

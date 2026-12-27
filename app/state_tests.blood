@@ -348,3 +348,43 @@ test "what an agent thinks with is chosen for good only where it is set up" {
     s.on(.Fit { fit: hermes.Fit { model: "made-up-3", provider: "attic" } })
     assert quests(mut s).len() == 0
 }
+
+test "an installation is counted once for each version, and only after that could be read" {
+    let s = set_up()
+    s.desk.time = 1000
+    s.report()
+    assert !s.asks_to_count() && pings(mut s) == 0
+    s.ping_to = "http://127.0.0.1:1/ping"
+    s.fresh_install = "00112233445566778899aabbccddeeff"
+    s.report()
+    assert s.asks_to_count() && pings(mut s) == 0 && s.habits().install == ""
+    s.desk.time += 19
+    s.report()
+    assert pings(mut s) == 0
+    s.desk.time += 1
+    s.report()
+    s.report()
+    assert pings(mut s) == 1 && s.habits().install.len() == 32
+    // The next time it is not told of again, but the next version is.
+    let next = State { ping_to: "x", desk: hermes.demo("home") }
+    next.remember(hermes.Habits { pinged: VERSION, ping_read: true, install: "a" })
+    next.report()
+    assert pings(mut next) == 0
+    next.pinged = "0.1"
+    next.report()
+    assert pings(mut next) == 1 && next.install == "a"
+}
+
+test "whoever turns counting off is not counted, and leaves no number" {
+    let s = set_up()
+    s.ping_to = "x"
+    s.install = "abc"
+    s.on(.Count { on: false })
+    s.desk.time += 1000
+    s.report()
+    assert !s.asks_to_count() && s.bench.take_errands().len() == 0
+    let h = s.habits()
+    assert !h.ping && h.install == ""
+}
+
+priv fn pings(mut s: State) -> u64 { s.bench.take_errands().count(|e| e is .Ping { .. }) }

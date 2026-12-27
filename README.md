@@ -84,11 +84,18 @@ tools/install.sh --remove      # and takes it away again
 
 To look at it without Hermes, there are made-up agents: `build/khorne-release --demo home`, or `--demo home:loud`.
 
-These programs are used when they are there, each for one thing: `python3` (searching what was said), `git` (changes),
+These programs are used when they are there, each for one thing: `python3` (searching what was said), `git` (changes), `curl` (being counted),
 `pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML), `zenity` (choosing files), `wl-paste`
 (pasting pictures), `notify-send` (telling you when an agent is done), `xdg-open`.
 
 If the window stays empty, `khorne --check` says what of Hermes can be reached.
+
+## What it tells its maker
+
+That it was installed: once, and once for each new version. It sends the version, "linux" and a random number, says so
+before it does, and can be told not to, there, in the settings, or with `KHORNE_NO_PING=1` or `DO_NOT_TRACK=1`. Nothing about
+you, your agents or your chats leaves the computer through khorne. [What is sent and kept](telemetry/README.md) is
+written down, and so is the program that counts.
 
 ## What it does not do yet
 
@@ -112,6 +119,7 @@ design/  the mockups all of this follows, for a browser
 film/    a film about it, with a voice and music, which is a program as well
 site/    its website, https://khorne.rickywanga.com
 tools/   building, and trying it out
+telemetry/   counts how often khorne was installed
 ```
 
 Blood's `ui` is fetched into `pkg/` by `tools/vendor-ui.sh`, with a small patch: GNOME gives Wayland windows no frame,

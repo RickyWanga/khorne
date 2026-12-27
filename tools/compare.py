@@ -41,7 +41,7 @@ def bare():
     """What a program gets to know of this computer: nothing of your Hermes, and none of your keys."""
     ends = ("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_CREDENTIALS", "_ACCESS_KEY", "_PRIVATE_KEY", "_BASE_URL")
     return {k: v for k, v in os.environ.items() if not k.startswith(("HERMES", "_HERMES", "ELECTRON", "CLAUDE")) and not k.endswith(ends) and k not in ("DISPLAY", "VIRTUAL_ENV")} | {
-        "WAYLAND_DISPLAY": robot.DISPLAY, "XDG_SESSION_TYPE": "wayland", "HOME": str(robot.HOME.parent), "HERMES_HOME": str(robot.HOME)}
+        "WAYLAND_DISPLAY": robot.DISPLAY, "XDG_SESSION_TYPE": "wayland", "HOME": str(robot.HOME.parent), "HERMES_HOME": str(robot.HOME), "KHORNE_NO_PING": "1"}
 
 
 def khorne():

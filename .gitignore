@@ -4,3 +4,5 @@
 /build/
 /.blood/
 __pycache__/
+# What Wrangler keeps for itself, such as where this computer is
+.wrangler/

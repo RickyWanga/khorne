@@ -82,6 +82,8 @@ pub enum Errand {
     Sift { query: str, homes: Vec<(str, str)> }
     /// Tells whoever is at the computer something, wherever they are on it.
     Tell { title: str, text: str, urgent: bool }
+    /// Tells whoever counts installations of this one.
+    Ping { url: str, body: str }
     /// Prints a layer of a figure.
     Engrave(Print)
 }
@@ -104,6 +106,8 @@ pub enum Fetched {
     Chosen { paths: Vec<str> }
     /// Something did not work that nothing on the screen would tell.
     Failed { why: str }
+    /// This installation was counted.
+    Pinged
     /// White of the shape that was asked for, `w` by `h` pixels.
     Engraved { key: str, w: u32, h: u32, pixels: Vec<u8> }
 }
@@ -287,7 +291,7 @@ pub fn Bench.hear(mut b: Bench, f: Fetched) {
             if d.path == path { d.pages = pages }
             b.doc = .Some(move d)
         }
-        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } => {}
+        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged => {}
     }
 }
 

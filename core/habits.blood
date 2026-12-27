@@ -20,7 +20,19 @@ pub struct Habits {
     pub look: str = "quiet"
     /// Which figure stands for which agent, where that was chosen: `agent/figure`.
     pub figures: Vec<str> = Vec.new()
+    /// Whether its maker is told that khorne was installed, and whether somebody has read that this is so.
+    pub ping: bool = true
+    pub ping_read: bool = false
+    /// The version that was told of last, and a random number that stands for this installation.
+    pub pinged: str = ""
+    pub install: str = ""
 }
+
+/// Where installations are counted, see telemetry/README.md. Nothing is sent, nor asked, while this is empty.
+pub const PING_URL: str = ""
+
+/// All that is sent there.
+pub fn ping_body(install: str, version: str) -> str { "{\"id\":\"$install\",\"version\":\"$version\",\"os\":\"linux\"}" }
 
 /// How big everything can be drawn, in percent.
 pub const ZOOMS: [u64; 7] = [80, 90, 100, 110, 125, 140, 160]
