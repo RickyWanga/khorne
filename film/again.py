@@ -69,10 +69,11 @@ for name in want.names:
         like = float(person(wave) @ whose)
         tone, said, _ = librosa.pyin(wave, fmin=55, fmax=220, sr=rate)
         tone = tone[said & ~np.isnan(tone)]
-        low, end = np.median(tone), np.median(tone[-10:])
+        # Some are so hoarse that they have no tone to speak of. Nobody can tell how those end, so others are better.
+        low, end = (np.median(tone), np.median(tone[-10:])) if len(tone) > 5 else (0, 0)
         rises = 0 if text.endswith("?") else max(end - low, 0)
-        tries.append((1 - words, 100 * (1 - like) + 0.12 * abs(low - LOW) + 0.3 * rises, seed, wave))
-        print(f"  {name:9} {seed:2}  {len(wave) / rate:5.2f} s  {words:.2f} understood  {like:.3f} alike  {low:4.0f} Hz, {end:.0f} at the end", flush=True)
+        tries.append((1 - words, 100 * (1 - like) + 0.12 * min(abs(low - LOW), 20) + 0.3 * rises, seed, wave))
+        print(f"  {name:9} {seed:2}  {len(wave) / rate:5.2f} s  {words:.2f} understood  {like:.3f} alike  {f'{low:.0f} Hz, {end:.0f} at the end' if low else 'hoarse'}", flush=True)
     _, _, seed, wave = min(tries, key=lambda t: t[:2])
     # Without the silence around it, and as loud as the others.
     parts = librosa.feature.rms(y=wave, hop_length=256)[0]
