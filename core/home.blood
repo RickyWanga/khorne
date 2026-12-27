@@ -99,7 +99,7 @@ pub fn ticking(seconds: i64) -> str {
 }
 
 /// `14:40`, `yesterday`, `Tue` or `3 Nov`; with `exact` the days have their time, too.
-priv fn day_of(local: i64, now: i64, exact: bool) -> str {
+fn day_of(local: i64, now: i64, exact: bool) -> str {
     let days = local / DAY - now / DAY
     let day: str = match days { 0 => return clock(local), -1 => "yesterday", 1 => "tomorrow", _ => if days > -7 && days < 7 { weekday(local) } else { short_date(local, now) } }
     if exact { "$day ${clock(local)}" } else { day }

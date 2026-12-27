@@ -35,6 +35,11 @@ fn State.told(s: State) -> str {
         "zoom ${s.zoom}"
         "help ${s.help}"
         "settings ${s.settings}"
+        "setup ${if s.setup is .Some(x) { if x.agent.len() == 0 { "birth" } else { "${x.w.part}".replace("Part.", "").lower() } } else { "" }}"
+        "slats ${if s.setup is .Some(x) { x.slats.len() } else { 0 }}"
+        "reading ${s.setup is .Some(x) && x.slats.any(|y| y.kind is .Wait)}"
+        "asked ${if s.setup is .Some(x) && s.armory(x.agent) is .Some(i) { s.armories[i].busy.len() } else { 0 }}"
+        "trouble ${quoted(if s.setup is .Some(x) { std.text.join([y.trouble.clone() for y in x.slats if y.trouble.len() > 0], " | ") } else { "" })}"
         "look ${s.look}"
         "cast ${quoted(std.text.join(["${c.0}/${c.1}" for c in s.cast], " "))}"
         "open ${s.unfolded.len()}"
@@ -97,6 +102,29 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         all.push(("answer:$who", row.child("inside").child("answers").child("answer")))
         all.push(("pin:$who", row.child("inside").child("end").child("pin").child("button")))
     } }
+    let shelf = s.shelf_at()
+    let begin = shelf.child("top").child("begin")
+    for (name, id) in [("arms", begin.child("arms")), ("chats", begin.child("new")), ("birth", bar.child("birth")), ("sieve", sieve_id(s)), ("pages", setup_id(s).child("head").child("title").child("pages")), ("add", setup_id(s).child("head").child("tools").child("add"))] { all.push((name.clone(), id)) }
+    for (_, key, _) in hermes.PARTS { all.push(("part:$key", shelf.child("parts").child(key))) }
+    for i in 0..b.shelves.len() {
+        all.push(("arms:${b.shelves[i].agent.name}", window.child("home").child("legend$i").child("in").child("words").child("how").child("arms")))
+        all.push(("arms:${b.shelves[i].agent.name}", window.child("wall").child("captions").child("words$i").child("in").child("words").child("foot").child("setup").child("arms")))
+    }
+    if s.setup is .Some(x) {
+        let list = slats_id(s)
+        let at = x.list.shown()
+        for n in at.first..std.num.min(at.end, x.slats.len()) {
+            let y = x.slats[n]
+            let row = list.child("slat").index(n)
+            all.push(("slat:${y.key}", if y.kind is .Row { row.child("row") } else { row }))
+            all.push(("flip:${y.key}", row.child("row").child("inside").child("line").child(if y.single { "dot" } else { "flip" })))
+            all.push(("field:${y.key}", if y.kind is .Pad { row.child("pad").child("box").child("writer") } else { row.child("field").child("line").child("box").child("field") }))
+            for i in 0..y.buttons.len() {
+                for from in [row.child("row").child("inside").child("line"), row.child("buttons").child("row"), row.child("field").child("line"), row.child("pad").child("buttons"), row.child("text").child("buttons")] { all.push(("do:${y.key}/$i", from.child("b$i"))) }
+                for r in 0..i + 1 { all.push(("do:${y.key}/$i", row.child("chips").child("all").child("r$r").child("c$i"))) }
+            }
+        }
+    }
     if s.menu is .Some(m) { for i in 0..s.choices(m.about).len() { all.push(("menu:$i", menu_id().child("c$i"))) } }
     if s.palette is .Some(p) { for i in 0..p.finds.len() { all.push(("find:$i", window.child("palette").child("card").child("box").child("finds").child("f$i"))) } }
     for i in 0..s.strips.len() { all.push(("strip:$i", page_id().child("strip").index(i))) }
@@ -125,6 +153,6 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let now = std.sync.wait_clock_ns()
     for (name, question, id) in s.deciding() { if s.meant(question, now) { all.push((name.clone(), id)) } }
     let out: Vec<str> = Vec.new()
-    for (name, id) in all { if scene.rect_of(id) is .Some(r) && r.w > 0.0 && r.h > 0.0 { out.push("at $name ${(r.x + r.w / 2.0).to_i64()} ${(r.y + r.h / 2.0).to_i64()} ${r.w.to_i64()} ${r.h.to_i64()}") } }
+    for (name, id) in all { if scene.rect_of(id) is .Some(r) && r.w > 0.0 && r.h > 0.0 { out.push("at ${name.replace(" ", "_")} ${(r.x + r.w / 2.0).to_i64()} ${(r.y + r.h / 2.0).to_i64()} ${r.w.to_i64()} ${r.h.to_i64()}") } }
     std.text.join(out, "\n")
 }

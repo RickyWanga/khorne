@@ -1,0 +1,269 @@
+/// How an agent is set up, against what a real gateway answers: `testdata/armory.jsonl` was recorded from
+/// `tools/sandbox.py`.
+namespace hermes
+
+@derive(std.Json)
+priv struct Recorded { what: str, text: str }
+
+priv fn recorded(what: str) -> str needs { std.sys.Fs } {
+    for line in ((try std.sys.Fs.read_text("core/testdata/armory.jsonl")).ok() ?? "").split("\n") {
+        if (try std.json.decode<Recorded>(line)).ok() is .Some(r) && r.what == what { return r.text.clone() }
+    }
+    "nothing was recorded"
+}
+
+/// An armory that was told all that was recorded.
+priv fn stocked() -> Armory needs { std.sys.Fs } {
+    let a = Armory { agent: "scribe", title: "Scribe" }
+    let all: [(Chore, str); 15] = [
+        (Chore.Skills, "skills"), (Chore.SkillShop, "skill shop"), (Chore.Plugins, "plugins"), (Chore.PluginShop, "plugin shop"), (Chore.Tools, "tools"), (Chore.Makers { tool: "web" }, "makers"), (Chore.Servers, "servers")
+        (Chore.Routines, "routines"), (Chore.Targets, "targets"), (Chore.Accounts, "accounts"), (Chore.Keys, "keys"), (Chore.Endpoints, "endpoints"), (Chore.Rules, "rules"), (Chore.Memory, "pending"), (Chore.About, "profiles")
+    ]
+    for (c, what) in all {
+        let _ = a.begin(c)
+        let _ = a.end(c, c.understood("scribe", 200, recorded(what)), true)
+    }
+    a
+}
+
+/// Sunday, 27 December 2026, nine in the morning.
+const MORNING: i64 = 20814 * DAY + 9 * 3600
+
+/// A page as a few words for each line: what it is, what it says, its switch and its buttons.
+priv fn shown_on(a: Armory, w: View_, now: i64 = MORNING) -> str {
+    std.text.join(["${"${s.kind}".replace("Kind_.", "")}: ${s.title}${if s.note.len() > 0 && !(s.kind is .Field | .Pad) { " (${s.note})" } else { "" }}${if s.on is .Some(on) { if on { " +" } else { " -" } } else { "" }}${if s.trouble.len() > 0 { " !${s.trouble}" } else { "" }}${if s.busy { " …" } else { "" }}${if s.buttons.len() > 0 { " [${std.text.join([b.text.clone() for b in s.buttons], ", ")}]" } else { "" }}" for s in a.page(w, now)], "\n")
+}
+
+test "each chore is one request, and names nobody but the agent" {
+    let c: Chore = .SkillSwitch { name: "pdf", path: "/x/pdf", on: false }
+    assert c.plea("scribe") == Plea { verb: "PUT", path: "/api/skills/toggle", body: "{\"name\":\"pdf\",\"enabled\":false,\"path\":\"/x/pdf\"}" }
+    assert Chore.SkillSearch { query: "read a pdf & more" }.plea("x").path == "/api/skills/hub/search?limit=40&q=read%20a%20pdf%20%26%20more"
+    assert Chore.PluginSwitch { name: "web/exa", on: true }.plea("x").path == "/api/dashboard/agent-plugins/web%2Fexa/enable"
+    assert Chore.Routines.plea("my agent").path == "/api/cron/jobs?profile=my%20agent"
+    assert Chore.RuleSet { path: "approvals.mode", value: "\"smart\"" }.plea("x").body == "{\"config\":{\"approvals\":{\"mode\":\"smart\"}}}"
+    // What Hermes does in a program of its own is only for this agent when that is said.
+    assert Chore.SkillAdd { id: "official/a/b" }.plea("forge").body == "{\"identifier\":\"official/a/b\",\"profile\":\"forge\"}"
+    assert Chore.SkillRemove { name: "b" }.plea("forge").body == "{\"name\":\"b\",\"profile\":\"forge\"}"
+    // What is there is forgotten or moved only with a pass for just that.
+    assert Chore.Delete.plea("atlas") == Plea { verb: "DELETE", path: "/api/profiles/atlas", pass: "native-profile-registry", patience: 90 }
+    assert Chore.Create { name: "atlas", about: "", soul: "", like: "default" }.plea("default").body == "{\"name\":\"atlas\",\"clone_from\":\"default\"}"
+}
+
+test "a server is an address or a command" {
+    assert split_command("npx -y \"some server\" --name 'it is' ") == ["npx", "-y", "some server", "--name", "it is"]
+    let far = Chore.ServerAdd { name: "docs", how: " https://example.org/mcp ", auth: "header", token: "t" }.plea("x").body
+    assert far == "{\"name\":\"docs\",\"url\":\"https://example.org/mcp\",\"args\":[],\"auth\":\"header\",\"bearer_token\":\"t\"}"
+    let near = Chore.ServerAdd { name: "clock", how: "python3 clock.py", auth: "oauth", token: "" }.plea("x").body
+    assert near == "{\"name\":\"clock\",\"command\":\"python3\",\"args\":[\"clock.py\"],\"auth\":\"none\"}"
+}
+
+test "an answer is taken apart, in one piece or in many" {
+    let whole = reply_of(std.bytes.Bytes.from_vec(std.bytes.of_str("HTTP/1.1 200 OK\r\ncontent-length: 7\r\nconnection: close\r\n\r\n{\"a\":1}"))) ?? Reply { status: 0, text: "" }
+    assert whole.status == 200 && whole.text == "{\"a\":1}"
+    let parts = reply_of(std.bytes.Bytes.from_vec(std.bytes.of_str("HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{\"a\"\r\nA;x=y\r\n:\"perché\"\r\n0\r\n\r\n"))) ?? Reply { status: 0, text: "" }
+    assert parts.status == 409 && parts.text == "{\"a\":\"perché\""
+    assert reply_of(std.bytes.Bytes.from_vec(std.bytes.of_str("not http"))).is_none()
+    let r = request_of(Plea { verb: "PUT", path: "/x", body: "{}" }, Pass { port: 4711, ticket: "abc" })
+    assert r == "PUT /x HTTP/1.1\r\nHost: 127.0.0.1:4711\r\nX-Hermes-Gateway-Ticket: abc\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+}
+
+test "a refusal is told in Hermes' words" {
+    assert refusal(400, "{\"detail\":\"Invalid schedule 'x'. Use:\\n  - Interval\"}") == "Invalid schedule 'x'. Use:"
+    assert refusal(422, "{\"detail\":[{\"loc\":[\"body\",\"name\"],\"msg\":\"Field required\"}]}") == "Field required"
+    assert refusal(500, "Internal Server Error") == "Hermes ran into an error (500)"
+}
+
+test "skills are listed by where they are from, and can be searched" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let all = shown_on(a, View_ {})
+        assert all.starts_with("Head: Written here\nRow: ")
+        assert all.contains("\nHead: Added\nRow: ") && all.contains("(used 12 times) - [Remove]")
+        assert all.contains("\nHead: Autonomous AI agents\nRow: claude-code +\nRow: codex +")
+        assert shown_on(a, View_ { query: "claude" }) == "Head: Autonomous AI agents\nRow: claude-code +\nButtons:  [Look for “claude” among those that can be added]"
+        assert shown_on(a, View_ { query: "nothing like it" }).starts_with("Text: It has no skill like that.")
+        assert a.line(View_ {}, 0) == "5 skills, 1 switched off. It picks one when it fits."
+    }
+}
+
+test "a switch moves at once, and back when Hermes refuses" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let c: Chore = .SkillSwitch { name: "codex", path: a.skills[1].path.clone(), on: false }
+        assert a.begin(c) && !a.begin(c)
+        assert shown_on(a, View_ { query: "codex" }).contains("Row: codex - …")
+        // The list is read anew then.
+        assert a.end(c, .Failed { why: "It is locked" }, true) == [Chore.Skills]
+        assert shown_on(a, View_ { query: "codex" }).contains("Row: codex - !It is locked")
+        let _ = a.end(.Skills, Chore.Skills.understood("scribe", 200, recorded("skills")), true)
+        assert shown_on(a, View_ { query: "codex" }).contains("Row: codex +")
+    }
+}
+
+test "skills to add: from Hermes' makers, and from others" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let w = View_ { adding: true }
+        assert shown_on(a, w) == "Buttons:  [‹ Skills]\nHead: Autonomous AI agents\nRow: agent-merge-conflict-arbiter [Add]\nRow: antigravity-cli [Add]"
+        w.query = "pdf"
+        assert shown_on(a, w).ends_with("Head: From others\nWait: ")
+        let c: Chore = .SkillSearch { query: "pdf" }
+        let _ = a.begin(c)
+        let _ = a.end(c, c.understood("scribe", 200, recorded("skill search")), true)
+        let found = a.page(w, 0)
+        let first = found[found.len() - 3]
+        assert first.title == "pdf" && first.note == "added" && first.buttons.len() == 0
+        // Whom Hermes knows is added right away, about others one is asked.
+        let other = Ware { id: "a/b/c", name: "c", about: "", by: "a/b" }
+        assert a.ware_row(other, true).buttons[0].deed is .Ask { .. }
+        assert a.ware_row(Ware { trust: "trusted", ..other.clone() }, true).buttons[0].deed == .Do { chore: .SkillAdd { id: "a/b/c" } }
+        // It takes a while, and then the list is another one.
+        let add: Chore = .SkillAdd { id: "a/b/c" }
+        assert add.understood("x", 200, "{\"ok\":true,\"pid\":1,\"name\":\"skills-install-c\"}") == .Begun { name: "skills-install-c" }
+        assert add.then() == [Chore.Skills, Chore.SkillShop]
+    }
+}
+
+test "how an action in the background ends" {
+    assert ending_of("{\"running\":true,\"exit_code\":null,\"lines\":[]}").is_none()
+    assert ending_of("{\"running\":false,\"exit_code\":0,\"lines\":[\"Installed: pdf\"]}") == .Some(.Fine)
+    assert ending_of("{\"running\":false,\"exit_code\":1,\"lines\":[\"=== begun ===\",\"Decision: BLOCKED\",\"\"]}") == .Some(.Failed { why: "Decision: BLOCKED" })
+    assert arrival_of("{\"status\":\"pending\"}").is_none() && arrival_of("{\"status\":\"authorization_required\"}").is_none()
+    assert arrival_of("{\"status\":\"approved\"}") == .Some(.Fine)
+    assert arrival_of("{\"status\":\"error\",\"error_message\":\"access denied\"}") == .Some(.Failed { why: "access denied" })
+}
+
+test "plugins: one's own first, and what can be done with them" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let all = shown_on(a, View_ { part: .Plugins })
+        assert all.starts_with("Head: Added\nRow: my-notes (0.2.0) - [Update, Remove]\nHead: Come with Hermes\nRow: browser-browser-use +")
+        let shop = shown_on(a, View_ { part: .Plugins, adding: true })
+        assert shop.contains("Head: Official and verified\n") && shop.contains("Head: From the community\n")
+        // Whoever has an address needs no catalog.
+        assert shown_on(a, View_ { part: .Plugins, adding: true, query: "somebody/some-plugin" }).contains("Row: somebody/some-plugin [Add]")
+        assert is_source("https://github.com/a/b") && is_source("a/b") && !is_source("a b/c") && !is_source("/a/b/c")
+    }
+}
+
+test "a tool says what it lacks, and who can do its work" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        a.tools[0].ready = false
+        assert shown_on(a, View_ { part: .Tools }).contains("Row: Web Search & Scraping (needs a key) +")
+        a.makers[0].1[2].state = "needs_keys"
+        let one = shown_on(a, View_ { part: .Tools, open: "tool:web" })
+        assert one.contains("Head: Who does the work\nRow: Nous Subscription (needs an account) -")
+        // The keys of the one that is in use stand below it.
+        assert one.contains("Row: Brave Search (Free) (needs a key) +\nField: Brave Search API key (free tier) [Save, Where to get it]")
+        let w = View_ { part: .Tools, open: "tool:web", fields: [("key:BRAVE_SEARCH_API_KEY", " abc ")] }
+        assert a.handed("maker:web/BRAVE_SEARCH_API_KEY", w) == .Ok(.MakerKey { tool: "web", key: "BRAVE_SEARCH_API_KEY", value: "abc" })
+    }
+}
+
+test "connections, and which of their tools the agent sees" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let w = View_ { part: .Servers }
+        assert shown_on(a, w) == "Row: clock + [Try it, Remove]\nRow: docs + [Try it, Sign in, Remove]"
+        let c: Chore = .ServerTry { name: "clock" }
+        let _ = a.begin(c)
+        let _ = a.end(c, c.understood("scribe", 200, "{\"ok\":true,\"tools\":[{\"name\":\"get_time\",\"description\":\"What time it is\"},{\"name\":\"set_time\",\"description\":\"\"}]}"), true)
+        assert shown_on(a, w).starts_with("Row: clock (1 of 2 tools) + [Remove]")
+        w.open = "server:clock"
+        let page = a.page(w, 0)
+        assert page[3].title == "get_time" && page[3].on == .Some(true) && page[3].flip == .Some(.Do { chore: .ServerWithout { name: "clock", without: ["set_time", "get_time"] } })
+        assert page[4].on == .Some(false) && page[4].flip == .Some(.Do { chore: .ServerWithout { name: "clock", without: Vec.new() } })
+        // One that does not answer says why, and can be asked again.
+        assert c.understood("scribe", 200, "{\"ok\":false,\"error\":\"\",\"tools\":[]}") == .Failed { why: "It does not answer" }
+        let _ = a.end(c, .Failed { why: "It does not answer" }, true)
+        assert shown_on(a, View_ { part: .Servers }).starts_with("Row: clock + !It does not answer [Try it, Remove]")
+    }
+}
+
+test "routines say when, and how it went" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let page = shown_on(a, View_ { part: .Routines })
+        assert page.starts_with("Row: Morning report + [Run now, Remove]\nRow: Say what is new (failed ")
+        assert page.contains("!Connection refused")
+        assert plan_in_words("0 8 * * *") == "every day at 08:00" && plan_in_words("30 9 * * 1") == "every Monday at 09:30" && plan_in_words("0 9 * * 1-5") == "on weekdays at 09:00"
+        assert plan_in_words("every 120m") == "every 2 hours" && plan_in_words("every 60m") == "every hour" && plan_in_words("every 45m") == "every 45 minutes" && plan_in_words("every 2d") == "every 2 days"
+        assert plan_in_words("*/5 8 1 * *") == "*/5 8 1 * *" && plan_in_words("every monday 9am") == "every monday 9am"
+        // A new one, and one that is changed.
+        let w = View_ { part: .Routines, adding: true }
+        assert a.handed("routine", w) == .Err("Say what should be done.")
+        w.fill("routine.prompt", "Look at the backups")
+        assert a.handed("routine", w) == .Err("Say when it should be done.")
+        w.fill("routine.plan", "every day at 8am")
+        assert a.handed("routine", w) == .Ok(.RoutineSave { id: "", name: "Look at the backups", prompt: "Look at the backups", plan: "every day at 8am", to: "" })
+        let old = View_ { part: .Routines, open: "form:routine/${a.routines[0].id}", fields: a.filled(.Routines, "form:routine/${a.routines[0].id}") }
+        assert a.handed("routine", old) is .Ok(.RoutineSave { id, .. }) && id == a.routines[0].id
+    }
+}
+
+test "accounts, keys and places" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        a.mind = Fit { model: "made-up-1", provider: "custom" }
+        let all = shown_on(a, View_ { part: .Minds })
+        assert all.starts_with("Head: It thinks with\nRow: made-up-1 (custom) [Choose another]\nHead: Accounts\nRow: Nous Portal [Sign in]\nRow: ChatGPT or Codex Subscription (signed in, OpenAI Codex) [Sign out]")
+        // The keys of messengers belong elsewhere, and what is rarely needed is not shown at first.
+        assert all.contains("Row: OpenRouter [Add]") && !all.contains("TELEGRAM") && !all.contains("NOUS_BASE_URL")
+        assert shown_on(a, View_ { part: .Minds, all: true }).contains("NOUS_BASE_URL")
+        assert all.contains("Head: Places of your own\nRow: Custom (in use)\nButtons:  [Add one]")
+        let open = View_ { part: .Minds, open: "key:OPENROUTER_API_KEY" }
+        assert shown_on(a, open).contains("Field: The key [Save, Where to get it]")
+        assert a.handed("key/OPENROUTER_API_KEY", open) == .Err("Paste the key first.")
+        open.fill("write:OPENROUTER_API_KEY", "sk-or-1\n")
+        assert a.handed("key/OPENROUTER_API_KEY", open) == .Ok(.KeySet { name: "OPENROUTER_API_KEY", value: "sk-or-1" })
+    }
+}
+
+test "signing in takes a person" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let c: Chore = .SignIn { id: "nous" }
+        let _ = a.begin(c)
+        let o = c.understood("scribe", 200, "{\"session_id\":\"s1\",\"flow\":\"device_code\",\"user_code\":\"ABCD-12\",\"verification_url\":\"https://example.org/device\"}")
+        assert a.end(c, o, false).len() == 0
+        let during = shown_on(a, View_ { part: .Minds })
+        assert during.contains("Row: Nous Portal … [Sign in]\nText: Your browser asks for this code: (ABCD-12)\nButtons:  [Copy the code, Open the page again, Never mind]")
+        assert a.end(c, .Fine, true) == [Chore.Accounts]
+        assert !shown_on(a, View_ { part: .Minds }).contains("ABCD-12")
+    }
+}
+
+test "what an agent may do, and what it remembers" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        let w = View_ { part: .Rules }
+        assert shown_on(a, w).starts_with("Head: When a command could do harm\nRow: It asks you +\nRow: A model decides -\nRow: It just does it -")
+        // To let it do anything is not one press.
+        let off = a.page(w, 0)[3].deed
+        assert off is .Some(.Ask { chore: .RuleSet { value, .. }, .. }) && value == "\"off\""
+        let c: Chore = .RuleSet { path: "command_allowlist", value: "[\"git status\"]" }
+        let _ = a.begin(c)
+        assert shown_on(a, w).contains("Head: Always allowed\nRow: git status … [Ask me again]") || shown_on(a, w).contains("Head: Always allowed\nRow: git status [Ask me again]")
+        assert memories("One\nand more\n§\n\n§\nTwo\n") == ["One\nand more", "Two"]
+        a.work = memories("One\n§\nTwo")
+        let m = shown_on(a, View_ { part: .Memory })
+        assert m.starts_with("Head: It would like to remember\nText: The printer is in the attic [Keep it, Drop it]\n")
+        assert m.ends_with("Head: About its work\nText: One\nText: Two\nButtons:  [Open the file, Forget all of it]")
+    }
+}
+
+test "who an agent is" {
+    provide { std.sys.Host } {
+        let a = stocked()
+        assert a.about == "Writes letters"
+        a.soul = "You write."
+        let w = View_ { part: .Person, fields: a.filled(.Person, "") }
+        // Nothing can be saved as long as nothing was changed.
+        assert shown_on(a, w) == "Field: Its name\nField: What it is for\nPad: How it should be\nFigures: Who stands for it\nButtons:  [Delete Scribe…]"
+        w.fill("form:name", "Über Schreiber 2")
+        assert shown_on(a, w).starts_with("Field: Its name [Rename]")
+        assert a.handed("name", w) == .Ok(.Rename { to: "uber-schreiber-2" })
+        assert as_agent_name("  My -- Agent! ") == "my-agent" && as_agent_name("日本") == ""
+    }
+}

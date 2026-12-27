@@ -3,7 +3,7 @@ namespace khorne
 
 /// What a menu is about. What is in it is found when it is drawn.
 @derive(std.Eq)
-pub enum About { Chat { who: hermes.Who }, Effort, Agents }
+pub enum About { Chat { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 } }
 
 @derive(std.Eq)
 pub struct Menu { pub about: About, pub x: f32, pub y: f32, pub pick: u64 = NONE }
@@ -18,6 +18,8 @@ pub struct Choice { pub text: str, pub msg: Msg, pub icon: Option<Icon> = .None,
 pub enum Doubt {
     Rename { who: hermes.Who, title: str }
     Delete { who: hermes.Who }
+    /// Something about an agent that is not to be done by mistake.
+    Chore { title: str, text: str, yes: str, agent: str, chore: hermes.Chore }
 }
 
 /// How long an agent may think, in Hermes' words and in ours.
@@ -41,6 +43,12 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
                 Choice { text: "Delete…", icon: .Some(.Bin), bad: true, msg: .Doubt { what: .Some(.Delete { who: who.clone() }) } }
             ]
         }
+        // What can be done with an agent as a whole.
+        .Agent { shelf } => [
+            Choice { text: "New chat", icon: .Some(.Pen), msg: .Greet { shelf } }
+            Choice { text: "Skills and setup", icon: .Some(.Gear), msg: .Arm { shelf } }
+            Choice { text: "New agent…", icon: .Some(.Plus), msg: .Birth }
+        ]
         .Agents => {
             let host = s.desk.host()
             [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), about: s.desk.book.scene(i).word, on: i == host, msg: .Address { agent: s.desk.book.shelves[i].agent.name.clone() } } for i in 0..s.desk.book.shelves.len()]
@@ -121,8 +129,8 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.col("card", ui.Box { w: .Fixed { pt: (s.inner() + wide) / 2.0 }, pad: side((s.inner() - wide) / 2.0, std.num.max(s.h * 0.24, 24.0), 0.0, 0.0) }) { mut v =>
             v.col("box", ui.Box { gap: 14.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.all(24.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8 }) }) { mut v =>
                 v.on_click(.Nothing)
-                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { .. } => ("Delete this chat?", "Delete") }
-                headline(mut v, "title", title, 40.0, .Fill, k.bone)
+                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { .. } => ("Delete this chat?", "Delete"), .Chore { title, yes, .. } => (title.clone(), yes.clone()) }
+                headline(mut v, "title", title, fitting(mut v, title, 40.0, wide - 48.0), .Fill, k.bone)
                 match d {
                     .Rename { who, title } => {
                         let whose = who.clone()
@@ -137,6 +145,7 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
                         let name = if s.desk.book.at(who) is .Some(at) { s.desk.book.chat(at).title.clone() } else { "" }
                         v.text_box("about", "“$name” and everything said in it are gone for good. To only put it away, archive it.", .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                     }
+                    .Chore { text, .. } => v.text_box("about", text, .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                 }
                 v.row("answers", ui.Box { gap: 8.0, pad: side(0.0, 4.0, 0.0, 0.0) }) { mut v =>
                     act(mut v, "yes", yes, true, .Sure, k)

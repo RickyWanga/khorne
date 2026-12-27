@@ -1,0 +1,186 @@
+/// Fetches and carries for the armory: whatever is asked about an agent, or changed, is one request to its gateway,
+/// with a pass of its own. It runs in tasks of its own, so that the window never waits.
+namespace hermes
+
+/// Something to be done about an agent, whose folder is `home`.
+@derive(std.Eq)
+pub struct Quest { pub agent: str, pub home: str, pub chore: Chore }
+
+/// What came of it. There may be more to come, as when somebody has to sign in first.
+@derive(std.Eq)
+pub struct Brought { pub agent: str, pub chore: Chore, pub outcome: Outcome, pub over: bool = true }
+
+/// How often it is asked how far something has come.
+const LOOK_AGAIN_NS: u64 = SECOND * 4 / 10
+/// How long something may go on in the background, and how long somebody may take to sign in.
+const MOST_ACTION_NS: u64 = 600 * SECOND
+const MOST_SIGN_IN_NS: u64 = 900 * SECOND
+
+/// Does what `quests` ask for until they are closed. Several can work on the same ones.
+pub fn squire(quests: std.sync.Channel<Quest>, out: std.sync.Sink<Brought>, place: Place)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix }
+{
+    let slot = std.sync.IoSlot.new()
+    while (try quests.recv()) is .Ok(q) {
+        let outcome = attended(q, mut slot, out, place)
+        if out.send(Brought { agent: q.agent.clone(), chore: q.chore.clone(), outcome: move outcome }) is .Err(_) { break }
+    }
+    let _ = (try std.sync.IoSlot.close(move slot)).ok()
+}
+
+priv fn attended(q: Quest, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let o = asked_once(q, mut slot, place)
+    match o {
+        .Begun { name } => return if name.len() > 0 { until_over(q, name, mut slot, place) } else { .Fine }
+        .SignIn(s) => {
+            // Whoever signs in has to know where, before it can be waited for.
+            let _ = out.send(Brought { agent: q.agent.clone(), chore: q.chore.clone(), outcome: o.clone(), over: false })
+            return until_in(q, s, mut slot, place)
+        }
+        .Memory { wishes, .. } => return .Memory { work: memories(text_at("${q.home}/memories/MEMORY.md")), you: memories(text_at("${q.home}/memories/USER.md")), wishes: wishes.clone() }
+        // When it is due is told as the clock on the wall shows it.
+        .Routines(all) => return .Routines([Routine { next: if r.next > 0 { local_time(r.next) } else { 0 }, last: if r.last > 0 { local_time(r.last) } else { 0 }, ..r.clone() } for r in all])
+        // It is looked at like any other file, so it becomes one for a while.
+        .Sample { name, text } => {
+            let _ = try std.sys.Fs.create_dir_mode(place.scratch, 448)
+            let folder = "${place.scratch}/$name"
+            let _ = try std.sys.Fs.create_dir_mode(folder, 448)
+            let file = "$folder/SKILL.md"
+            return if text.len() == 0 { .Failed { why: "There is nothing to read about it" } } else if (try std.sys.write_text(file, text)).is_ok() { .Sample { name: name.clone(), text: file } } else { .Failed { why: "It could not be written down" } }
+        }
+        _ => {}
+    }
+    o
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+
+priv fn asked_once(q: Quest, mut slot: std.sync.IoSlot, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    match try plead(q.chore.plea(q.agent), q.home, place.root, mut slot) {
+        .Ok(r) => q.chore.understood(q.agent, r.status, r.text)
+        .Err(e) => .Failed { why: e.why }
+    }
+}
+
+/// Asks how far an action has come until it is over.
+priv fn until_over(q: Quest, name: str, mut slot: std.sync.IoSlot, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let end = std.sync.wait_clock_ns() + MOST_ACTION_NS
+    while std.sync.wait_clock_ns() < end {
+        rest(LOOK_AGAIN_NS)
+        // One look that fails is no reason to give up.
+        if (try plead(Plea { path: "/api/actions/${in_address(name)}/status?lines=12" }, q.home, place.root, mut slot)).ok() is .Some(r) && r.status == 200 && ending_of(r.text) is .Some(o) { return o }
+    }
+    .Failed { why: "It takes too long. It may still go on in the background." }
+}
+
+/// Waits for somebody to sign in.
+priv fn until_in(q: Quest, s: SignIn, mut slot: std.sync.IoSlot, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let path = if q.chore is .ServerSignIn { .. } { "/api/mcp/oauth/flows/${in_address(s.session)}" } else { "/api/providers/oauth/${in_address(s.account)}/poll/${in_address(s.session)}" }
+    let end = std.sync.wait_clock_ns() + MOST_SIGN_IN_NS
+    while std.sync.wait_clock_ns() < end {
+        rest(LOOK_AGAIN_NS * 3)
+        let .Some(r) = (try plead(Plea { path: path.clone() }, q.home, place.root, mut slot)).ok() else { continue }
+        // It was given up, here or there.
+        if r.status == 404 { return .Failed { why: "" } }
+        if r.status == 200 && arrival_of(r.text) is .Some(o) { return o }
+    }
+    .Failed { why: "It took too long. Try again." }
+}
+
+priv fn rest(ns: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: ns.to_i64() }) }
+
+// One request
+
+pub struct Reply { pub status: u64, pub text: str }
+
+/// Why there was no answer.
+@derive(std.Eq, std.Show)
+pub struct Unheard { pub why: str }
+
+/// The biggest answer that is taken: the catalog of plugins has some megabytes.
+const MOST_REPLY: u64 = 64_000_000
+
+/// Puts one request to the gateway that serves the agent in `home`.
+pub fn plead(p: Plea, home: str, root: str, mut slot: std.sync.IoSlot) -> Reply needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Unheard } {
+    let pass = match try pass_for(home, root, p.pass) {
+        .Ok(x) => move x
+        .Err(.Absent) => fail Unheard { why: "Hermes is not running" }
+        .Err(.Refused { why }) | .Err(.Odd { why }) => fail Unheard { why: why.clone() }
+    }
+    let got = try { exchanged(request_of(p, pass), pass.port, p.patience, mut slot)? } catch {
+        std.sys.IoError { kind, .. } => fail Unheard { why: "The connection to Hermes broke: ${kind.message()}" }
+        Unheard { why } => fail Unheard { why }
+    }
+    reply_of(got) ?? fail Unheard { why: "Hermes answered something that is not understood" }
+}
+
+/// How the request looks on the wire. No browser is involved, so it names no origin.
+fn request_of(p: Plea, pass: Pass) -> str {
+    let body = if p.body.len() > 0 || p.verb != "GET" { "Content-Type: application/json\r\nContent-Length: ${p.body.len()}\r\n" } else { "" }
+    "${p.verb} ${p.path} HTTP/1.1\r\nHost: 127.0.0.1:${pass.port}\r\nX-Hermes-Gateway-Ticket: ${pass.ticket}\r\nAccept: application/json\r\n${body}Connection: close\r\n\r\n${p.body}"
+}
+
+priv fn exchanged(request: str, port: u16, patience: u64, mut slot: std.sync.IoSlot) -> std.bytes.Bytes needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, Unheard } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, request)?
+    let socket = slot.io(fd.borrow(), std.sys.Interest.of(.Readable))?
+    let buf = std.bytes.Bytes.new()
+    let done = try heard_out(fd, mut slot, socket, std.sync.wait_clock_ns() + patience * SECOND, mut buf)
+    let _ = (try slot.remove(socket)).ok()
+    done?
+    buf
+}
+
+/// Reads until the other side has said everything.
+priv fn heard_out(fd: std.os.Fd, mut slot: std.sync.IoSlot, socket: std.sync.WaitSource, end: u64, mut buf: std.bytes.Bytes) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { Unheard } {
+    let n: u64 = 1
+    while n > 0 {
+        let woken = try { std.sync.wait_any(mut slot, [socket], .Some(end))? } catch {
+            std.tasks.Cancelled { .. } => fail Unheard { why: "" }
+            std.sys.IoError { kind, .. } => fail Unheard { why: "The connection to Hermes broke: ${kind.message()}" }
+        }
+        if woken.is_none() { fail Unheard { why: "Hermes takes too long to answer" } }
+        n = (try std.sys.Net.recv_upto(fd, mut buf, READ)).ok() ?? fail Unheard { why: "The connection to Hermes broke" }
+        if buf.len() > MOST_REPLY { fail Unheard { why: "Hermes' answer is too long" } }
+    }
+}
+
+/// Takes an answer apart that ended with the connection.
+fn reply_of(got: std.bytes.Bytes) -> Option<Reply> {
+    let text = std.text.from_utf8_lossy(got.view_of())
+    let cut = (try text.find("\r\n\r\n")).ok() ?? return .None
+    let head = text[0..cut].clone()
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() < 2 || !first[0].starts_with("HTTP/1.") { return .None }
+    let status = (try first[1].parse_u64()).ok() ?? return .None
+    let body = text[cut + 4..text.len()].clone()
+    let in_pieces = lines.any(|l| l.lower().starts_with("transfer-encoding:") && l.lower().contains("chunked"))
+    .Some(Reply { status, text: if in_pieces { joined_pieces(got) } else { body } })
+}
+
+/// A body that was sent in pieces, each with its length before it.
+priv fn joined_pieces(got: std.bytes.Bytes) -> str {
+    let all = got.view_of()
+    let i: u64 = 0
+    while i + 4 <= all.len() && !(all[i] == '\r' && all[i + 1] == '\n' && all[i + 2] == '\r' && all[i + 3] == '\n') { i += 1 }
+    i += 4
+    let out = std.bytes.Bytes.new()
+    while i < all.len() {
+        let n: u64 = 0
+        while i < all.len() && all[i] != '\r' && all[i] != ';' {
+            let c = all[i]
+            let digit: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { return std.text.from_utf8_lossy(out.view_of()) }
+            n = std.num.min(n * 16 + digit, all.len())
+            i += 1
+        }
+        while i < all.len() && all[i] != '\n' { i += 1 }
+        i += 1
+        if n == 0 { break }
+        let end = std.num.min(i + n, all.len())
+        out.push_bytes(all[i..end])
+        i = end + 2
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

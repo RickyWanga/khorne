@@ -19,6 +19,7 @@ It comes in two looks. They share the rooms, the keys and the words; only the vo
 | Your messages | blood with black text | a shade lighter than the ground |
 | Asking for permission | a slab of bone | a bone outline |
 | Viewer | bone paper with a slanted edge | dark, on a hairline |
+| Setting an agent up | its champion in a band of its color above the page | its champion in the dark, behind the title |
 | Large type | names, titles, headings, buttons | names and titles only |
 | Print grain | yes | no |
 

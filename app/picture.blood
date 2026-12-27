@@ -11,7 +11,26 @@ fn demo(scene: str) -> State {
     if name == "help" { s.help = true }
     if name == "beside" { s.bench.open = true }
     s.frame = Frame { own: true }
+    if name.starts_with("setup") || name == "birth" { s.demo_setup(name) }
     s
+}
+
+/// Opens a made-up page: `setup-routines`, or `setup-skills+` for what can be added there.
+priv fn State.demo_setup(mut s: State, scene: str) {
+    for x in s.desk.book.shelves { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) }
+    if scene == "birth" {
+        s.desk.step_out()
+        s.open_birth()
+        for (key, text) in [("birth.name", "Atlas"), ("birth.about", "Plans trips, and finds the trains for them"), ("birth.soul", "You are Atlas. You plan trips by train.\n\nYou never book anything without asking.")] { s.fill(key, text) }
+        return
+    }
+    let adds = scene.ends_with("+")
+    let what = if scene.len() > 6 { scene[6..scene.len() - if adds { 1 } else { 0 }].clone() } else { "skills" }
+    let (page, line) = if (try what.find("/")).ok() is .Some(i) { (what[0..i].clone(), what[i + 1..what.len()].clone()) } else { (what, "") }
+    for (part, key, _) in hermes.PARTS { if key == page { s.open_setup(part) } }
+    if adds { s.deed(.Add { on: true }) }
+    if line.len() > 0 { s.deed(.Open { key: line }) }
+    for a in mut s.armories { a.busy.clear() }
 }
 
 /// What the made-up Hermes has written.

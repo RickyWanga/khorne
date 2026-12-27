@@ -8,6 +8,8 @@ pub enum Request {
     /// is asked which others there are.
     Meet { agent: str, home: str, main: bool }
     Tell { agent: str, order: Order }
+    /// There is no such agent anymore.
+    Part { agent: str }
 }
 
 @derive(std.Eq)
@@ -62,6 +64,8 @@ pub fn hub(requests: std.sync.Channel<Request>, out: std.sync.Sink<Heard>, place
                     workers.push_linear(Worker { agent: agent.clone(), inbox: move sink, task: move task })
                 }
                 .Tell { agent, order } => for i in 0..workers.len_linear() { if workers[i].agent == agent { let _ = workers[i].inbox.send(order.clone()) } }
+                // Its task ends by itself then.
+                .Part { agent } => for i in 0..workers.len_linear() { if workers[i].agent == agent { let _ = workers[i].inbox.send(.Farewell) } }
             }
         }
         (move workers).drain_with { move w =>
@@ -122,6 +126,7 @@ priv fn work(move j: Duty, out: std.sync.Sink<Heard>, place: Place)
             if woken.is_none() { break false }
             match move slot.chan_recv(orders) {
                 .Ok(.Knock) => break false
+                .Ok(.Farewell) => break true
                 .Ok(.Launch) => {
                     launch = true
                     wait_ns = SECOND / 4
@@ -240,6 +245,7 @@ priv fn talk(fd: std.os.Fd, mut ws: http.WsClient, move l: Link, mut slot: std.s
                 let next = slot.chan_recv(orders)
                 if next is .Err(.Closed) { return .Quit }
                 let .Ok(o) = move next else { break }
+                if o is .Farewell { return .Quit }
                 if open { l.tell(o) } else { later.push(move o) }
             }
         }

@@ -237,6 +237,19 @@ def picture(path, color):
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+# A connection for it to try: an MCP server with two tools, which speaks over its standard input and output.
+CLOCK = """import json, sys, time
+TOOLS = [{"name": "get_time", "description": "Says what time it is", "inputSchema": {"type": "object", "properties": {}}},
+         {"name": "set_time", "description": "Changes the clock", "inputSchema": {"type": "object", "properties": {"to": {"type": "string"}}}}]
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    r = {"initialize": lambda: {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "clock", "version": "1"}},
+         "tools/list": lambda: {"tools": TOOLS}, "tools/call": lambda: {"content": [{"type": "text", "text": time.strftime("%H:%M")}]}}.get(m["method"], dict)()
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"""
+
 # Chats from before: agent, how many hours ago, title, pinned.
 BEFORE = [
     ("", 2, "Why did the backup take four hours", 0), ("", 5, "Rename the photos from Lisbon by date", 1), ("", 9, "Draft the reply to the landlord", 0),
@@ -278,6 +291,16 @@ def python():
     return str(found[-1])
 
 
+def lend_libraries():
+    """Gives it a copy of what Hermes has installed for itself, which adding a skill needs. On most file systems for
+    programmers that takes no room; where it would, it goes without."""
+    was, to = REAL / "installs", HOME / "installs"
+    if subprocess.run(["cp", "-rT", "--reflink=always", was, to], stderr=subprocess.DEVNULL).returncode:
+        return shutil.rmtree(to, ignore_errors=True)
+    for facts in to.glob("*/facts.json"):
+        facts.write_text(facts.read_text().replace(str(was), str(to)))
+
+
 def environment():
     return {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TZ": os.environ.get("TZ", "Europe/Rome"), "HOME": str(BOX),
             "HERMES_HOME": str(HOME), "HERMES_DISABLE_LAZY_INSTALLS": "1", "OPENAI_API_KEY": "made-up", "TERMINAL_ENV": "local",
@@ -298,6 +321,17 @@ def serve():
             "approvals:\n  mode: manual\n  timeout: 120\nstreaming:\n  enabled: true\n"
             "auxiliary:\n  title_generation:\n    enabled: false\n")
         picture(home / "assets" / "avatar.png", color)
+        (home / "memories").mkdir(exist_ok=True)
+        (home / "memories" / "MEMORY.md").write_text("The attic is cold in winter.\n§\nThe build needs --jobs 2 here.")
+        (home / "memories" / "USER.md").write_text("Likes short answers.")
+    (BOX / "clock.py").write_text(CLOCK)
+    # A plugin to add from this computer. It does nothing.
+    (marks := BOX / "marks").mkdir()
+    (marks / "plugin.yaml").write_text('name: marks\nversion: 1.0.0\ndescription: "Does nothing, and does it well"\nauthor: nobody\n')
+    (marks / "__init__.py").write_text("def register(ctx):\n    pass\n")
+    for words in (["init", "-q"], ["add", "."], ["-c", "user.name=nobody", "-c", "user.email=nobody@example.org", "commit", "-qm", "Marks"]):
+        subprocess.run(["git", *words], cwd=marks, env=environment(), check=True)
+    lend_libraries()
     launch = lambda: subprocess.Popen([python(), "-m", "hermes_cli.main", "gateway", "run", "--quiet"], env=environment(), cwd=BOX, start_new_session=True,
                                       stdin=subprocess.DEVNULL, stdout=open(BOX / "gateway.log", "ab"), stderr=subprocess.STDOUT)
     again = threading.Event()

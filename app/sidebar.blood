@@ -31,6 +31,7 @@ fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
                         }
                     }
                 }
+                v.on_input { move e => what_with(e, i) }
             }
         }
         v.col("end", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 0.0, 10.0) }) { mut v => plain_button(mut v, "panel", .Panel, 16.0, k.faint, .Panel, k) }
@@ -38,6 +39,9 @@ fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
     }
     handle(mut v, s)
 }
+
+/// The other button of the mouse on an agent: what can be done with it.
+fn what_with(e: ui.InputEvent, i: u64) -> ui.Reply<Msg> { if e.kind is .Down { button: .Right, .. } { .Send(.Menu { menu: .Some(Menu { about: .Agent { shelf: i }, x: e.rect.x + e.x, y: e.rect.y + e.y }) }) } else { .Pass } }
 
 /// How an agent is, where there is room for two words.
 fn shortly(x: hermes.Scene) -> str { match x.mood { .Away => if x.word.ends_with("…") { "…" } else { "Away" }, .Asking => "Needs you", .Working => "At work", .Done => "New", .Resting => "At rest" } }
@@ -66,6 +70,7 @@ fn shelf(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.col("shelf", ui.Box { w: .Fixed { pt: c.shelf }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.side), clip_children: true }) }) { mut v =>
         v.col("top", ui.Box { h: .Fixed { pt: s.top_high() }, style: v.style(ui.Style { clip_children: true }) }) { mut v => top(mut v, s, k) }
         handle(mut v, s)
+        if s.setup is .Some(x) && x.agent.len() > 0 { return parts_and_end(mut v, s, x, k) }
         seek(mut v, s, k)
         v.stack("body", ui.Box { h: .Fill }) { mut v => body(mut v, s, k) }
         v.on_input { move e => match e.kind {
@@ -76,16 +81,27 @@ fn shelf(mut v: ui.View<Msg>, s: State, k: Ink) {
             _ => .Pass
         } }
         elsewhere(mut v, s, k)
-        v.row("end", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 18.0, pad: side(20.0, 0.0, 20.0, 4.0) }) { mut v =>
-            for (key, text, m) in [("settings", "Settings", Msg.Settings), ("keys", "Keys", Msg.Help)] {
-                v.row(key, ui.Box { w: .Hug }) { mut v =>
-                    v.on_click(m.clone())
-                    v.text("word", text, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.3, PLAIN, k.faint) }))
-                }
+        ending(mut v, k)
+    }
+    if !k.loud { v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
+}
+
+/// While an agent is set up, the pages for that stand where its chats are otherwise.
+priv fn parts_and_end(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
+    parts(mut v, s, x, k)
+    ending(mut v, k)
+}
+
+/// What is about khorne itself.
+priv fn ending(mut v: ui.View<Msg>, k: Ink) {
+    v.row("end", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 18.0, pad: side(20.0, 0.0, 20.0, 4.0) }) { mut v =>
+        for (key, text, m) in [("settings", "Settings", Msg.Settings), ("keys", "Keys", Msg.Help)] {
+            v.row(key, ui.Box { w: .Hug }) { mut v =>
+                v.on_click(m.clone())
+                v.text("word", text, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.3, PLAIN, k.faint) }))
             }
         }
     }
-    if !k.loud { v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
 }
 
 /// The list over the chat, until something was picked from it.
@@ -118,22 +134,40 @@ priv fn top(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// A new chat or, when nothing can be begun without it, Hermes itself.
 priv fn begin(mut v: ui.View<Msg>, s: State, host: u64, k: Ink) {
     let lost = s.desk.book.shelves[host].is_lost(s.desk.time)
-    let (text, m): (str, Msg) = if lost { ("Start Hermes", .Reach { shelf: host }) } else { ("New chat", .Begin) }
+    // From where it is set up this leads back to its chats.
+    let arms = s.setup is .Some(x) && x.agent.len() > 0
+    let (text, m, keys): (str, Msg, str) = if lost { ("Start Hermes", .Reach { shelf: host }, "") } else if arms { ("Chats", .Setup { part: .None }, "") } else { ("New chat", .Begin, "Ctrl N") }
     if k.loud {
-        v.row("new", ui.Box { h: .Fixed { pt: 46.0 }, align: .Center, pad: side(21.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(k.red), hover_bg: .Some(k.bone) }) }) { mut v =>
-            v.on_click(move m)
-            v.text("text", text.upper(), v.style(words(29.0, HEAD, k.black)))
-            v.space()
-            v.row("key", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: v.style(ui.Style { border: .Some(k.black.with_alpha(0.5)), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v => v.text("text", "Ctrl N", v.style(words(10.4, MONO, k.black))) }
+        v.row("begin", ui.Box { h: .Fixed { pt: 46.0 } }) { mut v =>
+            v.row("new", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: side(21.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(if arms { k.side } else { k.red }), hover_bg: .Some(k.bone) }) }) { mut v =>
+                v.on_click(move m)
+                let ink = if arms { k.bone } else { k.black }
+                if arms { icon(mut v, "back", .Back, 14.0, ink) }
+                v.text("text", text.upper(), v.style(ui.Style { hover_color: .Some(k.black), inherit_hover: true, ..words(29.0, HEAD, ink) }))
+                v.space()
+                if keys.len() > 0 { v.row("key", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: v.style(ui.Style { border: .Some(k.black.with_alpha(0.5)), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v => v.text("text", keys, v.style(words(10.4, MONO, k.black))) } }
+            }
+            v.row("arms", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if arms { k.red } else { k.raised }), hover_bg: .Some(k.bone) }) }) { mut v =>
+                v.on_click(.Setup { part: if arms { .Some(.Skills) } else { .None } })
+                v.text("text", "SETUP", v.style(ui.Style { hover_color: .Some(k.black), inherit_hover: true, ..words(29.0, HEAD, if arms { k.black } else { k.bone }) }))
+            }
         }
         return
     }
     hair(mut v, "over", k.line)
-    v.row("new", ui.Box { h: .Fixed { pt: 37.0 }, align: .Center, pad: side(20.0, 0.0, 20.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.picked) }) }) { mut v =>
-        v.on_click(move m)
-        v.text("text", text, v.style(words(14.0, STRONG, if lost { k.trouble } else { k.bone })))
-        v.space()
-        keycap(mut v, "keys", "Ctrl N", k)
+    v.row("begin", ui.Box { h: .Fixed { pt: 37.0 } }) { mut v =>
+        v.row("new", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: side(20.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.picked) }) }) { mut v =>
+            v.on_click(move m)
+            if arms { icon(mut v, "back", .Back, 12.0, k.muted) }
+            v.text("text", text, v.style(words(14.0, STRONG, if lost { k.trouble } else if arms { k.muted } else { k.bone })))
+            v.space()
+            if keys.len() > 0 { keycap(mut v, "keys", keys, k) }
+        }
+        v.rect("between", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) })
+        v.row("arms", ui.Box { w: .Fixed { pt: 78.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if arms { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked) }) }) { mut v =>
+            v.on_click(.Setup { part: if arms { .Some(.Skills) } else { .None } })
+            v.text("text", "Setup", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(14.0, STRONG, if arms { k.bone } else { k.muted }) }))
+        }
     }
     hair(mut v, "under", k.line)
 }

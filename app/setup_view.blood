@@ -1,0 +1,423 @@
+/// How the pages look on which an agent is set up. What is on them, and what it does, comes from core/pages.blood.
+namespace khorne
+
+fn setup_id(s: State) -> ui.Id { if s.is_birth() { ui.key("root").child("frame").child("window").child("birth").child("card").child("box") } else { inside().child("setup").child("all") } }
+fn slats_id(s: State) -> ui.Id { setup_id(s).child("body").child("list") }
+/// Where one writes what is looked for on a page, or the page itself where nothing can be.
+fn sieve_id(s: State) -> ui.Id { if s.setup is .Some(x) && x.w.seeks().len() > 0 && !s.is_birth() { setup_id(s).child("head").child("tools").child("sieve").child("field") } else { setup_id(s) } }
+
+/// The widest a page gets, and the room left and right of it.
+const SETUP: f32 = 860.0
+const SETUP_EDGE: f32 = 36.0
+
+fn State.setup_w(s: State) -> f32 { std.num.min(s.talk() - 2.0 * SETUP_EDGE, SETUP) }
+
+/// The page of an agent, in the place of its chat.
+fn setup(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
+    let w = s.talk()
+    v.stack("setup", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
+        banner(mut v, s, w, k)
+        v.col("all", ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+            setup_head(mut v, s, x, k)
+            v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                slats(mut v, s, x, s.setup_w(), k)
+                scrollbar(mut v, x.list, k)
+            }
+            v.on_input { move e => combed(e) }
+        }
+    }
+}
+
+priv fn combed(e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, precise, .. } if dy != 0.0 => .Send(.Comb { by: if precise { dy } else { dy * 3.0 }, ease: !precise })
+        .Key { key: .Escape, .. } => .Send(.StepOut)
+        _ => .Pass
+    }
+}
+
+// The head of a page
+
+const HEAD_HIGH: f32 = 166.0
+/// How wide the agent is seen there, how large, and how far its face is from the right edge: what can be pressed there
+/// must not cover it.
+const BUST_W: f32 = 380.0
+const BUST_SCALE: f32 = 0.5
+const FACE: f32 = 262.0
+
+/// Where the agent stands beside the title of the page.
+fn State.at_banner(s: State, i: u64, w: f32) -> Stand {
+    let (fx, fy) = face_at(s.figure(i))
+    let y = if s.look is .Loud { 66.0 } else { 88.0 }
+    Stand { x: w - FACE - BUST_W / 2.0, y: 0.0, w: BUST_W, h: HEAD_HIGH, scale: BUST_SCALE, left: BUST_W / 2.0 - fx * BUST_SCALE, top: y - fy * BUST_SCALE }
+}
+
+/// Whether there is room for it.
+fn State.has_banner(s: State) -> bool { s.talk() > 720.0 }
+
+/// Asks for the figure as the head of the page needs it.
+fn State.want_banner(mut s: State) {
+    if !(s.setup is .Some(x) && x.agent.len() > 0) || !s.has_banner() { return }
+    let i = s.desk.host()
+    if i >= s.desk.book.shelves.len() { return }
+    let f = s.figure(i)
+    let t = s.at_banner(i, s.talk())
+    // Only the part of it that is seen.
+    let (left, top) = (std.num.max(0.0 - t.left / t.scale, 0.0), std.num.max(0.0 - t.top / t.scale, 0.0))
+    let (wide, tall) = (std.num.min(t.w / t.scale, 1000.0 - left), std.num.min(t.h / t.scale, 1064.0 - top))
+    let layers: Vec<(hermes.Layer, str)> = if s.look is .Loud { [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] } else { [(hermes.Layer.Lit, "lit")] }
+    for (layer, name) in layers {
+        s.want_print(Want {
+            name: "${s.print_of(i, "banner")}/$name", figure: f.clone(), layer, reach: 1.1, left: left.to_u64(), top: top.to_u64(), wide: wide.to_u64(), tall: tall.to_u64()
+            w: (wide * t.scale * s.dots).round().to_u64(), h: (tall * t.scale * s.dots).round().to_u64()
+        })
+    }
+}
+
+priv fn banner(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    let i = s.desk.host()
+    if i >= s.desk.book.shelves.len() { return }
+    let mood = s.desk.book.scene(i).mood
+    let p = paint_of(mood)
+    let band = band_high(k)
+    if k.loud { sized(mut v, "band", 0.0, 0.0, w, band) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p.ground) }) }) } }
+    if !s.has_banner() { return }
+    let t = s.at_banner(i, w)
+    let (x, y) = (t.x + std.num.max(t.left, 0.0), std.num.max(t.top, 0.0))
+    let all: Vec<(str, ui.Color)> = if k.loud { [("body", p.body), ("ink", k.black)] } else { [("lit", light_of(mood).0.scale_alpha(if mood is .Resting | .Away { 1.0 } else { 0.8 }))] }
+    v.stack("bust", ui.Box { h: .Fixed { pt: if k.loud { band } else { HEAD_HIGH } }, style: v.style(ui.Style { clip_children: true, fade_enter: true }) }) { mut v =>
+        for (name, ink) in all {
+            let .Some(print) = s.print("${s.print_of(i, "banner")}/$name") else { continue }
+            placed(mut v, name, x, y) { mut v => v.image_inked("figure", ui.Size { w: print.w.to_f32() / s.dots, h: print.h.to_f32() / s.dots }, print.id, ui.Inked { ink }) }
+        }
+        // It comes out of the dark, or out of the color of the band.
+        let ground = if k.loud { p.ground } else { k.bg }
+        let none = ground.with_alpha(0.0)
+        sized(mut v, "left", t.x - 1.0, 0.0, if k.loud { 70.0 } else { 150.0 }, HEAD_HIGH) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(ground, none, false) }) }) }
+        if !k.loud {
+            sized(mut v, "below", t.x, HEAD_HIGH - 84.0, t.w, 84.0) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(none, ground, true) }) }) }
+            sized(mut v, "right", t.x + t.w - 110.0, 0.0, 111.0, HEAD_HIGH) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(none, ground, false) }) }) }
+        }
+    }
+    if k.loud { sized(mut v, "grain", 0.0, 0.0, w, band) { mut v => grain(mut v, s, w, band, 0.5) } }
+}
+
+/// How high the colored band behind the title is in the loud look.
+fn band_high(k: Ink) -> f32 { if k.loud { 124.0 } else { 0.0 } }
+
+/// What the page is about, how much of it there is, and what can be done with all of it.
+priv fn setup_head(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
+    let i = s.desk.host()
+    if i >= s.desk.book.shelves.len() { return }
+    let .Some(a) = s.armory(x.agent) else { return }
+    let p = paint_of(s.desk.book.scene(i).mood)
+    let (ink, soft) = if k.loud { (p.text, p.soft) } else { (k.bone, k.muted) }
+    let title = x.w.part.title()
+    let size: f32 = if k.loud { 92.0 } else { 66.0 }
+    let room = s.talk() - 2.0 * SETUP_EDGE - if s.has_banner() { FACE + 20.0 } else { 0.0 }
+    let seeks = x.w.seeks()
+    let add = x.w.addable()
+    // In the loud look nothing is behind the place for what can be done with the page, so it is only there with something in it.
+    let bare = k.loud && seeks.len() == 0 && add.len() == 0
+    v.col("head", ui.Box { h: .Fixed { pt: if bare { band_high(k) + 6.0 } else { HEAD_HIGH } }, pad: side(SETUP_EDGE, if k.loud { 15.0 } else { 25.0 }, SETUP_EDGE, 0.0) }) { mut v =>
+        v.row("title", ui.Box { h: .Fixed { pt: head_high(size) }, align: .End }) { mut v =>
+            if !s.is_slim() { return headline(mut v, "text", title, fitting(mut v, title, size, room), .Fixed { pt: room }, ink) }
+            // The other pages are not beside this one then, so its title leads to them.
+            let pt = fitting(mut v, title, size, room - 34.0)
+            v.row("pages", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 12.0 }) { mut v =>
+                v.on_click(.Panel)
+                headline(mut v, "text", title, pt, .Fixed { pt: v.measure_text(title.upper(), font(pt, HEAD)) + 2.0 }, ink)
+                v.row("more", ui.Box { w: .Hug, h: .Fixed { pt: head_high(pt) }, align: .Center }) { mut v => icon(mut v, "icon", .Open, 20.0, soft) }
+            }
+        }
+        v.row("line", ui.Box { h: .Fixed { pt: 27.0 }, align: .Center }) { mut v => v.text_box("text", s.armories[a].line(x.w, s.desk.book.now), .Fixed { pt: room }, .Fixed { pt: 24.0 }, v.style(words(17.6, FELL, soft))) }
+        if bare { return }
+        v.space()
+        v.row("tools", ui.Box { w: .Fixed { pt: s.setup_w() }, h: .Fixed { pt: 40.0 }, align: .Center, gap: 14.0 }) { mut v =>
+            if seeks.len() > 0 {
+                v.stack("sieve", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v =>
+                    v.field("field", seeks, x.w.query, ui.FieldSpec {
+                        h: .Fixed { pt: 38.0 }
+                        style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(24.0, 10.0, 30.0, 8.0), caret_ink: .Some(k.glow), ..words(PLAINLY + 0.4, PLAIN, if x.w.query.len() > 0 { k.bright } else { k.faint }) })
+                    }) { move t => .Sieve { text: t } }
+                    v.on_key(.Escape, ui.Mods {}, .StepOut)
+                    v.row("glass", ui.Box { h: .Fill, align: .Center }) { mut v => icon(mut v, "icon", .Search, 13.0, k.faint) }
+                    if x.w.query.len() > 0 { v.row("clear", ui.Box { h: .Fill, justify: .End, align: .Center }) { mut v => plain_button(mut v, "clear", .Close, 12.0, k.faint, .Sieve { text: "" }, k) } }
+                }
+            } else { v.space() }
+            if add.len() > 0 { act(mut v, "add", add, true, .Deed { deed: .Add { on: true } }, k) }
+        }
+        v.row("under", ui.Box { w: .Fixed { pt: s.setup_w() } }) { mut v => hair(mut v, "line", k.line) }
+    }
+    handle(mut v, s)
+}
+
+// The lines
+
+fn slats(mut v: ui.View<Msg>, s: State, x: Setup, width: f32, k: Ink) {
+    let at = gliding(x.list, x.eased, v.spring("glide", x.eased, ui.motion.LEAD))
+    let edge = if s.is_birth() { 0.0 } else { SETUP_EDGE }
+    v.list("list", ui.Box { h: .Fill }, at) { mut v =>
+        for n in at.first..std.num.min(at.end, x.slats.len()) {
+            let y = x.slats[n]
+            v.col_at("slat", n, ui.Box { w: .Fixed { pt: width + edge }, pad: side(edge, 0.0, 0.0, if n + 1 == x.slats.len() { 60.0 } else { 0.0 }) }) { mut v => slat(mut v, s, x, y, n == 0 || x.slats[n - 1].key == "back", width, k) }
+        }
+    }
+}
+
+priv fn slat(mut v: ui.View<Msg>, s: State, x: Setup, y: hermes.Slat, top: bool, width: f32, k: Ink) {
+    match y.kind {
+        .Head => v.row("head", ui.Box { h: .Fixed { pt: if top { 40.0 } else { 54.0 } }, align: .End, gap: 12.0, pad: side(0.0, 0.0, 0.0, 9.0) }) { mut v =>
+            v.text("text", if k.loud { y.title.upper() } else { y.title }, v.style(words(if k.loud { TINY + 0.6 } else { SMALL + 0.6 }, STRONG, if k.loud { k.red } else { k.muted })))
+            if y.about.len() > 0 { v.text("about", y.about, v.style(words(15.0, FELL, k.faint))) }
+            hair(mut v, "line", if k.loud { rgb(0x3a1319) } else { k.line })
+        }
+        .Row => row_slat(mut v, y, width, k)
+        .Field => field_slat(mut v, s, x, y, width, k)
+        .Pad => pad_slat(mut v, s, x, y, width, k)
+        .Chips => chips_slat(mut v, y, width, k)
+        .Text => text_slat(mut v, y, width, k)
+        .Buttons => v.col("buttons", ui.Box { gap: 8.0, pad: side(0.0, if top { 14.0 } else { 14.0 }, 0.0, 8.0) }) { mut v =>
+            v.row("row", ui.Box { h: .Fixed { pt: if y.key == "back" { 24.0 } else { 36.0 } }, align: .Center, gap: 8.0 }) { mut v =>
+                for i in 0..y.buttons.len() {
+                    let b = y.buttons[i]
+                    if y.key == "back" { back_button(mut v, "b$i", b, k) } else if b.bad { bad_button(mut v, "b$i", b, k) } else { act(mut v, "b$i", b.text, b.first, .Deed { deed: b.deed.clone() }, k) }
+                }
+                if y.busy { spinner(mut v, "busy", 15.0, k.glow) }
+            }
+            trouble(mut v, y.trouble, k)
+        }
+        .Figures => v.col("figures", ui.Box { gap: 12.0, pad: side(0.0, 22.0, 0.0, 10.0) }) { mut v =>
+            v.text("title", y.title, v.style(words(PLAINLY, STRONG, k.text)))
+            let i = s.desk.host()
+            let name = s.desk.book.shelves[i].agent.name
+            v.row("row", ui.Box { gap: 4.0 }) { mut v =>
+                for c in hermes.CHAMPIONS { thumb(mut v, s, i, c.file, c.file, k) }
+                if s.faces.any(|f| f.0 == name) { thumb(mut v, s, i, "$OWN:$name", OWN, k) }
+            }
+        }
+        .Wait => v.row("wait", ui.Box { h: .Fixed { pt: 64.0 }, align: .Center, gap: 12.0 }) { mut v =>
+            spinner(mut v, "spinner", 15.0, k.glow)
+            v.text("text", if y.key == "wait:finds" { "Asking around…" } else { "Reading…" }, v.style(words(17.0, FELL, k.faint)))
+        }
+    }
+}
+
+priv fn back_button(mut v: ui.View<Msg>, key: str, b: hermes.Button, k: Ink) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(.Deed { deed: b.deed.clone() })
+        icon(mut v, "icon", .Back, 12.0, k.muted)
+        v.text("text", b.text.replace("‹ ", ""), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, STRONG, k.muted) }))
+    }
+}
+
+/// A button for what cannot be undone. It is no part of what one came for, so it keeps back.
+priv fn bad_button(mut v: ui.View<Msg>, key: str, b: hermes.Button, k: Ink) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(6.0, 0.0, 6.0, 0.0) }) }) { mut v =>
+        v.on_click(.Deed { deed: b.deed.clone() })
+        v.text("text", b.text, v.style(ui.Style { hover_color: .Some(k.trouble), inherit_hover: true, ..words(14.0, MEDIUM, k.faint) }))
+    }
+}
+
+priv fn trouble(mut v: ui.View<Msg>, text: str, k: Ink) { if text.len() > 0 { v.text_box("trouble", text, .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 2.0, 0.0, 0.0), ..words(SMALL + 0.4, MEDIUM, k.trouble) })) } }
+
+/// Whether what a line says about itself should be read as a whole. Of many things the beginning is enough.
+priv fn is_wordy(y: hermes.Slat) -> bool { y.key.starts_with("rule:") || y.key.starts_with("asks:") }
+
+priv fn row_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let off = y.on == .Some(false) && !y.single
+    v.stack("row", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if y.deed.is_some() { k.hover } else { ui.Color.clear() }) }) }) { mut v =>
+        if y.deed is .Some(d) { v.on_click(.Deed { deed: d.clone() }) } else { v.on_click(.Nothing) }
+        v.col("inside", ui.Box { pad: side(0.0, 8.0, 0.0, 9.0) }) { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+                if y.single { one_of(mut v, "dot", y.on == .Some(true), k) }
+                v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                    label(mut v, "title", y.title, ui.Style { hover_color: .Some(k.bright), inherit_hover: y.deed.is_some(), ..words(14.6, if y.coded && y.about.len() == 0 { MONO } else { STRONG }, if off { k.muted } else { k.bright }) })
+                    if y.about.len() > 0 { if is_wordy(y) { v.text_box("about", y.about, .Fill, .Hug, v.style(words(SMALL + 0.8, PLAIN, k.muted))) } else { label(mut v, "about", y.about, words(if y.coded { TINY } else { SMALL + 0.4 }, if y.coded { MONO } else { PLAIN }, k.faint)) } }
+                }
+                if y.note.len() > 0 { v.text("note", y.note, v.style(words(SMALL, if y.calls { STRONG } else { PLAIN }, if y.calls { k.bone } else { k.faint }))) }
+                for i in 0..y.buttons.len() { line_button(mut v, "b$i", y.buttons[i], k) }
+                if y.busy { v.row("busy", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v => spinner(mut v, "spinner", 14.0, k.glow) } } else if y.on is .Some(on) && !y.single && y.flip is .Some(d) { switch_(mut v, "flip", y.key, on, .Deed { deed: d.clone() }, k) }
+            }
+            trouble(mut v, y.trouble, k)
+        }
+        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => hair(mut v, "line", k.line.with_alpha(0.62)) }
+    }
+}
+
+/// One of several.
+priv fn one_of(mut v: ui.View<Msg>, key: str, on: bool, k: Ink) {
+    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if on { k.glow } else { k.faint.with_alpha(0.6) }), hover_border: .Some(k.glow), inherit_hover: true, border_w: 1.5 }), ..square(16.0) }) { mut v =>
+        if on { v.rect("on", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(8.0) }) }
+    }
+}
+
+const FLIP: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.2, bounce: 0.1 }, exit: ui.motion.Spring { duration: 0.2, bounce: 0.1 } }
+
+/// Something that is on or off.
+fn switch_(mut v: ui.View<Msg>, key: str, of: str, on: bool, move m: Msg, k: Ink) {
+    let t = std.num.clamp(v.spring("t-$of", if on { 1.0 } else { 0.0 }, FLIP), 0.0, 1.0)
+    v.stack(key, ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.well, k.red, t)), border: .Some(ui.Color.mix_srgb(ui.Color.mix_srgb(k.bg, k.faint, 0.5), k.red, t)), hover_border: .Some(k.bone), border_w: 1.0 }) }) { mut v =>
+        v.on_click(move m)
+        placed(mut v, "knob", 4.0 + 18.0 * t, 4.0) { mut v => v.rect("knob", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.faint, k.black, t)) }), ..square(12.0) }) }
+    }
+}
+
+/// A button on a line. The ones that take something away are only seen when the pointer is there.
+priv fn line_button(mut v: ui.View<Msg>, key: str, b: hermes.Button, k: Ink) {
+    let color = if b.first { k.black } else { k.muted }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, style: v.style(ui.Style {
+        bg: .Some(if b.first { k.bone } else { ui.Color.clear() }), hover_bg: .Some(if b.bad { ui.Color.clear() } else { k.red }), border: .Some(if b.first { k.bone } else if b.bad { ui.Color.clear() } else { k.rule }), hover_border: .Some(if b.bad { ui.Color.clear() } else { k.red })
+        border_w: 1.0, pad: side(if b.bad { 2.0 } else { 10.0 }, 0.0, if b.bad { 2.0 } else { 10.0 }, 0.0)
+    }) }) { mut v =>
+        v.on_click(.Deed { deed: b.deed.clone() })
+        v.text("text", b.text, v.style(ui.Style { hover_color: .Some(if b.bad { k.trouble } else { rgb(0x070304) }), inherit_hover: true, ..words(SMALL + 0.2, if b.bad { PLAIN } else { STRONG }, if b.bad { k.faint } else { color }) }))
+    }
+}
+
+/// A line to write in.
+priv fn field_slat(mut v: ui.View<Msg>, s: State, x: Setup, y: hermes.Slat, width: f32, k: Ink) {
+    let value = x.w.field(y.key)
+    let key = y.key.clone()
+    v.col("field", ui.Box { gap: 7.0, pad: side(0.0, 18.0, 0.0, 6.0) }) { mut v =>
+        v.text("title", y.title, v.style(words(PLAINLY, STRONG, k.text)))
+        v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.stack("box", ui.Box { h: .Fixed { pt: 40.0 } }) { mut v =>
+                let hidden = y.secret && value.len() > 0
+                v.field("field", y.about, value, ui.FieldSpec {
+                    h: .Fixed { pt: 40.0 }
+                    style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY - 0.4, if y.secret { MONO } else { PLAIN }, if hidden { k.well } else if value.len() > 0 { k.bright } else { k.faint.with_alpha(0.7) }) })
+                }) { move t => .Fill { key: key.clone(), text: t } }
+                v.on_key(.Escape, ui.Mods {}, .StepOut)
+                if y.buttons.len() > 0 { v.on_key(.Enter, ui.Mods {}, .Deed { deed: y.buttons[0].deed.clone() }) } else if last_deed(x) is .Some(d) { v.on_key(.Enter, ui.Mods {}, .Deed { deed: d }) }
+                // Nobody can read over a shoulder what is typed here.
+                if hidden { v.row("dots", ui.Box { h: .Fill, align: .Center, pad: side(13.0, 0.0, 12.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("dots", std.text.repeat("•", std.num.min(value.str_width(), 200)), v.style(words(BODY - 0.4, MONO, k.bright))) } }
+            }
+            for i in 0..y.buttons.len() { act(mut v, "b$i", y.buttons[i].text, y.buttons[i].first, .Deed { deed: y.buttons[i].deed.clone() }, k) }
+            if y.busy { spinner(mut v, "busy", 15.0, k.glow) }
+        }
+        if y.note.len() > 0 { v.text_box("note", y.note, .Fill, .Hug, v.style(words(SMALL, PLAIN, k.faint))) }
+        trouble(mut v, y.trouble, k)
+    }
+}
+
+/// What the main button of a form does.
+priv fn last_deed(x: Setup) -> Option<hermes.Deed> {
+    for y in x.slats { if y.kind is .Buttons && y.key.starts_with("form:") && y.buttons.len() > 0 { return .Some(y.buttons[0].deed.clone()) } }
+    .None
+}
+
+/// Many lines to write in.
+priv fn pad_slat(mut v: ui.View<Msg>, s: State, x: Setup, y: hermes.Slat, width: f32, k: Ink) {
+    v.col("pad", ui.Box { gap: 7.0, pad: side(0.0, 18.0, 0.0, 6.0) }) { mut v =>
+        v.text("title", y.title, v.style(words(PLAINLY, STRONG, k.text)))
+        v.col("box", ui.Box { style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 5.0, 12.0, 5.0) }) }) { mut v => pad(mut v, s, x, y.about, width - 27.0, k) }
+        if y.note.len() > 0 { v.text_box("note", y.note, .Fill, .Hug, v.style(words(SMALL, PLAIN, k.faint))) }
+        if y.buttons.len() > 0 || y.busy { v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, align: .Center, gap: 8.0, pad: side(0.0, 6.0, 0.0, 0.0) }) { mut v =>
+            for i in 0..y.buttons.len() { act(mut v, "b$i", y.buttons[i].text, y.buttons[i].first, .Deed { deed: y.buttons[i].deed.clone() }, k) }
+            if y.busy { spinner(mut v, "busy", 15.0, k.glow) }
+        } }
+        trouble(mut v, y.trouble, k)
+    }
+}
+
+/// Whether this is the one that is chosen now.
+priv fn is_chosen(b: hermes.Button, now: str) -> bool { match b.deed { .Fill { text, .. } => text == now, .Do { chore: .RuleSet { value, .. } } => value == now, _ => false } }
+
+priv fn chips_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    v.col("chips", ui.Box { gap: 9.0, pad: side(0.0, if y.title.len() > 0 { 18.0 } else { 4.0 }, 0.0, 8.0) }) { mut v =>
+        if y.title.len() > 0 { v.text("title", y.title, v.style(words(PLAINLY, STRONG, k.text))) }
+        let wide = [v.measure_text(b.text, font(PLAINLY - 0.4, MEDIUM)) + 28.0 for b in y.buttons]
+        flowing(mut v, "all", wide, width, 30.0) { mut v, i =>
+            let b = y.buttons[i]
+            let on = is_chosen(b, y.note)
+            v.row("c$i", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { ui.Color.clear() }), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
+                v.on_click(.Deed { deed: b.deed.clone() })
+                v.text("text", b.text, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
+            }
+        }
+        if y.about.len() > 0 { v.text("about", y.about, v.style(words(SMALL, PLAIN, k.faint))) }
+        trouble(mut v, y.trouble, k)
+    }
+}
+
+/// A piece of text: something to know, something the agent has written down, or a code to be typed elsewhere.
+priv fn text_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let kept = y.key.starts_with("note:") || y.key.starts_with("wish:")
+    v.col("text", ui.Box { gap: 8.0, pad: side(0.0, if kept { 8.0 } else { 14.0 }, 0.0, 4.0) }) { mut v =>
+        if y.title.len() > 0 {
+            v.row("line", ui.Box { gap: 13.0 }) { mut v =>
+                if kept { v.col("mark", ui.Box { w: .Fixed { pt: 5.0 }, pad: side(0.0, 9.0, 0.0, 0.0) }) { mut v => v.rect("mark", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }
+                v.text_box("text", y.title, .Fill, .Hug, v.style(if kept { words(BODY - 0.4, PLAIN, k.text) } else { words(18.0, FELL, k.muted) }))
+            }
+        }
+        if y.note.len() > 0 { v.text("code", y.note, v.style(words(30.0, MONO, k.bone))) }
+        if y.buttons.len() > 0 { v.row("buttons", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 8.0, pad: side(if kept { 18.0 } else { 0.0 }, 0.0, 0.0, 6.0) }) { mut v => for i in 0..y.buttons.len() { line_button(mut v, "b$i", y.buttons[i], k) } } }
+        trouble(mut v, y.trouble, k)
+    }
+}
+
+// Beside the page: all pages of the agent
+
+/// How many there are of what a page is about; empty where that says nothing.
+priv fn State.amount(s: State, part: hermes.Part) -> str {
+    let host = s.desk.host()
+    let .Some(i) = s.armory(s.desk.book.shelves[host].agent.name) else { return "" }
+    let a = s.armories[i]
+    match part {
+        .Skills => if a.is_known(.Skills) { "${a.skills.count(|x| x.on)}" } else { "" }
+        .Plugins => if a.is_known(.Plugins) { "${a.plugins.count(|x| x.on)}" } else { "" }
+        .Tools => if a.is_known(.Tools) { "${a.tools.count(|x| x.on)}" } else { "" }
+        .Servers => if a.servers.len() > 0 { "${a.servers.count(|x| x.on)}" } else { "" }
+        .Routines => if a.routines.len() > 0 { "${a.routines.count(|x| x.on)}" } else { "" }
+        .Memory => if a.wishes.len() > 0 { "${a.wishes.len()}" } else { "" }
+        _ => ""
+    }
+}
+
+/// The names of the pages, where the list of chats is otherwise.
+fn parts(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
+    v.col("parts", ui.Box { h: .Fill, pad: side(0.0, 10.0, 0.0, 0.0) }) { mut v =>
+        for (part, key, title) in hermes.PARTS {
+            // What an agent can do comes first, then what it may, and who it is.
+            if part is .Minds { v.row("gap", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, pad: side(20.0, 0.0, 20.0, 0.0) }) { mut v => hair(mut v, "line", k.line) } }
+            let on = x.w.part == part
+            let bg = if on { if k.loud { k.red } else { k.picked } } else { k.side }
+            v.stack(key, ui.Box { h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
+                v.on_click(.Setup { part: .Some(part) })
+                if on && !k.loud { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
+                v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: side(20.0, 0.0, if on && k.loud { 28.0 } else { 20.0 }, 0.0) }) { mut v =>
+                    label(mut v, "title", title, ui.Style { hover_color: .Some(if on && k.loud { k.black } else { k.bright }), inherit_hover: true, ..words(14.4, if on { STRONG } else { PLAIN }, if on { if k.loud { k.black } else { k.bright } } else { rgb(0xd2c4b7) }) })
+                    let n = s.amount(part)
+                    if n.len() > 0 { v.text("n", n, v.style(words(SMALL, PLAIN, if on && k.loud { k.black.with_alpha(0.7) } else { k.faint }))) }
+                }
+                if on && k.loud { slanted_end(mut v, 17.0, 36.0, k.side) }
+            }
+        }
+    }
+}
+
+// A new agent
+
+/// The page on which a new agent is made, over everything.
+fn birth(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if !s.is_birth() { return }
+    let .Some(x) = s.setup else { return }
+    let wide = std.num.min(720.0, s.inner() - 80.0)
+    let left = std.num.max((s.inner() - wide) / 2.0, 0.0)
+    let size: f32 = if k.loud { 104.0 } else { 66.0 }
+    v.stack("birth", ui.Box { h: .Fill, pad: side(0.0, s.cut().bar, 0.0, 0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v => v.on_click(.Nothing) }
+        v.col("card", ui.Box { w: .Fixed { pt: wide + left }, h: .Fill, pad: side(left, std.num.clamp(s.h * 0.06, 16.0, 60.0), 0.0, 0.0) }) { mut v =>
+            v.col("box", ui.Box { h: .Fill }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed { pt: head_high(size) }, align: .Center }) { mut v =>
+                    headline(mut v, "title", "A new champion", size, .Fill, k.bone)
+                    plain_button(mut v, "shut", .Close, 16.0, k.muted, .Setup { part: .None }, k)
+                }
+                v.text("line", "An agent of its own, with its own chats, skills, memory and keys", v.style(ui.Style { pad: side(0.0, 8.0, 0.0, 2.0), ..words(17.6, FELL, k.muted) }))
+                v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => slats(mut v, s, x, wide, k) }
+                v.on_input { move e => combed(e) }
+            }
+        }
+    }
+}

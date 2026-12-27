@@ -218,3 +218,133 @@ test "both looks have room for everything at any size" {
         assert s.beside() >= 340.0
     } }
 }
+
+/// A window with made-up agents that are set up in some way.
+priv fn set_up() -> State {
+    let s = State { desk: hermes.demo("home") }
+    for x in s.desk.book.shelves { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) }
+    s.arrange()
+    s
+}
+
+/// What Hermes was asked for since the last time.
+priv fn quests(mut s: State) -> Vec<(str, hermes.Chore)> { [(q.agent.clone(), q.chore.clone()) for q in std.mem.take(mut s.quests)] }
+
+test "an agent is set up in its own place, and its chats are one step away" {
+    let s = set_up()
+    s.on(.Arm { shelf: 2 })
+    s.arrange()
+    assert !s.at_home() && s.setup is .Some(x) && x.agent == "scribe" && x.w.part is .Skills && x.slats.len() > 10
+    // Another agent: the same page of that one.
+    s.on(.Setup { part: .Some(.Routines) })
+    s.on(.Enter { shelf: 1 })
+    s.arrange()
+    assert s.setup is .Some(y) && y.agent == "forge" && y.w.part is .Routines
+    // Once more on the same one leads to its chats, and so does whatever is about a chat.
+    s.on(.Enter { shelf: 1 })
+    assert s.setup.is_none() && !s.at_home()
+    s.on(.Setup { part: .None })
+    s.on(.Begin)
+    assert s.setup.is_none()
+    s.on(.Setup { part: .None })
+    s.on(.Home)
+    assert s.setup.is_none() && s.at_home()
+}
+
+test "Escape goes back one step at a time" {
+    let s = set_up()
+    s.on(.Arm { shelf: 0 })
+    s.on(.Deed { deed: .Add { on: true } })
+    s.on(.Sieve { text: "garden" })
+    s.arrange()
+    s.on(.Deed { deed: .Show { path: "/demo/skills/pdf/SKILL.md" } })
+    assert s.bench.open && s.bench.has_doc()
+    s.on(.StepOut)
+    // Nothing was open beside it before.
+    assert !s.bench.open && s.setup is .Some(x) && x.w.adding
+    s.on(.StepOut)
+    assert s.setup is .Some(y) && !y.w.adding && y.w.query == ""
+    s.on(.StepOut)
+    assert s.setup.is_none()
+}
+
+test "a switch asks Hermes for one thing, once" {
+    let s = set_up()
+    s.on(.Arm { shelf: 0 })
+    s.arrange()
+    let _ = quests(mut s)
+    let c: hermes.Chore = .ToolSwitch { name: "web", on: false }
+    s.on(.Deed { deed: .Do { chore: c.clone() } })
+    s.on(.Deed { deed: .Do { chore: c.clone() } })
+    assert quests(mut s) == [("default", c.clone())]
+    // What cannot be undone is asked about first.
+    s.on(.Deed { deed: .Ask { title: "Remove trains?", text: "", yes: "Remove", chore: .SkillRemove { name: "trains" } } })
+    assert quests(mut s).len() == 0 && s.doubt.is_some()
+    s.on(.Doubt { what: .None })
+    s.on(.Deed { deed: .Ask { title: "Remove trains?", text: "", yes: "Remove", chore: .SkillRemove { name: "trains" } } })
+    s.on(.Sure)
+    assert quests(mut s) == [("default", hermes.Chore.SkillRemove { name: "trains" })]
+}
+
+test "a form says what it lacks, and is put away once it is done" {
+    let s = set_up()
+    s.on(.Arm { shelf: 0 })
+    s.on(.Setup { part: .Some(.Routines) })
+    s.on(.Deed { deed: .Add { on: true } })
+    s.arrange()
+    let _ = quests(mut s)
+    s.on(.Deed { deed: .Hand { form: "routine" } })
+    s.arrange()
+    assert quests(mut s).len() == 0 && s.setup is .Some(x) && x.slats.any(|y| y.trouble == "Say what should be done.")
+    // The field with many lines is written in like a message, and the message is left alone.
+    s.on(.Write { text: "Look at the backups" })
+    s.on(.Deed { deed: .Fill { key: "routine.plan", text: "every day at 8am" } })
+    s.arrange()
+    assert s.draft.text == "" && s.setup is .Some(z) && !z.slats.any(|y| y.trouble.len() > 0)
+    s.on(.Deed { deed: .Hand { form: "routine" } })
+    let all = quests(mut s)
+    assert all.len() == 1 && all[0].1 is .RoutineSave { prompt, plan, .. } && prompt == "Look at the backups" && plan == "every day at 8am"
+    s.hear_squire(hermes.Brought { agent: "default", chore: all[0].1.clone(), outcome: .Fine })
+    assert s.setup is .Some(w) && !w.w.adding && w.w.fields.len() == 0
+}
+
+test "a new agent is made by the first one, and gone to when it is there" {
+    let s = set_up()
+    s.on(.Birth)
+    s.arrange()
+    s.on(.Deed { deed: .Hand { form: "agent" } })
+    s.arrange()
+    assert s.is_birth() && s.setup is .Some(x) && x.slats[x.slats.len() - 1].trouble.starts_with("It needs a name")
+    s.on(.Fill { key: "birth.name", text: "Forge" })
+    s.on(.Deed { deed: .Hand { form: "agent" } })
+    assert quests(mut s).len() == 0
+    s.on(.Fill { key: "birth.name", text: "Atlas" })
+    s.on(.Deed { deed: .Hand { form: "agent" } })
+    let all = quests(mut s)
+    assert all == [("", hermes.Chore.Create { name: "atlas", about: "", soul: "", like: "default" })]
+    s.hear_squire(hermes.Brought { agent: "", chore: all[0].1.clone(), outcome: .Created { name: "atlas" } })
+    assert s.setup.is_none() && s.at_home()
+    let known = [x.agent.clone() for x in s.desk.book.shelves]
+    known.push(hermes.Agent { name: "atlas", title: "Atlas", home: "/demo/profiles/atlas" })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Agents(known)] })
+    s.arrange()
+    assert !s.at_home() && s.desk.book.shelves[s.desk.host()].agent.name == "atlas"
+}
+
+test "what an agent thinks with is chosen for good only where it is set up" {
+    let s = set_up()
+    s.on(.Arm { shelf: 0 })
+    s.on(.Setup { part: .Some(.Minds) })
+    s.arrange()
+    let _ = quests(mut s)
+    s.on(.Deed { deed: .Choose })
+    assert s.palette is .Some(p) && p.models && s.lasting
+    s.on(.Leave)
+    assert !s.lasting
+    s.on(.Deed { deed: .Choose })
+    s.on(.Fit { fit: hermes.Fit { model: "made-up-2", provider: "attic" } })
+    assert quests(mut s) == [("default", hermes.Chore.MindSet { provider: "attic", model: "made-up-2" })] && !s.lasting
+    s.on(.Setup { part: .None })
+    s.on(.Fit { fit: hermes.Fit { model: "made-up-3", provider: "attic" } })
+    assert quests(mut s).len() == 0
+}

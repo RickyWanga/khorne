@@ -1,0 +1,809 @@
+/// What an agent can do and how it is set up: its skills, plugins, tools, connections, routines, models and keys, its
+/// rules, its memory, and who it is. All of that is the agent's own; Hermes keeps it in the agent's folder.
+///
+/// Here is what can be asked for or changed ([[Chore]]), how that is put to Hermes ([[Chore.plea]]), and what the
+/// answers mean ([[Chore.understood]]). No input or output; that is in squire.blood.
+namespace hermes
+
+// What there is
+
+/// Something an agent knows how to do. It reads the whole of it only when it fits.
+@derive(std.Eq)
+pub struct Skill {
+    pub name: str
+    pub about: str
+    pub group: str = ""
+    /// Its folder.
+    pub path: str = ""
+    pub on: bool = true
+    /// The agent may not change it.
+    pub locked: bool = false
+    /// How often it was used.
+    pub times: u64 = 0
+    /// `hub`: added; `agent`: written here, by a person or the agent; `external`: from a folder of one's own;
+    /// `bundled`: came with Hermes.
+    pub origin: str = "bundled"
+}
+
+/// Something that can be added: a skill, or a plugin.
+@derive(std.Eq)
+pub struct Ware {
+    /// What it is added by.
+    pub id: str
+    pub name: str
+    pub about: str
+    pub group: str = ""
+    /// Who made it, or where it is from.
+    pub by: str = ""
+    /// `builtin` and `official` are from Hermes' own makers, `verified` and `trusted` from somebody they know.
+    pub trust: str = "community"
+    pub there: bool = false
+    /// What it brings, and what it wants to have.
+    pub brings: str = ""
+}
+
+/// Whether whoever makes Hermes stands for it.
+pub fn Ware.is_known(w: Ware) -> bool { w.trust is "builtin" | "official" | "verified" | "trusted" }
+
+@derive(std.Eq)
+pub struct Plugin {
+    pub name: str
+    pub about: str
+    pub version: str = ""
+    pub on: bool
+    /// It came with Hermes.
+    pub ours: bool = false
+    pub can_update: bool = false
+    pub can_remove: bool = false
+}
+
+/// A group of tools that is switched as one.
+@derive(std.Eq)
+pub struct Tool {
+    pub name: str
+    pub label: str
+    pub on: bool
+    /// It has what it needs, such as a key.
+    pub ready: bool = true
+    pub tools: Vec<str> = Vec.new()
+}
+
+/// Somebody who can do the work behind a group of tools.
+@derive(std.Eq)
+pub struct Maker {
+    pub name: str
+    pub about: str = ""
+    pub badge: str = ""
+    pub active: bool = false
+    /// `ready`, `needs_keys`, `needs_auth` or `needs_setup`.
+    pub state: str = "ready"
+    pub keys: Vec<Key> = Vec.new()
+    /// What has to be installed for it.
+    pub setup: str = ""
+}
+
+/// A setting that is a secret, or an address.
+@derive(std.Eq)
+pub struct Key {
+    pub name: str
+    pub about: str = ""
+    /// Where one gets it.
+    pub url: str = ""
+    pub is_set: bool = false
+    /// The little of it that may be shown.
+    pub shown: str = ""
+    /// Whose it is.
+    pub owner: str = ""
+    /// The first one asked for of its owner.
+    pub first: bool = false
+    pub secret: bool = true
+    pub group: str = ""
+}
+
+/// An MCP server.
+@derive(std.Eq)
+pub struct Server {
+    pub name: str
+    /// Its address, or the command that starts it.
+    pub how: str
+    pub remote: bool = false
+    /// `oauth`, `header`, or nothing.
+    pub auth: str = ""
+    pub on: bool = true
+    /// The plugin it belongs to, which then says what it is.
+    pub plugin: str = ""
+    /// Its tools, once it was asked, and those that are kept from the agent.
+    pub tools: Vec<(str, str)> = Vec.new()
+    pub without: Vec<str> = Vec.new()
+    /// Whether it answered.
+    pub tried: Option<bool> = .None
+}
+
+/// Something the agent does by itself at a time.
+@derive(std.Eq)
+pub struct Routine {
+    pub id: str
+    pub name: str
+    pub prompt: str = ""
+    /// As it was written down: `every day at 8am`.
+    pub plan: str = ""
+    pub on: bool = true
+    /// When it is due next and when it ran last, in seconds since 1970, in the time of the wall once it is shown; 0 for
+    /// never.
+    pub next: i64 = 0
+    pub last: i64 = 0
+    pub went_well: bool = true
+    pub trouble: str = ""
+    /// Where what came of it is told.
+    pub to: str = "local"
+}
+
+/// An account somebody can sign in with.
+@derive(std.Eq)
+pub struct Account {
+    pub id: str
+    pub name: str
+    /// `device_code`, `pkce`, `external`.
+    pub flow: str = ""
+    pub is_in: bool = false
+    pub who: str = ""
+    /// How it is done in a terminal.
+    pub command: str = ""
+    /// Why it cannot be signed out from here.
+    pub hint: str = ""
+}
+
+/// A place of one's own that offers models.
+@derive(std.Eq)
+pub struct Endpoint_ { pub id: str, pub name: str, pub url: str, pub model: str = "", pub used: bool = false, pub has_key: bool = false, pub fixed: bool = false }
+
+/// What an agent may do without asking, and what it holds on to.
+@derive(std.Eq)
+pub struct Rules {
+    /// `manual`: it asks; `smart`: a model decides, and asks when it is not sure; `off`: it asks nobody.
+    pub asks: str = "manual"
+    /// How long it waits for an answer, in seconds.
+    pub patience: u64 = 300
+    pub allowed: Vec<str> = Vec.new()
+    pub hides_secrets: bool = true
+    pub goes_home: bool = false
+    pub keeps_copies: bool = false
+    pub remembers: bool = true
+    pub knows_you: bool = true
+    pub asks_to_remember: bool = false
+}
+
+/// Something the agent would like to remember, and is not sure whether it may.
+@derive(std.Eq)
+pub struct Wishful { pub id: str, pub text: str }
+
+/// Somewhere a routine can tell what came of it.
+@derive(std.Eq)
+pub struct Target { pub id: str, pub name: str }
+
+/// How far signing in has come: the page to go to, and what to type there.
+@derive(std.Eq)
+pub struct SignIn { pub account: str, pub session: str, pub url: str, pub code: str = "", pub wants_code: bool = false }
+
+// What can be done
+
+/// Something that is asked about an agent, or changed. The names are those Hermes uses.
+@derive(std.Eq)
+pub enum Chore {
+    Skills
+    SkillSwitch { name: str, path: str, on: bool }
+    SkillLock { name: str, path: str, on: bool }
+    /// The skills Hermes' makers offer.
+    SkillShop
+    /// Skills of others.
+    SkillSearch { query: str }
+    /// Reads one that is not there yet.
+    SkillSample { id: str }
+    SkillAdd { id: str }
+    SkillRemove { name: str }
+    SkillsUpdate
+
+    Plugins
+    PluginSwitch { name: str, on: bool }
+    PluginShop
+    /// `known` when it is one of the shop, by its name there; otherwise `id` is an address.
+    PluginAdd { id: str, known: bool }
+    PluginUpdate { name: str }
+    PluginRemove { name: str }
+
+    Tools
+    ToolSwitch { name: str, on: bool }
+    /// Who can do the work of this tool.
+    Makers { tool: str }
+    MakerPick { tool: str, maker: str }
+    MakerKey { tool: str, key: str, value: str }
+    MakerSetup { tool: str, key: str }
+
+    Servers
+    ServerSwitch { name: str, on: bool }
+    ServerTry { name: str }
+    /// Shows the agent all tools of it but these.
+    ServerWithout { name: str, without: Vec<str> }
+    ServerAdd { name: str, how: str, auth: str, token: str }
+    ServerRemove { name: str }
+    ServerSignIn { name: str }
+
+    Routines
+    Targets
+    RoutineSwitch { id: str, on: bool }
+    RoutineRun { id: str }
+    RoutineRemove { id: str }
+    /// A new one when `id` is empty.
+    RoutineSave { id: str, name: str, prompt: str, plan: str, to: str }
+
+    Accounts
+    SignIn { id: str }
+    SignInCode { id: str, session: str, code: str }
+    SignInStop { session: str }
+    SignOut { id: str }
+    Keys
+    KeySet { name: str, value: str }
+    KeyDrop { name: str }
+    Endpoints
+    EndpointAdd { name: str, url: str, model: str, key: str }
+    EndpointUse { id: str }
+    EndpointRemove { id: str }
+    /// What it thinks with from now on, when nothing else is said.
+    MindSet { provider: str, model: str }
+
+    Rules
+    /// One setting, by its path in Hermes' own file; `value` is JSON.
+    RuleSet { path: str, value: str }
+    Memory
+    MemoryForget { which: str }
+    WishAnswer { id: str, yes: bool }
+
+    Soul
+    SoulSet { text: str }
+    About
+    AboutSet { text: str }
+    Rename { to: str }
+    Create { name: str, about: str, soul: str, like: str }
+    Delete
+}
+
+/// Whether it changes something. These are done one after the other, in the order in which they were asked for.
+pub fn Chore.changes(c: Chore) -> bool {
+    !(c is .Skills | .SkillShop | .SkillSearch { .. } | .SkillSample { .. } | .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate | .Plugins | .PluginShop | .PluginAdd { .. } | .PluginUpdate { .. }
+        | .Tools | .Makers { .. } | .MakerSetup { .. } | .Servers | .ServerTry { .. } | .ServerSignIn { .. } | .Routines | .Targets | .RoutineRun { .. } | .Accounts | .SignIn { .. } | .Keys | .Endpoints | .Rules | .Memory | .Soul | .About)
+}
+
+/// Whether Hermes only starts it, and has to be asked how far it has come.
+pub fn Chore.is_long(c: Chore) -> bool { c is .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate | .MakerSetup { .. } }
+
+/// The line of the page it is about: this is where it shows that it is under way, and what went wrong.
+pub fn Chore.row(c: Chore) -> str {
+    match c {
+        .SkillSwitch { name, .. } | .SkillLock { name, .. } | .SkillRemove { name } => "skill:$name"
+        .SkillAdd { id } | .SkillSample { id } => "ware:$id"
+        .SkillsUpdate => "skills"
+        .PluginSwitch { name, .. } | .PluginUpdate { name } | .PluginRemove { name } => "plugin:$name"
+        .PluginAdd { id, .. } => "ware:$id"
+        .ToolSwitch { name, .. } => "tool:$name"
+        .MakerPick { maker, .. } => "maker:$maker"
+        .MakerKey { key, .. } => "key:$key"
+        .MakerSetup { key, .. } => "setup:$key"
+        .ServerSwitch { name, .. } | .ServerTry { name } | .ServerWithout { name, .. } | .ServerRemove { name } | .ServerSignIn { name } => "server:$name"
+        .ServerAdd { .. } => "form:server"
+        .RoutineSwitch { id, .. } | .RoutineRun { id } | .RoutineRemove { id } => "routine:$id"
+        .RoutineSave { .. } => "form:routine"
+        .SignIn { id } | .SignInCode { id, .. } | .SignOut { id } => "account:$id"
+        .SignInStop { .. } => ""
+        .KeySet { name, .. } | .KeyDrop { name } => "key:$name"
+        .EndpointAdd { .. } => "form:endpoint"
+        .EndpointUse { id } | .EndpointRemove { id } => "endpoint:$id"
+        .MindSet { .. } => "mind"
+        .RuleSet { path, .. } => "rule:$path"
+        .MemoryForget { which } => "memory:$which"
+        .WishAnswer { id, .. } => "wish:$id"
+        .SoulSet { .. } => "form:soul"
+        .AboutSet { .. } => "form:about"
+        .Rename { .. } => "form:name"
+        .Create { .. } => "form:agent"
+        .Delete => "delete"
+        _ => ""
+    }
+}
+
+/// What is asked for anew once it is done, because it may be otherwise now.
+pub fn Chore.then(c: Chore) -> Vec<Chore> {
+    match c {
+        .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate => [.Skills, .SkillShop]
+        .PluginAdd { .. } | .PluginUpdate { .. } | .PluginRemove { .. } => [.Plugins, .PluginShop, .Tools, .Servers]
+        .MakerPick { tool, .. } | .MakerKey { tool, .. } | .MakerSetup { tool, .. } => [.Makers { tool: tool.clone() }, .Tools]
+        .ServerAdd { name, .. } => [.Servers, .ServerTry { name: name.clone() }]
+        .ServerSignIn { name } => [.ServerTry { name: name.clone() }]
+        .ServerRemove { .. } => [.Servers]
+        .RoutineSwitch { .. } | .RoutineRun { .. } | .RoutineRemove { .. } | .RoutineSave { .. } => [.Routines]
+        .SignIn { .. } | .SignInCode { .. } | .SignOut { .. } => [.Accounts]
+        .KeySet { .. } | .KeyDrop { .. } => [.Keys, .Tools]
+        .MemoryForget { .. } | .WishAnswer { .. } => [.Memory]
+        .AboutSet { .. } => [.About]
+        _ => Vec.new()
+    }
+}
+
+// How it is put to Hermes
+
+/// One request: what, where, and with what.
+@derive(std.Eq, std.Show)
+pub struct Plea {
+    pub verb: str = "GET"
+    pub path: str
+    pub body: str = ""
+    /// What the pass has to be good for.
+    pub pass: str = "native-http"
+    /// How long an answer may take, in seconds.
+    pub patience: u64 = 30
+}
+
+@derive(std.Json)
+priv struct OnOff { name: str, enabled: bool, @std.Json(omit_empty) path: Option<str> }
+@derive(std.Json)
+priv struct Locked { name: str, locked: bool, @std.Json(omit_empty) path: Option<str> }
+// Whatever Hermes starts as a program of its own has to be told whom it is for; it would be for the first agent.
+@derive(std.Json)
+priv struct Identified { identifier: str, profile: str }
+@derive(std.Json)
+priv struct Named { name: str, profile: str }
+@derive(std.Json)
+priv struct For { profile: str }
+@derive(std.Json)
+priv struct Prepared { key: str, profile: str }
+@derive(std.Json)
+priv struct FromShop { identifier: str, enable: bool = true, @std.Json(omit_empty) catalog_name: Option<str> }
+@derive(std.Json)
+priv struct Enabled { enabled: bool, profile: str }
+@derive(std.Json)
+priv struct Picked { provider: str }
+@derive(std.Json)
+priv struct Keyed { key: str }
+@derive(std.Json)
+priv struct Valued { key: str, value: str }
+@derive(std.Json)
+priv struct Excluding { exclude: Vec<str> }
+@derive(std.Json)
+priv struct NewServer { name: str, @std.Json(omit_empty) url: Option<str>, @std.Json(omit_empty) command: Option<str>, args: Vec<str> = Vec.new(), auth: str = "none", @std.Json(omit_empty) bearer_token: Option<str> }
+@derive(std.Json)
+priv struct NewRoutine { name: str, prompt: str, schedule: str, deliver: str }
+@derive(std.Json)
+priv struct Updates { updates: NewRoutine }
+@derive(std.Json)
+priv struct Coded { session_id: str, code: str }
+@derive(std.Json)
+priv struct NewEndpoint { name: str, base_url: str, model: str, @std.Json(omit_empty) api_key: Option<str> }
+@derive(std.Json)
+priv struct Assigned { scope: str = "main", provider: str, model: str, confirm_expensive_model: bool = true }
+@derive(std.Json)
+priv struct Reset_ { target: str }
+@derive(std.Json)
+priv struct Content { content: str }
+@derive(std.Json)
+priv struct Described { description: str }
+@derive(std.Json)
+priv struct NewName { new_name: str }
+@derive(std.Json)
+priv struct NewAgent { name: str, @std.Json(omit_empty) description: Option<str>, @std.Json(omit_empty) soul: Option<str>, @std.Json(omit_empty) clone_from: Option<str> }
+
+priv fn look_at(path: str) -> Plea { Plea { path: path.clone() } }
+priv fn change_at(verb: str, path: str, move body: str) -> Plea { Plea { verb: verb.clone(), path: path.clone(), body } }
+
+/// `s` as a part of an address.
+pub fn in_address(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' { out.push(s[i..i + 1]) } else {
+            let hex = "0123456789ABCDEF"
+            out.push("%")
+            out.push(hex[(c >> 4).to_u64()..(c >> 4).to_u64() + 1])
+            out.push(hex[(c & 15).to_u64()..(c & 15).to_u64() + 1])
+        }
+    }
+    out
+}
+
+/// `approvals.mode` with a value, as the settings that differ from those there are.
+pub fn nested(path: str, value: str) -> str {
+    let out = value.clone()
+    let parts = path.split(".")
+    for i in 0..parts.len() { out = "{${std.json.encode(parts[parts.len() - 1 - i].clone())}:$out}" }
+    out
+}
+
+/// How it is asked of the gateway of `agent`; none for what is no single request.
+pub fn Chore.plea(c: Chore, agent: str) -> Plea {
+    let who = in_address(agent)
+    match c {
+        .Skills => look_at("/api/skills")
+        .SkillSwitch { name, path, on } => change_at("PUT", "/api/skills/toggle", std.json.encode(OnOff { name: name.clone(), enabled: on, path: filled_(path) }))
+        .SkillLock { name, path, on } => change_at("PUT", "/api/skills/lock", std.json.encode(Locked { name: name.clone(), locked: on, path: filled_(path) }))
+        .SkillShop => look_at("/api/skills/hub/official")
+        .SkillSearch { query } => Plea { patience: 45, ..look_at("/api/skills/hub/search?limit=40&q=${in_address(query)}") }
+        .SkillSample { id } => look_at("/api/skills/hub/preview?identifier=${in_address(id)}")
+        .SkillAdd { id } => change_at("POST", "/api/skills/hub/install", std.json.encode(Identified { identifier: id.clone(), profile: agent.clone() }))
+        .SkillRemove { name } => change_at("POST", "/api/skills/hub/uninstall", std.json.encode(Named { name: name.clone(), profile: agent.clone() }))
+        .SkillsUpdate => change_at("POST", "/api/skills/hub/update", std.json.encode(For { profile: agent.clone() }))
+
+        .Plugins => look_at("/api/dashboard/plugins/hub")
+        .PluginSwitch { name, on } => change_at("POST", "/api/dashboard/agent-plugins/${in_address(name)}/${if on { "enable" } else { "disable" }}", "{}")
+        .PluginShop => Plea { patience: 60, ..look_at("/api/dashboard/plugins/catalog") }
+        .PluginAdd { id, known } => Plea { patience: 600, ..change_at("POST", "/api/dashboard/agent-plugins/install", std.json.encode(FromShop { identifier: if known { "" } else { id.clone() }, catalog_name: if known { .Some(id.clone()) } else { .None } })) }
+        .PluginUpdate { name } => Plea { patience: 600, ..change_at("POST", "/api/dashboard/agent-plugins/${in_address(name)}/update", "{}") }
+        .PluginRemove { name } => change_at("DELETE", "/api/dashboard/agent-plugins/${in_address(name)}", "")
+
+        .Tools => look_at("/api/tools/toolsets")
+        .ToolSwitch { name, on } => change_at("PUT", "/api/tools/toolsets/${in_address(name)}", std.json.encode(Enabled { enabled: on, profile: agent.clone() }))
+        .Makers { tool } => look_at("/api/tools/toolsets/${in_address(tool)}/config")
+        .MakerPick { tool, maker } => change_at("PUT", "/api/tools/toolsets/${in_address(tool)}/provider", std.json.encode(Picked { provider: maker.clone() }))
+        .MakerKey { tool, key, value } => change_at("PUT", "/api/tools/toolsets/${in_address(tool)}/env", "{\"env\":{${std.json.encode(key.clone())}:${std.json.encode(value.clone())}}}")
+        .MakerSetup { tool, key } => change_at("POST", "/api/tools/toolsets/${in_address(tool)}/post-setup", std.json.encode(Prepared { key: key.clone(), profile: agent.clone() }))
+
+        .Servers => look_at("/api/mcp/servers")
+        .ServerSwitch { name, on } => change_at("PUT", "/api/mcp/servers/${in_address(name)}/enabled", std.json.encode(Enabled { enabled: on, profile: agent.clone() }))
+        .ServerTry { name } => Plea { patience: 90, ..change_at("POST", "/api/mcp/servers/${in_address(name)}/test?refresh=true", "") }
+        .ServerWithout { name, without } => change_at("PUT", "/api/mcp/servers/${in_address(name)}/tools", std.json.encode(Excluding { exclude: without.clone() }))
+        .ServerAdd { name, how, auth, token } => {
+            let remote = is_address(how)
+            let words = split_command(how)
+            change_at("POST", "/api/mcp/servers", std.json.encode(NewServer {
+                name: name.clone(), url: if remote { .Some(how.trim()) } else { .None }, command: if remote || words.len() == 0 { .None } else { .Some(words[0].clone()) }
+                args: if remote || words.len() < 2 { Vec.new() } else { words[1..words.len()].to_vec() }, auth: if remote && auth.len() > 0 { auth.clone() } else { "none" }
+                bearer_token: if remote && auth == "header" { .Some(token.clone()) } else { .None }
+            }))
+        }
+        .ServerRemove { name } => change_at("DELETE", "/api/mcp/servers/${in_address(name)}", "")
+        .ServerSignIn { name } => Plea { patience: 60, ..change_at("POST", "/api/mcp/servers/${in_address(name)}/auth", "") }
+
+        .Routines => look_at("/api/cron/jobs?profile=$who")
+        .Targets => look_at("/api/cron/delivery-targets?profile=$who")
+        .RoutineSwitch { id, on } => change_at("POST", "/api/cron/jobs/${in_address(id)}/${if on { "resume" } else { "pause" }}?profile=$who", "")
+        .RoutineRun { id } => Plea { patience: 900, ..change_at("POST", "/api/cron/jobs/${in_address(id)}/trigger?profile=$who", "") }
+        .RoutineRemove { id } => change_at("DELETE", "/api/cron/jobs/${in_address(id)}?profile=$who", "")
+        .RoutineSave { id, name, prompt, plan, to } => {
+            let r = NewRoutine { name: name.clone(), prompt: prompt.clone(), schedule: plan.clone(), deliver: if to.len() > 0 { to.clone() } else { "local" } }
+            if id.len() == 0 { change_at("POST", "/api/cron/jobs?profile=$who", std.json.encode(r)) } else { change_at("PUT", "/api/cron/jobs/${in_address(id)}?profile=$who", std.json.encode(Updates { updates: r })) }
+        }
+
+        .Accounts => look_at("/api/providers/oauth")
+        .SignIn { id } => Plea { patience: 60, ..change_at("POST", "/api/providers/oauth/${in_address(id)}/start", "{}") }
+        .SignInCode { id, session, code } => change_at("POST", "/api/providers/oauth/${in_address(id)}/submit", std.json.encode(Coded { session_id: session.clone(), code: code.clone() }))
+        .SignInStop { session } => change_at("DELETE", "/api/providers/oauth/sessions/${in_address(session)}", "")
+        .SignOut { id } => change_at("DELETE", "/api/providers/oauth/${in_address(id)}", "")
+        .Keys => look_at("/api/env")
+        .KeySet { name, value } => change_at("PUT", "/api/env", std.json.encode(Valued { key: name.clone(), value: value.trim() }))
+        .KeyDrop { name } => change_at("DELETE", "/api/env", std.json.encode(Keyed { key: name.clone() }))
+        .Endpoints => look_at("/api/providers/custom-endpoints")
+        .EndpointAdd { name, url, model, key } => change_at("POST", "/api/providers/custom-endpoints", std.json.encode(NewEndpoint { name: name.clone(), base_url: url.trim(), model: model.trim(), api_key: filled_(key) }))
+        .EndpointUse { id } => change_at("POST", "/api/providers/custom-endpoints/${in_address(id)}/activate", "")
+        .EndpointRemove { id } => change_at("DELETE", "/api/providers/custom-endpoints/${in_address(id)}", "")
+        .MindSet { provider, model } => change_at("POST", "/api/model/set", std.json.encode(Assigned { provider: provider.clone(), model: model.clone() }))
+
+        .Rules => look_at("/api/config")
+        .RuleSet { path, value } => change_at("PUT", "/api/config", "{\"config\":${nested(path, value)}}")
+        .Memory => look_at("/api/memory/pending")
+        .MemoryForget { which } => change_at("POST", "/api/memory/reset?profile=$who", std.json.encode(Reset_ { target: which.clone() }))
+        .WishAnswer { id, yes } => change_at("POST", "/api/memory/pending/${in_address(id)}/${if yes { "approve" } else { "discard" }}?profile=$who", "")
+
+        .Soul => look_at("/api/profiles/$who/soul")
+        .SoulSet { text } => change_at("PUT", "/api/profiles/$who/soul", std.json.encode(Content { content: text.clone() }))
+        .About => look_at("/api/profiles")
+        .AboutSet { text } => change_at("PUT", "/api/profiles/$who/description", std.json.encode(Described { description: text.trim() }))
+        .Rename { to } => Plea { pass: "native-profile-registry", patience: 60, ..change_at("PATCH", "/api/profiles/$who", std.json.encode(NewName { new_name: to.trim() })) }
+        .Create { name, about, soul, like } => Plea { pass: "native-profile-create", patience: 120, ..change_at("POST", "/api/profiles", std.json.encode(NewAgent { name: name.clone(), description: filled_(about), soul: filled_(soul), clone_from: filled_(like) })) }
+        .Delete => Plea { pass: "native-profile-registry", patience: 90, ..change_at("DELETE", "/api/profiles/$who", "") }
+    }
+}
+
+priv fn filled_(s: str) -> Option<str> { if s.trim_view().len() > 0 { .Some(s.clone()) } else { .None } }
+
+/// Whether it is an address rather than a command.
+pub fn is_address(s: str) -> bool { let t = s.trim(); t.starts_with("http://") || t.starts_with("https://") }
+
+/// A command as a shell takes it apart: at blanks, but not within quotes.
+pub fn split_command(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let word = ""
+    let begun = false
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        let j = i + 1
+        while j < s.len() && !s.is_char_boundary(j) { j += 1 }
+        if quote != 0 { if c == quote { quote = 0 } else { word.push(s[i..j]) } } else if c == '"' || c == '\'' {
+            quote = c
+            begun = true
+        } else if c <= ' ' {
+            if begun || word.len() > 0 { out.push(std.mem.take(mut word)) }
+            begun = false
+        } else { word.push(s[i..j]) }
+        i = j
+    }
+    if begun || word.len() > 0 { out.push(word) }
+    out
+}
+
+// What the answers mean
+
+/// What came of a chore.
+@derive(std.Eq)
+pub enum Outcome {
+    /// It is done; there is nothing to say about it.
+    Fine
+    /// It is done, but there is something to know.
+    Note { text: str }
+    Failed { why: str }
+    /// It goes on in the background under this name.
+    Begun { name: str }
+    Skills(Vec<Skill>)
+    Wares(Vec<Ware>)
+    /// The text of a skill that is not there yet, and later the file it was put into.
+    Sample { name: str, text: str }
+    Plugins(Vec<Plugin>)
+    Tools(Vec<Tool>)
+    Makers(Vec<Maker>)
+    Servers(Vec<Server>)
+    /// What a server offers: the names of its tools, and what they do.
+    Offers(Vec<(str, str)>)
+    Routines(Vec<Routine>)
+    Targets(Vec<Target>)
+    Accounts(Vec<Account>)
+    SignIn(SignIn)
+    Keys(Vec<Key>)
+    Endpoints(Vec<Endpoint_>)
+    Rules(Rules)
+    /// What it remembers about its work, about whoever it works for, and what it would like to add.
+    Memory { work: Vec<str>, you: Vec<str>, wishes: Vec<Wishful> }
+    Soul { text: str }
+    About { text: str }
+    /// There is an agent of this name now.
+    Created { name: str }
+}
+
+/// What Hermes says to a chore about `agent`: `status` is that of HTTP.
+pub fn Chore.understood(c: Chore, agent: str, status: u64, text: str) -> Outcome {
+    if status < 200 || status > 299 { return .Failed { why: refusal(status, text) } }
+    match try c.read(agent, text) {
+        .Ok(o) => move o
+        .Err(_) => .Failed { why: "Hermes answered something that is not understood" }
+    }
+}
+
+/// Why it did not work, in Hermes' words when it has some.
+fn refusal(status: u64, text: str) -> str {
+    let said = match try std.json.Cursor.new(text).opt_field("detail") {
+        .Ok(.Some(d)) => match try d.kind() {
+            .Ok(.Str) => (try d.as_str()).ok() ?? ""
+            // Which field is wrong, and why.
+            .Ok(.Array) => if (try d.index(0)).ok() is .Some(x) { (try x.str_or("msg", "")).ok() ?? "" } else { "" }
+            _ => ""
+        }
+        _ => ""
+    }
+    let line = first_line(printable(said), 220)
+    if line.len() > 0 { return line }
+    match status { 401 | 403 => "Hermes does not let khorne do that", 404 => "Hermes does not know it", 409 => "It is busy with that already", _ => "Hermes ran into an error ($status)" }
+}
+
+/// What `take` makes of each part of the list `key`, or of `c` itself when that is empty.
+priv fn all_of<T>(c: std.json.Cursor, key: str, take: std.json.Cursor -> T fails E) -> Vec<T> fails E {
+    let out: Vec<T> = Vec.new()
+    let rows = if key.len() == 0 { c } else if (try c.opt_field(key)).ok() is .Some(.Some(r)) { r } else { return out }
+    while (try rows.next_elem()).ok() is .Some(.Some(x)) { out.push(take(x)?) }
+    out
+}
+
+priv fn strings_of(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } { all_of<str>(c, key) { x => x.as_str()? }? }
+
+/// The part `key` of `c`; an empty one when there is none.
+priv fn part_of(c: std.json.Cursor, key: str) -> std.json.Cursor fails { std.json.Bad } { c.opt_field(key)? ?? std.json.Cursor.new("{}") }
+
+/// Seconds since 1970 of a time in words such as `2026-12-28T08:00:00+01:00`; 0 when there is none.
+priv fn time_of(c: std.json.Cursor, key: str) -> i64 fails { std.json.Bad } { if c.opt_str(key)? is .Some(t) && (try std.time.parse_rfc3339(t)).ok() is .Some(when) { when.ns / 1_000_000_000 } else { 0 } }
+
+priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.Bad } {
+    let j = std.json.Cursor.new(if text.trim_view().len() > 0 { text } else { "{}" })
+    match c {
+        .Skills => .Skills(all_of<Skill>(j, "") { x => Skill {
+            name: x.str_or("name", "")?, about: first_line(x.str_or("description", "")?, 400), group: x.str_or("category", "")?, path: x.str_or("path", "")?, on: x.bool_or("enabled", true)?
+            locked: x.bool_or("locked", false)?, times: x.u64_or("usage", 0)?, origin: x.str_or("provenance", "bundled")?
+        } }?)
+        .SkillShop => .Wares(all_of<Ware>(j, "skills") { x => skill_ware(x, x.bool_or("installed", false)?)? }?)
+        .SkillSearch { .. } => {
+            let there: Vec<str> = Vec.new()
+            let had = part_of(j, "installed")?
+            while had.next_field()? is .Some(f) { there.push(std.text.from_utf8_lossy(f.key_raw)) }
+            .Wares(all_of<Ware>(j, "results") { x => { let id = x.str_or("identifier", "")?; skill_ware(x, there.contains(id))? } }?)
+        }
+        .SkillSample { id } => .Sample { name: x_name(j.str_or("name", id)?), text: j.str_or("skill_md", "")? }
+        .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate | .MakerSetup { .. } => .Begun { name: j.str_or("name", "")? }
+
+        .Plugins => .Plugins(all_of<Plugin>(j, "plugins") { x => {
+            let source = x.str_or("source", "bundled")?
+            Plugin {
+                name: x.str_or("name", "")?, about: first_line(x.str_or("description", "")?, 400), version: x.str_or("version", "")?, on: x.str_or("runtime_status", "")? == "enabled", ours: source == "bundled"
+                can_update: x.bool_or("can_update_git", false)?, can_remove: x.bool_or("can_remove", false)?
+            }
+        } }?)
+        .PluginShop => .Wares(all_of<Ware>(j, "entries") { x => plugin_ware(x)? }?)
+        .PluginAdd { .. } | .PluginUpdate { .. } => {
+            // Nothing was done: it wants more than before, or something in it looks odd.
+            if j.bool_or("consent_required", false)? { return .Failed { why: "It wants to do more than before. Update it with “hermes plugins update” to see what." } }
+            if j.bool_or("scan_blocked", false)? { return .Failed { why: "Hermes looked through it and found something odd. “hermes plugins update” says what." } }
+            let warnings = strings_of(j, "warnings")?
+            let missing = strings_of(j, "missing_env")?
+            if missing.len() > 0 { return .Note { text: "It is there, and needs a key: ${std.text.join(missing, ", ")}" } }
+            if warnings.len() > 0 { .Note { text: first_line(warnings[0], 220) } } else { .Fine }
+        }
+
+        .Tools => .Tools(all_of<Tool>(j, "") { x => { let name = x.str_or("name", "")?; Tool { label: plain_label(x.str_or("label", name)?), name, on: x.bool_or("enabled", false)?, ready: x.bool_or("configured", true)?, tools: strings_of(x, "tools")? } } }?)
+        .Makers { .. } => .Makers(all_of<Maker>(j, "providers") { x => Maker {
+            name: x.str_or("name", "")?, about: x.str_or("tag", "")?, badge: x.str_or("badge", "")?, active: x.bool_or("is_active", false)?, state: x.str_or("status", "ready")?, setup: x.str_or("post_setup", "")?
+            keys: all_of<Key>(x, "env_vars") { k => { let name = k.str_or("key", "")?; Key { about: k.str_or("prompt", "")?, url: k.str_or("url", "")?, is_set: k.bool_or("is_set", false)?, secret: !name.ends_with("_URL"), name } } }?
+        } }?)
+
+        .Servers => .Servers(all_of<Server>(j, "servers") { x => {
+            let url = x.str_or("url", "")?
+            let words: Vec<str> = [x.str_or("command", "")?]
+            for a in strings_of(x, "args")? { words.push(if a.contains(" ") { "\"$a\"" } else { a.clone() }) }
+            let without = if x.opt_field("tools")? is .Some(t) && t.kind()? is .Object { strings_of(t, "exclude")? } else { Vec.new() }
+            Server { name: x.str_or("name", "")?, remote: url.len() > 0, how: if url.len() > 0 { url } else { std.text.join(words, " ") }, auth: x.str_or("auth", "")?, on: x.bool_or("enabled", true)?, plugin: x.str_or("plugin", "")?, without }
+        } }?)
+        .ServerTry { .. } => if j.bool_or("ok", false)? { .Offers(all_of<(str, str)>(j, "tools") { x => (x.str_or("name", "")?, first_line(x.str_or("description", "")?, 300)) }?) } else {
+            let why = first_line(printable(j.str_or("error", "")?), 220)
+            .Failed { why: if why.len() > 0 { why } else { "It does not answer" } }
+        }
+        .ServerSignIn { name } => .SignIn(SignIn { account: name.clone(), session: j.str_or("flow_id", "")?, url: j.str_or("authorization_url", "")? })
+
+        .Routines => .Routines(all_of<Routine>(j, "") { x => routine_of(x)? }?)
+        .Targets => .Targets(all_of<Target>(j, "targets") { x => { let id = x.str_or("id", "")?; Target { name: x.str_or("name", id)?, id } } }?)
+        .Accounts => .Accounts(all_of<Account>(j, "providers") { x => {
+            let s = x.opt_field("status")? ?? std.json.Cursor.new("{}")
+            let who = s.str_or("account_email", "")?
+            Account {
+                id: x.str_or("id", "")?, name: x.str_or("name", "")?, flow: x.str_or("flow", "")?, is_in: s.bool_or("logged_in", false)?, who: if who.len() > 0 { who } else { s.str_or("source_label", "")? }
+                command: x.str_or("cli_command", "")?, hint: x.str_or("disconnect_hint", "")?
+            }
+        } }?)
+        .SignIn { id } => {
+            let url = j.str_or("verification_url", "")?
+            if url.len() == 0 { url = j.str_or("auth_url", "")? }
+            if url.len() == 0 { url = j.str_or("authorization_url", "")? }
+            let flow = j.str_or("flow", "")?
+            .SignIn(SignIn { account: id.clone(), session: j.str_or("session_id", "")?, url, code: j.str_or("user_code", "")?, wants_code: flow == "pkce" })
+        }
+        .Keys => {
+            let out: Vec<Key> = Vec.new()
+            while j.next_field()? is .Some(f) {
+                let x = f.value
+                // Those of messengers belong to where a messenger is set up.
+                if x.bool_or("channel_managed", false)? || x.str_or("category", "")? == "messaging" { continue }
+                let name = std.text.from_utf8_lossy(f.key_raw)
+                let shown = x.str_or("redacted_value", "")?
+                out.push(Key {
+                    about: first_line(x.str_or("description", "")?, 300), url: x.str_or("url", "")?, is_set: x.bool_or("is_set", false)?, shown: peeled(shown), owner: x.str_or("provider_label", "")?, first: x.bool_or("provider_primary", false)?
+                    secret: x.bool_or("is_password", true)?, group: x.str_or("category", "")?, name
+                })
+            }
+            .Keys(out)
+        }
+        .Endpoints | .EndpointAdd { .. } | .EndpointRemove { .. } => .Endpoints(all_of<Endpoint_>(j, "endpoints") { x => {
+            let source = x.str_or("source", "")?
+            Endpoint_ { id: x.str_or("id", "")?, name: x.str_or("name", "")?, url: x.str_or("base_url", "")?, model: x.str_or("model", "")?, used: x.bool_or("is_current", false)?, has_key: x.bool_or("has_api_key", false)?, fixed: source == "direct-config" }
+        } }?)
+
+        .Rules => {
+            let (a, s, k, m) = (part_of(j, "approvals")?, part_of(j, "security")?, part_of(j, "checkpoints")?, part_of(j, "memory")?)
+            .Rules(Rules {
+                asks: a.str_or("mode", "manual")?, patience: a.u64_or("timeout", 300)?, allowed: strings_of(j, "command_allowlist")?, hides_secrets: s.bool_or("redact_secrets", true)?, goes_home: s.bool_or("allow_private_urls", false)?
+                keeps_copies: k.bool_or("enabled", false)?, remembers: m.bool_or("memory_enabled", true)?, knows_you: m.bool_or("user_profile_enabled", true)?, asks_to_remember: m.bool_or("write_approval", false)?
+            })
+        }
+        .Memory => .Memory { work: Vec.new(), you: Vec.new(), wishes: all_of<Wishful>(j, "items") { x => {
+            let what = all_of<str>(x, "operations") { o => { let t = o.str_or("new_text", "")?; if t.len() > 0 { t } else { o.str_or("content", "")? } } }?
+            let said = std.text.join([t.clone() for t in what if t.len() > 0], "\n")
+            Wishful { id: x.str_or("id", "")?, text: if said.len() > 0 { said } else { x.str_or("summary", "")? } }
+        } }? }
+        .Soul => .Soul { text: j.str_or("content", "")? }
+        .About => {
+            let rows = j.opt_field("profiles")? ?? std.json.Cursor.new("[]")
+            while rows.next_elem()? is .Some(x) { if x.str_or("name", "")? == agent { return .About { text: x.str_or("description", "")? } } }
+            .About { text: "" }
+        }
+        .Create { name, .. } => .Created { name: j.str_or("name", name)? }
+        _ => .Fine
+    }
+}
+
+/// `«redacted:sk-a...6789»` without what only says that it is not all.
+priv fn peeled(shown: str) -> str {
+    let t = shown.clone()
+    if (try t.find("redacted:")).ok() is .Some(i) { t = t[i + 9..t.len()].clone() }
+    if t.ends_with("»") { t = t[0..t.len() - "»".len()].clone() }
+    t.replace("...", "…")
+}
+
+/// A name that is safe for a file.
+priv fn x_name(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' { out.push(s[i..i + 1]) } else { out.push("-") }
+    }
+    if out.len() == 0 { "skill" } else { out }
+}
+
+/// Names of tools have a picture in front, for a terminal.
+priv fn plain_label(s: str) -> str { without_emoji(s).trim() }
+
+priv fn skill_ware(x: std.json.Cursor, there: bool) -> Ware fails { std.json.Bad } {
+    let source = x.str_or("source", "")?
+    let repo = x.str_or("repo", "")?
+    Ware { id: x.str_or("identifier", "")?, name: x.str_or("name", "")?, about: first_line(x.str_or("description", "")?, 400), group: x.str_or("category", "")?, by: if repo.len() > 0 && source != "official" { repo } else { source }, trust: x.str_or("trust_level", "community")?, there }
+}
+
+priv fn plugin_ware(x: std.json.Cursor) -> Ware fails { std.json.Bad } {
+    let name = x.str_or("name", "")?
+    let title = x.str_or("title", "")?
+    let caps = x.opt_field("capabilities")? ?? std.json.Cursor.new("{}")
+    let brings: Vec<str> = Vec.new()
+    let n = strings_of(caps, "provides_tools")?.len()
+    if n > 0 { brings.push(if n == 1 { "1 tool" } else { "$n tools" }) }
+    if strings_of(caps, "provides_hooks")?.len() > 0 { brings.push("listens in on what the agent does") }
+    if strings_of(caps, "provides_middleware")?.len() > 0 { brings.push("changes what the model is sent") }
+    let needs = strings_of(caps, "requires_env")?
+    if needs.len() > 0 { brings.push("needs ${std.text.join(needs, ", ")}") }
+    Ware { id: name.clone(), name: if title.len() > 0 { title } else { spoken(name) }, about: first_line(x.str_or("description", "")?, 400), group: x.str_or("category", "")?, by: x.str_or("maintainer", "")?, trust: x.str_or("tier", "community")?, there: x.bool_or("installed", false)?, brings: std.text.join(brings, ", ") }
+}
+
+priv fn routine_of(x: std.json.Cursor) -> Routine fails { std.json.Bad } {
+    let name = x.str_or("name", "")?
+    let prompt = x.str_or("prompt", "")?
+    let failed = x.str_or("last_status", "")? is "error" | "failed"
+    let trouble = x.str_or("last_error", "")?
+    let plan = x.str_or("schedule_display", "")?
+    Routine {
+        id: x.str_or("id", "")?, name: if name.len() > 0 { name } else { gist(prompt, 80) }, prompt, plan, on: x.bool_or("enabled", true)? && x.str_or("state", "")? != "paused"
+        next: time_of(x, "next_run_at")?, last: time_of(x, "last_run_at")?, went_well: !failed, trouble: if failed { first_line(if trouble.len() > 0 { trouble } else { "It failed" }, 200) } else { "" }, to: x.str_or("deliver", "local")?
+    }
+}
+
+/// The entries of one of Hermes' memory files.
+pub fn memories(text: str) -> Vec<str> { [e.trim() for e in text.split("\n§\n") if e.trim().len() > 0] }
+
+/// Whether an action that goes on in the background is over, and how it ended: the answer to `/api/actions/…/status`.
+pub fn ending_of(text: str) -> Option<Outcome> {
+    let c = std.json.Cursor.new(text)
+    let over = try {
+        if c.bool_or("running", false)? { return .None }
+        let code = c.opt_i64("exit_code")? ?? 0
+        if code == 0 { return .Some(.Fine) }
+        let lines = strings_of(c, "lines")?
+        // What it said last says most, but for the lines that only mark a beginning.
+        let why = ""
+        for l in lines { let t = printable(l).trim(); if t.len() > 0 && !t.starts_with("===") { why = t } }
+        why
+    }
+    .Some(.Failed { why: if (move over).ok() is .Some(why) && why.len() > 0 { first_line(why, 220) } else { "It did not work" } })
+}
+
+/// How far signing in has come: none while it is waited for.
+pub fn arrival_of(text: str) -> Option<Outcome> {
+    let c = std.json.Cursor.new(text)
+    let read = try {
+        let state = c.str_or("status", "pending")?
+        if state is "pending" | "starting" | "authorization_required" | "exchanging" { return .None }
+        if state is "approved" | "complete" | "completed" | "authorized" | "success" | "connected" { return .Some(.Fine) }
+        let why = c.str_or("error_message", "")?
+        if why.len() == 0 { why = c.str_or("error", "")? }
+        if why.len() == 0 { why = if state == "expired" { "It took too long. Try again." } else { "It was not completed" } }
+        first_line(printable(why), 220)
+    }
+    .Some(.Failed { why: (move read).ok() ?? "Hermes answered something that is not understood" })
+}

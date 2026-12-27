@@ -175,6 +175,14 @@ fn sized(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: |m
     placed(mut v, key, x, y) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => body(mut v) } }
 }
 
+/// A place that can be pressed, and hears what else the mouse does there. Only what is closed already can listen.
+fn alive(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, press: Msg, heard: |move ui.InputEvent| -> ui.Reply<Msg>) {
+    placed(mut v, key, x, y) { mut v =>
+        v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => v.on_click(press.clone()) }
+        v.on_input { move e => heard(move e) }
+    }
+}
+
 fn fade(from: ui.Color, to: ui.Color, vertical: bool) -> Option<ui.Gradient> { .Some(ui.Gradient { from, to, vertical }) }
 
 /// A key as it looks on a keyboard.

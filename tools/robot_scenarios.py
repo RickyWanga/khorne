@@ -1,12 +1,14 @@
 """What `tools/robot.py` does with khorne. Most places are asked for by name; see `State.places`. Where a scenario
 is about the window itself they are points of the screen: it is 1240 by 820 and in the middle, so its corner is at
 130, 70."""
+import json
 import os
+import re
 import subprocess
 import sys
 import time
 
-from robot import HOME, SIZE, chats, gateway, until
+from robot import HOME, OUT, SIZE, asks, chats, gateway, until
 
 def begun(screen, words, agent=""):
     """Writes the first message of a new chat, and waits until Hermes has it."""
@@ -275,6 +277,24 @@ def frames(screen):
         screen.write("still typing")
         screen.sees("the keys were not lost over it", draft="still typing")
         screen.shot("6-typed", 0.3)
+
+
+def fills(screen):
+    """Is as large as the screen from the start when it was so at the end, and gets its old size back."""
+    (memory := OUT / f"{screen.name}.state" / "khorne").mkdir(parents=True, exist_ok=True)
+    (memory / "window.json").write_text(json.dumps({"w": 1100, "h": 700, "full": True}))
+    is_there = lambda: sum(screen.pixel(8, SIZE[1] // 2)) < 50
+    with screen.khorne(remember=True):
+        screen.sees("it fills the screen", size=f"{SIZE[0]}x{SIZE[1]}")
+        assert is_there(), "it is not to be seen"
+        screen.shot("1-full")
+        screen.click(620, 20, times=2)
+        screen.sees("two clicks on the bar, and it is as it was", size="1100x700")
+        screen.shot("2-back", 0.8)
+        assert not is_there()
+        screen.click(620, (SIZE[1] - 700) // 2 + 20, times=2)
+        screen.sees("and two more", size=f"{SIZE[0]}x{SIZE[1]}")
+        until("which one sees", is_there)
 
 
 def copies(screen):
@@ -892,8 +912,398 @@ def returns(screen):
         until("it is over", lambda: busy(chat) == "idle")
         screen.shot("3-answered", 0.8)
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns",
+def at_setup(screen, agent, part):
+    """Goes to a page on which an agent is set up."""
+    if screen.told().get("home"):
+        screen.press(f"arms:{agent}")
+    elif not screen.told()["setup"]:
+        screen.press("arms")
+    if part != "skills":
+        screen.press(f"part:{part}")
+    screen.sees(f"the page is read: {part}", setup={"connections": "servers", "models": "minds", "safety": "rules", "self": "person"}.get(part, part), asked=0, reading=False, slats=lambda n: n > 0, seconds=15)
+
+
+def there(name, agent):
+    """The skill of that name, as Hermes knows it."""
+    return next((x for x in asks("/api/skills", agent=agent) if x["name"] == name), None)
+
+
+def arms(screen):
+    """Looks through an agent's skills, switches one off and on, and reads one."""
+    with screen.khorne():
+        at_setup(screen, "default", "skills")
+        screen.shot("1-skills")
+        all_of_them = screen.told()["slats"]
+        assert all_of_them > 30, all_of_them
+        screen.write("claude")
+        screen.sees("the filter leaves what fits", slats=lambda n: 1 < n < 6)
+        screen.press("flip:skill:claude-code")
+        until("it is switched off with Hermes", lambda: there("claude-code", "")["enabled"] is False)
+        screen.press("flip:skill:claude-code")
+        until("and on again", lambda: there("claude-code", "")["enabled"] is True)
+        screen.press("slat:skill:claude-code")
+        screen.sees("its text is beside it", beside=lambda b: b.endswith("claude-code/SKILL.md"))
+        screen.shot("2-read")
+        screen.key("Escape")
+        screen.sees("one step back closes it", beside="", setup="skills")
+        screen.key("Escape")
+        screen.sees("the next one the filter", slats=all_of_them)
+        screen.press("agent:forge")
+        screen.sees("another agent, the same page", spot="forge", setup="skills", asked=0)
+        screen.key("Ctrl", "b")
+        screen.sees("without the column", narrow=True, setup="skills")
+        screen.press("pages")
+        screen.sees("the title brings it back", narrow=False, setup="skills")
+        screen.press("agent:forge")
+        screen.sees("once more leads to its chats", spot="forge", setup="", home=False)
+        screen.key("Ctrl", "i")
+        screen.sees("and the keys back", setup="skills")
+        screen.press("chats")
+        screen.sees("as the button does", setup="")
+
+
+def equips(screen):
+    """Adds a skill of Hermes' makers, and removes it again."""
+    ware = "ware:official/autonomous-ai-agents/antigravity-cli"
+    with screen.khorne():
+        at_setup(screen, "forge", "skills")
+        screen.press("add")
+        screen.sees("there is much to choose from", asked=0, slats=lambda n: n > 100, seconds=15)
+        screen.shot("1-shop")
+        screen.write("antigravity")
+        screen.sees("others are asked, too", asked=lambda n: n > 0)
+        screen.press("slat:" + ware)
+        screen.sees("it can be read first", beside=lambda b: b.endswith("/antigravity-cli/SKILL.md"), seconds=20)
+        screen.key("Escape")
+        screen.press(f"do:{ware}/0")
+        until("it is there", lambda: there("antigravity-cli", "forge"), 40)
+        screen.sees("and nothing is under way anymore", asked=0, seconds=45)
+        screen.shot("2-added")
+        screen.key("Escape")
+        screen.write("antigravity")
+        screen.press("do:skill:antigravity-cli/0")
+        screen.sees("it asks whether that is meant", doubt=True)
+        screen.press("sure")
+        until("it is gone", lambda: not there("antigravity-cli", "forge"), 40)
+
+
+def plugs(screen):
+    """Switches a plugin, adds one from this computer, and removes it. There are thousands more to look through."""
+    plugins = lambda: {p["name"]: p for p in asks("/api/dashboard/plugins/hub", agent="forge")["plugins"]}
+    on = lambda name: plugins()[name]["runtime_status"] == "enabled"
+    source = f"file://{HOME.parent}/marks"
+    if "marks" in plugins():
+        asks("/api/dashboard/agent-plugins/marks", "DELETE", agent="forge")
+    with screen.khorne():
+        at_setup(screen, "forge", "plugins")
+        screen.shot("1-plugins")
+        was = on("disk-cleanup")
+        screen.write("disk-clean")
+        for want in (not was, was):
+            screen.press("flip:plugin:disk-cleanup")
+            until("it is on" if want else "it is off", lambda: on("disk-cleanup") == want)
+        screen.press("do:more/0")
+        screen.sees("there is much to choose from", asked=0, slats=lambda n: n > 0, seconds=30)
+        screen.key("Ctrl", "a")
+        screen.key("Backspace")
+        screen.sees("far more than anybody reads", slats=lambda n: 200 < n < 900)
+        screen.shot("2-shop")
+        began = time.time()
+        for c in "browser":
+            screen.key(c, pause=0.012)
+        screen.sees("few are left when one searches", slats=lambda n: 1 < n < 390)
+        assert time.time() - began < 1.5, f"that took {time.time() - began:.1f} s"
+        screen.key("Ctrl", "a")
+        screen.write(source)
+        screen.press(f"do:ware:{source}/0")
+        screen.sees("what Hermes does not know it asks about", doubt=True)
+        screen.shot("3-doubt")
+        screen.press("sure")
+        until("it is there", lambda: "marks" in plugins(), 40)
+        screen.sees("and nothing is under way anymore", asked=0, seconds=20)
+        screen.key("Escape")
+        screen.key("Ctrl", "a")
+        screen.write("marks")
+        screen.sees("and in the list", slats=lambda n: 1 < n < 5)
+        screen.shot("4-added")
+        screen.press("do:plugin:marks/1")
+        screen.press("sure")
+        until("it is gone", lambda: "marks" not in plugins(), 20)
+
+
+def hosts(screen):
+    """Adds a place with a model, on this computer, has an agent think there, and forgets it."""
+    places = lambda: {e["name"]: e for e in asks("/api/providers/custom-endpoints", agent="forge")["endpoints"]}
+    url = next(line.split()[1] for line in (HOME / "config.yaml").read_text().splitlines() if "base_url" in line)
+    screen.after = lambda: as_before("forge")
+    if "Attic" in places():
+        asks(f"/api/providers/custom-endpoints/{places()['Attic']['id']}", "DELETE", agent="forge")
+    with screen.khorne():
+        # The menu on an agent leads there, too.
+        screen.sees("everybody is there", up=3)
+        screen.press("agent:forge", button=0x111)
+        screen.sees("a menu for the agent", menu=True)
+        screen.shot("1-menu")
+        screen.press("menu:1")
+        screen.sees("it is set up", spot="forge", setup="skills", asked=0, seconds=10)
+        at_setup(screen, "forge", "models")
+        for _ in range(12):
+            screen.key("PageDown")
+        screen.press("do:place/0")
+        screen.sees("a page for a new place", slats=5)
+        screen.press("field:place.name")
+        screen.write("Attic")
+        screen.press("field:place.url")
+        screen.write(url)
+        screen.press("field:place.model")
+        screen.write("attic-7b")
+        screen.shot("2-form")
+        screen.press("do:form:endpoint/0")
+        until("Hermes knows it", lambda: "Attic" in places(), 20)
+        screen.sees("and so does the page", asked=0, trouble="", slats=lambda n: n > 5, seconds=20)
+        screen.write("attic")
+        place = f"endpoint:{places()['Attic']['id']}"
+        screen.press(f"do:{place}/0")
+        until("it thinks there now", lambda: asks("/api/model/info", agent="forge")["model"] == "attic-7b", 20)
+        screen.sees("which is told", asked=0, trouble="", seconds=10)
+        screen.shot("3-used")
+        screen.key("Escape")
+        screen.press("slat:mind")
+        screen.sees("it can be chosen for a chat, too", palette=True, finds=lambda n: n > 1, seconds=10)
+        screen.write("attic-7b")
+        screen.sees("by its name", finds=1)
+        screen.key("Escape")
+        screen.press("sieve")
+        screen.write("attic")
+        screen.press(f"do:{place}/0")
+        screen.sees("it asks first", doubt=True)
+        screen.shot("4-doubt")
+        screen.press("sure")
+        until("it is forgotten", lambda: "Attic" not in places(), 20)
+
+
+def wields(screen):
+    """Switches tools, chooses who does the work of one, and gives it a key."""
+    with screen.khorne():
+        at_setup(screen, "scribe", "tools")
+        screen.shot("1-tools")
+        tool = lambda n: next(t for t in asks("/api/tools/toolsets", agent="scribe") if t["name"] == n)
+        screen.press("flip:tool:web")
+        until("it is off", lambda: not tool("web")["enabled"])
+        screen.press("flip:tool:web")
+        until("it is on", lambda: tool("web")["enabled"])
+        screen.press("slat:tool:web")
+        screen.sees("who can do it", asked=0, slats=lambda n: 5 < n < 25, seconds=15)
+        screen.press("slat:maker:Brave_Search_(Free)")
+        maker = lambda: next(m for m in asks("/api/tools/toolsets/web/config", agent="scribe")["providers"] if m["name"] == "Brave Search (Free)")
+        until("it is chosen", lambda: maker()["is_active"])
+        screen.press("field:key:BRAVE_SEARCH_API_KEY")
+        screen.write("made-up-key-1")
+        screen.shot("2-key")
+        screen.key("Enter")
+        until("it has the key", lambda: maker()["env_vars"][0]["is_set"])
+        screen.sees("nothing went wrong", trouble="", asked=0, seconds=10)
+
+
+def connects(screen):
+    """Adds an MCP server, looks at its tools, keeps one from the agent, and removes it."""
+    servers = lambda: {x["name"]: x for x in asks("/api/mcp/servers", agent="scribe")["servers"]}
+    if "clock" in servers():
+        asks("/api/mcp/servers/clock", "DELETE", agent="scribe")
+    with screen.khorne():
+        at_setup(screen, "scribe", "connections")
+        screen.press("add")
+        screen.press("do:form:server/0")
+        screen.sees("without a name it says so", trouble="It needs a name.")
+        screen.press("field:server.name")
+        screen.write("clock")
+        screen.press("field:server.how")
+        screen.write(f"python3 {HOME.parent}/clock.py")
+        screen.sees("and is content then", trouble="")
+        screen.shot("1-form")
+        screen.press("do:form:server/0")
+        until("Hermes knows it", lambda: "clock" in servers())
+        screen.press("slat:server:clock")
+        screen.sees("it was asked for its tools", asked=0, slats=5, seconds=20)
+        screen.shot("2-tools")
+        screen.press("flip:offer:set_time")
+        until("one is kept from the agent", lambda: (servers()["clock"]["tools"] or {}).get("exclude") == ["set_time"])
+        screen.press("do:back/0")
+        screen.press("do:server:clock/0")
+        screen.press("sure")
+        until("it is gone", lambda: "clock" not in servers())
+
+
+def plans(screen):
+    """Makes a routine, has it run, changes it, stops it, and removes it."""
+    jobs = lambda: asks("/api/cron/jobs?profile=scribe", agent="scribe")
+    for j in jobs():
+        asks(f"/api/cron/jobs/{j['id']}?profile=scribe", "DELETE", agent="scribe")
+    with screen.khorne():
+        at_setup(screen, "scribe", "routines")
+        screen.press("add")
+        screen.press("field:routine.name")
+        screen.write("Look around")
+        screen.press("field:routine.prompt")
+        screen.write("Say hello.")
+        screen.key("Enter")
+        screen.write("Then say what time it is.")
+        screen.press("do:routine.plan/some/0")
+        screen.shot("1-form")
+        screen.press("do:form:routine/0")
+        until("it is planned", lambda: [(j["name"], j["prompt"]) for j in jobs()] == [("Look around", "Say hello.\nThen say what time it is.")])
+        job = f"routine:{jobs()[0]['id']}"
+        screen.sees("and in the list", asked=0, slats=1, seconds=10)
+        screen.press(f"do:{job}/0")
+        until("it ran", lambda: jobs()[0]["last_run_at"], 60)
+        screen.sees("which is told", asked=0, seconds=20)
+        screen.shot("2-ran")
+        screen.press(f"slat:{job}")
+        screen.press("field:routine.plan")
+        screen.key("Ctrl", "a")
+        screen.write("not a time")
+        screen.press("do:form:routine/0")
+        screen.sees("what Hermes does not understand it says", trouble=lambda t: "not a time" in t, seconds=10)
+        screen.press("do:routine.plan/some/2")
+        screen.press("do:form:routine/0")
+        until("it has another time", lambda: "monday" in jobs()[0]["schedule_display"])
+        screen.press(f"flip:{job}")
+        until("it is paused", lambda: jobs()[0]["state"] == "paused")
+        screen.press(f"do:{job}/1")
+        screen.press("sure")
+        until("it is gone", lambda: jobs() == [])
+
+
+def as_before(agent):
+    """Has it think with the made-up model again."""
+    url = next(line.split()[1] for line in (HOME / "config.yaml").read_text().splitlines() if "base_url" in line)
+    asks("/api/config", "PUT", {"config": {"model": "made-up-1"}}, agent)
+    (home := HOME / "profiles" / agent / "config.yaml").write_text(
+        re.sub(r"(?m)^model:\n(  .*\n)*", f"model:\n  default: made-up-1\n  provider: custom\n  base_url: {url}\n", home.read_text()))
+
+
+def unlocks(screen):
+    """Puts a key in, has the agent think with a model that came with it, and takes the key out again."""
+    key = lambda: asks("/api/env", agent="scribe")["OPENROUTER_API_KEY"]
+    def after():
+        as_before("scribe")
+        if key()["is_set"]:
+            asks("/api/env", "DELETE", {"key": "OPENROUTER_API_KEY"}, "scribe")
+    screen.after = after
+    after()
+    with screen.khorne():
+        at_setup(screen, "scribe", "models")
+        screen.shot("1-models")
+        screen.write("openrouter")
+        screen.press("do:key:OPENROUTER_API_KEY/0")
+        screen.press("field:write:OPENROUTER_API_KEY")
+        screen.write("sk-or-made-up-0123456789")
+        screen.shot("2-hidden")
+        screen.key("Enter")
+        until("the key is there", lambda: key()["is_set"])
+        screen.sees("the page is read again", asked=0, seconds=10)
+        screen.shot("3-kept")
+        screen.key("Escape")
+        screen.press("slat:mind")
+        screen.sees("models to choose from", palette=True, finds=lambda n: n > 3)
+        screen.write("openai/gpt-5.5")
+        screen.key("Enter")
+        until("it thinks with one that came with the key", lambda: asks("/api/model/info", agent="scribe")["provider"] == "openrouter", 10)
+        screen.sees("which is told", asked=0, trouble="", seconds=10)
+        screen.shot("4-mind")
+        screen.press("sieve")
+        screen.write("openrouter")
+        screen.press("do:key:OPENROUTER_API_KEY/1")
+        screen.press("sure")
+        until("the key is gone", lambda: not key()["is_set"])
+
+
+def rules(screen):
+    """Changes what an agent may do without asking."""
+    now = lambda: asks("/api/config", agent="scribe")
+    with screen.khorne():
+        at_setup(screen, "scribe", "safety")
+        screen.press("slat:asks:smart")
+        until("a model decides", lambda: now()["approvals"]["mode"] == "smart")
+        screen.press("slat:asks:off")
+        screen.sees("to let it do anything takes a second yes", doubt=True)
+        screen.shot("1-doubt")
+        screen.press("never")
+        assert now()["approvals"]["mode"] == "smart"
+        screen.press("slat:asks:manual")
+        until("it asks again", lambda: now()["approvals"]["mode"] == "manual")
+        screen.press("do:rule:approvals.timeout/3")
+        until("for a quarter of an hour", lambda: now()["approvals"]["timeout"] == 900)
+        asks("/api/config", "PUT", {"config": {"approvals": {"timeout": 120}, "command_allowlist": ["git status"]}}, "scribe")
+        screen.shot("2-rules")
+
+
+def recalls(screen):
+    """Looks at what an agent has written down, and has it forget."""
+    notes = HOME / "profiles" / "scribe" / "memories"
+    with screen.khorne():
+        at_setup(screen, "scribe", "memory")
+        screen.sees("three switches and what it knows", slats=10)
+        screen.shot("1-memory")
+        screen.press("do:memory:memory/0")
+        screen.sees("the file itself", beside=lambda b: b.endswith("/MEMORY.md"))
+        screen.key("Escape")
+        screen.press("do:memory:user/1")
+        screen.press("sure")
+        until("it has forgotten", lambda: not (notes / "USER.md").exists())
+        screen.sees("and the page knows", slats=7, seconds=10)
+        assert (notes / "MEMORY.md").exists()
+
+
+def recruits(screen):
+    """Makes a new agent, gives it another name, and lets it go."""
+    profiles = lambda: {p["name"]: p for p in asks("/api/profiles")["profiles"]}
+    with screen.khorne():
+        screen.press("birth")
+        screen.sees("a page for a new one", setup="birth")
+        screen.press("do:form:agent/0")
+        screen.sees("it needs a name", trouble=lambda t: t.startswith("It needs a name"))
+        screen.press("field:birth.name")
+        screen.write("Atlas")
+        screen.press("field:birth.about")
+        screen.write("Plans trips")
+        screen.press("field:birth.soul")
+        screen.write("You are Atlas.")
+        screen.shot("1-birth")
+        screen.press("do:form:agent/0")
+        until("Hermes has it", lambda: "atlas" in profiles(), 40)
+        screen.sees("it is gone to", spot="atlas", home=False, setup="", agents=4, seconds=30)
+        assert (HOME / "profiles/atlas/SOUL.md").read_text() == "You are Atlas."
+        chat = begun(screen, "hello Atlas", "atlas")
+        until("it answers", lambda: busy(chat, "atlas") == "idle", 30)
+        screen.shot("2-atlas", 1)
+        at_setup(screen, "atlas", "self")
+        screen.shot("3-self")
+        screen.press("field:form:soul")
+        screen.key("Ctrl", "End")
+        screen.write(" Be brief.")
+        screen.press("do:form:soul/0")
+        until("it is told how to be", lambda: (HOME / "profiles/atlas/SOUL.md").read_text() == "You are Atlas. Be brief.")
+        screen.press("field:form:name")
+        screen.key("Ctrl", "a")
+        screen.write("Globe")
+        screen.press("do:form:name/0")
+        until("it has another name", lambda: "globe" in profiles() and "atlas" not in profiles(), 40)
+        screen.sees("and is followed", spot="globe", seconds=40)
+        at_setup(screen, "globe", "self")
+        for _ in range(8):
+            screen.key("PageDown")
+        screen.wheel(40)
+        screen.press("do:delete/0")
+        screen.shot("4-doubt")
+        screen.press("sure")
+        until("it is gone", lambda: "globe" not in profiles(), 60)
+        screen.sees("and the others are there", home=True, agents=3, setup="", seconds=20)
+
+
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "rules", "recalls", "recruits",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
-       "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud"]
+       "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud"]
 # While these run, nothing else can.
-ALONE = ["homes", "remembers", "returns"]
+ALONE = ["homes", "remembers", "returns", "recruits"]
+

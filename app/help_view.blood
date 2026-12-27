@@ -1,7 +1,7 @@
 /// All keys on one sheet.
 namespace khorne
 
-const KEYS: [(str, [(str, str); 8]); 3] = [
+const KEYS: [(str, [(str, str); 9]); 3] = [
     ("Go somewhere", [
         ("Ctrl K", "Find a chat, a message, a command")
         ("Ctrl F", "Find in the list of chats")
@@ -11,6 +11,7 @@ const KEYS: [(str, [(str, str); 8]); 3] = [
         ("PgUp PgDn", "Move through the chat")
         ("Ctrl B", "Hide or show the list of chats")
         ("Ctrl E", "Changes, files and a terminal")
+        ("Ctrl I", "Skills and setup of the agent")
     ])
     ("Write", [
         ("Ctrl N", "New chat")
@@ -21,16 +22,18 @@ const KEYS: [(str, [(str, str); 8]); 3] = [
         ("Ctrl M", "Choose another model")
         ("Ctrl Z", "Undo, Ctrl Shift Z does it again")
         ("Esc", "Stop the agent, or leave what is open")
+        ("Ctrl A", "Select all of it")
     ])
     ("Everything else", [
         ("Ctrl C", "Copy what is selected")
         ("Ctrl +", "Make everything bigger")
         ("Ctrl −", "Make everything smaller")
-        ("F1", "This sheet")
+        ("Ctrl 0", "All agents at once")
         ("Ctrl Q", "Quit")
         ("Right click", "What can be done with a chat")
         ("Two clicks", "Select a word, three a paragraph")
         ("Ctrl ,", "Settings")
+        ("F1", "This sheet")
     ])
 ]
 

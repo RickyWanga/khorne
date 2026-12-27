@@ -99,7 +99,7 @@
      if (drive_ticks && now >= s->next_tick_ns) {
          push(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
          s->next_tick_ns = now + TICK_NS;
-@@ -2106,6 +2111,20 @@
+@@ -2106,6 +2111,21 @@
      return 1uLL;
  }
  
@@ -117,10 +117,11 @@
 +    BORROW_SHELL(s, host);
 +    return s && s->kind == UI_SURFACE_WAYLAND ? wayland_window_op(s, op) : 0u;
 +}
++uint64_t blood_ui_open_maximized(uint64_t on) { wayland_open_maximized(on != 0u); return 1u; }
  uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
  uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
      return blood_linux_post_event(host, kind, mods, a, b);
-@@ -2241,11 +2260,13 @@
+@@ -2241,11 +2261,13 @@
      if (scale_milli > 1600uLL) scale_milli = 1600uLL;
      float next_ui = (float)scale_milli / 1000.0f;
      if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1u;
@@ -134,13 +135,14 @@
      return 1u;
  }
  
-@@ -2578,6 +2599,9 @@
+@@ -2578,6 +2600,10 @@
  uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
      (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
  }
 +uint64_t blood_ui_window_frame(uint64_t host, uint64_t pt) { (void)host; (void)pt; return 0u; }
 +uint64_t blood_ui_window_state(uint64_t host) { (void)host; return 0u; }
 +uint64_t blood_ui_window_op(uint64_t host, uint64_t op) { (void)host; (void)op; return 0u; }
++uint64_t blood_ui_open_maximized(uint64_t on) { (void)on; return 0u; }
  uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
  uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
      return blood_linux_post_event(host, kind, mods, a, b);
@@ -164,7 +166,7 @@
  #ifndef UI_LINUX_A11Y_ENABLED
  #define UI_LINUX_A11Y_ENABLED 0
  #endif
-@@ -147,6 +158,11 @@
+@@ -147,6 +158,12 @@
      struct wp_cursor_shape_manager_v1 *cur_mgr;
      struct wp_cursor_shape_device_v1 *cur_dev;
      uint32_t              cur_kind;
@@ -173,10 +175,11 @@
 +    uint32_t              pending_state; // UI_STATE_* of the configure on its way
 +    uint32_t              top_state;     // ... and of the last one acked
 +    int32_t               frame_pt;      // room for the shadow around the window, in points
++    uint32_t              back_w, back_h; // how large it gets when it was opened maximized and is not anymore
      uint32_t              ptr_serial;
      bool                  ptr_inside;
      bool                  ptr_down;
-@@ -185,6 +201,14 @@
+@@ -185,6 +202,14 @@
      bool                  acked_full; // the last acked configure was fullscreen
      double                ptr_x, ptr_y;
      bool                  axis_fine;
@@ -191,11 +194,12 @@
  
      // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
      struct xkb_context   *xkb_ctx;
-@@ -325,6 +349,10 @@
+@@ -325,6 +350,11 @@
  UI_LINUX_INTERNAL bool     wayland_frame_ready(LinuxShell *s);
  UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s);
  UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
 +// khorne: a window that draws its own frame.
++UI_LINUX_INTERNAL void wayland_open_maximized(bool on);
 +UI_LINUX_INTERNAL uint64_t wayland_window_frame(LinuxShell *s, uint64_t pt);
 +UI_LINUX_INTERNAL uint64_t wayland_window_state(const LinuxShell *s);
 +UI_LINUX_INTERNAL uint64_t wayland_window_op(LinuxShell *s, uint64_t op);
@@ -477,7 +481,7 @@
      }
  }
  static void top_close(void *d, struct xdg_toplevel *t) {
-@@ -739,15 +803,48 @@
+@@ -739,15 +803,61 @@
      return pt < 1L ? 1u : (pt > 16384L ? 16384u : (uint32_t)pt);
  }
  
@@ -505,14 +509,21 @@
 +// khorne: after a change of scale the window is as big on the screen as it was, with room for fewer or more points.
 +static void wayland_keep_size(LinuxShell *s, float before) {
 +    float m = 2.0f * (float)wayland_frame(s), by = before / ui_scale_of(s);
++    s->back_w = (uint32_t)lroundf((float)s->back_w * by);
++    s->back_h = (uint32_t)lroundf((float)s->back_h * by);
 +    set_size(s, (uint32_t)lroundf(((float)s->w_pt - m) * by + m), (uint32_t)lroundf(((float)s->h_pt - m) * by + m));
 +    wayland_apply_frame(s);
 +}
++
++// khorne: whether the next window comes up maximized. Asked for only once it is there, it would be seen to jump.
++static bool open_maximized;
++UI_LINUX_INTERNAL void wayland_open_maximized(bool on) { open_maximized = on; }
 +
  static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
      LinuxShell *s = d;
      xdg_surface_ack_configure(xs, ser);
 +    bool other = s->top_state != s->pending_state;
++    bool shrinks = (s->top_state & UI_STATE_MAXIMIZED) && !(s->pending_state & UI_STATE_MAXIMIZED);
 +    s->top_state = s->pending_state;
      // Only a change is news: a configure sent before a fullscreen request repeats the old state.
      if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
@@ -521,13 +532,32 @@
 -        set_size(s, wayland_points(s, s->pending_w), wayland_points(s, s->pending_h));
 +        uint32_t m = 2u * (uint32_t)wayland_frame(s);
 +        set_size(s, wayland_points(s, s->pending_w) + m, wayland_points(s, s->pending_h) + m);
++    }
++    if (shrinks && s->back_w > 0u) {
++        // The compositor never saw it at another size, so what it proposes means nothing.
++        uint32_t m = 2u * (uint32_t)wayland_frame(s);
++        set_size(s, s->back_w + m, s->back_h + m);
++        s->back_w = s->back_h = 0u;
      }
 +    wayland_apply_frame(s);
 +    if (other) ui_linux_request_repaint(s);
  }
  static const struct xdg_surface_listener surf_l = { .configure = surf_configure };
  
-@@ -1285,6 +1382,45 @@
+@@ -1004,6 +1114,12 @@
+     xdg_toplevel_set_app_id(s->xdg_top, app_id);
+     toplevel_min_size(s);
+     if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
++    if (open_maximized) {
++        xdg_toplevel_set_maximized(s->xdg_top);
++        s->back_w = s->w_pt;
++        s->back_h = s->h_pt;
++        open_maximized = false;
++    }
+     if (s->deco_mgr) {
+         s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(s->deco_mgr, s->xdg_top);
+         if (s->deco) {
+@@ -1285,6 +1401,45 @@
      if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
  }
  

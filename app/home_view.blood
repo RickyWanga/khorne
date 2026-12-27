@@ -10,7 +10,7 @@ fn home_page(mut v: ui.View<Msg>, s: State, k: Ink) {
         for i in 0..if k.loud { 0 } else { s.desk.book.shelves.len() } {
             let (x, y) = ((i % per).to_f32() * w, top + (i / per).to_f32() * h)
             // All of it leads to the agent, but for what lies on it.
-            sized(mut v, "cell$i", x, y, w, h) { mut v => v.on_click(.Enter { shelf: i }) }
+            alive(mut v, "cell$i", x, y, w, h, .Enter { shelf: i }) { move e => what_with(e, i) }
             if i % per > 0 { sized(mut v, "line$i", x, y + 22.0, 1.0, h - 48.0) { mut v => v.rect("line", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) } }
             let edge = std.num.clamp(w * 0.083, 18.0, 40.0)
             let high = legend_high(h)
@@ -32,6 +32,8 @@ priv fn legend(mut v: ui.View<Msg>, s: State, i: u64, w: f32, roomy: bool, k: In
             v.text("word", x.word, v.style(words(14.4, STRONG, tone)))
             if x.time.len() > 0 { v.text("time", x.time, v.style(words(14.4, MEDIUM, tone.scale_alpha(0.8)))) }
             if x.mood is .Away { spinner(mut v, "wait", 12.0, tone) }
+            v.space()
+            to_setup(mut v, i, k.faint, k.bright)
         }
         about(mut v, x, k)
         if !roomy { return }
@@ -53,6 +55,15 @@ priv fn legend(mut v: ui.View<Msg>, s: State, i: u64, w: f32, roomy: bool, k: In
                 }
             }
         }
+    }
+}
+
+/// The way to where an agent is set up.
+fn to_setup(mut v: ui.View<Msg>, i: u64, color: ui.Color, bright: ui.Color) {
+    v.row("arms", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(.Arm { shelf: i })
+        icon(mut v, "icon", .Gear, 13.0, color)
+        v.text("text", "Setup", v.style(ui.Style { hover_color: .Some(bright), inherit_hover: true, ..words(SMALL + 0.3, PLAIN, color) }))
     }
 }
 

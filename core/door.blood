@@ -27,7 +27,7 @@ priv struct Inquiry<P> { protocol: u64 = 1, id: u64 = 1, verb: str, params: P }
 priv struct Resolve { home: str }
 
 @derive(std.Json)
-priv struct Admit { profile_id: str, instance_id: str, purpose: str = "interactive" }
+priv struct Admit { profile_id: str, instance_id: str, purpose: str }
 
 @derive(std.Json)
 priv struct Answer {
@@ -51,9 +51,26 @@ priv struct Endpoint {
 @derive(std.Json)
 priv struct Ticket { ticket: str, profile_id: str, instance_id: str }
 
+/// Lets one request in to where agents are looked after, within half a minute.
+pub struct Pass { pub port: u16, pub ticket: str }
+
 /// The gateway for the agent whose folder is `home`. `root` is Hermes' own folder, whose gateway may
 /// serve all agents.
 pub fn knock(home: str, root: str) -> Door needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Shut } {
+    let (place, e) = gateway_of(home, root)?
+    let (host, port, path) = address(e.ws_url) ?? fail .Odd { why: "the gateway's address is not on this machine" }
+    Door { host, port, path, protocol: e.ws_protocol.clone(), ticket: "${e.ticket_protocol_prefix}${admitted(place, e, "interactive")?}" }
+}
+
+/// The same for a single request; `purpose` says what it is good for.
+pub fn pass_for(home: str, root: str, purpose: str) -> Pass needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Shut } {
+    let (place, e) = gateway_of(home, root)?
+    let (_, port, _) = address(e.ws_url) ?? fail .Odd { why: "the gateway's address is not on this machine" }
+    Pass { port, ticket: admitted(place, e, purpose)? }
+}
+
+/// The socket of the gateway that serves the agent in `home`, and what it says of itself.
+priv fn gateway_of(home: str, root: str) -> (str, Endpoint) needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Shut } {
     for place in places(home, root) {
         let answer: Resolved = match try ask<Resolve, Resolved>(place, "resolve-profile", Resolve { home: home.clone() }) {
             .Ok(r) => r.clone()
@@ -64,12 +81,15 @@ pub fn knock(home: str, root: str) -> Door needs { std.sys.Fs, std.sys.Net, std.
         if answer.state == "absent" { continue }
         let .Some(e) = answer.endpoint else { fail .Refused { why: answer.message ?? "the gateway is ${answer.state}" } }
         if !answer.attachable { fail .Refused { why: answer.message ?? "the gateway is ${answer.state}" } }
-        let t: Ticket = ask(place, "session-ticket", Admit { profile_id: e.profile_id.clone(), instance_id: e.instance_id.clone() })?
-        if t.profile_id != e.profile_id || t.instance_id != e.instance_id { fail .Odd { why: "the ticket is for another agent" } }
-        let (host, port, path) = address(e.ws_url) ?? fail .Odd { why: "the gateway's address is not on this machine" }
-        return Door { host, port, path, protocol: e.ws_protocol.clone(), ticket: "${e.ticket_protocol_prefix}${t.ticket}" }
+        return (place.clone(), e.clone())
     }
     fail .Absent
+}
+
+priv fn admitted(place: str, e: Endpoint, purpose: str) -> str needs { std.sys.Net, std.sys.Unix } fails { Shut } {
+    let t: Ticket = ask(place, "session-ticket", Admit { profile_id: e.profile_id.clone(), instance_id: e.instance_id.clone(), purpose: purpose.clone() })?
+    if t.profile_id != e.profile_id || t.instance_id != e.instance_id { fail .Odd { why: "the ticket is for another agent" } }
+    t.ticket
 }
 
 /// The control sockets to try, in order: the agent's own, then the one of `root`.

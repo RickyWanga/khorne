@@ -1,0 +1,422 @@
+/// Setting up an agent: which of its pages is open, what is filled in there, and what Hermes is to be asked for it.
+/// What the pages say is decided in core/pages.blood; they are drawn in setup_view.blood.
+namespace khorne
+
+/// The page that is open.
+pub struct Setup {
+    pub w: hermes.View_ = hermes.View_ {}
+    /// The agent it is about; empty for one that is still to be made.
+    pub agent: str = ""
+    pub slats: Vec<hermes.Slat> = Vec.new()
+    pub list: ui.VList = empty_list()
+    pub eased: f32 = 0.0
+    /// The field with many lines, and what is written in it.
+    pub pad: str = ""
+    pub text: hermes.Draft = hermes.Draft.new()
+    /// Whose fields were filled in with what is known.
+    priv filled: str = ""
+    /// A file was opened beside it, and whether something was open there before.
+    priv showed: bool = false
+    priv beside: bool = false
+    priv sought: u64 = 0
+    /// The agent could be reached when that was last looked at.
+    priv up: bool = true
+}
+
+/// Which armory is that of `agent`. There is one for everybody who was ever looked at.
+priv fn State.armory_at(mut s: State, agent: str) -> u64 {
+    if s.armories.find_index(|a| a.agent == agent) is .Some(i) { return i }
+    s.armories.push(hermes.Armory { agent: agent.clone() })
+    s.armories.len() - 1
+}
+
+pub fn State.armory(s: State, agent: str) -> Option<u64> { s.armories.find_index(|a| a.agent == agent) }
+
+/// Has something asked or changed about an agent.
+fn State.chore(mut s: State, agent: str, c: hermes.Chore) {
+    // What is not an agent yet is made by the first one.
+    let shelf = s.desk.book.shelf(agent) ?? if agent.len() == 0 && s.desk.book.shelves.len() > 0 { 0 } else { return }
+    let i = s.armory_at(agent)
+    if s.armories[i].begin(c) { s.quests.push(hermes.Quest { agent: agent.clone(), home: s.desk.book.shelves[shelf].agent.home.clone(), chore: c.clone() }) }
+}
+
+/// Opens a page of the agent that is looked at.
+fn State.open_setup(mut s: State, part: hermes.Part) {
+    let host = s.desk.host()
+    if host >= s.desk.book.shelves.len() { return }
+    if s.at_home() { s.on(.Enter { shelf: host }) }
+    s.put_away()
+    s.setup = .Some(Setup { w: hermes.View_ { part }, agent: s.desk.book.shelves[host].agent.name.clone() })
+    s.peek = .None
+    s.drawer = false
+    s.read_page()
+    // How much there is of everything stands next to the names of the pages.
+    for c in [hermes.Chore.Skills, .Plugins, .Tools, .Servers, .Routines] { s.read_once(c) }
+    s.aim = .Sieve
+}
+
+priv fn State.read_once(mut s: State, c: hermes.Chore) {
+    let .Some(x) = s.setup else { return }
+    let agent = x.agent.clone()
+    if !(s.armory(agent) is .Some(i) && s.armories[i].is_known(c)) { s.chore(agent, c) }
+}
+
+fn State.close_setup(mut s: State) {
+    if s.setup.is_none() { return }
+    // What was looked at because of it is of no use beside a chat.
+    s.put_away()
+    s.setup = .None
+    s.aim = .Writer
+}
+
+/// Shows a file beside the page.
+priv fn State.lay_out(mut s: State, path: str) {
+    let open = s.bench.open
+    s.with_setup { mut x =>
+        if !x.showed { x.beside = open }
+        x.showed = true
+    }
+    s.bench.look(path, "")
+}
+
+/// Puts it away again, and leaves everything there as it was. False when there is none.
+priv fn State.put_away(mut s: State) -> bool {
+    let .Some(x) = s.setup else { return false }
+    if !x.showed { return false }
+    let (there, beside) = (s.bench.open && s.bench.has_doc(), x.beside)
+    if s.bench.has_doc() { s.bench.close() }
+    s.bench.open = beside && s.bench.open
+    s.with_setup { mut x => x.showed = false }
+    there
+}
+
+/// The page on which a new agent is made.
+fn State.open_birth(mut s: State) {
+    if s.desk.book.shelves.len() == 0 { return }
+    s.setup = .Some(Setup { w: hermes.View_ { part: .Person, adding: true } })
+    s.peek = .None
+    s.aim = .Sieve
+}
+
+/// Whether a new agent is being made.
+pub fn State.is_birth(s: State) -> bool { s.setup is .Some(x) && x.agent.len() == 0 }
+
+/// Reads what the open page needs.
+priv fn State.read_page(mut s: State) {
+    let .Some(x) = s.setup else { return }
+    let (agent, needs) = (x.agent.clone(), x.w.needs())
+    if agent.len() > 0 { for c in needs { s.chore(agent, c) } }
+}
+
+fn State.with_setup(mut s: State, change: |mut Setup| -> ()) {
+    let .Some(x) = std.mem.take(mut s.setup) else { return }
+    change(mut x)
+    s.setup = .Some(move x)
+}
+
+/// Changes the text that is being written: a message, or a field with many lines.
+fn State.pen(mut s: State, change: |mut hermes.Draft| -> ()) {
+    if !(s.setup is .Some(x) && x.pad.len() > 0) { return change(mut s.draft) }
+    s.with_setup { mut x =>
+        change(mut x.text)
+        x.w.fill(x.pad, x.text.text)
+    }
+}
+
+/// What is selected of it.
+fn State.penned(s: State) -> str { if s.setup is .Some(x) && x.pad.len() > 0 { x.text.selected() } else { s.draft.selected() } }
+
+/// Fills in a field.
+fn State.fill(mut s: State, key: str, text: str) {
+    s.with_setup { mut x =>
+        x.w.fill(key, text)
+        if key == x.pad { x.text.set(text) }
+    }
+    s.forget_trouble(key)
+}
+
+/// What was missing in a form is no trouble anymore once somebody writes in it.
+priv fn State.forget_trouble(mut s: State, key: str) {
+    let .Some(x) = s.setup else { return }
+    let (agent, slats) = (x.agent.clone(), [y.key.clone() for y in x.slats if y.trouble.len() > 0 && (y.kind is .Buttons | .Field)])
+    if s.armory(agent) is .Some(i) { s.armories[i].troubles.retain(|t| !(slats.contains(t.0) && (t.0 == key || t.0.starts_with("form:")))) }
+}
+
+/// Another filter, or other words to look for.
+fn State.sieve(mut s: State, text: str) {
+    let turn: u64 = 0
+    let looks = false
+    s.with_setup { mut x =>
+        x.w.query = text.clone()
+        let _ = x.list.scroll_to(0)
+        x.sought += 1
+        turn = x.sought
+        looks = x.w.part is .Skills && x.w.adding && text.trim().len() >= 2
+    }
+    // Others are only asked once somebody has stopped typing.
+    if looks { s.later.push((450, .Sought { turn })) }
+}
+
+fn State.seek_skills(mut s: State, turn: u64) {
+    let .Some(x) = s.setup else { return }
+    if x.sought != turn || !x.w.adding || !(x.w.part is .Skills) { return }
+    let (agent, query) = (x.agent.clone(), x.w.query.trim())
+    if query.len() >= 2 { s.chore(agent, .SkillSearch { query }) }
+}
+
+/// Moves the page. With `ease` it glides there.
+fn State.comb(mut s: State, by: f32, ease: bool) {
+    s.with_setup { mut x =>
+        let was = x.list.offset()
+        let _ = x.list.scroll_by(by)
+        if ease { x.eased += points(x.list.offset() - was) }
+    }
+}
+
+/// Whether the keys are in one of the fields of the page.
+fn State.is_filled_in(s: State, at: ui.Id) -> bool {
+    let .Some(x) = s.setup else { return false }
+    let list = slats_id(s)
+    for n in 0..x.slats.len() {
+        let row = list.child("slat").index(n)
+        if x.slats[n].kind is .Field && row.child("field").child("line").child("box").child("field") == at { return true }
+        if x.slats[n].kind is .Pad && row.child("pad").child("box").child("writer") == at { return true }
+    }
+    false
+}
+
+/// One step back: out of what is opened, out of a search, and in the end out of the page.
+fn State.step_out(mut s: State) {
+    if s.setup.is_none() { return }
+    if s.is_birth() { return s.close_setup() }
+    if s.put_away() { return }
+    let .Some(x) = s.setup else { return }
+    if x.w.open.len() > 0 || x.w.adding { s.deed(.Open { key: "" }) } else if x.w.query.len() > 0 { s.sieve("") } else { s.close_setup() }
+}
+
+/// Does what was pressed on a page.
+fn State.deed(mut s: State, d: hermes.Deed) {
+    let .Some(x) = s.setup else { return }
+    let agent = x.agent.clone()
+    match d {
+        .Do { chore } => s.chore(agent, chore)
+        .Ask { title, text, yes, chore } => s.on(.Doubt { what: .Some(.Chore { title: title.clone(), text: text.clone(), yes: yes.clone(), agent, chore: chore.clone() }) })
+        .Open { key } => {
+            let known = if s.armory(agent) is .Some(i) { s.armories[i].filled(x.w.part, key) } else { Vec.new() }
+            // A key is put in right where it stands; anything else is another page.
+            let here = key.starts_with("key:") || x.w.open.starts_with("key:")
+            s.with_setup { mut x =>
+                x.w.open = key.clone()
+                x.w.adding = false
+                x.w.fields = known.clone()
+                x.pad = ""
+                if !here {
+                    x.w.query = ""
+                    let _ = x.list.scroll_to(0)
+                }
+            }
+            if here { return }
+            s.read_page()
+            s.aim = .Sieve
+        }
+        .Add { on } => {
+            let query = x.w.query.clone()
+            s.with_setup { mut x =>
+                x.w.adding = on
+                x.w.open = ""
+                x.w.fields.clear()
+                x.pad = ""
+                let _ = x.list.scroll_to(0)
+            }
+            s.read_page()
+            s.sieve(if on { query } else { "" })
+            s.aim = .Sieve
+        }
+        .Hand { form } => {
+            if agent.len() == 0 { return s.bring_forth() }
+            let .Some(i) = s.armory(agent) else { return }
+            match s.armories[i].handed(form, x.w) {
+                .Ok(c) => s.chore(agent, c)
+                .Err(why) => {
+                    let row = hermes.row_of_form(form)
+                    s.armories[i].troubles.retain(|t| t.0 != row)
+                    s.armories[i].troubles.push((row, why.clone()))
+                }
+            }
+        }
+        .Fill { key, text } => s.fill(key, text)
+        .Show { path } => {
+            let home = if s.desk.book.shelf(agent) is .Some(i) { s.desk.book.shelves[i].agent.home.clone() } else { "" }
+            s.lay_out(if path.starts_with("~") { "$home/${path[1..path.len()]}" } else { path })
+        }
+        .Browse { url } => s.bench.errands.push(.Launch { path: url.clone() })
+        .Copy { key, text } => {
+            s.on(.CopyText { key: key.clone(), text: text.clone() })
+            s.say_shortly("Copied")
+        }
+        .Choose => {
+            s.desk.relearn(agent, true)
+            s.on(.Models)
+            s.lasting = true
+        }
+        .Turn { part } => s.open_setup(part)
+        .All => s.with_setup { mut x => x.w.all = true }
+    }
+}
+
+/// Has a new agent made of what was filled in.
+priv fn State.bring_forth(mut s: State) {
+    let .Some(x) = s.setup else { return }
+    let name = hermes.as_agent_name(x.w.field("birth.name"))
+    let i = s.armory_at("")
+    s.armories[i].troubles.clear()
+    let why: str = if name.len() == 0 { "It needs a name, with letters from a to z or digits in it." } else if s.desk.book.shelf(name).is_some() { "There is one called $name already." } else { "" }
+    if why.len() > 0 { return s.armories[i].troubles.push(("form:agent", why)) }
+    let like = x.w.field("birth.like")
+    let c: hermes.Chore = .Create { name, about: x.w.field("birth.about").trim(), soul: x.w.field("birth.soul").trim(), like: if like == "-" { "" } else if like.len() > 0 { like } else { "default" } }
+    s.chore("", c)
+}
+
+/// The lines of that page.
+priv fn State.birth_slats(s: State, x: Setup) -> Vec<hermes.Slat> {
+    let like = x.w.field("birth.like")
+    let name = hermes.as_agent_name(x.w.field("birth.name"))
+    let all: Vec<hermes.Button> = [hermes.Button { text: "${hermes.short_name(y.agent.title)}", deed: .Fill { key: "birth.like", text: y.agent.name.clone() } } for y in s.desk.book.shelves]
+    all.push(hermes.Button { text: "Nobody", deed: .Fill { key: "birth.like", text: "-" } })
+    let c: hermes.Chore = .Create { name: "", about: "", soul: "", like: "" }
+    let (busy, trouble) = if s.armory("") is .Some(i) { (s.armories[i].is_busy(c.row()), if s.armories[i].troubles.len() > 0 { s.armories[i].troubles[0].1.clone() } else { "" }) } else { (false, "") }
+    [
+        hermes.Slat { kind: .Field, key: "birth.name", title: "What it is called", about: "Atlas", note: if name.len() > 0 && name != x.w.field("birth.name").trim() { "Its folder will be called $name" } else { "" } }
+        hermes.Slat { kind: .Field, key: "birth.about", title: "What it is for", about: "Plans trips, and finds the trains for them", note: "The other agents read this to know whom to ask." }
+        hermes.Slat { kind: .Chips, key: "birth.like", title: "Whom it takes after", note: if like.len() > 0 { like } else { "default" }, buttons: all }
+        hermes.Slat { kind: .Pad, key: "birth.soul", title: "How it should be", about: "You are Atlas. You plan trips by train, and you never book anything without asking.", note: "It reads this before every chat. Left empty, it is like the one it takes after." }
+        hermes.Slat { kind: .Buttons, key: "form:agent", busy, trouble, buttons: [hermes.Button { text: "Call it to arms", deed: .Hand { form: "agent" }, first: true }, hermes.Button { text: "Cancel", deed: .Turn { part: .Skills } }] }
+    ]
+}
+
+/// How high a line is likely to be, until it was drawn.
+priv fn guess(x: hermes.Slat) -> f32 { match x.kind { .Head => 48.0, .Row => if x.about.len() > 0 { 58.0 } else { 44.0 }, .Field => 100.0, .Pad => 236.0, .Chips => 84.0, .Text => 46.0, .Buttons => 58.0, .Figures => 128.0, .Wait => 64.0 } }
+
+/// Brings the open page in line with what is known. To be called before drawing.
+fn State.arrange_setup(mut s: State) {
+    let .Some(x) = s.setup else { return }
+    let host = s.desk.host()
+    if x.agent.len() > 0 {
+        if host >= s.desk.book.shelves.len() || s.at_home() { return s.close_setup() }
+        // Somebody went on to another agent: the same page of that one.
+        if s.desk.book.shelves[host].agent.name != x.agent {
+            let part = x.w.part
+            return s.open_setup(part)
+        }
+    }
+    let i = s.armory_at(x.agent)
+    if x.agent.len() > 0 {
+        let shelf = s.desk.book.shelves[host]
+        s.armories[i].title = hermes.short_name(shelf.agent.title)
+        s.armories[i].is_first = shelf.agent.is_default
+        s.armories[i].mind = if shelf.own.model.len() > 0 { shelf.own.clone() } else { hermes.Fit { model: shelf.agent.model.clone() } }
+    }
+    // As soon as it is back the page is read again.
+    let (agent, was_up) = (x.agent.clone(), x.up)
+    let up = agent.len() == 0 || s.desk.book.shelves[host].reach is .Up
+    if up != was_up {
+        s.with_setup { mut x => x.up = up }
+        if up {
+            s.armories[i].forgive()
+            s.read_page()
+        }
+    }
+    let a = s.armories[i]
+    let .Some(x) = s.setup else { return }
+    // What is known already stands in the fields when they are first seen.
+    if x.w.part is .Person && x.agent.len() > 0 && x.filled != x.agent && a.is_known(.Soul) && a.is_known(.About) {
+        let known = a.filled(.Person, "")
+        s.with_setup { mut x =>
+            x.filled = x.agent.clone()
+            x.w.fields = known.clone()
+            x.pad = ""
+        }
+    }
+    let .Some(x) = s.setup else { return }
+    let slats = if x.agent.len() == 0 { s.birth_slats(x) } else { s.armories[i].page(x.w, s.desk.book.now) }
+    let pad = if slats.find_index(|y| y.kind is .Pad) is .Some(n) { slats[n].key.clone() } else { "" }
+    let new = slats != x.slats
+    s.with_setup { mut x =>
+        if pad != x.pad {
+            x.pad = pad.clone()
+            x.text = hermes.Draft.new()
+            x.text.set(x.w.field(pad))
+            x.text.go(.Start, false)
+        }
+        if new {
+            // Lines that were there keep their height, so that nothing jumps.
+            let heights = [if x.slats.find_index(|y| y.key == z.key && y.kind == z.kind) is .Some(n) && n < x.list.len() { x.list.rows.height(n) } else { ui.engine.units(guess(z)) } for z in slats]
+            let (at, view) = (x.list.offset(), x.list.view)
+            x.list = ui.VList.from(slats.len() + 8, 0, heights, [false for _ in slats], 600.0, 300.0)
+            x.list.view = view
+            let _ = x.list.scroll_to(at)
+            x.slats = slats.clone()
+        }
+    }
+    if new { s.epoch += 1 }
+}
+
+/// Takes in what Hermes says about an agent.
+fn State.hear_squire(mut s: State, b: hermes.Brought) {
+    let .Some(i) = s.armory(b.agent) else { return }
+    let next = s.armories[i].end(b.chore, b.outcome, b.over)
+    // An agent that was made is somebody from now on.
+    for c in next { s.chore(b.agent, c) }
+    let went_well = !(b.outcome is .Failed { .. })
+    match b.outcome {
+        // Where to sign in is a page of the web.
+        .SignIn(x) => if x.url.len() > 0 { s.bench.errands.push(.Launch { path: x.url.clone() }) }
+        .Sample { text, .. } => if s.setup.is_some() { s.lay_out(text) }
+        .Created { name } => {
+            s.close_setup()
+            s.expected = .Some(name.clone())
+            s.desk.recount()
+        }
+        _ => {}
+    }
+    if !went_well || !b.over { return }
+    // Which models there are to choose from, and which commands, comes from what it is set up with.
+    match b.chore {
+        .KeySet { .. } | .KeyDrop { .. } | .MakerKey { .. } | .EndpointAdd { .. } | .EndpointRemove { .. } | .EndpointUse { .. } | .MindSet { .. } | .SignIn { .. } | .SignOut { .. } => s.desk.relearn(b.agent, true)
+        .SkillSwitch { .. } | .SkillAdd { .. } | .SkillRemove { .. } | .PluginSwitch { .. } | .PluginAdd { .. } | .PluginRemove { .. } => s.desk.relearn(b.agent, false)
+        _ => {}
+    }
+    // What was filled in is done with.
+    let here = s.setup is .Some(x) && x.agent == b.agent
+    match b.chore {
+        .ServerAdd { .. } | .EndpointAdd { .. } => if here && s.setup is .Some(x) && x.w.adding { s.deed(.Add { on: false }) }
+        .RoutineSave { .. } => if here { s.deed(.Open { key: "" }) }
+        .KeySet { .. } => if here { s.deed(.Open { key: "" }) }
+        .MakerKey { key, .. } => if here { s.fill("key:$key", "") }
+        .SignInCode { .. } => if here { s.fill("sign.code", "") }
+        .Rename { to } => {
+            // Hermes' first agent keeps its folder; of any other the folder has another name now, so it is somebody else.
+            if s.desk.book.shelf(b.agent) is .Some(n) && !s.desk.book.shelves[n].agent.is_default {
+                s.expected = .Some(to.clone())
+                s.close_setup()
+            } else { s.with_setup { mut x => x.filled = "" } }
+            s.desk.recount()
+        }
+        .Delete => {
+            s.close_setup()
+            s.armories.retain(|a| a.agent != b.agent)
+            s.on(.Home)
+            s.desk.recount()
+        }
+        _ => {}
+    }
+    if b.chore is .SoulSet { .. } | .AboutSet { .. } | .Rename { .. } { s.say_shortly("Saved") }
+}
+
+/// Goes to an agent that was only just made, or has got another name, as soon as it is there.
+fn State.greet_expected(mut s: State) {
+    let .Some(name) = s.expected else { return }
+    let .Some(i) = s.desk.book.shelf(name) else { return }
+    s.expected = .None
+    s.on(.Enter { shelf: i })
+}

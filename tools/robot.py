@@ -16,6 +16,7 @@ ImageMagick.
 """
 import asyncio
 import contextlib
+import itertools
 import json
 import os
 import shutil
@@ -23,6 +24,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -325,6 +327,22 @@ def gateway(agent, *calls):
     return asyncio.run(run())
 
 
+def asks(path, method="GET", body=None, agent=""):
+    """One request to where agents are looked after, as khorne makes them."""
+    home = str(HOME / "profiles" / agent if agent else HOME)
+
+    def ask(verb, params):
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(str(HOME / "gateway.sock"))
+        s.sendall((json.dumps({"protocol": 1, "id": 1, "verb": verb, "params": params}) + "\n").encode())
+        return json.loads(s.makefile().readline())["result"]
+    e = ask("resolve-profile", {"home": home})["endpoint"]
+    t = ask("session-ticket", {"profile_id": e["profile_id"], "instance_id": e["instance_id"], "purpose": "native-http"})["ticket"]
+    q = urllib.request.Request(e["api_origin"] + path, method=method, data=None if body is None else json.dumps(body).encode(), headers={"X-Hermes-Gateway-Ticket": t, "Content-Type": "application/json"})
+    with urllib.request.urlopen(q, timeout=30) as f:
+        return json.loads(f.read() or b"null")
+
+
 def chats(agent=""):
     live, stored = gateway(agent, ("session.list", {"scope": "live", "picker": True}), ("session.list", {"scope": "stored", "picker": True}))
     return {c["session_id"]: c for c in stored["sessions"] + live["sessions"]}
@@ -351,6 +369,8 @@ def play(name):
         getattr(robot_scenarios, scenario)(screen)
     finally:
         screen.close()
+        # What a scenario has changed for others it puts right, however it went.
+        getattr(screen, "after", lambda: None)()
 
 
 def main(names):
@@ -370,7 +390,7 @@ def main(names):
     # Each takes a compositor and a window: a few at a time. Those that would disturb the others come last.
     alone = [n for n in names if n.partition(":")[0] in robot_scenarios.ALONE]
     with ThreadPoolExecutor(6) as pool:
-        for name, code, said in (*pool.map(run, [n for n in names if n not in alone]), *map(run, alone)):
+        for name, code, said in itertools.chain(pool.map(run, [n for n in names if n not in alone]), map(run, alone)):
             failed += code != 0
             print(f"{name}: {'ok' if code == 0 else 'FAILED'}\n{said.rstrip()}", flush=True)
     print(f"{len(names) - failed} of {len(names)} in {time.time() - began:.1f} s")

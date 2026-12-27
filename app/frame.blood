@@ -7,6 +7,8 @@ extern service Shell {
     fn frame(host: u64, pt: u64) -> u64 = "blood_ui_window_frame"
     fn state(host: u64) -> u64 = "blood_ui_window_state"
     fn op(host: u64, op: u64) -> u64 = "blood_ui_window_op"
+    /// The window that is opened next comes up maximized.
+    fn open_large(on: u64) -> u64 = "blood_ui_open_maximized"
     /// Draws an emoji into `out`, `px` by `px` pixels. 0 when no font here has it. See tools/ui-fonts.c.
     fn emoji(text: [u8], px: u64, mut out: [u8]) -> u64 = "blood_ui_emoji"
     /// Copies a file that is in the program into `out`, when it has room for it. Says how big it is.

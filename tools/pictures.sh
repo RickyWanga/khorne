@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the pictures of the readme anew, with made-up agents: assets/{home,loud,chat,banner}.webp and assets/social.jpg,
+# Makes the pictures of the readme anew, with made-up agents: assets/{home,loud,chat,setup,banner}.webp and assets/social.jpg,
 # which is for the settings of the repository on GitHub. Needs build/khorne (tools/build.sh --dev), ImageMagick, and
 # Chrome or Chromium for the banner.
 set -eu
@@ -15,6 +15,7 @@ shot() {
 shot home home
 shot home:loud loud
 shot beside:loud chat
+shot setup-skills setup
 browser=
 for b in google-chrome-stable google-chrome chromium chromium-browser brave; do command -v "$b" >/dev/null && { browser="$b"; break; }; done
 [ -n "$browser" ] || { echo "no Chrome or Chromium: the banner stays as it is" >&2; exit; }

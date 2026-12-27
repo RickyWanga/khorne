@@ -211,15 +211,27 @@ priv fn enclosures(mut v: ui.View<Msg>, s: State, k: Ink) {
     }
 }
 
-/// The text with its caret and selection.
-priv fn paper(mut v: ui.View<Msg>, s: State, hint: str, running: bool, pen: Pen, k: Ink) {
-    let d = s.draft
+/// A field with many lines on the page of an agent.
+fn pad(mut v: ui.View<Msg>, s: State, x: Setup, hint: str, width: f32, k: Ink) {
+    let pen = Pen { pt: BODY - 0.4, line: 22.0, pad: 6.0, width }
+    // However little is in it, it looks as if there was room for more.
+    v.stack("room", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) { _v => }
+    sheet_of_paper(mut v, s, x.text, hint, false, pen, 14, true, k)
+    let lines = hermes.visual(x.text.text, width - 2.0, |t| v.measure_text(t, font(pen.pt, PLAIN))).len()
+    if lines < 5 { v.spacer("rest", .Fill, .Fixed { pt: (5 - lines).to_f32() * pen.line }) }
+}
+
+/// The message with its caret and selection.
+priv fn paper(mut v: ui.View<Msg>, s: State, hint: str, running: bool, pen: Pen, k: Ink) { sheet_of_paper(mut v, s, s.draft, hint, running, pen, MOST, false, k) }
+
+/// A text that is being written. `most` lines of it are seen; with `many` a new one begins with Enter.
+priv fn sheet_of_paper(mut v: ui.View<Msg>, s: State, d: hermes.Draft, hint: str, running: bool, pen: Pen, most: u64, many: bool, k: Ink) {
     let f = font(pen.pt, PLAIN)
     let lines = hermes.visual(d.text, pen.width - 2.0, |x| mixed_width(mut v, x, f))
     let on = hermes.line_of(lines, d.caret)
     // The lines around the caret, when there are too many.
-    let first = if on >= MOST { on + 1 - MOST } else { 0 }
-    let end = std.num.min(lines.len(), first + MOST)
+    let first = if on >= most { on + 1 - most } else { 0 }
+    let end = std.num.min(lines.len(), first + most)
     // One line more on each side, for the arrow keys.
     let from = if first > 0 { first - 1 } else { 0 }
     let to = std.num.min(lines.len(), end + 1)
@@ -238,14 +250,14 @@ priv fn paper(mut v: ui.View<Msg>, s: State, hint: str, running: bool, pen: Pen,
             mixed_line(mut v, d.text[la..lb], 0.0, y, pen.line, f, k.bright)
         }
         if d.text.len() == 0 { line(mut v, hint, 3.0, pen.pad, pen.width, pen.line, f, k.faint) }
-        if s.focused {
+        if s.focused && many == s.setup.is_some() {
             let x = x_at(stops[on - from], d.caret)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, pen.pad + (on - first).to_f32() * pen.line + 2.0, 1.5, pen.line - 4.0), fill: k.glow })
         }
         for n in first..end { mixed_over(mut v, s, "$n", d.text[lines[n].0..lines[n].1], 0.0, pen.pad + (n - first).to_f32() * pen.line, pen.line, f) }
     }
-    let hinted = s.hints is .Some(h) && h.all.len() > 0
-    v.on_input { move e => if e.kind is .Wheel { .. } { rolled(e) } else if hinted && e.kind is .Key { key: .Up | .Down | .Enter | .Tab | .Escape, .. } { hint_key(e, s) } else { heard(move e, pen, lines, stops, from, first, end, on, d, running) } }
+    let hinted = !many && s.hints is .Some(h) && h.all.len() > 0
+    v.on_input { move e => if e.kind is .Wheel { dy, precise, .. } { if many { .Send(.Comb { by: if precise { dy } else { dy * 3.0 }, ease: !precise }) } else { rolled(e) } } else if hinted && e.kind is .Key { key: .Up | .Down | .Enter | .Tab | .Escape, .. } { hint_key(e, s) } else { heard(move e, pen, lines, stops, from, first, end, on, d, running, many) } }
 }
 
 /// A key while there are suggestions.
@@ -274,7 +286,7 @@ fn line_at(y: f32, pen: Pen, first: u64, end: u64) -> u64 {
 }
 
 /// What a key or click in the composer means. Messages rather than changes, as drawing changes nothing.
-priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Vec<Vec<(u64, f32)>>, from: u64, first: u64, end: u64, on: u64, d: hermes.Draft, running: bool) -> ui.Reply<Msg> {
+priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Vec<Vec<(u64, f32)>>, from: u64, first: u64, end: u64, on: u64, d: hermes.Draft, running: bool, many: bool) -> ui.Reply<Msg> {
     let m = e.mods
     match e.kind {
         .Focus => .Send(.Focus { on: true })
@@ -286,7 +298,7 @@ priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Ve
             .Send(if clicks >= 3 { .SelectAll } else if clicks == 2 { .SelectWord { at } } else { .Place { at, select: m.shift } })
         }
         .Key { key, .. } => match key {
-            .Enter => if m.shift || m.opt { .Send(.Write { text: "\n" }) } else { .Send(.Submit) }
+            .Enter => if m.shift || m.opt || many { .Send(.Write { text: "\n" }) } else { .Send(.Submit) }
             // It comes as a key only, never as text.
             .Space => .Send(.Write { text: " " })
             .Backspace => .Send(.Erase { back: if m.cmd { .WordLeft } else { .Left } })
@@ -303,7 +315,7 @@ priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Ve
             .Down => if on + 1 >= lines.len() { .Send(.Move { to: .End, select: m.shift }) } else {
                 .Send(.Place { at: nearest(stops[on + 1 - from], x_at(stops[on - from], d.caret)), select: m.shift })
             }
-            .Escape => if running { .Send(.Stop) } else { .Send(.Away) }
+            .Escape => if many { .Send(.StepOut) } else if running { .Send(.Stop) } else { .Send(.Away) }
             .Char { ch } => {
                 if !m.cmd { return .Pass }
                 if ch == 97 { .Send(.SelectAll) } else if ch == 99 { .Send(.Copy { cut: false }) } else if ch == 120 { .Send(.Copy { cut: true }) } else if ch == 118 { .Send(.Paste) } else if ch == 122 { .Send(if m.shift { .Redo } else { .Undo }) } else { .Pass }

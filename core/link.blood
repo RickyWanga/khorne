@@ -256,7 +256,7 @@ pub fn Link.due(l: Link) -> u64 {
 pub fn Link.tell(mut l: Link, o: Order) {
     match o {
         // These are for whoever owns the connection.
-        .Knock | .Launch => {}
+        .Knock | .Launch | .Farewell => {}
         .Open { chat, live } => if live {
             l.hold(chat)
             l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: false }, .Follow { chat: chat.clone() })
@@ -285,6 +285,7 @@ pub fn Link.tell(mut l: Link, o: Order) {
         }
         .Models => if !l.waits(.Models) { l.send("model.options", Empty {}, .Models) }
         .Commands => if !l.waits(.Commands) { l.send("commands.catalog", Empty {}, .Commands) }
+        .Agents => if l.main { l.send("profiles.list", Empty {}, .Agents) }
         .Command { chat, text, attached } => if attached { l.enter(chat, text) } else {
             l.hold(chat)
             l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Enter { chat: chat.clone(), text: text.clone() })

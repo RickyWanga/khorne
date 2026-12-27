@@ -69,7 +69,7 @@ pub fn demo(scene: str) -> Desk {
     }
     if scene == "one" { let _ = d.book.meet([d.book.shelves[0].agent.clone()]) }
     match scene {
-        "home" | "settings" | "help" | "many" | "many-settings" => {}
+        "home" | "settings" | "help" | "many" | "many-settings" | "birth" => {}
         "question" => {
             d.look(d.book.find("forge", "chat-100") ?? At { shelf: 1, chat: 0 })
             d.demo_question()
@@ -163,4 +163,77 @@ pub fn demo_said(query: str) -> Vec<Hit> {
         out.push(Hit { agent: agent.clone(), chat: chat.clone(), owner: "", row: 4, mine: false, text: "${text[0..at]}\u{1}${text[at..at + q.len()]}\u{2}${text[at + q.len()..text.len()]}", at: DEMO_NOW - i.to_i64() * DAY })
     }
     out
+}
+
+/// How a made-up agent is set up.
+pub fn demo_armory(agent: str, title: str) -> Armory {
+    let a = Armory { agent: agent.clone(), title: title.clone(), mind: Fit { model: "made-up-1", provider: "attic" } }
+    a.known = [.Skills, .SkillShop, .Plugins, .PluginShop, .Tools, .Makers { tool: "web" }, .Servers, .Routines, .Targets, .Accounts, .Keys, .Endpoints, .Rules, .Memory, .Soul, .About]
+    let skills: [(str, str, str, str, u64, bool); 17] = [
+        ("our-house-style", "How letters and pages of ours are to look: one idea a sentence, no headings without need.", "", "agent", 41, true)
+        ("backup-check", "Looks at last night's backup and says only what is odd about it.", "", "agent", 12, true)
+        ("trains", "Finds connections, compares prices, and knows which changes are too short.", "travel", "hub", 7, true)
+        ("invoices", "Reads an invoice, checks the sums and files it by date and sender.", "office", "hub", 3, true)
+        ("code-review", "Reads a change like a careful colleague: what breaks, what is missing, what can go.", "software", "bundled", 88, true)
+        ("release-notes", "Turns a list of commits into notes that people read.", "software", "bundled", 19, true)
+        ("find-the-regression", "Goes back through the history until the test turns green.", "software", "bundled", 6, true)
+        ("write-tests", "Tests that say what a thing should do, not how it does it.", "software", "bundled", 24, true)
+        ("spreadsheets", "Reads and writes tables with formulas that still work afterwards.", "office", "bundled", 9, true)
+        ("slides", "A talk as a few pages with little on them.", "office", "bundled", 0, false)
+        ("pdf", "Takes pages apart, puts them together and fills in forms.", "office", "bundled", 31, true)
+        ("minutes", "From a recording to who said what and who does what by when.", "office", "bundled", 14, true)
+        ("photo-dates", "Names pictures after the day they were taken on.", "home", "bundled", 5, true)
+        ("recipes", "What to cook from what is there, for how many there are.", "home", "bundled", 11, true)
+        ("heating", "Reads the meter, draws the curve, and says when something is off.", "home", "bundled", 2, false)
+        ("letters", "Letters to offices, with the right words and the date they have to be there by.", "writing", "bundled", 17, true)
+        ("second-reader", "Reads a text for the one who has never heard of it.", "writing", "bundled", 8, true)
+    ]
+    for (name, about, group, origin, times, on) in skills { a.skills.push(Skill { name: name.clone(), about: about.clone(), group: group.clone(), path: "/demo/skills/$name", origin: origin.clone(), times, on }) }
+    for (name, about, group, there) in [
+        ("garden-calendar", "What to sow, plant and cut this week, for where you live.", "home", false), ("moving-house", "Everything that has to be told, cancelled and carried, in the right order.", "home", false), ("tax-folder", "Collects over the year what the tax office wants in spring.", "office", true)
+        ("contracts", "Says in plain words what one signs, and what is unusual about it.", "office", false), ("crash-reports", "From a crash to the line it comes from.", "software", false), ("old-code", "Explains code nobody dares to touch, piece by piece.", "software", false), ("museum-day", "Which museums are open, what is on, and how to get there without a car.", "travel", false)
+    ] { a.skill_shop.push(Ware { id: "official/$group/$name", name: name.clone(), about: about.clone(), group: group.clone(), by: "official", trust: "builtin", there }) }
+    a.plugins = [
+        Plugin { name: "night-shift", about: "Lets long work wait for the hours when power is cheap.", version: "1.4.0", on: true, can_update: true, can_remove: true }
+        Plugin { name: "kitchen-display", about: "Shows what the agents are up to on the tablet in the kitchen.", version: "0.9.2", on: false, can_remove: true }
+        Plugin { name: "calendar", about: "Reads and writes the calendars of this computer.", on: true, ours: true }
+        Plugin { name: "disk-cleanup", about: "Clears away what the agent has left behind.", on: true, ours: true }
+        Plugin { name: "security-guidance", about: "Warns the agent when it is about to write code that lets strangers in.", on: true, ours: true }
+        Plugin { name: "web-search", about: "Searches the web through the maker you choose.", on: true, ours: true }
+        Plugin { name: "speech", about: "Reads answers aloud and listens.", on: false, ours: true }
+    ]
+    for (name, about, by, trust, brings) in [
+        ("Meter Reader", "Reads the numbers of power, gas and water meters from a picture.", "Hermes", "official", "2 tools"), ("Paper Mill", "Prints, scans and files on the machine in the hallway.", "Hermes", "official", "4 tools"), ("Tide Table", "High and low water for any harbor.", "Harbor Tools", "verified", "1 tool")
+        ("Bird Watch", "Knows the birds in the garden by their song.", "a-lark", "community", "3 tools, needs BIRDS_API_KEY"), ("Chess Clock", "Plays by letter, one move a day.", "rook-to-e4", "community", "2 tools")
+    ] { a.plugin_shop.push(Ware { id: folded(name).replace(" ", "-"), name: name.clone(), about: about.clone(), by: by.clone(), trust: trust.clone(), brings: brings.clone() }) }
+    for (name, label, tools, on, ready) in [
+        ("web", "Search the web", "web_search, web_extract", true, true), ("browser", "Use a browser", "browser_navigate, browser_click, browser_type, browser_snapshot", true, true), ("terminal", "Run commands", "terminal, process", true, true), ("file", "Read and write files", "read_file, write_file, patch, search_files", true, true)
+        ("image", "Draw pictures", "image_generate", true, false), ("speech", "Speak", "text_to_speech", false, true), ("memory", "Remember", "memory", true, true), ("delegation", "Hand work to others", "delegate_task", true, true), ("home", "Switch lights and heating", "ha_list_entities, ha_call_service", false, false)
+    ] { a.tools.push(Tool { name: name.clone(), label: label.clone(), tools: tools.split(", "), on, ready }) }
+    a.makers = [("web", [
+        Maker { name: "Lantern", about: "Finds pages and reads them, with a key of your own", badge: "free up to 1 000 a month", active: true, keys: [Key { name: "LANTERN_API_KEY", about: "Lantern key", url: "https://example.org/keys", is_set: true }] }
+        Maker { name: "Your own search", about: "A search engine that runs on one of your computers", badge: "free", state: "needs_keys", keys: [Key { name: "SEARCH_URL", about: "Its address", secret: false }] }
+        Maker { name: "Subscription", about: "Comes with a Hermes subscription", state: "needs_auth" }
+    ])]
+    a.servers = [
+        Server { name: "calendar", how: "npx -y calendar-server --read-write", tried: .Some(true), tools: [("list_events", "What is on, from one day to another"), ("add_event", "Puts something into the calendar"), ("move_event", "Moves it to another time"), ("delete_event", "Takes it out")], without: ["delete_event"] }
+        Server { name: "library", how: "https://library.example.org/mcp", remote: true, auth: "oauth", tried: .Some(true), tools: [("search", "Looks for a book"), ("renew", "Keeps it for longer"), ("reserve", "Has it put aside")] }
+        Server { name: "weather-station", how: "python3 /home/me/weather/server.py", tried: .None }
+    ]
+    a.routines = [
+        Routine { id: "r1", name: "Morning report", prompt: "Look at the calendar, the mail and last night's backup. Tell me in five lines what matters today.", plan: "every day at 7am", next: DEMO_NOW + 41800, last: DEMO_NOW - 44400 }
+        Routine { id: "r2", name: "Check the certificates", prompt: "See which certificates end within a month.", plan: "0 9 * * 1", next: DEMO_NOW + 135600, last: DEMO_NOW - 469200, went_well: false, trouble: "The router did not answer within 30 seconds" }
+        Routine { id: "r3", name: "Water the tomatoes", prompt: "Remind me, unless it rains.", plan: "every 2d", on: false, last: DEMO_NOW - 8000000 }
+    ]
+    a.targets = [Target { id: "local", name: "Local" }, Target { id: "bot-chat:$agent", name: "Bot chat" }, Target { id: "telegram", name: "Telegram" }]
+    a.accounts = [Account { id: "portal", name: "Hermes Portal", flow: "device_code" }, Account { id: "studio", name: "Model Studio", flow: "device_code", is_in: true, who: "you@example.org" }]
+    a.keys = [Key { name: "LANTERN_API_KEY", owner: "Lantern", first: true, is_set: true, shown: "lk-4…81c2", group: "provider" }, Key { name: "OPEN_ROUTE_KEY", owner: "Open Route", first: true, group: "provider", url: "https://example.org" }, Key { name: "NORTHWIND_KEY", owner: "Northwind", first: true, group: "provider", url: "https://example.org" }]
+    a.endpoints = [Endpoint_ { id: "attic", name: "Attic", url: "http://attic.local:8080/v1", model: "made-up-1", used: true }]
+    a.rules = Rules { allowed: ["git status", "blood test"], patience: 300 }
+    a.work = ["The photo server writes thumbnails to /srv/thumbnails. They can be made again at any time.", "Backups run at two in the morning and take twenty minutes. Anything over an hour is worth a word.", "The build on the old laptop needs --jobs 2, or it runs out of memory."]
+    a.you = ["Likes answers short, with the numbers that led to them.", "Works from Tuesday to Friday. Weekends are for the garden."]
+    a.wishes = [Wishful { id: "w1", text: "The printer in the hallway only takes paper from the lower tray." }]
+    a.about = "Keeps the house and its computers in order"
+    a.soul = "You look after a household and its computers.\n\nSay what you found first, and how you found it after that. When something can wait, let it wait. Never delete what cannot be brought back without asking.\n\nYou may be dry. You may not be vague."
+    a
 }

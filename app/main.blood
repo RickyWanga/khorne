@@ -138,7 +138,7 @@ fn letter(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Shell } {
 
 /// Runs until the window is closed. `slow` is for errands that take a program and its time, such as pages
 /// of paper and of the web; `asked` for those that wait for a person.
-priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Request>, heard: std.sync.Channel<hermes.Heard>, errands: std.sync.Channel<hermes.Errand>, slow: std.sync.Channel<hermes.Errand>, asked: std.sync.Channel<hermes.Errand>, fetched: std.sync.Channel<hermes.Fetched>, strokes: std.sync.Channel<Stroke>, echoes: std.sync.Channel<Echo>, host: std.sync.Atomic<u64>, tell: Option<str>, memory: str, full: bool) -> bool
+priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Request>, heard: std.sync.Channel<hermes.Heard>, questions: std.sync.Channel<hermes.Quest>, changes: std.sync.Channel<hermes.Quest>, brought: std.sync.Channel<hermes.Brought>, errands: std.sync.Channel<hermes.Errand>, slow: std.sync.Channel<hermes.Errand>, asked: std.sync.Channel<hermes.Errand>, fetched: std.sync.Channel<hermes.Fetched>, strokes: std.sync.Channel<Stroke>, echoes: std.sync.Channel<Echo>, host: std.sync.Atomic<u64>, tell: Option<str>, memory: str, full: bool) -> bool
     needs { std.sys.Clock, std.sys.Fs, ui.WindowHost, Shell }
 {
     let r = ui.app.Runner.open<Win, Msg>()
@@ -154,6 +154,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
     let cursor = ui.PointerCursor.Default
     let w = s.w
     let h = s.h
+    if full { let _ = Shell.open_large(1) }
     loop {
         for x in move s.desk.take_requests() { if real { let _ = requests.send(move x) } }
         if real {
@@ -163,6 +164,8 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
         s.arrange()
         for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } { slow.send(move e) } else { errands.send(move e) } }
         for x in std.mem.take(mut s.strokes) { let _ = strokes.send(x.clone()) }
+        // What changes something keeps its order; what is only asked may overtake.
+        for q in std.mem.take(mut s.quests) { if real { let _ = if q.chore.changes() { changes.send(q.clone()) } else { questions.send(q.clone()) } } }
         // Before its handle is known nobody can wake the window.
         r.set_idle_wait_ms(if host.load(.SeqCst) == 0 { 20 } else { ui.app.DEFAULT_IDLE_WAIT_MS })
         let beat: i64 = if s.is_alive() { 1 } else { 60 }
@@ -218,9 +221,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             if !framed {
                 framed = true
                 let _ = Shell.frame(handle, MARGIN.to_u64())
-                if full { s.ops.push(OP_MAXIMIZE) }
             }
-
             for op in std.mem.take(mut s.ops) { let _ = Shell.op(handle, op) }
             let f = Frame.from_bits(Shell.state(handle))
             if f != s.frame {
@@ -236,6 +237,10 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
         }
         while heard.try_recv() is .Ok(x) {
             s.desk.hear(x)
+            news = true
+        }
+        while brought.try_recv() is .Ok(b) {
+            s.hear_squire(b)
             news = true
         }
         while fetched.try_recv() is .Ok(f) {
@@ -286,7 +291,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                 match c {
                     .Marked => copy_marked(s, mut sh)
                     .Write(text) => { let _ = sh.clipboard_write(text) }
-                    .Read => if sh.clipboard_read() is .Some(text) { if s.was is .Term { s.strike(.Paste(text), std.sync.wait_clock_ns()) } else { s.draft.insert(text) } } else { s.bench.errands.push(.Paste) }
+                    .Read => if sh.clipboard_read() is .Some(text) { if s.was is .Term { s.strike(.Paste(text), std.sync.wait_clock_ns()) } else { s.pen { mut d => d.insert(text) } } } else { s.bench.errands.push(.Paste) }
                 }
             }
             news = true
@@ -306,7 +311,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             let there = slot.session.scene.rect_of(to).is_some()
             // One that is still not there after a few frames will not come.
             missed = if there || s.aim is .Stay { 0 } else { missed + 1 }
-            if missed > 12 { s.aim = .Writer }
+            if missed > 12 { s.aim = if s.setup.is_some() { .Stay } else { .Writer } }
             r.restore_slot(ix, move slot)
             if there && !(s.aim is .Stay) {
                 s.aim = .Stay
@@ -387,6 +392,18 @@ priv fn run(o: Options) -> u8
     defer std.sync.Channel.release(move echoes)
     let echoing = echoes.sink()
     defer std.sync.Sink.release(move echoing)
+    let questions: std.sync.Channel<hermes.Quest> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move questions)
+    let changes: std.sync.Channel<hermes.Quest> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move changes)
+    let carried: std.sync.Channel<hermes.Brought> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move carried)
+    let carrying = carried.sink()
+    defer std.sync.Sink.release(move carrying)
+    let brought_in: std.sync.Channel<hermes.Brought> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move brought_in)
+    let bringing = brought_in.sink()
+    defer std.sync.Sink.release(move bringing)
     let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let host: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     scope {
@@ -398,7 +415,14 @@ priv fn run(o: Options) -> u8
         let porter = fork { pass_on(found, handed, host) }
         let shells = fork { terminals(strokes, speaking, shell) }
         let crier = fork { pass_on(said, echoing, host) }
-        let ok = window(mut s, real, requests, news, errands, slow, asked, fetched, strokes, echoes, host, o.tell, memory, habits.full && !o.sized)
+        // One for what has its order, and a few for what may take long.
+        let steward = fork { hermes.squire(changes, carrying, p) }
+        let first = fork { hermes.squire(questions, carrying, p) }
+        let second = fork { hermes.squire(questions, carrying, p) }
+        let third = fork { hermes.squire(questions, carrying, p) }
+        let fourth = fork { hermes.squire(questions, carrying, p) }
+        let page = fork { pass_on(carried, bringing, host) }
+        let ok = window(mut s, real, requests, news, questions, changes, brought_in, errands, slow, asked, fetched, strokes, echoes, host, o.tell, memory, habits.full && !o.sized)
         requests.close()
         errands.close()
         slow.close()
@@ -411,6 +435,16 @@ priv fn run(o: Options) -> u8
         std.tasks.Task.join_ok(move quick)
         std.tasks.Task.join_ok(move patient)
         std.tasks.Task.cancel(move doorman)
+        // What is under way there goes on with Hermes; nobody waits for it anymore.
+        questions.close()
+        changes.close()
+        std.tasks.Task.cancel(move steward)
+        std.tasks.Task.cancel(move first)
+        std.tasks.Task.cancel(move second)
+        std.tasks.Task.cancel(move third)
+        std.tasks.Task.cancel(move fourth)
+        carried.close()
+        std.tasks.Task.join_ok(move page)
         heard.close()
         found.close()
         std.tasks.Task.join_ok(move bell)

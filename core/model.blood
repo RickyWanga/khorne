@@ -232,6 +232,10 @@ pub enum Order {
     Settle { chat: str, question: str, choice: str }
     Pin { chat: str, on: bool }
     Portrait { name: str }
+    /// Asks anew which agents there are.
+    Agents
+    /// The agent is gone; nobody needs its gateway anymore.
+    Farewell
 }
 
 /// The first line of `s` that says something, no longer than `most` characters.

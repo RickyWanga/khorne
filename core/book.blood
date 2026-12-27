@@ -255,7 +255,7 @@ pub fn day_group(local: i64, now: i64) -> str {
     if d.year != t.year { "$month ${d.year}" } else if d.month == t.month { "Earlier in $month" } else { month }
 }
 
-priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// `09:05`.
 pub fn clock(local: i64) -> str { "${two(local % DAY / 3600)}:${two(local % 3600 / 60)}" }

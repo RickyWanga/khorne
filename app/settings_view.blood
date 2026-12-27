@@ -10,7 +10,7 @@ const THUMB_SCALE: f32 = 0.3
 
 /// Asks for all figures, small.
 fn State.want_thumbs(mut s: State) {
-    if !s.settings { return }
+    if !s.settings && !(s.setup is .Some(x) && x.w.part is .Person) { return }
     let all = [c.file.clone() for c in hermes.CHAMPIONS]
     for f in s.faces { all.push("$OWN:${f.0}") }
     for f in all {
@@ -20,6 +20,7 @@ fn State.want_thumbs(mut s: State) {
             wide: (THUMB_W / THUMB_SCALE).to_u64(), tall: (THUMB_H / THUMB_SCALE).to_u64(), w: (THUMB_W * s.dots).round().to_u64(), h: (THUMB_H * s.dots).round().to_u64()
         })
     }
+    if !s.settings { return }
     // Three of them as they are on posters.
     for i in 0..3u64 { for (layer, name) in [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] {
         let c = hermes.CHAMPIONS[i]

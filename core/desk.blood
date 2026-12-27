@@ -275,6 +275,12 @@ pub fn Desk.explore(mut d: Desk, shelf: u64) {
     if d.book.shelves[shelf].commands.len() == 0 { d.ask(agent, .Commands) }
 }
 
+/// Asks again what an agent can do, as it can do something else now.
+pub fn Desk.relearn(mut d: Desk, agent: str, models: bool) { d.ask(agent, if models { .Models } else { .Commands }) }
+
+/// Asks Hermes again which agents there are.
+pub fn Desk.recount(mut d: Desk) { if d.book.shelves.len() > 0 { d.ask(d.book.shelves[0].agent.name.clone(), .Agents) } }
+
 pub fn Desk.stop(mut d: Desk) {
     let .Some(t) = d.thread else { return }
     if !t.running || t.chat.len() == 0 { return }
@@ -370,7 +376,11 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
                 d.reach(0)
             }
         }
-        .Agents(all) => for a in d.book.meet(all) { d.requests.push(.Meet { agent: a.name.clone(), home: a.home.clone(), main: false }) }
+        .Agents(all) => {
+            for x in d.book.shelves { if !all.any(|a| a.name == x.agent.name) { d.requests.push(.Part { agent: x.agent.name.clone() }) } }
+            if d.thread is .Some(t) && !all.any(|a| a.name == t.agent) { d.thread = .None }
+            for a in d.book.meet(all) { d.requests.push(.Meet { agent: a.name.clone(), home: a.home.clone(), main: false }) }
+        }
         .Face { name, file } => d.faces.push((name.clone(), file.clone()))
         .Chats(all) => {
             let ended = d.over(shelf, [(c.id.clone(), c.doing) for c in all])

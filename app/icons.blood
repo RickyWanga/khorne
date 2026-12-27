@@ -2,7 +2,7 @@
 namespace khorne
 
 @derive(std.Copy, std.Eq)
-enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More }
+enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More, Gear, Plus }
 
 fn icon(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color) { icon_styled(mut v, key, i, pt, color, ui.StyleId.none()) }
 
@@ -122,6 +122,16 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.arc(at(8.0, 13.6, k), 8.0 * k, 3.93, 5.5, pen)
                 c.arc(at(8.0, 2.4, k), 8.0 * k, 0.785, 2.356, pen)
                 c.arc(at(8.0, 8.0, k), 1.7 * k, 0.0, 6.2832, pen)
+            }
+            // Two things that can be moved.
+            .Gear => for (y, x) in [(5.2f32, 10.4f32), (10.8, 5.6)] {
+                c.line(at(2.4, y, k), at(x - 2.0, y, k), pen)
+                c.line(at(x + 2.0, y, k), at(13.6, y, k), pen)
+                c.arc(at(x, y, k), 1.9 * k, 0.0, 6.2832, pen)
+            }
+            .Plus => {
+                c.line(at(8.0, 3.2, k), at(8.0, 12.8, k), pen)
+                c.line(at(3.2, 8.0, k), at(12.8, 8.0, k), pen)
             }
             .More => for x in [3.4f32, 8.0, 12.6] { c.arc(at(x, 8.0, k), 0.8 * k, 0.0, 6.2832, pen) }
             .Pen => {
