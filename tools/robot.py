@@ -116,7 +116,15 @@ class Screen:
         raise SystemExit(f"  NO  there is no {name}, but {' '.join(sorted(self.told().get('at', {})))}")
 
     def press(self, name, times=1, button=0x110):
-        self.click(*self.place(name), times, button)
+        at = self.place(name)
+        self.click(*at, times, button)
+        if name.startswith(("yes:", "no:")) and "/" in name:
+            # A card is gone once it is answered. While it moves it does not count, and a person would press again.
+            time.sleep(0.8)
+            if name in self.told().get("at", {}):
+                if self.place(name) == at:
+                    raise SystemExit(f"  NO  {name} was pressed, and nothing happened")
+                self.press(name, times, button)
 
     def over(self, name):
         self.move(*self.place(name))
@@ -349,6 +357,9 @@ def main(names):
     OUT.mkdir(parents=True, exist_ok=True)
     import robot_scenarios
     names = names or robot_scenarios.ALL
+    if any(not hasattr(robot_scenarios, n.partition(":")[0]) for n in names):
+        print(__doc__ + "\nScenarios: " + " ".join(robot_scenarios.ALL))
+        return 0 if {"-h", "--help"} & {*names} else 2
     began = time.time()
 
     def run(name):

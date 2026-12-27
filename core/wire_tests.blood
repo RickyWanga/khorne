@@ -131,6 +131,75 @@ test "a question that is gone is not answered, and what it wants now is asked fo
     assert l.out.any(|o| o.contains("session.active_list")) && l.out[l.out.len() - 1].contains("session.detach")
 }
 
+test "what all are doing is asked once more when something happened in the meantime" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let doings: fn(u64, str) -> str = { n, what => "{\"jsonrpc\":\"2.0\",\"id\":$n,\"result\":{\"sessions\":[{\"id\":\"b\",\"status\":\"$what\",\"turn_started_at\":7.5}]}}" }
+    let live: fn(u64) -> str = { n => "{\"jsonrpc\":\"2.0\",\"id\":$n,\"result\":{\"sessions\":[{\"session_id\":\"b\",\"title\":\"B\",\"running\":true}]}}" }
+    l.greet(1)
+    // describe 1, live 2, doings 3, stored 4, jobs 5
+    l.hear(live(2), 1, mut said)
+    l.hear("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"approval.request\",\"session_id\":\"b\",\"execution_generation\":4,\"payload\":{\"prompt_id\":\"q\",\"command\":\"rm x\",\"choices\":[]}}}", 1, mut said)
+    said.clear()
+    l.hear(doings(3, "working"), 1, mut said)
+    assert !said.any(|e| e is .Doings(_))
+    let id = l.next
+    assert l.out[l.out.len() - 1].contains("session.active_list")
+    // The long list does not take it back either.
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"sessions\":[]}}", 1, mut said)
+    let .Chats(all) = said[said.len() - 1] else { assert false; return }
+    assert all.len() == 1 && all[0].doing is .Waiting { .. }
+    l.hear(doings(id, "waiting"), 1, mut said)
+    assert said.any(|e| e is .Doings(_))
+}
+
+test "what was answered does not come back, unless the answer got lost or it asks something else" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let doings: fn(u64, str) -> str = { n, what => reply(n, "\"sessions\":[{\"id\":\"b\",\"status\":\"$what\",\"turn_started_at\":7.5}]") }
+    let pending: fn(u64, str) -> str = { n, q => reply(n, "\"approvals\":[{\"request_id\":\"$q\",\"command\":\"rm x\",\"choices\":[\"once\",\"deny\"]}]") }
+    let asked_for: fn(Vec<Event>) -> Vec<str> = { all =>
+        let out: Vec<str> = Vec.new()
+        for e in all { if e is .Wants { question: .Some(q), .. } { out.push(q.id.clone()) } }
+        out
+    }
+    l.greet(1)
+    l.hear(doings(3, "waiting"), 1, mut said)
+    let first = l.next
+    // It was answered from the chat before this list knew what it asks.
+    l.tell(.Settle { chat: "b", question: "q", choice: "once" })
+    l.hear(pending(first, "q"), 1, mut said)
+    assert asked_for(said).len() == 0
+    // The gateway does not know of the answer yet.
+    said.clear()
+    l.glance(1)
+    l.hear(doings(l.next, "waiting"), 1, mut said)
+    let .Doings(all) = said[said.len() - 1] else { assert false; return }
+    assert all[0].1 is .Working { .. }
+    l.hear(pending(l.next, "q"), 1, mut said)
+    assert asked_for(said).len() == 0
+    // It asks something else by now: that is shown as soon as it is known.
+    l.glance(1)
+    l.hear(doings(l.next, "waiting"), 1, mut said)
+    l.hear(pending(l.next, "other"), 1, mut said)
+    said.clear()
+    l.hear(doings(l.next, "waiting"), 1, mut said)
+    let .Doings(all) = said[said.len() - 1] else { assert false; return }
+    assert all[0].1 is .Waiting { .. }
+    l.hear(pending(l.next, "other"), 1, mut said)
+    assert asked_for(said) == ["other"]
+    // An answer that has not arrived after a while never will.
+    l.tell(.Settle { chat: "b", question: "other", choice: "once" })
+    said.clear()
+    let late: u64 = 20_000_000_000
+    l.glance(late)
+    l.hear(doings(l.next, "waiting"), late, mut said)
+    l.hear(pending(l.next, "other"), late, mut said)
+    l.hear(doings(l.next, "waiting"), late, mut said)
+    l.hear(pending(l.next, "other"), late, mut said)
+    assert asked_for(said) == ["other"]
+}
+
 test "a chat is left with the name the gateway gave the attachment, whenever that comes" {
     let l = Link.new("test", false)
     let said: Vec<Event> = Vec.new()

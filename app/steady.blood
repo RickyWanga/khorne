@@ -1,0 +1,62 @@
+/// The buttons that decide something for an agent. One of them may come to be under the pointer in the very moment
+/// somebody presses something else: a new question comes in, or the one before it is answered. Nobody is to allow
+/// what they have not read, so such a button only counts once it has stood still for a moment.
+namespace khorne
+
+/// How long it has to stand, in milliseconds. To see it and to press it takes longer than that.
+const STEADY: i64 = 400
+
+/// A button that decides something: what [[State.places]] calls it, the question, where it is, and since when.
+struct Stood { name: str, question: str, x: f32, y: f32, since: u64 }
+
+/// All of them that could be on the window, with the question each answers.
+fn State.deciding(s: State) -> Vec<(str, str, ui.Id)> {
+    let b = s.desk.book
+    let out: Vec<(str, str, ui.Id)> = Vec.new()
+    let window = ui.key("root").child("frame").child("window")
+    if s.at_home() {
+        for i in 0..b.shelves.len() {
+            let .Some(q) = b.scene(i).asks else { continue }
+            let foot = window.child("wall").child("captions").child("words$i").child("in").child("words").child("foot")
+            for key in ["yes", "no"] {
+                let name = "$key:${b.shelves[i].agent.name}"
+                out.push((name.clone(), q.id.clone(), window.child("home").child("legend$i").child("in").child("words").child("answers").child(key)))
+                for at in [foot, foot.child("how")] { out.push((name.clone(), q.id.clone(), at.child("answers").child("slabs").child(key))) }
+            }
+        }
+    }
+    for l in s.lines { if l is .Row { at, shape: .Card, .. } && at.shelf < b.shelves.len() && at.chat < b.shelves[at.shelf].chats.len() {
+        let .Some(q) = b.shelves[at.shelf].want(b.chat(at).id) else { continue }
+        let who = "${b.shelves[at.shelf].agent.name}/${b.chat(at).id}"
+        for key in ["yes", "no"] { out.push(("$key:$who", q.id.clone(), s.shelf_id().child(who).child("inside").child("answers").child(key))) }
+    } }
+    if s.desk.thread is .Some(t) {
+        let above = inside().child("main").child("foot").child("above").child("in")
+        for q in t.questions { for i in 0..q.choices.len() { for from in 0..i + 1 { out.push(("ask:$i", q.id.clone(), above.child("q${q.id}").child("in").child("choices").child("r$from").child("c$i"))) } } }
+    }
+    out
+}
+
+/// Notes since when each of them is where it is. `now` is in nanoseconds.
+fn State.stand(mut s: State, scene: ui.Scene<Msg>, now: u64) {
+    let was = std.mem.take(mut s.stood)
+    if s.desk.thread.is_none() && !s.desk.book.shelves.any(|x| x.wants.len() > 0) { return }
+    let new = false
+    for (name, question, id) in s.deciding() {
+        let .Some(r) = scene.rect_of(id) else { continue }
+        if r.w <= 0.0 || r.h <= 0.0 { continue }
+        // The list may be scrolled without anything in it having moved.
+        let y = r.y + if name.contains("/") { points(s.shelf.offset()) } else { 0.0 }
+        // As long as one still presses the same button, it has not moved.
+        let at = was.find_index(|w| w.name == name && w.question == question && std.f32.abs(w.x - r.x) < r.w / 4.0 && std.f32.abs(w.y - y) < r.h / 4.0)
+        if at is .Some(i) { s.stood.push(was[i].clone()) } else {
+            s.stood.push(Stood { name: name.clone(), question: question.clone(), x: r.x, y, since: now })
+            new = true
+        }
+    }
+    // Whoever watches the window is to hear of it when it counts.
+    if new { s.later.push((STEADY + 20, .Nothing)) }
+}
+
+/// Whether an answer to `question` was meant, `now`.
+fn State.meant(s: State, question: str, now: u64) -> bool { !s.stood.any(|x| x.question == question && now < x.since + STEADY.to_u64() * 1_000_000) }

@@ -293,6 +293,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
         }
         if r.find_slot(.Main) is .Some(ix) && r.take_slot(ix) is .Some(slot) {
             if s.settle(slot.session.scene) { news = true }
+            s.stand(slot.session.scene, std.sync.wait_clock_ns())
             if tell.is_some() { places = s.places(slot.session.scene) }
             for t in std.mem.take(mut s.touches) {
                 touch_text(mut s, slot.session.scene, t, slot.sh)

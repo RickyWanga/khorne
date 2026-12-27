@@ -150,8 +150,7 @@ priv fn Desk.leave(mut d: Desk) {
     if t.chat.len() == 0 { return }
     // What it waits for is known here, so that it can be answered from the list right away.
     if d.book.shelf(t.agent) is .Some(shelf) {
-        d.book.shelves[shelf].wants.retain(|w| w.0 != t.chat)
-        if t.questions.find_index(|q| q.approval) is .Some(i) { d.book.shelves[shelf].wants.push((t.chat.clone(), t.questions[i].clone())) }
+        if t.questions.find_index(|q| q.approval) is .Some(i) { d.book.shelves[shelf].asks(t.chat, t.questions[i]) } else { d.book.shelves[shelf].wants.retain(|w| w.0 != t.chat) }
     }
     d.ask(t.agent, .Leave { chat: t.chat.clone() })
     t.attached = false
@@ -304,13 +303,14 @@ pub fn Desk.choose(mut d: Desk, question: str, choice: str) {
 pub fn Desk.settle(mut d: Desk, at: At, question: str, choice: str) {
     let c = d.book.chat(at).to_owned()
     let agent = d.book.shelves[at.shelf].agent.name.clone()
-    let .Some(q) = d.book.shelves[at.shelf].want(c.id) else { return }
-    if q.id != question { return }
+    // The list may have lost sight of the question for a moment. Whoever has answered it has seen it, so the answer
+    // is sent; the gateway knows whether it still counts.
+    if d.book.shelves[at.shelf].want(c.id) is .Some(q) && q.id != question { return }
     d.book.shelves[at.shelf].wants.retain(|w| w.0 != c.id)
     d.book.shelves[at.shelf].chats[at.chat].doing = .Working { since: d.time }
     // When it is open, the open chat knows better.
-    if d.thread is .Some(t) && t.agent == agent && t.chat == c.id && t.questions.any(|x| x.id == q.id) { return d.choose(q.id, choice) }
-    d.ask(agent, .Settle { chat: c.id.clone(), question: q.id.clone(), choice: choice.clone() })
+    if d.thread is .Some(t) && t.agent == agent && t.chat == c.id && t.questions.any(|x| x.id == question) { return d.choose(question, choice) }
+    d.ask(agent, .Settle { chat: c.id.clone(), question: question.clone(), choice: choice.clone() })
 }
 
 /// Reads the messages before the first one.
@@ -375,7 +375,12 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
         .Chats(all) => {
             let ended = d.over(shelf, [(c.id.clone(), c.doing) for c in all])
             let had = std.mem.replace(mut d.book.shelves[shelf].chats, all.clone())
-            for c in mut d.book.shelves[shelf].chats { if c.title == UNNAMED && had.find_index(|h| h.id == c.id) is .Some(i) { c.title = had[i].title.clone() } }
+            for c in mut d.book.shelves[shelf].chats {
+                let .Some(i) = had.find_index(|h| h.id == c.id) else { continue }
+                if c.title == UNNAMED { c.title = had[i].title.clone() }
+                // This list says that a chat runs, but not since when, nor that it waits for somebody.
+                if !(c.doing is .Idle) && !(had[i].doing is .Idle) { c.doing = had[i].doing }
+            }
             for c in had { if c.fresh > d.time && !all.any(|x| x.id == c.id) { d.book.shelves[shelf].chats.push(c.clone()) } }
             if !d.book.shelves[shelf].read && d.left > 0 {
                 for c in all {
@@ -407,10 +412,7 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
             d.book.shelves[shelf].wants.retain(|w| all.any(|x| x.0 == w.0 && x.1 is .Waiting { .. }))
             d.join_in(agent)
         }
-        .Wants { chat, question } => {
-            d.book.shelves[shelf].wants.retain(|w| w.0 != chat)
-            if question is .Some(q) { d.book.shelves[shelf].wants.push((chat.clone(), q.clone())) }
-        }
+        .Wants { chat, question } => if question is .Some(q) { d.book.shelves[shelf].asks(chat, q) } else { d.book.shelves[shelf].wants.retain(|w| w.0 != chat) }
         .Titled { chat, title } => {
             for c in mut d.book.shelves[shelf].chats { if c.id == chat { c.title = title.clone() } }
             d.with_chat(agent, chat) { mut t => t.title = title.clone() }

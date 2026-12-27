@@ -247,6 +247,42 @@ test "a question that was seen in the chat is still there in the list" {
     assert asked(mut d) == [("default", Order.Settle { chat: "b", question: "q", choice: "deny" })]
 }
 
+test "an answer counts, even when the list has just lost sight of the question" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    let q = Question { id: "q", generation: 4, approval: true, text: "delete", choices: ["once", "deny"] }
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 4, step: .Asked(q) }] })
+    d.begin()
+    // This was on its way before the question came up.
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 5 })])] })
+    let _ = asked(mut d)
+    d.settle(d.book.find("default", "b") ?? At { shelf: 9, chat: 9 }, "q", "deny")
+    assert asked(mut d) == [("default", Order.Settle { chat: "b", question: "q", choice: "deny" })]
+}
+
+test "a question stays where it is while other things happen" {
+    let d = desk()
+    let q: fn(str) -> Question = { id => Question { id: id.clone(), generation: 0, approval: true, text: "delete", choices: ["once", "deny"] } }
+    let waits: fn(str) -> (str, Doing) = { id => (id.clone(), Doing.Waiting { since: 5 }) }
+    d.hear(Heard { agent: "default", events: [.Doings([waits("b")]), .Wants { chat: "b", question: .Some(q("1")) }] })
+    let cards: fn(Desk) -> Vec<str> = { d =>
+        let out: Vec<str> = Vec.new()
+        for l in d.book.lines() { if l is .Row { at, shape: .Card, .. } { out.push(d.book.chat(at).id.clone()) } }
+        out
+    }
+    assert cards(d) == ["b"]
+    // The list of all chats only knows that it runs.
+    let all = d.book.shelves[0].chats.clone()
+    for c in mut all { if c.id == "b" { c.doing = .Working { since: 0 } } }
+    d.hear(Heard { agent: "default", events: [.Chats(all)] })
+    assert cards(d) == ["b"]
+    // Another one asks, and its chat is the newer one. It gets in line, and so does the poster.
+    d.hear(Heard { agent: "default", events: [.Doings([waits("b"), waits("a")]), .Wants { chat: "a", question: .Some(q("2")) }, .Wants { chat: "b", question: .Some(q("1")) }] })
+    assert cards(d) == ["b", "a"]
+    let .Some(shown) = d.book.scene(0).asks else { assert false; return }
+    assert shown.id == "1"
+}
+
 test "two chats begun one after the other do not get mixed up" {
     let d = desk()
     let _ = asked(mut d)

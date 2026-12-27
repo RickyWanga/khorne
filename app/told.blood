@@ -82,7 +82,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         let words = window.child("wall").child("captions")
         all.push(("agent:$name", if !s.at_home() { inside().child("rail").child(name).child("cell") } else if loud { words.child("hit$i").child("in") } else { window.child("home").child("cell$i").child("in") }))
         let foot = words.child("words$i").child("in").child("words").child("foot")
-        for key in ["yes", "no", "answer", "start"] {
+        for key in ["answer", "start"] {
             all.push(("$key:$name", window.child("home").child("legend$i").child("in").child("words").child("answers").child(key)))
             for at in [foot, foot.child("how")] { all.push(("$key:$name", at.child("answers").child("slabs").child(key))) }
         }
@@ -94,7 +94,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         let who = "${b.shelves[at.shelf].agent.name}/${b.chat(at).id}"
         let row = s.shelf_id().child(who)
         all.push(("chat:$who", row))
-        for key in ["yes", "no", "answer"] { all.push(("$key:$who", row.child("inside").child("answers").child(key))) }
+        all.push(("answer:$who", row.child("inside").child("answers").child("answer")))
         all.push(("pin:$who", row.child("inside").child("end").child("pin").child("button")))
     } }
     if s.menu is .Some(m) { for i in 0..s.choices(m.about).len() { all.push(("menu:$i", menu_id().child("c$i"))) } }
@@ -102,7 +102,6 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     for i in 0..s.strips.len() { all.push(("strip:$i", page_id().child("strip").index(i))) }
     for key in ["source", "differs"] { for i in 0..2u64 { all.push(("$key:$i", bench.child("title").child("about").child(key).child("c$i"))) } }
     if s.desk.thread is .Some(t) {
-        for q in t.questions { for i in 0..q.choices.len() { for from in 0..i + 1 { all.push(("ask:$i", main.child("foot").child("above").child("in").child("q${q.id}").child("in").child("choices").child("r$from").child("c$i"))) } } }
         let rows = t.rows()
         let at = s.list.shown()
         for n in at.first..std.num.min(at.end, rows.len()) {
@@ -122,6 +121,9 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
             } else { all.push(("said:$n/0", said.child("column").child("user").child("bubble").child("in").child("text").index(0).child("text"))) }
         }
     }
+    // What decides something is only there once it counts.
+    let now = std.sync.wait_clock_ns()
+    for (name, question, id) in s.deciding() { if s.meant(question, now) { all.push((name.clone(), id)) } }
     let out: Vec<str> = Vec.new()
     for (name, id) in all { if scene.rect_of(id) is .Some(r) && r.w > 0.0 && r.h > 0.0 { out.push("at $name ${(r.x + r.w / 2.0).to_i64()} ${(r.y + r.h / 2.0).to_i64()} ${r.w.to_i64()} ${r.h.to_i64()}") } }
     std.text.join(out, "\n")

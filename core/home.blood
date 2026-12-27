@@ -45,7 +45,9 @@ pub fn Book.scene(b: Book, shelf: u64) -> Scene {
     let n = x.badge()
     let all = b.latest(shelf)
     if n.waiting > 0 {
+        // The one that waits longest, as in the list.
         let i = all.find_index(|c| x.chats[c].doing is .Waiting { .. }) ?? 0
+        for n in 0..all.len() { if x.chats[all[n]].doing is .Waiting { .. } && x.turn_of(x.chats[all[n]].id) < x.turn_of(x.chats[all[i]].id) { i = n } }
         let c = x.chats[all[i]]
         let want = x.want(c.id)
         let line = if want is .Some(q) && !q.approval && q.text.len() > 0 { first_line(q.text, 90) } else { c.title.clone() }

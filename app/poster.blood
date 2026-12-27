@@ -72,9 +72,9 @@ fn State.boards(s: State) -> Vec<Board> {
         let (from, to) = (r * per, std.num.min(r * per + per, n))
         let all: f32 = 0.0
         let parts: Vec<f32> = Vec.new()
-        // The one the pointer is at grows, unless it needs somebody: a button that decides something must not
-        // move while it is reached for.
-        let still = !(s.poised is .Some(p) && p >= from && p < to) || (s.poised is .Some(p) && s.desk.book.scene(p).mood is .Asking)
+        // The one the pointer is at grows, unless one of them needs somebody: a button that decides something must
+        // not move while it is reached for.
+        let still = !(s.poised is .Some(p) && p >= from && p < to) || [i for i in from..to].any(|i| s.desk.book.scene(i).mood is .Asking)
         for i in from..to {
             let part = weight(s.desk.book.scene(i).mood) * if still { 1.0 } else if s.poised == .Some(i) { 1.34 } else { 0.86 }
             parts.push(part)

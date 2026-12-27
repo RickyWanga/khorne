@@ -24,7 +24,8 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 ## What it does
 
 - **A first page for all agents.** What each one is doing right now, what needs you, what came in while you were away,
-  and what is planned next. Leave to run a command is given or refused right there.
+  and what is planned next. Leave to run a command is given or refused right there. A button that has only just come to
+  be under the pointer does not count, so nothing is allowed by accident.
 - **Agents are places.** Step inside, and the others stay at your side, small. The list belongs to the agent you are
   with, so nothing is mixed up.
 - **What was done stands in the margin**, next to the words it led to. A click shows all of it.

@@ -40,6 +40,22 @@ test "a menu stays with its chat when the list moves below it" {
     assert s.desk.book.at(of("a")).is_none() && s.desk.book.at(of("b")).is_some() && s.desk.book.at(of("c")).is_some()
 }
 
+test "leave is only given with a button that has stood still for a moment" {
+    let s = state_with([some_chat("a", 200)])
+    let q = hermes.Question { id: "q", generation: 0, approval: true, text: "delete", choices: ["once", "deny"] }
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Doings([("a", hermes.Doing.Waiting { since: 5 })]), .Wants { chat: "a", question: .Some(q) }] })
+    let _ = s.desk.take_requests()
+    let now = std.sync.wait_clock_ns()
+    let orders: fn(mut State) -> u64 = { mut s => s.desk.take_requests().count(|r| r is .Tell { order: .Settle { .. }, .. }) }
+    // It has just come to be under the pointer.
+    s.stood = [Stood { name: "yes:default/a", question: "q", x: 10.0, y: 20.0, since: now }]
+    s.on(.Settle { who: of("a"), question: "q", choice: "once" })
+    assert orders(mut s) == 0 && s.desk.book.shelves[0].want("a").is_some()
+    s.stood = [Stood { name: "yes:default/a", question: "q", x: 10.0, y: 20.0, since: now - 1_000_000_000 }]
+    s.on(.Settle { who: of("a"), question: "q", choice: "once" })
+    assert orders(mut s) == 1 && s.desk.book.shelves[0].want("a").is_none()
+}
+
 test "yes deletes the chat that was shown, or none when it is gone" {
     let s = state_with([some_chat("a", 200), some_chat("b", 100)])
     s.on(.Doubt { what: .Some(.Delete { who: of("b") }) })

@@ -48,6 +48,10 @@ pub fn Shelf.is_away(s: Shelf) -> bool { s.read && !(s.reach is .Up) }
 pub fn Shelf.is_lost(s: Shelf, now: i64) -> bool { s.is_away() && s.reach is .Down { absent: true } && s.gone > 0 && now - s.gone > 15 }
 
 pub fn Shelf.want(s: Shelf, chat: str) -> Option<Question> { if s.wants.find_index(|w| w.0 == chat) is .Some(i) { .Some(s.wants[i].1.clone()) } else { .None } }
+/// Takes in what a chat asks. They are kept in the order they came in, and one that is known keeps its place.
+pub fn Shelf.asks(mut s: Shelf, chat: str, q: Question) { if s.wants.find_index(|w| w.0 == chat) is .Some(i) { s.wants[i].1 = q.clone() } else { s.wants.push((chat.clone(), q.clone())) } }
+/// How many questions came in before that of a chat; more than there are when it is not known what it asks.
+fn Shelf.turn_of(s: Shelf, chat: str) -> u64 { s.wants.find_index(|w| w.0 == chat) ?? s.wants.len() }
 
 /// Where the sidebar is.
 @derive(std.Copy, std.Eq, std.Show)
@@ -145,7 +149,10 @@ pub fn Book.lines(b: Book) -> Vec<Line> {
     b.newest_first(mut all)
     if b.query.trim().len() > 0 { return b.found(all) }
     let out: Vec<Line> = Vec.new()
-    b.group(mut out, .Waiting, "Needs you", all, true) { c => c.doing is .Waiting { .. } }
+    // Whoever waits longest comes first. A new question then does not push away the one somebody is about to answer.
+    let waiting = [(b.shelves[at.shelf].turn_of(b.chat(at).id), at) for at in all if b.chat(at).doing is .Waiting { .. }]
+    waiting.sort_by { (x: (u64, At), y: (u64, At)) -> Ordering => x.0.cmp(y.0) }
+    b.group(mut out, .Waiting, "Needs you", [w.1 for w in waiting], true) { _ => true }
     b.group(mut out, .Working, "Working", all, true) { c => c.doing is .Working { .. } && !c.pinned }
     b.group(mut out, .Pinned, "Pinned", all, b.pins) { c => c.pinned && !(c.doing is .Waiting { .. }) }
     let last = ""

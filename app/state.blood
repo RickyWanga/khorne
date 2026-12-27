@@ -332,6 +332,8 @@ pub struct State {
     /// Messages for later: milliseconds and message.
     pub later: Vec<(i64, Msg)> = Vec.new()
     priv turn: u64 = 0
+    /// The buttons that decide something, and since when each is where it is; see [[State.stand]].
+    stood: Vec<Stood> = Vec.new()
     /// The chats in sight of the list, and how far below its top each is: `agent/chat` and units.
     priv sight: Vec<(str, i64)> = Vec.new()
     pub w: f32 = 1200.0
@@ -626,6 +628,7 @@ priv fn State.take(mut s: State, move m: Msg) {
         .Poise { at } => s.poised = at
         .Peek { turn } => if turn == s.turn { s.peek = s.over.clone() }
         .Settle { who, question, choice } => {
+            if !s.meant(question, std.sync.wait_clock_ns()) { return }
             if s.desk.book.at(who) is .Some(at) { s.desk.settle(at, question, choice) }
             // Another line comes to be under the pointer, which nobody asked about.
             s.peek = .None
@@ -830,6 +833,7 @@ priv fn State.take(mut s: State, move m: Msg) {
             s.follow = false
         }
         .Choose { question, choice } => {
+            if !s.meant(question, std.sync.wait_clock_ns()) { return }
             s.desk.choose(question, choice)
             s.aim = .Writer
         }

@@ -87,6 +87,9 @@ pub struct Link {
     priv stale: bool = false
     priv listed_at: u64 = 0
     priv looked_at: u64 = 0
+    /// Whether something has happened, or was answered, since it was asked what all are doing: what comes back may
+    /// not know of it.
+    priv overtaken: bool = false
     priv planned_at: u64 = 0
     priv heard_at: u64 = 0
     /// Names of messages sent from here, to know them when they come back.
@@ -95,6 +98,8 @@ pub struct Link {
     priv reported: Vec<str> = Vec.new()
     /// Chats whose question was asked for.
     priv wanted: Vec<str> = Vec.new()
+    /// The questions that were answered from here, until it is clear that the gateway knows.
+    priv answered: Vec<Answered> = Vec.new()
     /// Whether the gateway takes a name for the client on a new chat.
     priv named: bool = false
     /// The chats this connection is attached to, and what the gateway calls each attachment.
@@ -106,6 +111,10 @@ pub struct Link {
     priv other_names: Vec<(str, str)> = Vec.new()
     priv catching: Vec<Catching> = Vec.new()
 }
+
+priv struct Answered { chat: str, question: str, at: u64 }
+/// How long an answer may take to arrive.
+const ARRIVAL_NS: u64 = 6_000_000_000
 
 pub fn Link.new(nonce: str, main: bool) -> Link { Link { nonce: nonce.clone(), main } }
 
@@ -201,12 +210,16 @@ priv fn Link.look(mut l: Link, now: u64) {
     l.glance(now)
 }
 
+priv fn Link.ask_wants(mut l: Link, chat: str) { if !l.waits(.Wants { chat: chat.clone() }) { l.send("approval.pending", OfChat { session_id: chat.clone() }, .Wants { chat: chat.clone() }) } }
+
 priv fn Link.ask_live(mut l: Link) { if !l.waits(.Live) { l.send("session.list", ListParams { scope: "live", limit: PAGE_CHATS, cursor: .None }, .Live) } }
 
 /// Asks only what the loaded chats are doing, which costs the gateway next to nothing.
-priv fn Link.glance(mut l: Link, now: u64) {
+fn Link.glance(mut l: Link, now: u64) {
     l.looked_at = now
-    if !l.waits(.Doings) { l.send("session.active_list", Empty {}, .Doings) }
+    if l.waits(.Doings) { return }
+    l.overtaken = false
+    l.send("session.active_list", Empty {}, .Doings)
 }
 
 /// Asks for all the other chats.
@@ -277,16 +290,28 @@ pub fn Link.tell(mut l: Link, o: Order) {
             l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Enter { chat: chat.clone(), text: text.clone() })
         }
         .Stop { chat, generation } => l.send("session.interrupt", StopParams { session_id: chat.clone(), execution_generation: generation }, .Do { chat: chat.clone() })
-        .Approve { chat, generation, question, choice } => l.send("approval.respond", ApproveParams {
-            session_id: chat.clone(), execution_generation: generation, prompt_id: question.clone(), choice: choice.clone()
-        }, .Do { chat: chat.clone() })
-        .Answer { chat, generation, question, text } => l.send("clarify.respond", AnswerParams {
-            session_id: chat.clone(), execution_generation: generation, prompt_id: question.clone(), answer: text.clone()
-        }, .Do { chat: chat.clone() })
-        .Settle { chat, question, choice } => l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Settle { chat: chat.clone(), question: question.clone(), choice: choice.clone() })
+        .Approve { chat, generation, question, choice } => {
+            l.note_answer(chat, question)
+            l.send("approval.respond", ApproveParams { session_id: chat.clone(), execution_generation: generation, prompt_id: question.clone(), choice: choice.clone() }, .Do { chat: chat.clone() })
+        }
+        .Answer { chat, generation, question, text } => {
+            l.note_answer(chat, question)
+            l.send("clarify.respond", AnswerParams { session_id: chat.clone(), execution_generation: generation, prompt_id: question.clone(), answer: text.clone() }, .Do { chat: chat.clone() })
+        }
+        .Settle { chat, question, choice } => {
+            l.note_answer(chat, question)
+            l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Settle { chat: chat.clone(), question: question.clone(), choice: choice.clone() })
+        }
         .Pin { chat, on } => l.pin(chat, on, 0, false)
         .Portrait { name } => l.send("profiles.get_asset", AssetParams { name: name.clone() }, .Face { name: name.clone() })
     }
+}
+
+/// From now on what is heard about this question may be older than its answer.
+priv fn Link.note_answer(mut l: Link, chat: str, question: str) {
+    l.overtaken = true
+    l.answered.retain(|a| a.chat != chat)
+    l.answered.push(Answered { chat: chat.clone(), question: question.clone(), at: l.heard_at })
 }
 
 priv fn Link.submit(mut l: Link, chat: str, text: str, move with: Vec<Attachment>) {
@@ -414,10 +439,14 @@ priv fn Link.refused(mut l: Link, ask: Ask, e: std.json.Cursor, mut said: Vec<Ev
         .Join { chat, .. } | .Say { chat } | .Enclose { chat, .. } => said.push(.Problem { chat: chat.clone(), text: "Not sent: ${meaning(why)}" })
         .Settle { chat, .. } | .Reply { chat } => {
             // Whatever it is now, it is asked for anew.
+            l.answered.retain(|a| a.chat != chat)
             l.wanted.retain(|w| w != chat)
             said.push(.Problem { chat: "", text: "Your answer did not arrive: ${meaning(why)}" })
         }
-        .Do { chat } => if chat.len() > 0 { said.push(.Problem { chat: chat.clone(), text: "That did not work: ${meaning(why)}" }) }
+        .Do { chat } => if chat.len() > 0 {
+            l.answered.retain(|a| a.chat != chat)
+            said.push(.Problem { chat: chat.clone(), text: "That did not work: ${meaning(why)}" })
+        }
         .Create { key, .. } => said.push(.NotBegun { key, why: meaning(why) })
         .Agents | .Live | .Stored => said.push(.Problem { chat: "", text: "Could not read the chats: ${meaning(why)}" })
         .Catch { chat, upto, turn, .. } => l.resume_with(chat, turn, upto, mut said)?
@@ -483,6 +512,7 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
             l.report(mut said)
         }
         .Doings => {
+            if l.overtaken { return l.glance(now) }
             let all: Vec<(str, Doing)> = Vec.new()
             let rows = list_of(r, "sessions")?
             while rows.next_elem()? is .Some(x) {
@@ -492,13 +522,20 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
             }
             // One that was loaded, or one that is done, has more to show than what it is doing.
             if all.any(|d| !l.live.any(|c| c.id == d.0)) || l.live.any(|c| !(c.doing is .Idle) && !all.any(|d| d.0 == c.id && !(d.1 is .Idle))) { l.ask_live() }
+            l.answered.retain(|a| all.any(|d| d.0 == a.chat && d.1 is .Waiting { .. }))
+            for d in mut all { if d.1 is .Waiting { since } && l.answered.any(|a| a.chat == d.0) {
+                // It has its answer and goes on in a moment, or asks something else already.
+                l.wanted.retain(|w| w != d.0)
+                l.ask_wants(d.0)
+                d.1 = .Working { since }
+            } }
             for c in mut l.live { if all.find_index(|d| d.0 == c.id) is .Some(i) { c.doing = all[i].1 } }
             // What they wait for is asked once each time.
             l.wanted.retain(|w| all.any(|d| d.0 == w && d.1 is .Waiting { .. }))
             for (id, doing) in all {
                 if doing is .Waiting { .. } && !l.wanted.contains(id) {
                     l.wanted.push(id.clone())
-                    l.send("approval.pending", OfChat { session_id: id.clone() }, .Wants { chat: id.clone() })
+                    l.ask_wants(id)
                 }
             }
             said.push(.Doings(all))
@@ -511,15 +548,24 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
                 q.approval = true
                 .Some(q)
             } else { .None }
+            if l.answered.find_index(|a| a.chat == chat) is .Some(i) {
+                let same = if question is .Some(q) { q.id == l.answered[i].question } else { false }
+                if same && now < l.answered[i].at + ARRIVAL_NS { return }
+                // It asks something else, or the answer got lost. The list says so with what it is doing.
+                l.answered.retain(|a| a.chat != chat)
+                if question.is_some() { return l.glance(now) }
+            }
             said.push(.Wants { chat: chat.clone(), question })
         }
         .Settle { chat, question, choice } => {
             let id = l.seated(chat, r, mut said)?
             let o = opening_of(id, r)?
             if o.questions.find_index(|q| q.id == question) is .Some(i) {
+                l.note_answer(id, question)
                 l.send("approval.respond", ApproveParams { session_id: id.clone(), execution_generation: o.questions[i].generation, prompt_id: question.clone(), choice: choice.clone() }, .Reply { chat: id.clone() })
             } else {
                 // Somebody else was faster, or it asks something else by now. The list is to show which.
+                l.answered.retain(|a| a.chat != id)
                 l.wanted.retain(|w| w != id)
                 l.look(now)
             }
@@ -895,7 +941,20 @@ priv fn Link.event(mut l: Link, p: std.json.Cursor, now: u64, mut said: Vec<Even
         }
         _ => .None
     }
-    if step is .Some(s) && chat.len() > 0 { said.push(.Turn { chat, generation, step: s }) }
+    if step is .Some(s) && chat.len() > 0 {
+        l.note(chat, s)
+        said.push(.Turn { chat, generation, step: s })
+    }
+}
+
+/// An event is news, and what the lists say about the same chat may be older.
+priv fn Link.note(mut l: Link, chat: str, s: Step) {
+    let waits = match s { .Asked(_) => true, .Started | .Settled { .. } | .Ended { .. } => false, _ => return }
+    l.overtaken = true
+    for c in mut l.live {
+        if c.id != chat { continue }
+        c.doing = match c.doing { .Working { since } if waits => .Waiting { since }, .Waiting { since } if !waits => .Working { since }, x => x }
+    }
 }
 
 /// Reports a message that is being worked on now, once.

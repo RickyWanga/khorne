@@ -56,7 +56,7 @@ def talks(screen):
 def approves(screen):
     """Lets it run a command, from the chat."""
     with screen.khorne():
-        chat = begun(screen, "please remove the junk, one")
+        chat = begun(screen, f"please remove the junk, {unique()}")
         until("it asks", lambda: busy(chat) == "waiting")
         screen.shot("1-asked")
         screen.press("ask:0")
@@ -68,7 +68,7 @@ def settles(screen):
     """Lets it run a command, from the card in the list, while another chat is open."""
     with screen.khorne():
         screen.press("agent:forge")
-        chat = begun(screen, "please remove the junk, two", "forge")
+        chat = begun(screen, f"please remove the junk, {unique()}", "forge")
         until("it asks", lambda: busy(chat, "forge") == "waiting")
         screen.key("Ctrl", "n")
         screen.shot("1-card", 1)
@@ -81,7 +81,7 @@ def refuses(screen):
     """Does not let it, from the card."""
     with screen.khorne():
         screen.press("agent:scribe")
-        chat = begun(screen, "please remove the junk, three", "scribe")
+        chat = begun(screen, f"please remove the junk, {unique()}", "scribe")
         until("it asks", lambda: busy(chat, "scribe") == "waiting")
         screen.key("Ctrl", "n")
         screen.press(f"no:scribe/{chat}")
@@ -576,7 +576,12 @@ def homes(screen):
         screen.key("Ctrl", "0")
         screen.sees("the first page is back", home=True)
         screen.shot("4-asked", 1)
-        screen.press("yes:forge")
+        # The poster shows what waits longest, and somebody else's question may have come first.
+        for _ in range(6):
+            if busy(chat, "forge") != "waiting":
+                break
+            screen.press("yes:forge")
+            time.sleep(1)
         until("it was allowed from there", lambda: busy(chat, "forge") == "idle")
         screen.sees("and is new when it is done", news=lambda n: "forge" in n, seconds=8)
         screen.shot("5-new", 0.6)
