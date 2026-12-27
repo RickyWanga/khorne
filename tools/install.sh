@@ -15,6 +15,9 @@ fi
 tools/build.sh
 install -Dm755 build/khorne-release "$program"
 install -Dm644 assets/icon.svg "$icon"
+# A desktop that is running looks for new icons only once the folder of the whole theme has changed, not the one
+# the icon is in. It looks when the entry below is written.
+touch "$prefix/share/icons/hicolor"
 mkdir -p "$(dirname "$entry")"
 cat > "$entry" <<END
 [Desktop Entry]
