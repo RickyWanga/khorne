@@ -1,0 +1,6 @@
+# Ctrl K finds what was ever said. chat:loud
+500 key Ctrl+K
+1000 type 900 notice period
+2900 key Down
+3300 key Down
+4600 cut

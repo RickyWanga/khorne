@@ -1,0 +1,5 @@
+# The loud look is changed for the quiet one, in the settings. settings:loud
+300 move 700 look:quiet
+1200 click
+2200 settings
+5200 cut

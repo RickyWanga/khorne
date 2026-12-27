@@ -22,6 +22,13 @@ They are under the SIL Open Font License 1.1, reduced to what is needed, and bui
 
 Those of the mockups are in `design/type/`, with their license.
 
+## The film
+
+What is said in `film/voice/` was spoken by [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) (Apache License 2.0), in a
+voice that was made up from a description and is nobody's. The film is drawn by
+[Bloodshot](https://github.com/anomalyco/bloodshot) (MIT), and its large letters are those of Noto Serif, The Noto
+Project Authors (SIL Open Font License 1.1). Neither is part of this repository.
+
 ## agentblood
 
 `core/prose.blood`, `core/draft.blood`, their tests and `tools/vendor-ui.sh` come from

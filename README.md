@@ -83,6 +83,7 @@ core/    talks to Hermes, and decides what everything means. It has no window, b
 app/     the window
 assets/  the champions and the fonts, which are built into the program
 design/  the mockups all of this follows, for a browser
+film/    a film about it, with a voice and music, which is a program as well
 tools/   building, and trying it out
 ```
 

@@ -16,7 +16,7 @@
 ///     3400 did 7 340 /srv/report.md  took 340 ms, and has written a file
 ///     3500 says 1200 The photos …    is said within 1200 ms; \n begins a new line
 ///     4800 ended
-///     5000 works forge chat-102      also waits and rests
+///     5000 works forge chat-102 3    for 3 seconds already; also waits and rests
 ///     9000 cut                       the end
 namespace khorne
 
@@ -157,8 +157,10 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
                 }
                 "ended" => s.turned(.Ended { text: "", trouble: .None })
                 "works" | "waits" | "rests" => {
-                    let doing: hermes.Doing = if c.what == "works" { .Working { since: s.desk.time } } else if c.what == "waits" { .Waiting { since: s.desk.time } } else { .Idle }
-                    if s.desk.book.shelf(a) is .Some(i) { s.desk.hear(hermes.Heard { agent: a, events: [.Doings([(x.id.clone(), if x.id == rest { doing } else { x.doing }) for x in s.desk.book.shelves[i].chats])] }) }
+                    let (chat, ago) = split(rest)
+                    let since = s.desk.time - number(ago).to_i64()
+                    let doing: hermes.Doing = if c.what == "works" { .Working { since } } else if c.what == "waits" { .Waiting { since } } else { .Idle }
+                    if s.desk.book.shelf(a) is .Some(i) { s.desk.hear(hermes.Heard { agent: a, events: [.Doings([(x.id.clone(), if x.id == chat { doing } else { x.doing }) for x in s.desk.book.shelves[i].chats])] }) }
                 }
                 "look" => s.look = if a == "loud" { .Loud } else { .Quiet }
                 "settings" => s.settings = !s.settings

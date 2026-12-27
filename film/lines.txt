@@ -1,0 +1,20 @@
+# What is said in the film: a name, and the words. voice.py makes a file of each.
+waiting   One of your agents has been waiting for you. For eleven minutes.
+which     Which one?
+late      I run more than one Hermes agent. And I kept finding out too late.
+champion  So I gave every agent a champion.
+red       Red is at work.
+bone      Bone needs you.
+dark      Dark is at rest.
+room      You can tell from across the room.
+this      This is Khorne.
+yes       Say yes, right there. And it goes back to work.
+inside    Step inside, and the others stay at your side.
+margin    What it did, stands in the margin. What it made, opens next to it.
+key       And anything that was ever said, is one key away.
+loud      Too loud?
+quiet     There's a quiet one. Honestly, it's the default.
+browser   No browser inside. Nine megabytes, drawn by your graphics card.
+years     The champions are from fifteen eighty-six. The code is from this week.
+open      It's open source. And it's written in Blood.
+goon      Go on. One of them is waiting.
