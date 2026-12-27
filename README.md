@@ -1,21 +1,37 @@
 <img src="assets/banner.webp" alt="khorne: every agent a champion">
 
 khorne is a desktop app for [Hermes](https://github.com/NousResearch/hermes-agent) agents, made for people who have
-more than one. Every agent is a champion, and its state is its color: **dark** at rest, **blood** at work, **bone**
-when it needs you. You can tell from across the room who is waiting.
+more than one. Every agent is a champion, and you see at a glance who is at work and who needs you.
 
 ![The first page: Hermes is at work, Forge asks for leave, Scribe is at rest](assets/home.webp)
 
 *The pictures show made-up agents.*
 
 It is written in [Blood](https://github.com/anomalyco/blood) and draws everything itself on the graphics card. There is
-no browser inside: it is one program of 9 MB and a library for the graphics card of the same size. It is open in less
-than half a second, and does next to nothing while you do nothing. It works with the Hermes that is already on the
-computer, and shares its agents, chats and models with every other way you use them.
+no browser inside: it is one program of 10 MB and a library for the graphics card of the same size. It works with the
+Hermes that is already on the computer, and shares its agents, chats, skills and settings with every other way you use
+them.
+
+## Next to Hermes Desktop
+
+| | khorne | Hermes Desktop | |
+|---|--:|--:|--:|
+| Everything is on the screen after | 0.5 s | 3.0 s | 6 × |
+| Memory | 93 MB | 744 MB | 8 × |
+| Processes | 1 | 13 | |
+| Size on the disk | 19 MB | 337 MB | 17 × |
+
+Both had the same Hermes and the same chats, and a window as large as the screen; the numbers are medians of five starts
+each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Its
+loading screen ends with an animation: whoever has asked their computer for less motion waits 1.6 s instead of 3.0. Memory
+is that of all processes, without what is on the graphics card. [`tools/compare.py`](tools/compare.py) measures all of it
+again on yours.
+
+Hermes Desktop also does more. What khorne lacks is [further down](#what-it-does-not-do-yet).
 
 ## Quiet or loud
 
-The quiet look is the default. The other one is in the settings (`Ctrl ,`), and is not for libraries:
+These are two looks for the same thing. The quiet one is the default, the loud one is in the settings (`Ctrl ,`):
 
 ![The first page in the loud look: a poster for each agent](assets/loud.webp)
 
@@ -34,10 +50,15 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 - **Everything by its name.** `Ctrl K` finds chats, agents, things to do, and words in everything that was ever said,
   and goes to that very message.
 - **Chats go on anywhere.** What is said on the phone or in a terminal shows up as it happens.
+- **All that an agent is, in one place**, behind *Setup* or `Ctrl I`: its skills, plugins, tools, MCP servers and routines;
+  its models, accounts and keys; what it may do without asking, what it remembers, and how it should be. Skills and
+  plugins are found and added there, too, and so are new agents.
 - **Commands, skills and files** with `/` and `@`, pictures from the clipboard, another model or a longer think for any
   chat.
 
 `F1` shows all keys.
+
+![The skills of an agent, each with a switch](assets/setup.webp)
 
 ![A chat, with the report it led to beside it](assets/chat.webp)
 
@@ -72,7 +93,9 @@ If the window stays empty, `khorne --check` says what of Hermes can be reached.
 - Input methods, as for Chinese or Japanese. Dead keys work.
 - Dropping files on the window. *Attach* below the message and `@` do the same.
 - Screen readers.
-- Hermes on another computer, group chats, and Hermes' settings.
+- Setting up Telegram and the like. Chats from there are shown.
+- Talking and listening, the library, group chats, Hermes on another computer, and Hermes' own upkeep: usage, logs,
+  updates and backups.
 - PDF and HTML are shown as pictures: their text cannot be selected.
 - Displays with fractional scaling were not tried.
 
@@ -98,7 +121,7 @@ tools/robot.py                 # uses khorne on it like a person would, on a scr
 tools/sandbox.py stop
 ```
 
-The robot clicks, types and scrolls through some fifty scenes in both looks, and compares what is on the window with
+The robot clicks, types and scrolls through some sixty scenes in both looks, and compares what is on the window with
 what should be. Neither touches your own Hermes.
 
 ## Where the champions come from
