@@ -130,5 +130,7 @@ They are engravings by Hendrick Goltzius: *The Roman Heroes*, Haarlem, 1586. The
 pictures of them to everybody. Horatius Cocles held a bridge alone, Mucius Scaevola put his hand into the fire, Marcus
 Curtius rode into the abyss, and Publius Horatius won a fight of one against three. They do well with cron jobs.
 
+khorne was built using [R3 Code](https://github.com/RickyWanga/r3code-releases).
+
 khorne is under the [MIT license](LICENSE). What comes from others is in [NOTICES.md](NOTICES.md). It is an independent
 project, and not made or endorsed by Nous Research.
