@@ -160,7 +160,7 @@ priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
     // Those of the agent one is with first.
     let shelves: Vec<u64> = [host]
     for i in 0..d.book.shelves.len() { if i != host { shelves.push(i) } }
-    for i in shelves { if i < d.book.shelves.len() { for (part, _, title) in PARTS { out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who ${short_name(d.book.shelves[i].agent.title)} is" } else { "$title of ${short_name(d.book.shelves[i].agent.title)}" }, about: "Setup", keys: if i == host && part is .Skills { "Ctrl I" } else { "" } }) } } }
+    for i in shelves { if i < d.book.shelves.len() { for (part, _, title) in PARTS { if i == host || !part.is_common() { out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who ${short_name(d.book.shelves[i].agent.title)} is" } else if part.is_common() { title.clone() } else { "$title of ${short_name(d.book.shelves[i].agent.title)}" }, about: "Setup", keys: if i == host && part is .Skills { "Ctrl I" } else { "" } }) } } } }
     out.push(Find { act: .Birth, sort: .Action, title: "New agent", about: "Setup" })
     out.push(Find { act: .Settings, sort: .Action, title: "Settings", about: "", keys: "Ctrl ," })
     out.push(Find { act: .Help, sort: .Action, title: "Show all keys", about: "", keys: "F1" })

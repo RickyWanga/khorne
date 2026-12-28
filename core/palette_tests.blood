@@ -42,7 +42,8 @@ test "what was said is found after the best names, each chat once" {
     d.hear(Heard { agent: "default", events: [.Up, .Chats([Chat { id: names[i].lower(), title: names[i].clone(), at: 10 - i.to_i64() } for i in 0..4u64])] })
     let hit: fn(str, str, u64) -> Hit = { chat, owner, row => Hit { agent: "default", chat: chat.clone(), owner: owner.clone(), row, mine: false, text: "the \x01backup\x02", at: 1 } }
     let all = d.with_said(d.find("backup", false), [hit("disks", "", 7), hit("backup", "", 8), hit("rotated", "other", 9), hit("archived", "", 1)])
-    assert [f.title.clone() for f in all] == ["Backup", "Backup two", "Disks", "Other"]
-    assert all[2].act == Act.Read { who: Who { agent: "default", chat: "disks" }, row: 7 } && all[2].sort is .Said && all[3].act is .Read { row: 9, .. }
+    // There is a page of that name as well, which is something to do and no chat.
+    assert [f.title.clone() for f in all] == ["Backup", "Backup two", "Backups", "Disks", "Other"] && all[2].act == Act.Setup { shelf: 0, part: .Backups }
+    assert all[3].act == Act.Read { who: Who { agent: "default", chat: "disks" }, row: 7 } && all[3].sort is .Said && all[4].act is .Read { row: 9, .. }
     assert d.homes() == [("default", "/h")]
 }

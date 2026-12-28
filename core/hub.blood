@@ -25,6 +25,8 @@ pub struct Place {
     pub nonce: str
     /// A folder for things needed for a moment only. It is made when there is something to put in.
     pub scratch: str
+    /// Where khorne keeps what is its own.
+    pub own: str
 }
 
 /// The longest wait before trying a gateway again.
@@ -98,6 +100,7 @@ priv fn work(move j: Duty, out: std.sync.Sink<Heard>, place: Place)
     loop {
         if launch {
             launch = false
+            while is_going_back(place) { std.sys.Clock.sleep(std.time.millis(500)) }
             if start_gateway(agent, main, place) is .Some(why) { let _ = out.send(Heard { agent: agent.clone(), events: [.Down { why, absent: true }] }) }
         }
         let (why, absent): (str, bool) = match try knock(home, place.root) {

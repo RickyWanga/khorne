@@ -1,0 +1,181 @@
+/// How the lines look that only the pages about usage, the log, updates and backups have. What they say comes from
+/// core/upkeep_pages.blood.
+namespace khorne
+
+/// One of a few words that can be picked.
+fn chip(mut v: ui.View<Msg>, key: str, text: str, on: bool, deed: hermes.Deed, k: Ink) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { k.bg }), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
+        v.on_click(.Deed { deed: deed.clone() })
+        v.text("text", text, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
+    }
+}
+
+/// What can be picked above a page.
+fn picks(mut v: ui.View<Msg>, x: Setup, k: Ink) {
+    let all = x.w.picks()
+    if all.len() == 0 { return }
+    v.row("picks", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 6.0 }) { mut v => for i in 0..all.len() { chip(mut v, "p$i", all[i].0, all[i].2, all[i].1, k) } }
+}
+
+// Large numbers
+
+fn tiles_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let across: u64 = if width < 560.0 { 2 } else { 4 }
+    let each = width / across.to_f32()
+    let high: f32 = if k.loud { 112.0 } else { 102.0 }
+    v.col("tiles", ui.Box { pad: side(0.0, 10.0, 0.0, 0.0) }) { mut v =>
+        for r in 0..(y.tiles.len() + across - 1) / across {
+            v.row("r$r", ui.Box { h: .Fixed { pt: high } }) { mut v => for i in r * across..std.num.min((r + 1) * across, y.tiles.len()) { tile(mut v, y.tiles[i], each, k) } }
+        }
+    }
+}
+
+priv fn tile(mut v: ui.View<Msg>, t: hermes.Tile, each: f32, k: Ink) {
+    let full = t.on && k.loud
+    let (name, much, about) = if full { (k.black, k.black, k.black) } else { (if t.on { k.bright } else { k.muted }, if t.on { k.bone } else { k.muted }, k.faint) }
+    let size: f32 = if k.loud { 62.0 } else { 46.0 }
+    v.stack("t-${t.name}", ui.Box { w: .Fixed { pt: each }, h: .Fill, style: v.style(ui.Style { bg: .Some(if t.on { k.picked } else { ui.Color.clear() }), hover_bg: .Some(if t.on { k.picked } else { k.hover }) }) }) { mut v =>
+        v.on_click(.Deed { deed: .Count { what: t.what } })
+        if t.on && !k.loud { v.rect("mark", ui.Box { h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
+        v.col("in", ui.Box { h: .Fill, pad: side(14.0, 13.0, 8.0, 0.0) }) { mut v =>
+            v.text("name", t.name, v.style(words(SMALL + 0.4, STRONG, name)))
+            v.row("much", ui.Box { h: .Fixed { pt: head_high(size) + 4.0 }, align: .End }) { mut v => headline(mut v, "text", t.much, fitting(mut v, t.much, size, each - 24.0), .Fill, much) }
+            v.row("about", ui.Box { pad: side(0.0, 3.0, 0.0, 0.0) }) { mut v => label(mut v, "text", t.about, words(TINY + 0.6, if full { MEDIUM } else { PLAIN }, about)) }
+        }
+    }
+}
+
+// The chart
+
+/// How high it is, the room below it for days, and the one right of it for numbers.
+const PLOT: f32 = 184.0
+const DAYS: f32 = 26.0
+const TICKS: f32 = 66.0
+/// The widest a bar gets.
+const BAR: f32 = 24.0
+
+const GROW: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.42, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.42, bounce: 0.0 } }
+
+fn bars_slat(mut v: ui.View<Msg>, x: Setup, y: hermes.Slat, width: f32, k: Ink) {
+    let .Some(c) = y.chart else { return }
+    let n = c.bars.len()
+    if n == 0 { return }
+    let room = width - TICKS
+    let slot = room / n.to_f32()
+    let wide = std.num.min(slot - 2.0, BAR)
+    let at: Option<u64> = if x.bar is .Some(i) && i < n { x.bar } else { .None }
+    v.col("bars", ui.Box { pad: side(0.0, 18.0, 0.0, 0.0) }) { mut v =>
+        // It always says something here, so that nothing moves when the pointer comes.
+        v.row("said", ui.Box { h: .Fixed { pt: 43.0 }, align: .Center, gap: 10.0, pad: side(0.0, 0.0, 0.0, 9.0) }) { mut v =>
+            if at is .Some(i) {
+                v.text("day", c.bars[i].0, v.style(words(PLAINLY + 0.4, STRONG, k.bright)))
+                v.text("much", c.bars[i].2, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+            } else { label(mut v, "usual", y.title, words(17.6, FELL, k.muted)) }
+            if y.note.len() > 0 && (at.is_none() || width > 560.0) {
+                if at.is_some() { v.space() }
+                v.text("change", y.note, v.style(words(SMALL + 0.4, PLAIN, k.faint)))
+            }
+        }
+        v.stack("plot", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: PLOT + DAYS } }) { mut v =>
+            for (much, said) in c.ticks {
+                let ty = PLOT * (1.0 - (much / c.top).to_f32()) + 0.0
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, ty, room, 1.0), fill: k.line })
+                line(mut v, said, room + 10.0, ty - 7.0, TICKS - 10.0, 16.0, font(TINY, PLAIN), k.faint)
+            }
+            for i in 0..n {
+                let part = v.spring("bar$i", (c.bars[i].1 / c.top).to_f32(), GROW)
+                if part <= 0.0 { continue }
+                let high = std.num.max(part * PLOT, 2.0)
+                let ink = if at.is_none() { k.red } else if at == .Some(i) { if k.loud { k.bone } else { k.glow } } else { ui.Color.mix_srgb(k.bg, k.red, 0.5) }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(i.to_f32() * slot + (slot - wide) / 2.0, PLOT - high, wide, high), fill: ink })
+            }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, PLOT, room, 1.0), fill: ui.Color.mix_srgb(k.bg, k.faint, 0.6) })
+            for (i, word) in c.marks {
+                let f = font(TINY, PLAIN)
+                let w = v.measure_text(word, f)
+                // The first and the last would stand out over the edge.
+                line(mut v, word, std.num.clamp(i.to_f32() * slot + (slot - w) / 2.0, 0.0, room - w), PLOT + 8.0, w + 2.0, 16.0, f, k.faint)
+            }
+        }
+        v.on_input { move e => {
+            let to: Option<u64> = if e.kind is .Move && e.x >= 0.0 && e.x < room { .Some(std.num.min((e.x / slot).to_u64(), n - 1)) } else { .None }
+            if e.kind is .Move | .Leave && to != at { .Send(.Bar { at: to }) } else { .Pass }
+        } }
+    }
+}
+
+/// Something of a whole, with a bar as long as it is much.
+fn share_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let on = y.on == .Some(true)
+    let (much, part): (f32, f32) = (92.0, 46.0)
+    let name = std.num.max(width * 0.34, 120.0)
+    let room = std.num.max(width - name - much - part - 3.0 * 12.0, 20.0)
+    v.stack("share", ui.Box { h: .Fixed { pt: 34.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if y.deed.is_some() { k.hover } else { ui.Color.clear() }) }) }) { mut v =>
+        if y.deed is .Some(d) { v.on_click(.Deed { deed: d.clone() }) } else { v.on_click(.Nothing) }
+        v.row("in", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.row("name", ui.Box { w: .Fixed { pt: name } }) { mut v => label(mut v, "text", y.title, ui.Style { hover_color: .Some(k.bright), inherit_hover: y.deed.is_some(), ..words(PLAINLY, if on { STRONG } else { PLAIN }, if on { k.bright } else { k.text }) }) }
+            let long = v.spring("long", y.share.to_f32(), GROW)
+            v.stack("bar", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: 8.0 } }) { mut v => if y.share > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, std.num.max(long * room, 2.0), 8.0), fill: k.red }) } }
+            v.row("much", ui.Box { w: .Fixed { pt: much }, justify: .End }) { mut v => v.text("text", y.note, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.bright } else { k.muted }))) }
+            v.row("part", ui.Box { w: .Fixed { pt: part }, justify: .End }) { mut v => v.text("text", y.about, v.style(words(SMALL, PLAIN, k.faint))) }
+        }
+    }
+}
+
+// The log
+
+fn record_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let open = y.below.len() > 0
+    let ink = match y.weight { 2 => k.trouble, 1 => k.bone, _ => k.muted }
+    v.col("record", ui.Box { style: v.style(ui.Style { bg: .Some(if open { k.well } else { ui.Color.clear() }) }) }) { mut v =>
+        v.stack("line", ui.Box { h: .Fixed { pt: 29.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+            if y.deed is .Some(d) { v.on_click(.Deed { deed: d.clone() }) }
+            if y.weight > 0 { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(ink) }) }) }
+            v.row("in", ui.Box { h: .Fill, align: .Center, gap: 11.0, pad: side(12.0, 0.0, 4.0, 0.0) }) { mut v =>
+                v.text("at", y.note, v.style(words(TINY, MONO, k.faint)))
+                if y.weight > 0 { v.text("kind", if y.weight == 2 { "error" } else { "warning" }, v.style(words(SMALL, STRONG, ink))) }
+                // Once it is opened all of it stands below.
+                label(mut v, "text", if open { "" } else { y.title }, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY - 0.4, PLAIN, if y.weight > 0 { k.bright } else { k.muted }) })
+                if y.about.len() > 0 && width > 560.0 { v.text("from", y.about, v.style(words(TINY - 0.4, MONO, k.faint))) }
+            }
+        }
+        if open { v.col("below", ui.Box { gap: 11.0, pad: side(12.0, 5.0, 14.0, 13.0) }) { mut v =>
+            if width <= 560.0 && y.about.len() > 0 { v.text("from", y.about, v.style(words(TINY, MONO, k.faint))) }
+            v.text_box("text", y.below, .Fill, .Hug, v.style(words(CODE - 0.4, MONO, k.text)))
+            v.row("buttons", ui.Box { h: .Fixed { pt: 26.0 }, gap: 8.0 }) { mut v => for i in 0..y.buttons.len() { line_button(mut v, "b$i", y.buttons[i], k) } }
+        } }
+    }
+}
+
+// How things are
+
+fn banner_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let size: f32 = if k.loud { 72.0 } else { 46.0 }
+    v.col("banner", ui.Box { gap: 9.0, pad: side(0.0, 26.0, 0.0, 14.0) }) { mut v =>
+        headline(mut v, "title", y.title, fitting(mut v, y.title, size, width), .Fill, k.bone)
+        if y.about.len() > 0 { v.text_box("about", y.about, .Fill, .Hug, v.style(words(17.6, FELL, k.muted))) }
+        trouble(mut v, y.trouble, k)
+        if y.buttons.len() > 0 { v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, align: .End, gap: 8.0 }) { mut v =>
+            for i in 0..y.buttons.len() { act(mut v, "b$i", y.buttons[i].text, y.buttons[i].first, .Deed { deed: y.buttons[i].deed.clone() }, k) }
+            if y.busy { v.row("busy", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, pad: side(6.0, 0.0, 0.0, 0.0) }) { mut v => spinner(mut v, "spinner", 15.0, k.glow) } }
+        } }
+    }
+}
+
+/// Something that is under way: what it is, how far, and what it said on the way there.
+fn going_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let size: f32 = if k.loud { 72.0 } else { 46.0 }
+    v.col("going", ui.Box { gap: 9.0, pad: side(0.0, 26.0, 0.0, 14.0) }) { mut v =>
+        headline(mut v, "title", y.title, fitting(mut v, y.title, size, width), .Fill, k.bone)
+        if y.about.len() > 0 { v.text_box("about", y.about, .Fill, .Hug, v.style(words(17.6, FELL, k.muted))) }
+        v.row("light", ui.Box { h: .Fixed { pt: 14.0 }, align: .Center }) { mut v => running(mut v, "line", width, k.glow) }
+        v.col("lines", ui.Box { gap: 3.0 }) { mut v =>
+            for i in 0..y.lines.len() {
+                let last = i + 1 == y.lines.len()
+                label(mut v, "l$i", y.lines[i], words(PLAINLY, if last { MEDIUM } else { PLAIN }, if last { k.bright } else { k.faint }))
+            }
+        }
+        trouble(mut v, y.trouble, k)
+        if y.buttons.len() > 0 { v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, align: .End, gap: 8.0 }) { mut v => for i in 0..y.buttons.len() { act(mut v, "b$i", y.buttons[i].text, y.buttons[i].first, .Deed { deed: y.buttons[i].deed.clone() }, k) } } }
+    }
+}

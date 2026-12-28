@@ -71,6 +71,7 @@ priv fn place() -> hermes.Place needs { std.sys.Env, std.sys.Random } {
         root: std.sys.Env.var("HERMES_HOME") ?? std.path.join(home, ".hermes")
         command: std.sys.Env.var("KHORNE_HERMES") ?? std.path.join(home, ".local/bin/hermes")
         scratch: "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/khorne-$nonce"
+        own: std.path.join(std.sys.Env.var("XDG_STATE_HOME") ?? std.path.join(home, ".local/state"), "khorne")
         nonce
     }
 }
@@ -141,8 +142,8 @@ fn letter(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Shell } {
 }
 
 /// Runs until the window is closed. `slow` is for errands that take a program and its time, such as pages
-/// of paper and of the web; `asked` for those that wait for a person.
-priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Request>, heard: std.sync.Channel<hermes.Heard>, questions: std.sync.Channel<hermes.Quest>, changes: std.sync.Channel<hermes.Quest>, brought: std.sync.Channel<hermes.Brought>, errands: std.sync.Channel<hermes.Errand>, slow: std.sync.Channel<hermes.Errand>, asked: std.sync.Channel<hermes.Errand>, fetched: std.sync.Channel<hermes.Fetched>, strokes: std.sync.Channel<Stroke>, echoes: std.sync.Channel<Echo>, host: std.sync.Atomic<u64>, tell: Option<str>, memory: str, full: bool) -> bool
+/// of paper and of the web; `asked` for those that wait for a person; `prints` for the figures, which are much work.
+priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Request>, heard: std.sync.Channel<hermes.Heard>, questions: std.sync.Channel<hermes.Quest>, changes: std.sync.Channel<hermes.Quest>, brought: std.sync.Channel<hermes.Brought>, errands: std.sync.Channel<hermes.Errand>, slow: std.sync.Channel<hermes.Errand>, asked: std.sync.Channel<hermes.Errand>, prints: std.sync.Channel<hermes.Errand>, fetched: std.sync.Channel<hermes.Fetched>, strokes: std.sync.Channel<Stroke>, echoes: std.sync.Channel<Echo>, host: std.sync.Atomic<u64>, tell: Option<str>, memory: str, full: bool) -> bool
     needs { std.sys.Clock, std.sys.Fs, ui.WindowHost, Shell }
 {
     let r = ui.app.Runner.open<Win, Msg>()
@@ -156,6 +157,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
     let kept = s.habits()
     let kept_at = std.sync.wait_clock_ns()
     let cursor = ui.PointerCursor.Default
+    let takes = true
     let w = s.w
     let h = s.h
     if full { let _ = Shell.open_large(1) }
@@ -227,7 +229,26 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                 framed = true
                 let _ = Shell.frame(handle, MARGIN.to_u64())
             }
+            if s.takes_files() != takes {
+                takes = !takes
+                s.ops.push(if takes { OP_TAKES } else { OP_TAKES_NONE })
+            }
             for op in std.mem.take(mut s.ops) { let _ = Shell.op(handle, op) }
+            // Files that somebody drags over the window. Once they are let go this says for the last time where.
+            let at = carried_at(Shell.held(handle))
+            let small = std.buf.filled<u8>(1, 0u8)
+            let n = Shell.dropped(handle, mut std.buf.slice_mut<u8>(mut small, 0, 1))
+            if n > 1 {
+                let into = std.buf.filled<u8>(n, 0u8)
+                let _ = Shell.dropped(handle, mut std.buf.slice_mut<u8>(mut into, 0, n))
+                s.let_go(std.text.from_utf8_lossy(std.buf.slice<u8>(into, 0, n)), if at is .Some((x, _)) { x } else { 0.0 })
+                at = .None
+                news = true
+            }
+            if at != s.carried {
+                s.carried = at
+                news = true
+            }
             let f = Frame.from_bits(Shell.state(handle))
             if f != s.frame {
                 s.frame = f
@@ -281,7 +302,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             news = true
         }
         if s.to_letter.len() > 0 { let _ = r.with_window(.Main) { mut sh => letter(mut s, mut sh) } }
-        for w in std.mem.take(mut s.wanted) { if order(s, w) is .Some(p) { let _ = errands.send(.Engrave(p)) } }
+        for w in std.mem.take(mut s.wanted) { if order(s, w) is .Some(p) { let _ = prints.send(.Engrave(p)) } }
         for text in std.mem.take(mut s.new_emoji) {
             let n = EMOJI_PX * EMOJI_PX * 4
             let pixels = std.buf.filled<u8>(n, 0u8)
@@ -353,7 +374,7 @@ priv fn run(o: Options) -> u8
     s.h = o.h
     s.plain_w = o.w
     s.plain_h = o.h
-    let memory = std.path.join(std.sys.Env.var("XDG_STATE_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/state"), "khorne/window.json")
+    let memory = std.path.join(p.own, "window.json")
     let habits = if real { hermes.habits_at(memory) } else { hermes.Habits {} }
     if real {
         s.remember(habits)
@@ -386,6 +407,8 @@ priv fn run(o: Options) -> u8
     defer std.sync.Channel.release(move slow)
     let asked: std.sync.Channel<hermes.Errand> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move asked)
+    let prints: std.sync.Channel<hermes.Errand> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move prints)
     let found: std.sync.Channel<hermes.Fetched> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move found)
     let brought = found.sink()
@@ -424,6 +447,7 @@ priv fn run(o: Options) -> u8
         let quick = fork { hermes.reader(errands, brought, p) }
         let patient = fork { hermes.reader(slow, brought, p) }
         let doorman = fork { hermes.reader(asked, brought, p) }
+        let engraver = fork { hermes.reader(prints, brought, p) }
         let porter = fork { pass_on(found, handed, host) }
         let shells = fork { terminals(strokes, speaking, shell) }
         let crier = fork { pass_on(said, echoing, host) }
@@ -434,11 +458,12 @@ priv fn run(o: Options) -> u8
         let third = fork { hermes.squire(questions, carrying, p) }
         let fourth = fork { hermes.squire(questions, carrying, p) }
         let page = fork { pass_on(carried, bringing, host) }
-        let ok = window(mut s, real, requests, news, questions, changes, brought_in, errands, slow, asked, fetched, strokes, echoes, host, o.tell, memory, habits.full && !o.sized)
+        let ok = window(mut s, real, requests, news, questions, changes, brought_in, errands, slow, asked, prints, fetched, strokes, echoes, host, o.tell, memory, habits.full && !o.sized)
         requests.close()
         errands.close()
         slow.close()
         asked.close()
+        prints.close()
         strokes.close()
         std.tasks.Task.join_ok(move shells)
         said.close()
@@ -446,6 +471,7 @@ priv fn run(o: Options) -> u8
         std.tasks.Task.join_ok(move hub)
         std.tasks.Task.join_ok(move quick)
         std.tasks.Task.join_ok(move patient)
+        std.tasks.Task.cancel(move engraver)
         std.tasks.Task.cancel(move doorman)
         // What is under way there goes on with Hermes; nobody waits for it anymore.
         questions.close()

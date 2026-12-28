@@ -20,6 +20,7 @@ It comes in two looks. They share the rooms, the keys and the words; only the vo
 | Asking for permission | a slab of bone | a bone outline |
 | Viewer | bone paper with a slanted edge | dark, on a hairline |
 | Setting an agent up | its champion in a band of its color above the page | its champion in the dark, behind the title |
+| A number that is looked at | a slab of blood | a shade lighter with a red edge |
 | Large type | names, titles, headings, buttons | names and titles only |
 | Print grain | yes | no |
 
@@ -29,6 +30,9 @@ What both keep:
 - A button that decides something never moves while the pointer is on its way to it.
 - Tool steps stand small in the margin, beside the text they led to.
 - Digits that count do not dance: they all have the same width.
+- Charts have one color, blood, and few lines. What the pointer is on is said in words above the chart, in a line that is
+  always there, and every number can be copied.
+- Red is never what broke. That is orange, and says so in words.
 
 `champions.html` holds the structure and the loud look, `quiet.css` everything that is different in the quiet one.
 

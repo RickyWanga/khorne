@@ -1,0 +1,58 @@
+/// Files that somebody drags over the window. While they are held there it says what becomes of them, and once they are
+/// let go they are with the message, or the terminal has their names.
+namespace khorne
+
+/// Where they are, from what the window's host says.
+fn carried_at(bits: u64) -> Option<(f32, f32)> { if bits == 0 { .None } else { .Some(((bits >> 32).to_f32() - 1.0, (bits & 0xffff_ffff).to_f32() - 1.0)) } }
+
+/// Whether there is anything on the window now that takes files: a message, or a terminal.
+fn State.takes_files(s: State) -> bool { s.desk.host() < s.desk.book.shelves.len() && s.setup.is_none() && s.above().is_none() }
+
+/// Whether what is at `x` goes to the terminal.
+fn State.is_shell_at(s: State, x: f32) -> bool { s.beside() > 0.0 && s.bench.side is .Terminal && !s.bench.has_doc() && s.term().is_some() && x >= s.w - s.frame.margin() - s.beside() }
+
+/// Takes what was let go at `x`: `list` are its addresses.
+fn State.let_go(mut s: State, list: str, x: f32) {
+    let all = hermes.addresses_of(list)
+    // Whoever they came from was asked for them, and said nothing.
+    if all.len() == 0 {
+        s.desk.notice = "The files did not come through. Try it once more."
+        return
+    }
+    let files = [a.clone() for a in all if a.starts_with("/")]
+    let pages = [a.clone() for a in all if hermes.is_address(a)]
+    if s.is_shell_at(x) {
+        for p in pages { files.push(p.clone()) }
+        if files.len() == 0 { return }
+        s.strike(.Paste("${std.text.join([hermes.for_shell(p) for p in files], " ")} "), std.sync.wait_clock_ns())
+        s.aim = .Term
+        return
+    }
+    if pages.len() > 0 { s.take_files(pages) }
+    if files.len() > 0 { s.bench.errands.push(.Weigh { paths: files }) } else if pages.len() == 0 && all.len() > 0 { s.desk.notice = "That is not on this computer. Hermes can read it once it is." }
+}
+
+/// Says what becomes of the files, over the part of the window that takes them.
+fn carried(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some((x, _)) = s.carried else { return }
+    let host = s.desk.host()
+    if host >= s.desk.book.shelves.len() { return }
+    let shell = s.is_shell_at(x)
+    let home = s.at_home()
+    let left: f32 = if home { 0.0 } else if shell { s.inner() - s.beside() } else { s.left() }
+    // Where a file has taken the place of the chat, its message is there all the same.
+    let w: f32 = if shell || home || s.talk() <= 0.0 { s.inner() - left } else { s.talk() }
+    let name = hermes.short_name(s.desk.book.shelves[host].agent.title)
+    let (ground, ink, soft) = if k.loud { (k.red.with_alpha(0.98), k.black, k.black) } else { (k.bg.with_alpha(0.955), k.bone, k.muted) }
+    let word = "Let go"
+    let size = fitting(mut v, word, if k.loud { 210.0 } else { 132.0 }, w - 80.0)
+    // The rim of the window stays free.
+    sized(mut v, "carried", left, s.cut().bar, w - if shell || home || s.beside() <= 0.0 { 1.0 } else { 0.0 }, s.high() - 1.0) { mut v =>
+        v.stack("ground", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ground), fade_enter: true }) }) { mut v =>
+            v.col("in", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(ink.with_alpha(if k.loud { 1.0 } else { 0.5 })), border_w: if k.loud { 3.0 } else { 1.0 } }) }) { mut v =>
+                headline(mut v, "word", word, size, .Fixed { pt: v.measure_text(word.upper(), font(size, HEAD)) + 2.0 }, ink)
+                v.text("line", if shell { "and the terminal has its name" } else { "and it goes to $name with your message" }, v.style(words(22.0, FELL, soft)))
+            }
+        }
+    }
+}

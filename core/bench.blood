@@ -76,6 +76,9 @@ pub enum Errand {
     Enclose { path: str }
     /// Lets somebody choose files.
     Choose { folder: str }
+    /// Finds out which of these are folders. They are given back as if they had been chosen, folders with a `/` at
+    /// their end.
+    Weigh { paths: Vec<str> }
     /// Keeps the picture that was copied last.
     Paste
     /// Finds words in what was said with these agents: their names and folders.
@@ -456,4 +459,64 @@ pub fn weight(bytes: u64) -> str {
     if i == 0 { return "$bytes ${units[0]}" }
     let tenths = (n * 10.0 + 0.5).to_u64()
     if tenths < 100 { "${tenths / 10}.${tenths % 10} ${units[i]}" } else { "${tenths / 10} ${units[i]}" }
+}
+
+// What a drag brings
+
+/// What a list of addresses names: files by their paths, anything else as it stands there. The list is `text/uri-list`.
+pub fn addresses_of(list: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for line in list.replace("\r", "\n").split("\n") {
+        let a = line.trim()
+        // These are remarks.
+        if a.len() == 0 || a.starts_with("#") { continue }
+        if !a.starts_with("file:") {
+            out.push(a)
+            continue
+        }
+        // `file:///home`, and `file://this-computer/home`, which some say.
+        let rest = a[if a.starts_with("file://") { 7 } else { 5 }..a.len()].clone()
+        if (try rest.find("/")).ok() is .Some(i) { out.push(unescaped(rest[i..rest.len()])) }
+    }
+    out
+}
+
+/// `s` with what `%20` and the like stand for.
+fn unescaped(s: str) -> str {
+    let out: Vec<u8> = Vec.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && digit_of(s.byte(i + 1)) is .Some(a) && digit_of(s.byte(i + 2)) is .Some(b) {
+            out.push(a * 16 + b)
+            i += 3
+        } else {
+            out.push(s.byte(i))
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn digit_of(c: u8) -> Option<u8> { if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None } }
+
+/// How a file is named in a message so that Hermes reads it, or a folder, which ends with a `/`.
+pub fn reference_to(path: str) -> str {
+    let folder = path.len() > 1 && path.ends_with("/")
+    let p = if folder { path[0..path.len() - 1].clone() } else { path.clone() }
+    let plain = !p.ends_with(".")
+    for i in 0..p.len() {
+        let c = p.byte(i)
+        if !(c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '/' | '.' | '_' | '-' | '+' | '~' | '=' | '@') { plain = false }
+    }
+    let q = if plain { "" } else if p.contains("\"") { "`" } else { "\"" }
+    "@${if folder { "folder" } else { "file" }}:$q$p$q"
+}
+
+/// A path as a shell reads it as one word.
+pub fn for_shell(path: str) -> str {
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if !(c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '/' | '.' | '_' | '-' | '+' | '=' | '@' | ',') { return "'${path.replace("'", "'\\''")}'" }
+    }
+    path.clone()
 }

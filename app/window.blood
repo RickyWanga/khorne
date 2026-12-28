@@ -39,6 +39,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 doubt(mut v, s, k)
                 help(mut v, s, k)
                 settings(mut v, s, k)
+                carried(mut v, s, k)
                 toast(mut v, s, k)
                 // The frame belongs above whatever reaches the edge.
                 if m > 0.0 { v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if f.active { k.rule.with_alpha(if k.loud { 0.5 } else { 0.8 }) } else { k.line }), border_w: 1.0, radius: round }) }) }

@@ -388,3 +388,195 @@ test "whoever turns counting off is not counted, and leaves no number" {
 }
 
 priv fn pings(mut s: State) -> u64 { s.bench.take_errands().count(|e| e is .Ping { .. }) }
+
+test "what an input method puts together is no part of the text before it is done" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.on(.Focus { on: true })
+    s.on(.Typed { text: "to  now" })
+    s.on(.Place { at: 3, select: false })
+    s.on(.Compose { text: "にほ", caret: 6 })
+    s.on(.Compose { text: "にほん", caret: 9 })
+    assert s.draft.text == "to  now" && s.composing.text == "にほん"
+    // It is done with it, and then says that there is nothing left.
+    s.on(.Typed { text: "日本" })
+    s.on(.Compose { text: "", caret: 0 })
+    assert s.draft.text == "to 日本 now" && s.composing.text == "" && s.ops.len() == 0
+    // It comes in the place of what is selected.
+    s.on(.SelectAll)
+    s.on(.Compose { text: "か", caret: 3 })
+    assert s.draft.text == "" && s.composing.text == "か"
+    s.on(.Compose { text: "", caret: 0 })
+    s.on(.Undo)
+    assert s.draft.text == "to 日本 now"
+}
+
+test "nobody loses what they were putting together, and nobody gets it twice" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.on(.Focus { on: true })
+    s.on(.Typed { text: "one two" })
+    s.on(.Compose { text: "かな", caret: 6 })
+    // Somebody clicks at the beginning.
+    s.on(.Place { at: 0, select: false })
+    assert s.draft.text == "one twoかな" && s.draft.caret == 0 && s.composing.text == "" && s.ops == [OP_UNHAND]
+    // Some input methods hand it over then by themselves.
+    s.on(.Typed { text: "かな" })
+    assert s.draft.text == "one twoかな"
+    s.on(.Typed { text: "かな" })
+    assert s.draft.text == "かなone twoかな"
+    // It stays with the chat it was written for.
+    s.on(.Compose { text: "x", caret: 1 })
+    s.on(.Look { who: of("b") })
+    assert s.draft.text == "" && s.composing.text == ""
+    s.on(.Look { who: of("a") })
+    assert s.draft.text == "かなxone twoかな"
+}
+
+test "files that are let go over the window go with the message" {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Look { who: of("a") })
+    let _ = s.bench.take_errands()
+    assert s.takes_files()
+    s.let_go("file:///h/a%20b.md\r\nfile:///h/c.png\r\n", 600.0)
+    assert s.bench.take_errands() == [hermes.Errand.Weigh { paths: ["/h/a b.md", "/h/c.png"] }]
+    // Now it is known what they are.
+    s.on(.Typed { text: "read" })
+    s.take_files(["/h/a b.md", "/h/photos/", "/h/c.png"])
+    assert s.draft.text == "read @file:\"/h/a b.md\" @folder:/h/photos " && s.bench.take_errands() == [hermes.Errand.Enclose { path: "/h/c.png" }]
+    s.let_go("https://example.org/a.png", 600.0)
+    assert s.draft.text.ends_with("/h/photos https://example.org/a.png ") && s.bench.take_errands().len() == 0
+    s.let_go("smb://attic/films", 600.0)
+    assert s.desk.notice.starts_with("That is not on this computer")
+    // Nothing came, although something was let go.
+    s.let_go("#\n", 500.0)
+    assert s.desk.notice.starts_with("The files did not come through")
+    // Hermes reads no more than this for one message.
+    s.draft = hermes.Draft.new()
+    s.take_files(["/f/$n" for n in 0..20u64])
+    assert s.draft.text.ends_with("@file:/f/15 ") && s.desk.notice.contains("so 4 were left out")
+}
+
+test "nothing can be let go where there is no message" {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Setup { part: .Some(.Skills) })
+    assert !s.takes_files()
+    s.on(.Setup { part: .None })
+    assert s.takes_files()
+    s.on(.Palette)
+    assert !s.takes_files()
+}
+
+test "what one agent has used is asked of all, and the same is looked at when somebody goes on to another" {
+    let s = set_up()
+    s.on(.Arm { shelf: 0 })
+    let _ = quests(mut s)
+    s.on(.Setup { part: .Some(.Usage) })
+    s.arrange()
+    let names = [q.0.clone() for q in quests(mut s) if q.1 == .Usage { days: 30 }]
+    assert names == [x.agent.name.clone() for x in s.desk.book.shelves] && names.len() == 3
+    s.on(.Deed { deed: .Period { days: 7 } })
+    s.on(.Deed { deed: .Count { what: .Cost } })
+    s.arrange()
+    assert quests(mut s).count(|q| q.1 == .Usage { days: 7 }) == 3
+    assert s.setup is .Some(x) && x.slats.count(|y| y.kind is .Share && y.deed is .Some(.Visit { .. })) == 3
+    // The bar the pointer is at is one of these seven.
+    s.on(.Bar { at: .Some(6) })
+    assert s.setup is .Some(y) && y.bar == .Some(6)
+    s.on(.Deed { deed: .Visit { agent: "scribe" } })
+    s.arrange()
+    assert s.setup is .Some(z) && z.agent == "scribe" && z.w.part is .Usage && z.w.days == 7 && z.w.measure is .Cost && z.bar.is_none()
+}
+
+test "a log is read again while it is looked at, and no longer" {
+    let s = set_up()
+    s.on(.Arm { shelf: 1 })
+    s.on(.Setup { part: .Some(.Logs) })
+    s.arrange()
+    let all: hermes.Chore = .Logs { level: "", query: "" }
+    let agent = s.desk.book.shelves[1].agent.name.clone()
+    assert quests(mut s).contains((agent.clone(), all.clone()))
+    let turn = if s.setup is .Some(x) { x.turn } else { 0 }
+    assert s.later.any(|l| l.1 == .Reread { turn })
+    // Not before the first answer is there.
+    s.on(.Reread { turn })
+    assert quests(mut s).len() == 0
+    let records: Vec<hermes.Record> = [hermes.Record { at: s.desk.book.now - i, text: "line $i" } for i in 0..300i64]
+    s.hear_squire(hermes.Brought { agent: agent.clone(), chore: all.clone(), outcome: .Logs { all: records.clone(), more: true } })
+    s.later.clear()
+    let _ = quests(mut s)
+    s.on(.Reread { turn })
+    assert quests(mut s) == [(agent.clone(), all.clone())] && s.later.any(|l| l.1 == .Reread { turn })
+    // What somebody reads stays where it is when something new comes in above it.
+    s.arrange()
+    s.on(.Comb { by: 1000.0, ease: false })
+    let .Some(x) = s.setup else { assert false; return }
+    let row = x.list.rows.seek(x.list.offset()).row
+    let (key, below) = (x.slats[row].key.clone(), x.list.offset() - x.list.rows.top(row))
+    let more: Vec<hermes.Record> = [hermes.Record { at: s.desk.book.now, n: 1 + i, text: "new" } for i in 0..5u64]
+    for r in records { more.push(r.clone()) }
+    s.hear_squire(hermes.Brought { agent: agent.clone(), chore: all.clone(), outcome: .Logs { all: more, more: true } })
+    s.arrange()
+    let .Some(z) = s.setup else { assert false; return }
+    let now = z.list.rows.seek(z.list.offset()).row
+    assert z.slats[now].key == key && now == row + 5 && z.list.offset() - z.list.rows.top(now) == below
+    // Words are only looked for in whole files once somebody has stopped typing.
+    let _ = quests(mut s)
+    s.on(.Sieve { text: "it b" })
+    s.on(.Sieve { text: "it broke" })
+    assert quests(mut s).len() == 0
+    let turns = [t for (_, m) in s.later if m is .Sought { turn: t }]
+    s.on(.Sought { turn: turns[0] })
+    assert quests(mut s).len() == 0
+    s.on(.Sought { turn: turns[turns.len() - 1] })
+    assert quests(mut s).contains((agent, .Logs { level: "", query: "it broke" }))
+    // Another page is another turn.
+    s.on(.Setup { part: .Some(.Skills) })
+    let _ = quests(mut s)
+    s.later.clear()
+    s.on(.Reread { turn })
+    assert quests(mut s).len() == 0 && s.later.len() == 0
+}
+
+test "something out of a log becomes the beginning of a chat" {
+    let s = set_up()
+    s.on(.Arm { shelf: 2 })
+    s.on(.Setup { part: .Some(.Logs) })
+    s.on(.Deed { deed: .Discuss { text: "What does this mean?" } })
+    assert s.setup.is_none() && s.draft.text == "What does this mean?" && s.desk.host() == 2 && !s.at_home()
+}
+
+test "what is about Hermes itself is asked of its first agent" {
+    let s = set_up()
+    s.on(.Arm { shelf: 1 })
+    s.on(.Setup { part: .Some(.Backups) })
+    s.arrange()
+    assert s.setup is .Some(x) && x.agent == s.desk.book.shelves[1].agent.name && x.slats.any(|y| y.title.starts_with("The last one: ")) && s.keeper(x) == "default"
+    let _ = quests(mut s)
+    s.on(.Deed { deed: .Do { chore: .BackupMake } })
+    assert quests(mut s) == [("default", hermes.Chore.BackupMake)]
+    // While Hermes is away on purpose nobody is told to start it.
+    assert s.renewal() == ""
+    let back: hermes.Chore = .BackupRestore { path: "/demo/backups/khorne-1.zip" }
+    s.on(.Deed { deed: .Do { chore: back.clone() } })
+    assert s.renewal() == "Going back to a backup"
+    s.hear_squire(hermes.Brought { agent: "default", chore: .Backups, outcome: .Backups(Vec.new()) })
+    let _ = quests(mut s)
+    // Afterwards everything is read anew: it may all be different.
+    s.hear_squire(hermes.Brought { agent: "default", chore: back, outcome: .Fine })
+    assert s.renewal() == ""
+    assert s.armories.all(|a| !a.is_known(.Skills) && a.usage.len() == 0)
+    assert quests(mut s).contains(("default", hermes.Chore.Backups))
+    s.on(.Setup { part: .Some(.Updates) })
+    s.on(.Deed { deed: .Do { chore: .Update } })
+    assert s.renewal() == "Being updated" && quests(mut s).any(|q| q.0 == "default" && q.1 is .Update)
+    // Whoever is in a chat by then hears of it there, and whoever looks at the page sees it.
+    s.on(.Setup { part: .None })
+    let broke: hermes.Brought = hermes.Brought { agent: "default", chore: .Update, outcome: .Course(.Broken { why: "no more room" }) }
+    s.hear_squire(broke)
+    assert s.desk.notice == "Hermes could not be updated: no more room" && s.renewal() == ""
+    s.desk.notice = ""
+    s.on(.Setup { part: .Some(.Updates) })
+    s.hear_squire(broke)
+    assert s.desk.notice == ""
+}

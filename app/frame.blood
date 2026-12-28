@@ -7,6 +7,11 @@ extern service Shell {
     fn frame(host: u64, pt: u64) -> u64 = "blood_ui_window_frame"
     fn state(host: u64) -> u64 = "blood_ui_window_state"
     fn op(host: u64, op: u64) -> u64 = "blood_ui_window_op"
+    /// Where files are held over the window, as `x << 32 | y` with one more in each; 0 where none are.
+    fn held(host: u64) -> u64 = "blood_ui_held"
+    /// Copies the addresses of what was let go over the window into `out`, when it has room for them, and forgets
+    /// them. Says how long they are.
+    fn dropped(host: u64, mut out: [u8]) -> u64 = "blood_ui_dropped"
     /// The window that is opened next comes up maximized.
     fn open_large(on: u64) -> u64 = "blood_ui_open_maximized"
     /// Draws an emoji into `out`, `px` by `px` pixels. 0 when no font here has it. See tools/ui-fonts.c.
@@ -28,6 +33,11 @@ const CORNER: f32 = 12.0
 const OP_MOVE: u64 = 1
 const OP_MINIMIZE: u64 = 2
 const OP_MAXIMIZE: u64 = 3
+/// An input method lets go of what it is putting together.
+const OP_UNHAND: u64 = 4
+/// Files can be let go over the window, or not.
+const OP_TAKES: u64 = 5
+const OP_TAKES_NONE: u64 = 6
 const OP_RESIZE: u64 = 16
 
 @derive(std.Copy, std.Eq)

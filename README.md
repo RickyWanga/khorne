@@ -53,12 +53,19 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 - **All that an agent is, in one place**, behind *Setup* or `Ctrl I`: its skills, plugins, tools, MCP servers and routines;
   its models, accounts and keys; what it may do without asking, what it remembers, and how it should be. Skills and
   plugins are found and added there, too, and so are new agents.
-- **Commands, skills and files** with `/` and `@`, pictures from the clipboard, another model or a longer think for any
-  chat.
+- **And what keeps them going.** What each agent has used, day by day, and what that costs. Its log, which can be
+  searched, and read even when Hermes does not start; with one click the agent is asked about what broke. Updates of
+  Hermes, with what is new in them. And backups, which bring everything back to how it was.
+- **Commands, skills and files** with `/` and `@`, files dropped on the window, pictures from the clipboard, another
+  model or a longer think for any chat.
+- **Every language.** What an input method puts together, as for Chinese or Japanese, stands in the message while you
+  write it.
 
 `F1` shows all keys.
 
 ![The skills of an agent, each with a switch](assets/setup.webp)
+
+![What an agent has used in thirty days, next to what the others have used](assets/usage.webp)
 
 ![A chat, with the report it led to beside it](assets/chat.webp)
 
@@ -86,7 +93,8 @@ To look at it without Hermes, there are made-up agents: `build/khorne-release --
 
 These programs are used when they are there, each for one thing: `python3` (searching what was said), `git` (changes), `curl` (being counted),
 `pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML), `zenity` (choosing files), `wl-paste`
-(pasting pictures), `notify-send` (telling you when an agent is done), `xdg-open`.
+(pasting pictures), `notify-send` (telling you when an agent is done), `setsid` (backups that go on when the window is
+closed), `xdg-open`.
 
 If the window stays empty, `khorne --check` says what of Hermes can be reached.
 
@@ -100,12 +108,9 @@ written down, and so is the program that counts.
 ## What it does not do yet
 
 - Anything but Linux with Wayland.
-- Input methods, as for Chinese or Japanese. Dead keys work.
-- Dropping files on the window. *Attach* below the message and `@` do the same.
 - Screen readers.
 - Setting up Telegram and the like. Chats from there are shown.
-- Talking and listening, the library, group chats, Hermes on another computer, and Hermes' own upkeep: usage, logs,
-  updates and backups.
+- Talking and listening, the library, group chats, and Hermes on another computer.
 - PDF and HTML are shown as pictures: their text cannot be selected.
 - Displays with fractional scaling were not tried.
 
@@ -122,8 +127,9 @@ tools/   building, and trying it out
 telemetry/   counts how often khorne was installed
 ```
 
-Blood's `ui` is fetched into `pkg/` by `tools/vendor-ui.sh`, with a small patch: GNOME gives Wayland windows no frame,
-`ui` had none of its own, text needed fonts for more than two scripts, and the posters needed slanted pictures.
+Blood's `ui` is fetched into `pkg/` by `tools/vendor-ui.sh`, with a patch: GNOME gives Wayland windows no frame, `ui` had
+none of its own, text needed fonts for more than two scripts, the posters needed slanted pictures, and it turned away
+input methods, and files dropped on a window.
 
 ```sh
 blood test core && blood test app
@@ -133,8 +139,9 @@ tools/robot.py                 # uses khorne on it like a person would, on a scr
 tools/sandbox.py stop
 ```
 
-The robot clicks, types and scrolls through some sixty scenes in both looks, and compares what is on the window with
-what should be. Neither touches your own Hermes.
+The robot clicks, types and scrolls through some seventy scenes in both looks, and compares what is on the window with
+what should be. Neither touches your own Hermes: the sandbox has its own `hermes` command, and an update of it is made
+up.
 
 ## Where the champions come from
 

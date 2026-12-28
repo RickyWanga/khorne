@@ -101,6 +101,7 @@ test "what somebody wrote, without what was put into it" {
 test "a line for a list names files shortly and pictures not at all" {
     assert gist("what is in these @image:/home/me/.hermes/cache/a.png @image:/home/me/b.png", 80) == "what is in these"
     assert gist("read @file:/srv/notes/plan.md and @file:\"/srv/my notes/è.md\" please", 80) == "read plan.md and è.md please"
+    assert gist("sort @folder:\"/srv/my photos\" and @file:`/a/7\" disk`", 80) == "sort my photos and 7\" disk"
     assert gist("@image:/a.png\n@image:/b.png", 80) == "2 pictures" && gist("@image:/a.png", 80) == "A picture"
     assert gist("  perché no\nmore", 80) == "perché no"
 }

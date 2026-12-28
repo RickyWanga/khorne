@@ -64,3 +64,10 @@ SOFTWARE.
 `tools/vendor-ui.sh` fetches [Blood](https://github.com/anomalyco/blood)'s packages `ui` (with `ui.terminal`), `vt`,
 `pty` and `abi` into `pkg/`, with their license. They are not part of this repository. `tools/ui.patch` changes `ui`,
 and quotes a few of its lines.
+
+## Wayland
+
+`tools/text-input/` is what `wayland-scanner` makes of `text-input-unstable-v3.xml` from
+[wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols), so that nobody needs these to build
+khorne. Copyright 2012, 2013 Intel Corporation, 2015, 2016 Jan Arne Petersen, 2017, 2018 Red Hat, Inc., 2018 Purism SPC;
+its license stands in both files.

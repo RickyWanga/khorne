@@ -71,6 +71,8 @@ fn to_setup(mut v: ui.View<Msg>, i: u64, color: ui.Color, bright: ui.Color) {
 fn State.rescue(s: State, i: u64) -> str {
     let x = s.desk.book.shelves[i]
     let .Down { absent } = x.reach else { return "" }
+    // It is away for a reason, and comes back by itself.
+    if s.renewal().len() > 0 { return "" }
     if x.read && !x.is_lost(s.desk.time) { "" } else if absent { "Start Hermes" } else { "Try again" }
 }
 

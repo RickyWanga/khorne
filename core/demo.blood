@@ -165,10 +165,63 @@ pub fn demo_said(query: str) -> Vec<Hit> {
     out
 }
 
+/// What a made-up agent has used: little on weekends, and more of late.
+priv fn demo_usage(agent: str, days: u64) -> Usage {
+    let u = Usage { days }
+    let today = DEMO_NOW / DAY
+    let much = 60 + (agent.byte(0).to_i64() * 37) % 90
+    let before = Sum {}
+    for i in 0..(2 * days).to_i64() {
+        let day = today - i
+        let weekend = (day + 4) % 7 is 0 | 6
+        let luck = (day * 7919 + much * 31) % 101
+        let tokens = ((if weekend { 3_000 } else { 14_000 }) * much * (40 + luck) / 100 * (500 - std.num.min(i, 300)) / 500).to_u64() * 1000 / 1000
+        if luck < 6 { continue }
+        let s = Sum { tokens, cost: tokens.to_f64() * 0.000_000_62, chats: (2 + luck / 11).to_u64(), calls: tokens / 21_000 }
+        if i >= days.to_i64() { before = before.plus(s); continue }
+        u.daily.push(Day { day, sum: s })
+        u.sum = u.sum.plus(s)
+    }
+    if 2 * days <= 365 { u.before = .Some(before) }
+    u.written = u.sum.tokens / 38
+    u.read = u.sum.tokens - u.written
+    u.kept = u.sum.tokens * 6
+    for (name, part) in [("made-up-1", 62u64), ("made-up-1-mini", 23), ("attic-32b", 12), ("made-up-vision", 3)] { u.models.push(Spent { name: name.clone(), sum: Sum { tokens: u.sum.tokens * part / 100, cost: u.sum.cost * part.to_f64() / 100.0, chats: u.sum.chats * part / 100, calls: u.sum.calls * part / 100 } }) }
+    for (name, part) in [("compression", 41u64), ("approval", 17), ("vision", 12), ("title_generation", 4)] { u.aside.push(Spent { name: name.clone(), sum: Sum { tokens: u.sum.tokens * part / 1000, cost: u.sum.cost * part.to_f64() / 2600.0, calls: u.sum.calls * part / 700 } }) }
+    for (name, times) in [("terminal", 41u64), ("read_file", 33), ("web_search", 14), ("patch", 11), ("write_file", 6), ("browser_navigate", 4), ("memory", 2)] { u.tools.push((name.clone(), times * days * much.to_u64() / 100)) }
+    for (name, times) in [("code-review", 9u64), ("backup-check", 7), ("pdf", 4), ("letters", 1)] { u.skills.push((name.clone(), times * days / 10 + 1)) }
+    u
+}
+
+/// What there is to know about what keeps a made-up agent going.
+priv fn Armory.keep_going(mut a: Armory) {
+    a.usage = [demo_usage(a.agent, days) for (days, _) in PERIODS]
+    for u in a.usage { a.known.push(.Usage { days: u.days }) }
+    let today = DEMO_NOW / DAY * DAY
+    let lines: [(i64, u64, str, str, str); 15] = [
+        (DEMO_NOW - 12, 0, "gateway.run", "Reply sent to the window after 41 s, 9 calls", ""), (DEMO_NOW - 55, 0, "tools.terminal", "restic snapshots --latest 3 (exit 0, 1.8 s)", ""), (DEMO_NOW - 71, 1, "tools.terminal", "restic stats takes longer than 30 s, waiting on", "")
+        (DEMO_NOW - 340, 0, "agent.memory", "One thing written down about its work", ""), (DEMO_NOW - 800, 2, "tools.web", "web_extract: the page did not answer", "Traceback (most recent call last):\n  File \"tools/web_tools.py\", line 412, in web_extract\n    page = await fetch(url, timeout=30)\n  File \"tools/fetch.py\", line 88, in fetch\n    raise TimeoutError(url)\nTimeoutError: https://museum.example.org/opening-hours")
+        (DEMO_NOW - 803, 0, "tools.web", "web_extract https://museum.example.org/opening-hours", ""), (DEMO_NOW - 2100, 0, "cron.scheduler", "“Morning report” is done, the next one is tomorrow at 07:00", ""), (DEMO_NOW - 2141, 0, "cron.scheduler", "“Morning report” begins", ""), (DEMO_NOW - 5000, 1, "gateway.platforms.telegram", "The connection was lost, trying again in 5 s", ""), (DEMO_NOW - 4994, 0, "gateway.platforms.telegram", "Connected again", "")
+        (today - 3600, 0, "gateway.run", "Housekeeping is done: 4 files, 212 MB", ""), (today - 3666, 0, "gateway.run", "Housekeeping begins", ""), (today - 9000, 1, "agent.context", "This chat is 84 % full. It is made shorter soon.", ""), (today - 20000, 0, "gateway.run", "3 agents are served", ""), (today - 20004, 0, "gateway.run", "Hermes starts", "")
+    ]
+    for (at, weight, from, text, rest) in lines { a.log.push(Record { at, weight, from: from.clone(), text: text.clone(), rest: rest.clone() }) }
+    a.log.sort_by { (x: Record, y: Record) -> Ordering => y.at.cmp(x.at) }
+    a.log_of = .Some(("", ""))
+    a.errors = 1
+    a.warnings = 3
+    a.release = Release { version: "1.1.1+38.g0a1b2c3d", behind: 7, is_new: true, can: true, channel: "main", picks: true }
+    for (summary, who, hours) in [
+        ("feat(gateway): chats that were begun on the phone show who began them", "somebody", 5i64), ("feat(tools): a table is read as one, however wide it is", "somebody else", 9), ("fix(cron): a routine that ran over midnight is not run twice", "somebody", 11)
+        ("fix: the attic is spelled right", "nobody", 20), ("fix(memory): what is forgotten stays forgotten", "somebody else", 26), ("perf(search): old chats are looked through in half the time", "somebody", 31), ("docs: how to keep a garden", "nobody", 40)
+    ] { a.release.commits.push(Commit { who: who.clone(), at: DEMO_NOW - hours * 3600, ..commit_of(summary) }) }
+    for (name, back, bytes) in [("khorne-1", 15i64, 812_000_000u64), ("pre-update-1", 64, 797_000_000), ("khorne-2", 170, 780_000_000), ("before-restore-1", 340, 771_000_000)] { a.backups.push(Backup { path: "/demo/backups/$name.zip", at: DEMO_NOW - back * 3600, bytes }) }
+}
+
 /// How a made-up agent is set up.
 pub fn demo_armory(agent: str, title: str) -> Armory {
     let a = Armory { agent: agent.clone(), title: title.clone(), mind: Fit { model: "made-up-1", provider: "attic" } }
-    a.known = [.Skills, .SkillShop, .Plugins, .PluginShop, .Tools, .Makers { tool: "web" }, .Servers, .Routines, .Targets, .Accounts, .Keys, .Endpoints, .Rules, .Memory, .Soul, .About]
+    a.known = [.Skills, .SkillShop, .Plugins, .PluginShop, .Tools, .Makers { tool: "web" }, .Servers, .Routines, .Targets, .Accounts, .Keys, .Endpoints, .Rules, .Memory, .Soul, .About, .Ills, .Release { again: false }, .Backups]
+    a.keep_going()
     let skills: [(str, str, str, str, u64, bool); 17] = [
         ("our-house-style", "How letters and pages of ours are to look: one idea a sentence, no headings without need.", "", "agent", 41, true)
         ("backup-check", "Looks at last night's backup and says only what is odd about it.", "", "agent", 12, true)

@@ -92,25 +92,27 @@ pub fn as_written(text: str) -> (str, Vec<str>) {
 
 /// What somebody wrote as a line for lists: files by their names alone, pictures not at all.
 pub fn gist(text: str, most: u64) -> str {
-    if !text.contains("@image:") && !text.contains("@file:") { return first_line(text, most) }
+    if !text.contains("@image:") && !text.contains("@file:") && !text.contains("@folder:") { return first_line(text, most) }
     let out = ""
     let pictures: u64 = 0
     let i: u64 = 0
     while i < text.len() {
         let image = text[i..text.len()].starts_with("@image:")
-        if !image && !text[i..text.len()].starts_with("@file:") {
+        let folder = text[i..text.len()].starts_with("@folder:")
+        if !image && !folder && !text[i..text.len()].starts_with("@file:") {
             let from = i
             i += 1
             while i < text.len() && !text.is_char_boundary(i) { i += 1 }
             out.push(text[from..i])
             continue
         }
-        i += if image { 7 } else { 6 }
+        i += if image { 7 } else if folder { 8 } else { 6 }
         // It stands in quotes when there are spaces in it.
-        let quoted = i < text.len() && text.byte(i) == '"'
+        let quoted = i < text.len() && (text.byte(i) == '"' || text.byte(i) == '`')
+        let quote = if quoted { text.byte(i) } else { 0 }
         if quoted { i += 1 }
         let from = i
-        while i < text.len() && (if quoted { text.byte(i) != '"' } else { text.byte(i) > ' ' }) { i += 1 }
+        while i < text.len() && (if quoted { text.byte(i) != quote } else { text.byte(i) > ' ' }) { i += 1 }
         if image { pictures += 1 } else { out.push(leaf_name(text[from..i].clone()).clone()) }
         if quoted && i < text.len() { i += 1 }
     }

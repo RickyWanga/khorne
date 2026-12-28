@@ -1,0 +1,536 @@
+/// What it takes to keep things going: what an agent has used, what was written into its log, how new Hermes is, and the
+/// backups. Here is what Hermes' answers and files mean, and how much something is in words. What the pages say is in
+/// upkeep_pages.blood, and squire.blood fetches it. No input or output.
+namespace hermes
+
+// What was used
+
+/// What can be counted.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Measure { Tokens, Cost, Chats, Calls }
+
+pub const MEASURES: [(Measure, str); 4] = [(Measure.Tokens, "tokens"), (Measure.Cost, "cost"), (Measure.Chats, "chats"), (Measure.Calls, "calls")]
+
+/// How far back one can look, and what that is called.
+pub const PERIODS: [(u64, str); 4] = [(7, "7 days"), (30, "30 days"), (90, "90 days"), (365, "A year")]
+
+/// How much of everything it was.
+@derive(std.Copy, std.Eq)
+pub struct Sum { pub tokens: u64 = 0, pub cost: f64 = 0.0, pub chats: u64 = 0, pub calls: u64 = 0 }
+
+pub fn Sum.much(s: Sum, what: Measure) -> f64 { match what { .Tokens => s.tokens.to_f64(), .Cost => s.cost, .Chats => s.chats.to_f64(), .Calls => s.calls.to_f64() } }
+pub fn Sum.is_empty(s: Sum) -> bool { s.tokens == 0 && s.chats == 0 && s.calls == 0 }
+fn Sum.plus(s: Sum, o: Sum) -> Sum { Sum { tokens: s.tokens + o.tokens, cost: s.cost + o.cost, chats: s.chats + o.chats, calls: s.calls + o.calls } }
+/// What is left of it without `o`, which is a part of it.
+fn Sum.less(s: Sum, o: Sum) -> Sum { Sum { tokens: s.tokens - std.num.min(o.tokens, s.tokens), cost: std.num.max(s.cost - o.cost, 0.0), chats: s.chats - std.num.min(o.chats, s.chats), calls: s.calls - std.num.min(o.calls, s.calls) } }
+
+/// What was used on one day, which is counted from 1970.
+@derive(std.Copy, std.Eq)
+pub struct Day { pub day: i64, pub sum: Sum = Sum {} }
+
+/// What went to one model, to one agent, or to one thing that is done on the side.
+@derive(std.Eq)
+pub struct Spent { pub name: str, pub sum: Sum = Sum {} }
+
+/// What an agent has used in the last `days` days.
+@derive(std.Eq)
+pub struct Usage {
+    pub days: u64
+    pub sum: Sum = Sum {}
+    pub read: u64 = 0
+    pub written: u64 = 0
+    /// What was read once more, from what the makers of the model had kept of it. It costs little.
+    pub kept: u64 = 0
+    /// The same for as many days before these; None when that is not known.
+    pub before: Option<Sum> = .None
+    /// The days on which something was used.
+    pub daily: Vec<Day> = Vec.new()
+    pub models: Vec<Spent> = Vec.new()
+    pub aside: Vec<Spent> = Vec.new()
+    pub tools: Vec<(str, u64)> = Vec.new()
+    pub skills: Vec<(str, u64)> = Vec.new()
+}
+
+priv fn number_of(c: std.json.Cursor, key: str) -> f64 fails { std.json.Bad } { std.num.max(c.opt_f64(key)? ?? 0.0, 0.0) }
+priv fn count_of(c: std.json.Cursor, key: str) -> u64 fails { std.json.Bad } { number_of(c, key)?.round().to_u64() }
+
+priv fn sum_of(x: std.json.Cursor, price: str) -> Sum fails { std.json.Bad } {
+    Sum { tokens: count_of(x, "input_tokens")? + count_of(x, "output_tokens")?, cost: number_of(x, price)?, chats: count_of(x, "sessions")?, calls: count_of(x, "api_calls")? }
+}
+
+/// The day of `2026-12-28`, counted from 1970.
+fn day_number(date: str) -> i64 { if (try std.time.parse_rfc3339("${date}T00:00:00Z")).ok() is .Some(t) { t.ns / 1_000_000_000 / DAY } else { 0 } }
+
+/// The answer to `/api/analytics/usage`.
+fn usage_of(j: std.json.Cursor, days: u64) -> Usage fails { std.json.Bad } {
+    let t = part_of(j, "totals")?
+    let (read, written, guess) = (count_of(t, "total_input")?, count_of(t, "total_output")?, number_of(t, "total_estimated_cost")?)
+    // What something should cost is known of each model. What it did cost is known of few, so it only counts where there is nothing else.
+    let price: str = if guess > 0.0 { "estimated_cost" } else { "actual_cost" }
+    Usage {
+        days, read, written, kept: count_of(t, "total_cache_read")?, sum: Sum { tokens: read + written, cost: if guess > 0.0 { guess } else { number_of(t, "total_actual_cost")? }, chats: count_of(t, "total_sessions")?, calls: count_of(t, "total_api_calls")? }
+        daily: all_of<Day>(j, "daily") { x => Day { day: day_number(x.str_or("day", "")?), sum: sum_of(x, price)? } }?
+        models: all_of<Spent>(j, "by_model") { x => Spent { name: x.str_or("model", "")?, sum: sum_of(x, price)? } }?
+        aside: all_of<Spent>(j, "by_task") { x => Spent { name: x.str_or("task", "")?, sum: sum_of(x, price)? } }?
+        tools: all_of<(str, u64)>(j, "tools") { x => (x.str_or("tool", "")?, count_of(x, "count")?) }?
+        skills: all_of<(str, u64)>(part_of(j, "skills")?, "top_skills") { x => (x.str_or("skill", "")?, count_of(x, "total_count")?) }?
+    }
+}
+
+/// What was used before these days, from what was used in twice as many until `today`. None when the agent was not there yet
+/// for most of that: it would seem to do much more now.
+fn Usage.before_of(u: Usage, both: Usage, today: i64) -> Option<Sum> {
+    let n = u.days.to_i64()
+    if both.daily.any(|d| d.day <= today - 2 * n + n / 3) { .Some(both.sum.less(u.sum)) } else { .None }
+}
+
+/// Everything a chart of days is drawn from.
+@derive(std.Eq)
+pub struct Chart {
+    /// What each bar is about, how much it is, and that in words.
+    pub bars: Vec<(str, f64, str)> = Vec.new()
+    /// How much its upper edge is, and the lines across it up to that.
+    pub top: f64 = 1.0
+    pub ticks: Vec<(f64, str)> = Vec.new()
+    /// What stands below some of the bars.
+    pub marks: Vec<(u64, str)> = Vec.new()
+    /// What it says while no bar is looked at.
+    pub said: str = ""
+}
+
+/// The days until today, also those on which nothing was used. `now` is the time on the wall. A year is drawn by weeks: a
+/// bar for each of its days would be thinner than a line.
+pub fn Usage.chart(u: Usage, what: Measure, now: i64) -> Chart {
+    let today = now / DAY
+    let (n, span): (i64, i64) = if u.days > 100 { (52, 7) } else { (u.days.to_i64(), 1) }
+    let days: Vec<Day> = [Day { day: today - (n - 1 - i) * span } for i in 0..n]
+    for d in u.daily {
+        // What is a few hours older than all of them still belongs to the first.
+        let i = (n - 1 - std.num.clamp((today - d.day) / span, 0, n - 1)).to_u64()
+        days[i].sum = days[i].sum.plus(d.sum)
+    }
+    let most: f64 = 0.0
+    let best: u64 = 0
+    for i in 0..days.len() { if days[i].sum.much(what) > most {
+        most = days[i].sum.much(what)
+        best = i
+    } }
+    let (top, ticks) = ticks_for(most, what)
+    let marks: Vec<(u64, str)> = Vec.new()
+    for i in 0..n {
+        let (d, back) = (days[i.to_u64()].day, n - 1 - i)
+        let word: str = if span == 7 {
+            // Where a month begins.
+            let first = std.time.civil_from_days(std.num.clamp(d, 0, 100_000))
+            if first.day.to_i64() <= 7 { MONTHS[(first.month - 1).to_u64()][0..3].clone() } else { "" }
+        } else if back == 0 { "Today" } else if n <= 7 { weekday(d * DAY) } else if back % (if n > 31 { 14 } else { 7 }) == 0 { short_date(d * DAY, now) } else { "" }
+        if word.len() > 0 { marks.push((i.to_u64(), word)) }
+    }
+    let each = u.sum.much(what) / n.to_f64()
+    let usual = if what is .Chats | .Calls && each < 10.0 { tenths(each) } else { amount(each, what, true) }
+    let when = span_name(days[best].day, span, now)
+    let where_: str = if span == 7 { "from $when" } else if when is "Today" | "Yesterday" { when.lower() } else { "on $when" }
+    Chart {
+        bars: [(span_name(d.day, span, now), d.sum.much(what), amount(d.sum.much(what), what)) for d in days], top, ticks, marks
+        said: if most <= 0.0 { "" } else { "$usual a ${if span == 7 { "week" } else { "day" }}, most $where_" }
+    }
+}
+
+/// A day by its name, or the week that ends with it.
+priv fn span_name(day: i64, span: i64, now: i64) -> str { if span == 1 { day_name(day, now) } else { "${short_date((day - span + 1) * DAY, now)} to ${short_date(day * DAY, now)}" } }
+
+priv fn tenths(x: f64) -> str { let n = (x * 10.0).round().to_u64(); if n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" } }
+
+/// `Today`, `Yesterday`, or `Tuesday, 15 December`.
+fn day_name(day: i64, now: i64) -> str {
+    let back = now / DAY - day
+    if back == 0 { return "Today" }
+    if back == 1 { return "Yesterday" }
+    let at = std.num.clamp(day, 0, 100_000)
+    let names: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    let d = std.time.civil_from_days(at)
+    // The first day of 1970 was a Thursday.
+    "${names[((at + 4) % 7).to_u64()]}, ${d.day.to_u64()} ${MONTHS[(d.month - 1).to_u64()]}${if d.year != std.time.civil_from_days(std.num.clamp(now / DAY, 0, 100_000)).year { " ${d.year}" } else { "" }}"
+}
+
+/// Up to four round numbers. The last of them is not below `most`, and is the upper edge.
+fn ticks_for(most: f64, what: Measure) -> (f64, Vec<(f64, str)>) {
+    if most <= 0.0 { return (1.0, Vec.new()) }
+    let least: f64 = if what is .Cost { 0.01 } else { 1.0 }
+    let ten = least
+    let step = least
+    while most > step * 4.0 {
+        for by in [1.0f64, 2.0, 2.5, 5.0] {
+            // There are no halves of a chat, or of a cent.
+            if by == 2.5 && ten < least * 9.0 { continue }
+            step = ten * by
+            if most <= step * 4.0 { break }
+        }
+        ten = ten * 10.0
+    }
+    let n = std.num.max((most / step - 0.000_001).ceil(), 1.0)
+    (n * step, [(i.to_f64() * step, amount(i.to_f64() * step, what, true)) for i in 1..n.to_u64() + 1])
+}
+
+/// How much something is, in words; `bare` without what it is that is counted.
+pub fn amount(much: f64, what: Measure, bare: bool = false) -> str {
+    let n = much.round().to_u64()
+    let all = short_count(n)
+    let s = if n == 1 { "" } else { "s" }
+    match what { .Cost => money(much), .Tokens => if bare { all } else { "$all token$s" }, .Chats => if bare { all } else { "$all chat$s" }, .Calls => if bare { all } else { "$all call$s" } }
+}
+
+/// `9 480`, `512 k`, `48.2 M`, `1.1 B`.
+pub fn short_count(n: u64) -> str {
+    if n < 10_000 { return thousands(n) }
+    if n < 999_500 { return "${(n + 500) / 1000} k" }
+    let (one, name): (u64, str) = if n < 999_950_000 { (1_000_000, "M") } else { (1_000_000_000, "B") }
+    let ten = (n + one / 20) / (one / 10)
+    if ten >= 1000 || ten % 10 == 0 { "${ten / 10} $name" } else { "${ten / 10}.${ten % 10} $name" }
+}
+
+/// `12.40` with the sign of the dollar before it, and from a thousand on without cents.
+pub fn money(dollars: f64) -> str {
+    if dollars > 0.0 && dollars < 0.005 { return "under 1 cent" }
+    let cents = (dollars * 100.0).round().to_u64()
+    if cents >= 100_000 { "$$${thousands((cents + 50) / 100)}" } else { "$$${cents / 100}.${two((cents % 100).to_i64())}" }
+}
+
+/// How much more or less it was than before, in words; empty where that says nothing.
+pub fn change_in_words(now: f64, before: f64) -> str {
+    if before <= 0.0 || now <= 0.0 { return "" }
+    let by = now / before
+    if by >= 10.0 { return "${by.round().to_u64()} times as much as before" }
+    let percent = ((by - 1.0) * 100.0).round().to_i64()
+    if percent == 0 { "as much as before" } else if percent > 0 { "$percent % more than before" } else { "${0 - percent} % less than before" }
+}
+
+/// What Hermes does on the side, in words.
+fn aside_name(task: str) -> str {
+    match task {
+        "compression" => "Making room in long chats", "title" | "title_generation" => "Naming chats", "approval" | "smart_approval" => "Judging commands", "vision" => "Looking at pictures", "web_extract" | "web" => "Reading pages of the web"
+        "session_search" => "Looking through old chats", "flush_memories" | "memory" => "Writing down what matters", "delegation" => "Work handed to others", "curator" => "Tidying up skills", "" => "Other things", _ => spoken(task)
+    }
+}
+
+/// `web_search` as `Web search`.
+fn tool_name(tool: str) -> str { capital(tool.replace("_", " ").replace("-", " ").trim()) }
+
+// What was written into a log
+
+/// Something Hermes has written down while it worked.
+@derive(std.Eq)
+pub struct Record {
+    /// When, as the clock on the wall showed it, and which one it is of those of the same second.
+    pub at: i64
+    pub n: u64 = 0
+    /// 2 when something broke, 1 for a warning.
+    pub weight: u64 = 0
+    /// The part of Hermes that says so.
+    pub from: str = ""
+    pub text: str = ""
+    /// What comes below its first line, such as where in the code something broke.
+    pub rest: str = ""
+}
+
+pub fn Record.key(r: Record) -> str { "log:${r.at}/${r.n}" }
+
+/// Whether it is among what somebody wants to see. `level` is empty for everything, or `WARNING`, or `ERROR`.
+fn Record.fits(r: Record, level: str, words: Vec<str>) -> bool {
+    if r.weight < weight_of(level) { return false }
+    if words.len() == 0 { return true }
+    let all = "${r.from}: ${r.text}\n${r.rest}".lower()
+    !words.any(|w| !all.contains(w))
+}
+
+fn weight_of(level: str) -> u64 { match level { "ERROR" | "CRITICAL" | "FATAL" => 2, "WARNING" | "WARN" => 1, _ => 0 } }
+
+/// The words of what somebody looks for.
+fn sought_words(query: str) -> Vec<str> { [w.clone() for w in query.lower().split(" ") if w.len() > 0] }
+
+/// Whether a line that begins like `2026-12-28 09:39:44,102` starts at `i`.
+fn is_stamped(b: [u8], i: u64) -> bool {
+    if i + 20 > b.len() { return false }
+    for n in 0..19u64 {
+        let c = b[i + n]
+        if !(match n { 4 | 7 => c == '-', 10 => c == ' ', 13 | 16 => c == ':', _ => c >= '0' && c <= '9' }) { return false }
+    }
+    true
+}
+
+/// Where the first line with a time starts; the end when there is none. With `broken` the first line is not a whole one.
+fn first_stamp(b: [u8], broken: bool) -> u64 {
+    let i: u64 = 0
+    let whole = !broken
+    while i < b.len() {
+        if whole && is_stamped(b, i) { return i }
+        whole = true
+        while i < b.len() && b[i] != '\n' { i += 1 }
+        i += 1
+    }
+    b.len()
+}
+
+/// The seconds of `2026-12-28 09:39:44`, as if it were the time of Greenwich.
+priv fn stamp_of(s: str) -> i64 { if (try std.time.parse_rfc3339("${s[0..10]}T${s[11..19]}Z")).ok() is .Some(t) { t.ns / 1_000_000_000 } else { 0 } }
+
+/// What a piece of a log says, in its order. Lines without a time belong to what is before them.
+fn records_of(text: str) -> Vec<Record> {
+    let out: Vec<Record> = Vec.new()
+    for l in text.split("\n") {
+        if !is_stamped(std.bytes.of_str(l).view_of(), 0) {
+            // Whose the first ones are is not known.
+            if out.len() == 0 || (l.trim_view().len() == 0 && out[out.len() - 1].rest.len() == 0) { continue }
+            let i = out.len() - 1
+            let more = printable(l).trim_end().clone()
+            out[i].rest = if out[i].rest.len() == 0 { more } else { "${out[i].rest}\n$more" }
+            continue
+        }
+        let s = printable(l).trim_end().clone()
+        // `,509 INFO [chat] gateway.run: it says`
+        let rest = if (try s.find_from(" ", 19)).ok() is .Some(i) { s[i + 1..s.len()].trim() } else { "" }
+        let level = rest[0..(try rest.find(" ")).ok() ?? rest.len()].clone()
+        rest = rest[level.len()..rest.len()].trim()
+        if rest.starts_with("[") && (try rest.find("] ")).ok() is .Some(i) { rest = rest[i + 2..rest.len()].trim() }
+        let r = Record { at: stamp_of(s), weight: weight_of(level) }
+        // A name of a part of Hermes has no blanks in it.
+        if (try rest.find(": ")).ok() is .Some(i) && !rest[0..i].contains(" ") {
+            r.from = rest[0..i].clone()
+            r.text = rest[i + 2..rest.len()].trim()
+        } else { r.text = rest }
+        out.push(move r)
+    }
+    for r in mut out { r.rest = r.rest.trim_end().clone() }
+    out
+}
+
+/// Two lists in one, each from the newest to the oldest. What stands in both is there once.
+fn united(a: Vec<Record>, b: Vec<Record>) -> Vec<Record> {
+    let out: Vec<Record> = Vec.new()
+    let (i, j): (u64, u64) = (0, 0)
+    while i < a.len() || j < b.len() {
+        // One second after the other.
+        let at = if i >= a.len() { b[j].at } else if j >= b.len() { a[i].at } else { std.num.max(a[i].at, b[j].at) }
+        let there: Vec<u64> = Vec.new()
+        while i < a.len() && a[i].at == at {
+            there.push(i)
+            out.push(a[i].clone())
+            i += 1
+        }
+        while j < b.len() && b[j].at == at {
+            // The same words twice in one second are two entries, if they are that in one of the lists.
+            if there.find_index(|n| a[n].text == b[j].text && a[n].from == b[j].from) is .Some(k) { let _ = try there.remove(k) } else { out.push(b[j].clone()) }
+            j += 1
+        }
+    }
+    out
+}
+
+/// Tells those of the same second apart. They come from the newest to the oldest.
+fn numbered(mut all: Vec<Record>) {
+    for k in 0..all.len() {
+        let i = all.len() - 1 - k
+        all[i].n = if i + 1 < all.len() && all[i + 1].at == all[i].at { all[i + 1].n + 1 } else { 0 }
+    }
+}
+
+// How new Hermes is
+
+/// A change that was made to Hermes.
+@derive(std.Eq)
+pub struct Commit { pub what: str, pub kind: str = "", pub part: str = "", pub who: str = "", pub at: i64 = 0 }
+
+@derive(std.Eq)
+pub struct Release {
+    pub version: str = ""
+    /// How many changes it lacks; -1 when it is only known that there are some, -2 when nobody could be asked.
+    pub behind: i64 = -2
+    pub is_new: bool = false
+    /// Whether Hermes can do it by itself, or else how it is done.
+    pub can: bool = false
+    pub command: str = ""
+    pub note: str = ""
+    /// Which versions it gets: `stable`, `canary` or `main`; and whether that can be chosen.
+    pub channel: str = ""
+    pub picks: bool = false
+    pub commits: Vec<Commit> = Vec.new()
+}
+
+/// The answer to `/api/hermes/update/check`.
+fn release_of(j: std.json.Cursor) -> Release fails { std.json.Bad } {
+    let channel = j.str_or("channel", "")?
+    Release {
+        version: j.str_or("current_version", "")?, behind: j.opt_i64("behind")? ?? -2, is_new: j.bool_or("update_available", false)?, can: j.bool_or("can_apply", false)?, command: j.str_or("update_command", "")?
+        note: j.str_or("message", "")?, channel: if channel.len() > 0 { channel } else if j.str_or("branch", "")?.len() > 0 { "main" } else { "" }, picks: j.bool_or("channel_selectable", false)?
+        commits: all_of<Commit>(j, "commits") { x => Commit { who: x.str_or("author", "")?, at: x.opt_i64("at")? ?? 0, ..commit_of(x.str_or("summary", "")?) } }?
+    }
+}
+
+/// `fix(cron): it runs twice (#12)` taken apart: what kind of change it is, of what, and what it does.
+fn commit_of(summary: str) -> Commit {
+    let s = first_line(summary, 200)
+    // The number of the talk about it says nothing here.
+    while s.ends_with(")") && (try s.rfind(" (#")).ok() is .Some(i) { s = s[0..i].trim_end().clone() }
+    let at = (try s.find(": ")).ok() ?? return Commit { what: capital(s) }
+    let front = s[0..at].clone().replace("!", "")
+    let (kind, part) = if front.ends_with(")") && (try front.find("(")).ok() is .Some(i) { (front[0..i].clone(), front[i + 1..front.len() - 1].clone()) } else { (front, "") }
+    if kind.len() == 0 || kind.len() > 10 || kind.contains(" ") { return Commit { what: capital(s) } }
+    Commit { what: capital(s[at + 2..s.len()].trim()), kind: kind.lower(), part }
+}
+
+priv fn capital(s: str) -> str { if s.len() > 0 && s.byte(0) >= 'a' && s.byte(0) <= 'z' { "${s[0..1].clone().upper()}${s[1..s.len()]}" } else { s.clone() } }
+
+/// `1.1.1+419.g589490d` as `1.1.1 and 419 changes`.
+pub fn version_in_words(v: str) -> str {
+    let at = (try v.find("+")).ok() ?? return v.clone()
+    let n = (try v[at + 1..v.len()].clone().split(".")[0].parse_u64()).ok() ?? 0
+    if n > 0 { "${v[0..at]} and ${counted(n, "change")}" } else { v[0..at].clone() }
+}
+
+/// How far an update has come.
+@derive(std.Eq)
+pub struct Progress {
+    /// Its name with Hermes.
+    pub action: str = ""
+    /// What it has said last.
+    pub lines: Vec<str> = Vec.new()
+    /// It waits for agents that are at work: for how many more seconds, 0 for as long as it takes, and for what.
+    pub waits: bool = false
+    pub left: u64 = 0
+    pub work: Vec<str> = Vec.new()
+    pub can_stop: bool = false
+    pub stopping: bool = false
+    /// Hermes itself is not there while it is changed.
+    pub away: bool = false
+}
+
+@derive(std.Eq)
+pub enum Course {
+    /// There is none.
+    Still
+    Going(Progress)
+    Done
+    Stopped
+    Broken { why: str }
+}
+
+/// The answer to `/api/actions/hermes-update/status`. None when it says neither that it goes on nor how it ended.
+fn course_of(text: str) -> Option<Course> {
+    let j = std.json.Cursor.new(text)
+    let read = try {
+        let lines = said_by(strings_of(j, "lines")?)
+        if j.bool_or("running", false)? {
+            return .Some(.Going(Progress {
+                action: j.str_or("action_id", "")?, waits: j.bool_or("waiting_for_idle", false)?, left: count_of(j, "wait_remaining_s")?, can_stop: j.bool_or("can_cancel", false)?, stopping: j.bool_or("cancelling", false)?
+                work: all_of<str>(j, "active_work") { x => { let t = x.str_or("title", "")?; if t.len() > 0 { t } else { x.str_or("kind", "something")? } } }?, lines
+            }))
+        }
+        if j.bool_or("cancelled", false)? { return .Some(.Stopped) }
+        let code = j.opt_i64("exit_code")? ?? return if lines.len() == 0 { .Some(.Still) } else { .None }
+        if code == 0 { return .Some(.Done) }
+        if lines.len() > 0 { lines[lines.len() - 1].clone() } else { "It did not say why" }
+    }
+    .Some(.Broken { why: (move read).ok() ?? return .None })
+}
+
+/// What an update has said so far, from the file it is written to: `action` stands in the line where it begins.
+fn since(text: str, action: str) -> Vec<str> {
+    let lines = text.split("\n")
+    let from: u64 = 0
+    for i in 0..lines.len() { if lines[i].starts_with("=== hermes-update started") && (action.len() == 0 || lines[i].contains(action)) { from = i + 1 } }
+    said_by([lines[i].clone() for i in from..lines.len()])
+}
+
+/// What a program has said, without its ornaments, and without what only tells that it still waits.
+priv fn said_by(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for l in lines {
+        let t = plain_label(printable(l))
+        // Arrows, ticks and the like, which all have three bytes.
+        while t.len() > 3 && t.byte(0) >= 0xe2 && t.byte(0) < 0xf0 && t.is_char_boundary(3) && t.byte(3) == ' ' { t = t[3..t.len()].trim() }
+        if t.len() == 0 || t.starts_with("===") || t.starts_with("still waiting") { continue }
+        out.push(first_line(t, 160))
+    }
+    if out.len() > MOST_SAID { out.drop_front(out.len() - MOST_SAID) }
+    out
+}
+
+/// How many lines of what an update says are shown.
+const MOST_SAID: u64 = 7
+
+// Backups
+
+/// Everything all agents know and can do, in one file.
+@derive(std.Eq)
+pub struct Backup {
+    pub path: str
+    /// When it was made, in the time of the wall.
+    pub at: i64 = 0
+    pub bytes: u64 = 0
+}
+
+/// Whether a file in the folder for backups is one, and a whole one.
+fn is_backup(name: str) -> bool { name.ends_with(".zip") && !name.ends_with(".incomplete.zip") && !name.starts_with(".") }
+
+/// What a backup is called that is made now. `local` is the time on the wall. Of those that begin with `hermes-backup-`
+/// Hermes keeps only a few, so these begin otherwise: whoever has made one finds it again.
+fn backup_name(local: i64, before: bool) -> str {
+    let d = std.time.civil_from_days(std.num.clamp(local / DAY, 0, 100_000))
+    let s = local % DAY
+    "${if before { "before-restore" } else { "khorne" }}-${d.year}-${two(d.month.to_i64())}-${two(d.day.to_i64())}-${two(s / 3600)}${two(s % 3600 / 60)}${two(s % 60)}.zip"
+}
+
+/// Why there is one, if nobody asked for it.
+pub fn Backup.why(b: Backup) -> str {
+    let name = leaf_name(b.path)
+    if name.starts_with("pre-update-") { "from before an update" } else if name.starts_with("before-restore-") { "from before another one was brought back" } else if name.starts_with("pre-") { "made by Hermes" } else { "" }
+}
+
+/// How far a backup has come that is made or brought back by a script (see squire.blood): what it is about now, or how it
+/// ended. The script writes a line like `=== save` before each step.
+fn stage_of(text: str) -> (str, Option<Outcome>) {
+    let steps: Vec<(str, Vec<str>)> = Vec.new()
+    for l in text.split("\n") {
+        if l.starts_with("=== ") { steps.push((l[4..l.len()].trim(), Vec.new())) } else if steps.len() > 0 && l.trim_view().len() > 0 {
+            let i = steps.len() - 1
+            steps[i].1.push(l.clone())
+        }
+    }
+    if steps.len() == 0 { return ("", .None) }
+    let now = steps[steps.len() - 1].0.clone()
+    if now.starts_with("over") {
+        let code = now[4..now.len()].trim()
+        if code == "0" { return ("", .Some(.Fine)) }
+        if code == "busy" { return ("", .Some(.Failed { why: "Somebody is at work. Let them finish, or stop them first." })) }
+        // It broke in the last step but for starting Hermes again.
+        let broke: u64 = 0
+        for i in 0..steps.len() { if steps[i].0 is "save" | "bring" { broke = i } }
+        let said = trouble_in(steps[broke].1)
+        let why = if said.len() > 0 { said } else { "It did not say why" }
+        return ("", .Some(.Failed { why: if steps[broke].0 == "save" && steps.len() > 2 { "What is there now could not be put away, so nothing was changed. $why" } else { why } }))
+    }
+    let files = files_of(steps[steps.len() - 1].1)
+    let much = if files.len() > 0 { ": $files" } else { "" }
+    (match now { "stop" => "Stopping Hermes…", "save" => if steps.len() > 1 { "Putting away what is there now$much" } else if files.len() > 0 { files } else { "Looking for what there is…" }, "bring" => "Bringing back what was then$much", _ => "Starting Hermes…" }, .None)
+}
+
+/// `  500/1204 files ...` in words, the last one of them.
+priv fn files_of(lines: Vec<str>) -> str {
+    for i in 0..lines.len() {
+        let l = lines[lines.len() - 1 - i].trim()
+        if !l.ends_with(" files ...") { continue }
+        let n = l[0..l.len() - 10].clone().split("/")
+        if n.len() == 2 && (try n[0].parse_u64()).ok() is .Some(a) && (try n[1].parse_u64()).ok() is .Some(b) { return "${thousands(a)} of ${thousands(b)} files" }
+    }
+    ""
+}
+
+/// The line that says what went wrong: one that calls itself an error, or else the last one.
+priv fn trouble_in(lines: Vec<str>) -> str {
+    for l in lines {
+        let t = plain_label(printable(l))
+        if t.lower().starts_with("error: ") { return capital(first_line(t[7..t.len()].clone(), 220)) }
+        if t.contains("refused") || t.contains("could not be added") { return first_line(t, 220) }
+    }
+    if lines.len() == 0 { "" } else { first_line(plain_label(printable(lines[lines.len() - 1])), 220) }
+}

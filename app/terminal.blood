@@ -241,7 +241,11 @@ fn terminal_view(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(i) = s.term() else { return }
     let t = s.terms[i]
     let m = t.pane.metrics
-    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0607, 1.0)), clip_children: true }) }) { mut v => ui.terminal.view_pane(t.pane, mut v) }
+    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0607, 1.0)), clip_children: true }) }) { mut v =>
+        // It draws its cursor itself. An input method has to know where that is.
+        if t.pane.snap.cursor is .Visible { row, col, .. } { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(m.pad_x + col.to_f32() * m.cell_w, m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h), fill: ui.Color.clear(), caret: true }) }
+        ui.terminal.view_pane(t.pane, mut v)
+    }
     v.on_input { move e => struck(move e, m.cell_w, m.cell_h, m.pad_x, m.pad_y) }
     if t.over {
         v.col("over", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(0.0, 0.0, 0.0, 18.0) }) { mut v => v.text("text", "The shell has ended. Any key starts another.", v.style(ui.Style { bg: .Some(k.raised), pad: ui.Insets.xy(13.0, 7.0), ..words(SMALL, MEDIUM, k.muted) })) }
@@ -259,6 +263,7 @@ priv fn struck(move e: ui.InputEvent, cw: f32, ch: f32, px: f32, py: f32) -> ui.
         .Focus => .Focus(true)
         .Blur => .Focus(false)
         .Text { text } => .Commit { text: text.clone(), composed: false }
+        .Composing { text, caret } => .Preedit { text: text.clone(), cursor: caret }
         .Down { button, clicks } => .PointerDown { button: vt_button(button), col, row, x_pt: e.x, y_pt: e.y, clicks: if clicks == 2 { .Double } else if clicks >= 3 { .Triple } else { .Single }, mods }
         .Up { button } => .PointerUp { button: vt_button(button), col, row, x_pt: e.x, y_pt: e.y, mods }
         .Move => .PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods }

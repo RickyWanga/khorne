@@ -47,6 +47,8 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
         if e is .Seek { .. } && waiting.any(|x| x is .Seek { .. }) { continue }
         if e is .Sift { .. } && waiting.any(|x| x is .Sift { .. }) { continue }
         if e is .Draw { .. } | .Read { .. } && waiting.any(|x| x is .Read { .. } | .Rest) { continue }
+        // Figures are much work, and nobody sees them once the window is closed.
+        if e is .Engrave(_) && errands.is_closed() { continue }
         let answer: Fetched = match e {
             .List { folder } => list(folder)
             .Read { path } => {
@@ -82,6 +84,11 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
             .Choose { folder } => {
                 let said = ran("zenity", ["--file-selection", "--multiple", "--separator=\n", "--title=Files for the message", "--filename=$folder/"], 3600) ?? continue
                 .Chosen { paths: [p.clone() for p in said.split("\n") if p.trim().len() > 0] }
+            }
+            .Weigh { paths } => {
+                let there: Vec<str> = Vec.new()
+                for p in paths { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p))).ok() is .Some(s) { there.push(if s.kind is .Dir && !p.ends_with("/") { "$p/" } else { p.clone() }) } }
+                if there.len() > 0 { .Chosen { paths: there } } else { .Failed { why: "${leaf_name(paths[0])} is not there" } }
             }
             .Paste => {
                 let types = ran("wl-paste", ["--list-types"], 5) ?? continue

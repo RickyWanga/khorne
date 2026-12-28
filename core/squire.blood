@@ -1,5 +1,6 @@
 /// Fetches and carries for the armory: whatever is asked about an agent, or changed, is one request to its gateway,
-/// with a pass of its own. It runs in tasks of its own, so that the window never waits.
+/// with a pass of its own. It runs in tasks of its own, so that the window never waits. What is no request is in
+/// keeper.blood.
 namespace hermes
 
 /// Something to be done about an agent, whose folder is `home`.
@@ -18,7 +19,7 @@ const MOST_SIGN_IN_NS: u64 = 900 * SECOND
 
 /// Does what `quests` ask for until they are closed. Several can work on the same ones.
 pub fn squire(quests: std.sync.Channel<Quest>, out: std.sync.Sink<Brought>, place: Place)
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix }
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix }
 {
     let slot = std.sync.IoSlot.new()
     while (try quests.recv()) is .Ok(q) {
@@ -28,10 +29,26 @@ pub fn squire(quests: std.sync.Channel<Quest>, out: std.sync.Sink<Brought>, plac
     let _ = (try std.sync.IoSlot.close(move slot)).ok()
 }
 
-priv fn attended(q: Quest, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+priv fn attended(q: Quest, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
+    match q.chore {
+        .Logs { level, query } => return read_log(q.home, level, query)
+        .Ills => return count_ills(q.home, local_time(std.sys.Clock.wall().ns / 1_000_000_000) - DAY)
+        .Backups => return .Backups(backups_in(place))
+        .BackupDrop { path } => return drop_backup(path, place)
+        .BackupMake => return back_up(q, "", out, place)
+        .BackupRestore { path } => return back_up(q, path, out, place)
+        _ => {}
+    }
     let o = asked_once(q, mut slot, place)
     match o {
-        .Begun { name } => return if name.len() > 0 { until_over(q, name, mut slot, place) } else { .Fine }
+        .Begun { name } => return if q.chore is .Update { until_updated(q, name, mut slot, out, place) } else if name.len() > 0 { until_over(q, name, mut slot, place) } else { .Fine }
+        // How the last one ended is of no use anymore.
+        .Course(c) => return if c is .Going(p) { until_updated(q, p.action, mut slot, out, place) } else { .Course(.Still) }
+        .Release(r) => return .Release(Release { commits: [Commit { at: if x.at > 0 { local_time(x.at) } else { 0 }, ..x.clone() } for x in r.commits], ..r.clone() })
+        // Only twice as many days say what was before these.
+        .Usage(u) => return if u.days * 2 <= 365 && asked_once(Quest { chore: .Usage { days: u.days * 2 }, ..q.clone() }, mut slot, place) is .Usage(both) {
+            .Usage(Usage { before: u.before_of(both, local_time(std.sys.Clock.wall().ns / 1_000_000_000) / DAY), ..u.clone() })
+        } else { o.clone() }
         .SignIn(s) => {
             // Whoever signs in has to know where, before it can be waited for.
             let _ = out.send(Brought { agent: q.agent.clone(), chore: q.chore.clone(), outcome: o.clone(), over: false })

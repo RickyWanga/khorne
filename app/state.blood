@@ -116,8 +116,12 @@ pub enum Msg {
     Fill { key: str, text: str }
     /// What is looked for on it.
     Sieve { text: str }
-    /// Looks among what others have made, when nothing was typed since.
+    /// Looks further than among what is there, when nothing was typed since.
     Sought { turn: u64 }
+    /// Reads once more what may have changed on this computer, while the same page is open.
+    Reread { turn: u64 }
+    /// The pointer is at a bar of a chart.
+    Bar { at: Option<u64> }
     /// Moves it.
     Comb { by: f32, ease: bool }
     /// One step back.
@@ -174,6 +178,10 @@ pub enum Msg {
     Paste
     Submit
     Focus { on: bool }
+    /// Text from the keyboard, or from an input method that is done with it.
+    Typed { text: str }
+    /// What an input method has put together so far, with the caret at byte `caret` of it. Nothing ends it.
+    Compose { text: str, caret: u64 }
 }
 
 /// What the clipboard is wanted for.
@@ -215,6 +223,10 @@ pub struct Sheet {
     pub signs: Vec<u8> = Vec.new()
 }
 
+/// What an input method is putting together. It is seen where it will stand, but is no part of the text yet.
+@derive(std.Eq)
+pub struct Composing { pub text: str = "", pub caret: u64 = 0 }
+
 pub struct Palette {
     pub query: str = ""
     pub finds: Vec<hermes.Find> = Vec.new()
@@ -242,6 +254,10 @@ pub struct State {
     pub lines: Vec<hermes.Line> = Vec.new()
     pub shelf: ui.VList = empty_list()
     pub draft: hermes.Draft = hermes.Draft.new()
+    pub composing: Composing = Composing {}
+    /// What was kept of that when it was let go of, and when. The input method may still hand it over by itself.
+    priv kept: str = ""
+    priv kept_at: u64 = 0
     pub list: ui.VList = empty_list()
     /// Stays at the newest message.
     pub follow: bool = true
@@ -269,6 +285,8 @@ pub struct State {
     /// How the agents are set up, as far as that was read, and the page of it that is open.
     pub armories: Vec<hermes.Armory> = Vec.new()
     pub setup: Option<Setup> = .None
+    /// How many pages were opened so far.
+    pub turns: u64 = 0
     /// What Hermes is to be asked for that.
     pub quests: Vec<hermes.Quest> = Vec.new()
     /// An agent to go to as soon as it is there.
@@ -339,6 +357,8 @@ pub struct State {
     priv held_down: u64 = 0
     /// Where the title bar is held.
     pub held: Option<(f32, f32)> = .None
+    /// Where files are held over the window that can be let go there.
+    pub carried: Option<(f32, f32)> = .None
     pub over: Option<hermes.Who> = .None
     /// The message the pointer is at, by the key of its row.
     pub near: Option<u64> = .None
@@ -690,7 +710,9 @@ priv fn State.take(mut s: State, move m: Msg) {
         }
         .Fill { key, text } => s.fill(key, text)
         .Sieve { text } => s.sieve(text)
-        .Sought { turn } => s.seek_skills(turn)
+        .Sought { turn } => s.seek_further(turn)
+        .Reread { turn } => s.reread(turn)
+        .Bar { at } => s.with_setup { mut x => x.bar = at }
         .Comb { by, ease } => s.comb(by, ease)
         .StepOut => s.step_out()
         .Settings => {
@@ -944,21 +966,24 @@ priv fn State.take(mut s: State, move m: Msg) {
             s.desk.forgive()
         }
         .Focus { on } => {
+            if !on { s.keep_composing() }
             s.focused = on
             // Whether the key is let go is only heard while the keys come here.
             if !on { s.ctrl = false }
         }
-        .Write { text } => s.pen { mut d => d.insert(text) }
-        .Erase { back } => s.pen { mut d => d.erase(back) }
-        .Move { to, select } => s.pen { mut d => d.go(to, select) }
-        .Place { at, select } => s.pen { mut d => d.place(at, select) }
-        .SelectWord { at } => s.pen { mut d =>
+        .Typed { text } => s.typed(text, std.sync.wait_clock_ns())
+        .Compose { text, caret } => s.compose(text, caret)
+        .Write { text } => s.write { mut d => d.insert(text) }
+        .Erase { back } => s.write { mut d => d.erase(back) }
+        .Move { to, select } => s.write { mut d => d.go(to, select) }
+        .Place { at, select } => s.write { mut d => d.place(at, select) }
+        .SelectWord { at } => s.write { mut d =>
             d.place(at, false)
             d.select_word()
         }
-        .SelectAll => s.pen { mut d => d.select_all() }
-        .Undo => s.pen { mut d => d.undo() }
-        .Redo => s.pen { mut d => d.redo() }
+        .SelectAll => s.write { mut d => d.select_all() }
+        .Undo => s.write { mut d => d.undo() }
+        .Redo => s.write { mut d => d.redo() }
         .Copy { cut } => {
             let text = s.penned()
             if text.len() > 0 {
@@ -969,6 +994,7 @@ priv fn State.take(mut s: State, move m: Msg) {
         .Paste => s.clip = .Some(.Read)
         // What cannot be sent stays to be copied.
         .Submit => {
+            s.keep_composing()
             let (home, host) = (s.at_home(), s.desk.host())
             if s.submit() {
                 // It is followed to where it goes.
@@ -1026,6 +1052,7 @@ pub fn State.effort(s: State) -> str {
 
 /// Puts away what was typed for one chat and takes out what was typed for another.
 priv fn State.swap(mut s: State, from: str, to: str) {
+    s.keep_composing()
     s.hints = .None
     // A message that is written anew belongs to its chat; what was being written before that comes back.
     if s.editing.is_some() {

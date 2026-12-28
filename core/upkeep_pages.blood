@@ -1,0 +1,279 @@
+/// The pages about what keeps things going: usage, the log, updates and backups. What pages are made of is in pages.blood,
+/// and what is known for them in upkeep.blood.
+namespace hermes
+
+/// A large number, which also picks what a chart is about.
+@derive(std.Eq)
+pub struct Tile { pub what: Measure, pub name: str, pub much: str, pub about: str, pub on: bool }
+
+/// Another agent, and what it has used in the same time; None while that is not known.
+@derive(std.Eq)
+pub struct Peer { pub agent: str, pub title: str, pub sum: Option<Sum> = .None }
+
+/// Whether a page is about Hermes itself, and so the same for all agents.
+pub fn Part.is_common(p: Part) -> bool { p is .Updates | .Backups }
+
+/// What can be picked above a page: what it is called, what it does, and whether it is so now.
+pub fn View_.picks(w: View_) -> Vec<(str, Deed, bool)> {
+    match w.part {
+        .Usage => [(name.clone(), Deed.Period { days }, w.days == days) for (days, name) in PERIODS]
+        .Logs => [("Everything", Deed.Level { level: "" }, w.level == ""), ("Warnings", Deed.Level { level: "WARNING" }, w.level == "WARNING"), ("Errors", Deed.Level { level: "ERROR" }, w.level == "ERROR")]
+        _ => Vec.new()
+    }
+}
+
+/// What the title of one of these pages is followed by.
+fn Armory.upkeep_line(a: Armory, part: Part) -> str {
+    match part {
+        .Usage => "What it has read and written, and what that costs"
+        .Logs => if !a.is_known(.Ills) { "What it writes down while it works" } else if a.errors + a.warnings == 0 { "Nothing went wrong within a day" } else {
+            let all: Vec<str> = Vec.new()
+            if a.errors > 0 { all.push(counted(a.errors, "error")) }
+            if a.warnings > 0 { all.push(counted(a.warnings, "warning")) }
+            "${std.text.join(all, " and ")} within a day"
+        }
+        .Updates => if a.release.version.len() > 0 { "Hermes ${version_in_words(a.release.version)}" } else { "How new Hermes is" }
+        _ => if a.backups.len() == 0 { "Everything there is, in one file" } else {
+            let all: u64 = 0
+            for b in a.backups { all += b.bytes }
+            "${counted(a.backups.len(), "backup")}, ${weight(all)}"
+        }
+    }
+}
+
+/// While something is read for the first time, or why it could not be.
+priv fn Armory.not_yet(a: Armory, row: str) -> Vec<Slat> { [if a.trouble(row).len() > 0 { a.dressed(Slat { kind: .Text, key: row.clone() }) } else { waiting(row) }] }
+
+// Usage
+
+/// One of several that something was shared between.
+priv struct Lot { key: str, title: str, much: f64, deed: Option<Deed> = .None, on: bool = false, known: bool = true }
+
+/// The most of them that are listed. The others are put together.
+const MOST_LOTS: u64 = 8
+
+/// Lists them, the largest first. Nothing is listed when there is nothing to it. Without `what` it is counted how often.
+priv fn shared(mut out: Vec<Slat>, title: str, about: str, move all: Vec<Lot>, what: Option<Measure> = .None) {
+    let whole: f64 = 0.0
+    for x in all { whole += x.much }
+    if whole <= 0.0 { return }
+    all.sort_by { (x: Lot, y: Lot) -> Ordering => if x.much > y.much { .Less } else if x.much < y.much { .Greater } else { .Equal } }
+    let most = all[0].much
+    let (n, others): (u64, f64) = (0, 0.0)
+    out.push(head(title, about))
+    for x in all {
+        // Those one can go to are all there, also the ones that did nothing.
+        if x.much <= 0.0 && x.deed.is_none() { continue }
+        n += 1
+        if n > MOST_LOTS && all.len() > MOST_LOTS + 1 { others += x.much } else { out.push(lot_row(x, most, whole, what)) }
+    }
+    if others > 0.0 { out.push(lot_row(Lot { key: "$title/others", title: "${n - MOST_LOTS} others", much: others }, most, whole, what)) }
+}
+
+priv fn lot_row(x: Lot, most: f64, whole: f64, what: Option<Measure>) -> Slat {
+    let percent = (x.much / whole * 100.0).round().to_u64()
+    let n = x.much.round().to_u64()
+    if !x.known { return Slat { kind: .Share, key: "share:${x.key}", title: x.title.clone(), note: "…", deed: x.deed.clone() } }
+    Slat { kind: .Share, key: "share:${x.key}", title: x.title.clone(), note: if what is .Some(m) { amount(x.much, m, true) } else if n == 1 { "once" } else { "${short_count(n)} times" }, about: if percent == 0 && x.much > 0.0 { "< 1 %" } else { "$percent %" }, share: std.num.min(x.much / most, 1.0), deed: x.deed.clone(), on: if x.on { .Some(true) } else { .None } }
+}
+
+fn Armory.usage_rows(a: Armory, w: View_, now: i64) -> Vec<Slat> {
+    // Until another time is read what was seen before stays, so that nothing jumps.
+    let there = a.usage.find_index(|u| u.days == w.days)
+    if there.is_none() && (a.usage.len() == 0 || a.trouble("usage").len() > 0) { return a.not_yet("usage") }
+    let u = a.usage[there ?? a.usage.len() - 1]
+    let (s, what) = (u.sum, w.measure)
+    let days = u.days.to_f64()
+    let tiles: Vec<Tile> = [
+        Tile { what: .Tokens, name: "Tokens", much: short_count(s.tokens), about: "${short_count(u.read)} read, ${short_count(u.written)} written", on: what is .Tokens }
+        Tile { what: .Cost, name: "Cost", much: money(s.cost), about: if s.cost > 0.0 { "${money(s.cost / days)} a day" } else if s.tokens > 0 { "No price is known" } else { "" }, on: what is .Cost }
+        Tile { what: .Chats, name: "Chats", much: short_count(s.chats), about: if s.chats > 0 { "${short_count(s.tokens / s.chats)} tokens each" } else { "" }, on: what is .Chats }
+        Tile { what: .Calls, name: "Model calls", much: short_count(s.calls), about: if s.chats > 0 { "${tenths(s.calls.to_f64() / s.chats.to_f64())} in a chat" } else { "" }, on: what is .Calls }
+    ]
+    let out: Vec<Slat> = [Slat { kind: .Tiles, key: "tiles", tiles }]
+    if s.is_empty() { out.push(text_("none", "${a.title} has done nothing in this time.")) } else {
+        let c = u.chart(what, now)
+        out.push(Slat { kind: .Bars, key: "chart", title: if there.is_some() { c.said.clone() } else { "Reading…" }, note: if there.is_none() { "" } else if u.before is .Some(b) { change_in_words(s.much(what), b.much(what)) } else { "" }, chart: .Some(c) })
+    }
+    if a.peers.len() > 1 { shared(mut out, "All agents", "", [Lot { key: "agent/${p.agent}", title: p.title.clone(), much: if p.sum is .Some(x) { x.much(what) } else { 0.0 }, deed: .Some(.Visit { agent: p.agent.clone() }), on: p.agent == a.agent, known: p.sum.is_some() } for p in a.peers], .Some(what)) }
+    shared(mut out, "Models", "", [Lot { key: "model/${x.name}", title: if x.name.len() > 0 { x.name.clone() } else { "Not known" }, much: x.sum.much(what) } for x in u.models], .Some(what))
+    shared(mut out, "On the side", "What it uses a model for besides answering", [Lot { key: "aside/${x.name}", title: aside_name(x.name), much: x.sum.much(what) } for x in u.aside], .Some(what))
+    shared(mut out, "Tools", "How often it has used them", [Lot { key: "tool/${x.0}", title: tool_name(x.0), much: x.1.to_f64() } for x in u.tools])
+    shared(mut out, "Skills", "", [Lot { key: "skill/${x.0}", title: x.0.clone(), much: x.1.to_f64() } for x in u.skills])
+    if !s.is_empty() {
+        out.push(text_("price", "${if u.kept > 0 { "On top of that ${short_count(u.kept)} tokens were read once more from what is kept of a chat, which is cheaper. " } else { "" }}What it costs is worked out from the prices Hermes knows. Whoever has a subscription pays for that instead."))
+        out.push(Slat { kind: .Buttons, key: "copy", buttons: [button("Copy the numbers", .Copy { key: "usage", text: u.table() })] })
+    }
+    out
+}
+
+/// All numbers, the way a spreadsheet takes them.
+fn Usage.table(u: Usage) -> str {
+    let out: Vec<str> = ["Day\tTokens\tDollars\tChats\tCalls"]
+    for d in u.daily {
+        let at = std.time.civil_from_days(std.num.clamp(d.day, 0, 100_000))
+        out.push(d.sum.line("${at.year}-${two(at.month.to_i64())}-${two(at.day.to_i64())}"))
+    }
+    out.push(u.sum.line("Altogether"))
+    out.push("\nModel\tTokens\tDollars\tChats\tCalls")
+    for m in u.models { out.push(m.sum.line(m.name)) }
+    std.text.join(out, "\n")
+}
+
+priv fn Sum.line(s: Sum, name: str) -> str {
+    let n = (s.cost * 10_000.0).round().to_u64()
+    let below = "${n % 10_000}"
+    "$name\t${s.tokens}\t${n / 10_000}.${std.text.repeat("0", 4 - below.len())}$below\t${s.chats}\t${s.calls}"
+}
+
+// The log
+
+fn Armory.log_rows(a: Armory, w: View_, now: i64) -> Vec<Slat> {
+    let .Some(of) = a.log_of else { return a.not_yet("log") }
+    let words = sought_words(w.query)
+    let out: Vec<Slat> = Vec.new()
+    let day: i64 = -1
+    // Of what is there already the right ones are shown at once, also while the files are still gone through.
+    for r in a.log {
+        if !r.fits(w.level, words) { continue }
+        if r.at / DAY != day {
+            day = r.at / DAY
+            out.push(head(day_name(day, now)))
+        }
+        let key = r.key()
+        let open = w.open == key
+        let whole = "${r.text}${if r.rest.len() > 0 { "\n${r.rest}" } else { "" }}"
+        let at = "${clock(r.at)}:${two(r.at % 60)}"
+        out.push(Slat {
+            kind: .Record, key: key.clone(), title: r.text.clone(), about: r.from.clone(), note: at.clone(), weight: r.weight, below: if open { first_part(whole, 20_000) } else { "" }, deed: .Some(.Open { key: if open { "" } else { key } })
+            buttons: if open { [button("Copy", .Copy { key: "log", text: "$at ${r.from}: $whole" }), button("Ask ${a.title} about it", .Discuss { text: "This stands in your log:\n\n```\n${r.from}: ${first_part(whole, 4000)}\n```\n\nWhat does it mean, and is there something to be done?" })] } else { Vec.new() }
+        })
+    }
+    if of != (w.level.clone(), w.query.trim()) { out.push(waiting("log")) } else if out.len() == 0 { out.push(text_("none", if words.len() > 0 { "Nothing like that stands in it." } else if w.level.len() > 0 { "Nothing of that kind has happened." } else { "Nothing stands in it yet." })) } else if a.log_more { out.push(text_("more", "These are the newest ${a.log.len()}. Search for words to find older ones.")) }
+    out
+}
+
+/// The beginning of a text, no longer than about `most` bytes.
+priv fn first_part(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let i = most
+    while !s.is_char_boundary(i) { i -= 1 }
+    "${s[0..i]}…"
+}
+
+// Updates
+
+/// What kinds of changes there are, in the order in which they matter to somebody who uses it.
+const KINDS: [(str, str); 3] = [("feat", "New"), ("fix", "Repaired"), ("perf", "Faster")]
+const CHANNELS: [(str, str, str); 3] = [("stable", "Finished ones", "Versions that were tried for a while, every few weeks."), ("canary", "Every night", "What was finished during the day. Something may not work yet."), ("main", "Every change", "As soon as it is made, before others have tried it.")]
+const SAVES: [(str, str, str); 3] = [("quick", "What matters most", "Chats, settings and keys. /snapshot brings them back."), ("full", "Everything", "A whole backup, which then stands among the others. It takes a while."), ("off", "Nothing", "If an update goes wrong, there is no way back.")]
+
+fn Armory.update_rows(a: Armory, now: i64) -> Vec<Slat> {
+    let r = a.release
+    let known = a.known.any(|c| c is .Release { .. })
+    let out: Vec<Slat> = Vec.new()
+    if a.course is .Going(p) { out.push(a.going(p)) } else if !known { return a.not_yet("release") } else { out.push(a.release_row()) }
+    if known && r.commits.len() > 0 && !(a.course is .Done) {
+        for (kind, title) in KINDS { push_commits(mut out, title, [c.clone() for c in r.commits if c.kind == kind], now) }
+        push_commits(mut out, "Other changes", [c.clone() for c in r.commits if !KINDS.any(|k| k.0 == c.kind)], now)
+        let more = r.behind - r.commits.len().to_i64()
+        if more > 0 { out.push(text_("more", "And ${counted(more.to_u64(), "other")} before that.")) }
+    }
+    if r.picks || a.is_known(.Rules) { out.push(head("How it is updated")) }
+    if r.picks {
+        out.push(a.dressed(Slat { kind: .Chips, key: "channel", title: "Which versions it gets", note: r.channel.clone(), about: said_of(CHANNELS, r.channel), buttons: [button(name, .Do { chore: .Channel { name: id.clone() } }) for (id, name, _) in CHANNELS] }))
+    }
+    if a.is_known(.Rules) {
+        out.push(a.dressed(Slat { kind: .Chips, key: "rule:updates.pre_update_backup", title: "What is put away before", note: "\"${a.rules.saves}\"", about: said_of(SAVES, a.rules.saves), buttons: [button(name, .Do { chore: .RuleSet { path: "updates.pre_update_backup", value: "\"$id\"" } }) for (id, name, _) in SAVES] }))
+    }
+    out
+}
+
+priv fn said_of(all: [(str, str, str); 3], id: str) -> str {
+    for (x, _, about) in all { if x == id { return about.clone() } }
+    ""
+}
+
+/// How new it is, and what can be done about that.
+priv fn Armory.release_row(a: Armory) -> Slat {
+    let r = a.release
+    let again = button("Look again", .Do { chore: .Release { again: true } })
+    let s = Slat { kind: .Banner, key: "release" }
+    match a.course {
+        .Done => { return a.dressed(Slat { title: "Hermes is new", about: "Everything went well, and all agents are back.", buttons: [again], ..s }) }
+        .Broken { why } => {
+            s.title = "It did not work"
+            s.about = "Hermes goes on as it was before."
+            s.trouble = why.clone()
+        }
+        _ => if r.is_new || r.behind > 0 {
+            s.title = if r.behind > 0 { "${counted(r.behind.to_u64(), "change")} to get" } else { "There is something new" }
+            s.about = if a.course is .Stopped { "It was stopped, and nothing was changed." } else { "It takes a few minutes, and waits until nobody is at work." }
+        } else if r.behind == 0 { return a.dressed(Slat { title: "Hermes is up to date", about: "There is nothing newer.", buttons: [again], ..s }) } else {
+            return a.dressed(Slat { title: "Nobody knows", about: if r.note.len() > 0 { first_line(printable(r.note), 240) } else { "Hermes could not find out whether there is something new." }, buttons: [again], ..s })
+        }
+    }
+    if r.can { s.buttons = [first(if a.course is .Broken { .. } { "Try again" } else { "Update now" }, .Ask { title: "Update Hermes?", text: "It waits until nobody is at work, and is not there for a minute or two then. Chats and settings stay as they are.", yes: "Update", chore: .Update }), again] } else {
+        // It came to this computer in another way, and has to be renewed in the same.
+        if r.note.len() > 0 { s.about = first_line(printable(r.note), 240) }
+        s.buttons = if r.command.len() > 0 { [first("Copy the command", .Copy { key: "command:update", text: r.command.clone() }), again] } else { [again] }
+    }
+    a.dressed(move s)
+}
+
+/// An update that is under way.
+priv fn Armory.going(a: Armory, p: Progress) -> Slat {
+    let s = Slat { kind: .Going, key: "progress", title: "Hermes is being updated", about: if p.away { "It is not there for a while. Nothing of what you have written is lost." } else { "This takes a few minutes. You can go on until it stops for a moment." }, lines: p.lines.clone() }
+    if p.waits {
+        s.title = "It waits for its turn"
+        s.about = "${if p.work.len() > 0 { "At work: ${std.text.join([gist(w, 60) for w in p.work], ", ")}." } else { "Somebody is still at work." }}${if p.left > 0 { " It begins in ${if p.left < 100 { counted(p.left, "second") } else { counted((p.left + 30) / 60, "minute") }} at the latest." } else { "" }}"
+        if p.action.len() > 0 { s.buttons.push(button("Do not wait", .Ask { title: "Do not wait?", text: "Whoever is at work now is interrupted. What was written so far stays.", yes: "Interrupt them", chore: .UpdateNow { action: p.action.clone() } })) }
+    }
+    if p.can_stop && p.action.len() > 0 { s.buttons.push(button(if p.stopping { "Stopping…" } else { "Stop" }, .Do { chore: .UpdateStop { action: p.action.clone() } })) }
+    a.dressed(move s)
+}
+
+priv fn push_commits(mut out: Vec<Slat>, title: str, all: Vec<Commit>, now: i64) {
+    if all.len() == 0 { return }
+    out.push(head(title))
+    for c in all { out.push(Slat { key: "commit:$title/${out.len()}", title: c.what.clone(), about: std.text.join([x.clone() for x in [c.part.clone(), if c.at > 0 { day_of(c.at, now, true) } else { "" }] if x.len() > 0], ", ") }) }
+}
+
+// Backups
+
+/// When a backup was made: `Today, 10:55`.
+priv fn made_at(b: Backup, now: i64) -> str { "${day_name(b.at / DAY, now)}, ${clock(b.at)}" }
+
+fn Armory.backup_rows(a: Armory, now: i64) -> Vec<Slat> {
+    if !a.is_known(.Backups) { return a.not_yet("backup") }
+    let out: Vec<Slat> = Vec.new()
+    let back = a.busy.find_index(|c| c is .BackupRestore { .. })
+    let making = a.busy.contains(.BackupMake)
+    let last = if a.backups.len() > 0 { made_at(a.backups[0], now) } else { "" }
+    if back is .Some(i) && a.busy[i] is .BackupRestore { path } {
+        let of = if a.backups.find_index(|b| b.path == path) is .Some(n) { made_at(a.backups[n], now) } else { "" }
+        let now_ = a.news("backup:$path")
+        out.push(Slat { kind: .Going, key: "progress", busy: true, title: "Everything goes back to how it was", about: "To: $of. It goes on by itself, also when you close the window.", lines: if now_.len() > 0 { [now_] } else { ["Getting ready…"] } })
+    } else if making {
+        let now_ = a.news("backup")
+        out.push(Slat { kind: .Going, key: "progress", busy: true, title: "A backup is being made", about: "Everybody can go on working meanwhile.", lines: [if now_.len() > 0 { now_ } else { "Getting ready…" }] })
+    } else {
+        out.push(a.dressed(Slat { kind: .Banner, key: "backup", title: if last.len() == 0 { "There is none yet" } else { "The last one: $last" }, about: "In a backup are all agents with their chats, memory, skills, settings and keys.", buttons: [first("Make a backup now", .Do { chore: .BackupMake })] }))
+    }
+    let quiet = back.is_none() && !making
+    if a.backups.len() > 0 { out.push(head("What there is", "Hermes stops for a moment when one is brought back")) }
+    for b in a.backups {
+        let (when, why) = (made_at(b, now), b.why())
+        let buttons: Vec<Button> = Vec.new()
+        if quiet {
+            buttons.push(button("Bring it back", .Ask { title: "Bring it back?", text: "All agents get back the chats, memory, settings and keys they had then: $when. What has changed since is gone, but it is put into a backup of its own first. New skills and agents stay.", yes: "Bring it back", chore: .BackupRestore { path: b.path.clone() } }))
+            buttons.push(Button { bad: true, ..button("Delete", .Ask { title: "Delete this backup?", text: "It is from: $when. It is gone for good.", yes: "Delete", chore: .BackupDrop { path: b.path.clone() } }) })
+        }
+        let news = a.news("backup:${b.path}")
+        out.push(Slat { key: "backup:${b.path}", title: when, about: if why.len() > 0 { "${weight(b.bytes)}, $why" } else { weight(b.bytes) }, note: if quiet { news } else { "" }, trouble: a.trouble("backup:${b.path}"), buttons })
+    }
+    out.push(head("From somewhere else"))
+    out.push(text_("place", "A backup of another computer that is put into this folder is listed here as well. Whoever has one can read everything in it, also the keys."))
+    out.push(Slat { kind: .Buttons, key: "folder", buttons: [button("Open the folder", .Browse { url: a.backup_folder.clone() })] })
+    out
+}

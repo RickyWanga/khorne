@@ -60,7 +60,7 @@ fn numbers(mut v: ui.View<Msg>, s: State, k: Ink) {
 // The list
 
 /// How high what stands above the list is, without the search.
-priv fn State.top_high(s: State) -> f32 { if s.look is .Loud { 191.0 } else { 151.0 } }
+fn State.top_high(s: State) -> f32 { if s.look is .Loud { 191.0 } else { 151.0 } }
 const SEEK: f32 = 38.0
 /// How far down in the window the list starts.
 fn State.list_top(s: State) -> f32 { s.cut().bar + s.top_high() + SEEK }
@@ -122,18 +122,19 @@ priv fn top(mut v: ui.View<Msg>, s: State, k: Ink) {
     let name = hermes.short_name(x.agent.title)
     let room = s.cut().shelf - 40.0
     let away = x.is_away()
+    let renewal = s.renewal()
     v.spacer("above", .Fill, .Fixed { pt: if k.loud { 20.0 } else { 22.0 } })
     v.row("name", ui.Box { h: .Fixed { pt: head_high(if k.loud { 104.0 } else { 58.0 }) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 16.0, 0.0) }) { mut v => headline(mut v, "name", name, fitting(mut v, name, if k.loud { 104.0 } else { 58.0 }, room), .Fill, k.bone) }
     v.row("about", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 7.0, pad: side(20.0, 0.0, 16.0, 7.0) }) { mut v =>
-        if away { spinner(mut v, "away", 10.0, k.trouble) }
-        label(mut v, "text", if away { "Not connected, trying again" } else if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.count()} chats · ${x.agent.model}" } else { "${x.count()} chats" } } else { "" }, words(SMALL, PLAIN, if away { k.trouble } else { k.faint }))
+        if away { spinner(mut v, "away", 10.0, if renewal.len() > 0 { k.glow } else { k.trouble }) }
+        label(mut v, "text", if away { if renewal.len() > 0 { renewal } else { "Not connected, trying again" } } else if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.count()} chats · ${x.agent.model}" } else { "${x.count()} chats" } } else { "" }, words(SMALL, PLAIN, if away && renewal.len() == 0 { k.trouble } else { k.faint }))
     }
     begin(mut v, s, host, k)
 }
 
 /// A new chat or, when nothing can be begun without it, Hermes itself.
 priv fn begin(mut v: ui.View<Msg>, s: State, host: u64, k: Ink) {
-    let lost = s.desk.book.shelves[host].is_lost(s.desk.time)
+    let lost = s.desk.book.shelves[host].is_lost(s.desk.time) && s.renewal().len() == 0
     // From where it is set up this leads back to its chats.
     let arms = s.setup is .Some(x) && x.agent.len() > 0
     let (text, m, keys): (str, Msg, str) = if lost { ("Start Hermes", .Reach { shelf: host }, "") } else if arms { ("Chats", .Setup { part: .None }, "") } else { ("New chat", .Begin, "Ctrl N") }

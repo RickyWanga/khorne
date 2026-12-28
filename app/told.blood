@@ -14,6 +14,8 @@ fn State.told(s: State) -> str {
         "home ${s.at_home()}"
         "news ${quoted(std.text.join([x.agent.name.clone() for x in s.desk.book.shelves if x.news.len() > 0], " "))}"
         "draft ${quoted(s.draft.text)}"
+        "composing ${quoted(s.composing.text)}"
+        "carried ${s.carried.is_some()}"
         "enclosed ${s.enclosed.len()}"
         "editing ${s.editing.is_some()}"
         "scroll ${points(s.list.offset()).to_i64()}"
@@ -39,7 +41,11 @@ fn State.told(s: State) -> str {
         "setup ${if s.setup is .Some(x) { if x.agent.len() == 0 { "birth" } else { "${x.w.part}".replace("Part.", "").lower() } } else { "" }}"
         "slats ${if s.setup is .Some(x) { x.slats.len() } else { 0 }}"
         "reading ${s.setup is .Some(x) && x.slats.any(|y| y.kind is .Wait)}"
-        "asked ${if s.setup is .Some(x) && s.armory(x.agent) is .Some(i) { s.armories[i].busy.len() } else { 0 }}"
+        "asked ${if s.setup is .Some(x) && s.armory(s.keeper(x)) is .Some(i) { s.armories[i].busy.count(|c| !(c is .Logs { .. } | .Backups)) } else { 0 }}"
+        "says ${quoted(if s.setup is .Some(x) { std.text.join([in_words(y) for y in x.slats[0..std.num.min(x.slats.len(), 40)]], "\n") } else { "" })}"
+        "bar ${if s.setup is .Some(x) && x.bar is .Some(i) { "$i" } else { "" }}"
+        "renewal ${quoted(s.renewal())}"
+        "combed ${if s.setup is .Some(x) { points(x.list.offset()).to_i64() } else { 0 }}"
         "trouble ${quoted(if s.setup is .Some(x) { std.text.join([y.trouble.clone() for y in x.slats if y.trouble.len() > 0], " | ") } else { "" })}"
         "look ${s.look}"
         "cast ${quoted(std.text.join(["${c.0}/${c.1}" for c in s.cast], " "))}"
@@ -56,6 +62,14 @@ fn State.told(s: State) -> str {
     ]
     if s.desk.thread is .Some(t) { for x in ["title ${quoted(t.title)}", "said ${t.entries.len()}", "running ${t.running}", "problem ${quoted(t.problem)}", "asks ${t.questions.len()}"] { lines.push(x.clone()) } }
     std.text.join(lines, "\n")
+}
+
+/// A line of a page as what it is and what it says.
+priv fn in_words(y: hermes.Slat) -> str {
+    let more = [t.clone() for t in [y.note.clone(), y.about.clone()] if t.len() > 0]
+    for t in y.tiles { more.push("${t.name} ${t.much}") }
+    for l in y.lines { more.push(l.clone()) }
+    "${"${y.kind}".replace("Kind_.", "").lower()}: ${y.title}${if more.len() > 0 { " (${std.text.join(more, "; ")})" } else { "" }}"
 }
 
 /// Where the parts are that somebody could click: a name, and the middle of it in points.
@@ -118,15 +132,18 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         for n in at.first..std.num.min(at.end, x.slats.len()) {
             let y = x.slats[n]
             let row = list.child("slat").index(n)
-            all.push(("slat:${y.key}", if y.kind is .Row { row.child("row") } else { row }))
+            all.push(("slat:${y.key}", if y.kind is .Row { row.child("row") } else if y.kind is .Record { row.child("record").child("line") } else { row }))
+            for t in y.tiles { for r in 0..2u64 { all.push(("tile:${t.name.lower()}", row.child("tiles").child("r$r").child("t-${t.name}"))) } }
+            if y.kind is .Bars { all.push(("plot", row.child("bars").child("plot"))) }
             all.push(("flip:${y.key}", row.child("row").child("inside").child("line").child(if y.single { "dot" } else { "flip" })))
             all.push(("field:${y.key}", if y.kind is .Pad { row.child("pad").child("box").child("writer") } else { row.child("field").child("line").child("box").child("field") }))
             for i in 0..y.buttons.len() {
-                for from in [row.child("row").child("inside").child("line"), row.child("buttons").child("row"), row.child("field").child("line"), row.child("pad").child("buttons"), row.child("text").child("buttons")] { all.push(("do:${y.key}/$i", from.child("b$i"))) }
+                for from in [row.child("row").child("inside").child("line"), row.child("buttons").child("row"), row.child("field").child("line"), row.child("pad").child("buttons"), row.child("text").child("buttons"), row.child("banner").child("buttons"), row.child("going").child("buttons"), row.child("record").child("below").child("buttons")] { all.push(("do:${y.key}/$i", from.child("b$i"))) }
                 for r in 0..i + 1 { all.push(("do:${y.key}/$i", row.child("chips").child("all").child("r$r").child("c$i"))) }
             }
         }
     }
+    for i in 0..4u64 { all.push(("pick:$i", setup_id(s).child("head").child("tools").child("picks").child("p$i"))) }
     if s.menu is .Some(m) { for i in 0..s.choices(m.about).len() { all.push(("menu:$i", menu_id().child("c$i"))) } }
     if s.palette is .Some(p) { for i in 0..p.finds.len() { all.push(("find:$i", window.child("palette").child("card").child("box").child("finds").child("f$i"))) } }
     for i in 0..s.strips.len() { all.push(("strip:$i", page_id().child("strip").index(i))) }

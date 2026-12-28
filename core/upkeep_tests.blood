@@ -1,0 +1,366 @@
+/// What keeps things going, against what a real gateway answers and what stands in real files: `testdata/upkeep.jsonl` was
+/// recorded from `tools/sandbox.py`.
+namespace hermes
+
+@derive(std.Json)
+priv struct Noted { what: str, text: str }
+
+priv fn noted(what: str) -> str needs { std.sys.Fs } {
+    for line in ((try std.sys.Fs.read_text("core/testdata/upkeep.jsonl")).ok() ?? "").split("\n") {
+        if (try std.json.decode<Noted>(line)).ok() is .Some(r) && r.what == what { return r.text.clone() }
+    }
+    "nothing was recorded"
+}
+
+/// Monday, 28 December 2026, noon.
+const NOON: i64 = 20815 * DAY + 12 * 3600
+
+priv fn the_first() -> Armory { Armory { agent: "default", title: "Hermes", is_first: true } }
+
+/// Lets `a` know what came of a chore.
+priv fn hear(mut a: Armory, c: Chore, o: Outcome, over: bool = true) -> Vec<Chore> {
+    if !a.busy.contains(c) { let _ = a.begin(c) }
+    a.end(c, o, over)
+}
+
+/// A page as a few words for each line.
+priv fn page_of(a: Armory, w: View_, now: i64 = NOON) -> str {
+    std.text.join(["${"${s.kind}".replace("Kind_.", "")}: ${s.title}${if s.note.len() > 0 { " (${s.note})" } else { "" }}${if s.trouble.len() > 0 { " !${s.trouble}" } else { "" }}${if s.buttons.len() > 0 { " [${std.text.join([b.text.clone() for b in s.buttons], ", ")}]" } else { "" }}" for s in a.page(w, now)], "\n")
+}
+
+test "how much something is, in words" {
+    assert short_count(9_480) == "9 480" && short_count(512_300) == "512 k" && short_count(999_499) == "999 k" && short_count(999_500) == "1 M"
+    assert short_count(48_210_000) == "48.2 M" && short_count(300_000_000) == "300 M" && short_count(1_100_000_000) == "1.1 B"
+    assert money(12.4) == "$$12.40" && money(0.004) == "under 1 cent" && money(0.0) == "$$0.00" && money(1234.5) == "$$1 235" && money(999.99) == "$$999.99"
+    assert amount(1.0, .Chats) == "1 chat" && amount(21_400.0, .Tokens) == "21 k tokens" && amount(3.0, .Calls, true) == "3"
+    assert change_in_words(132.0, 100.0) == "32 % more than before" && change_in_words(50.0, 100.0) == "50 % less than before" && change_in_words(100.2, 100.0) == "as much as before"
+    assert change_in_words(4000.0, 100.0) == "40 times as much as before" && change_in_words(5.0, 0.0) == "" && change_in_words(0.0, 5.0) == ""
+}
+
+test "the lines across a chart are round numbers" {
+    assert ticks_for(0.0, .Tokens) == (1.0, Vec.new())
+    let said: Vec<str> = Vec.new()
+    for (most, what) in [(1_300_000.0f64, Measure.Tokens), (3.0, Measure.Chats), (9.0, Measure.Chats), (100.0, Measure.Calls), (0.04, Measure.Cost), (0.16, Measure.Cost), (87.2, Measure.Cost)] { said.push(std.text.join([t.1.clone() for t in ticks_for(most, what).1], " ")) }
+    assert said == ["500 k 1 M 1.5 M", "1 2 3", "5 10", "25 50 75 100", "$$0.01 $$0.02 $$0.03 $$0.04", "$$0.05 $$0.10 $$0.15 $$0.20", "$$25.00 $$50.00 $$75.00 $$100.00"]
+}
+
+test "what was used, by days, models and agents" {
+    provide { std.sys.Host } {
+        let a = the_first()
+        let w = View_ { part: .Usage }
+        assert page_of(a, w) == "Wait: "
+        let c: Chore = .Usage { days: 30 }
+        assert c.plea("default").path == "/api/analytics/usage?days=30"
+        let o = c.understood("default", 200, noted("usage"))
+        let .Usage(u) = o else { assert false; return }
+        assert u.sum == Sum { tokens: 853_448, cost: 1.2309435, chats: 14, calls: 70 } && u.read == 820_629 && u.kept == 3_282_516 && u.daily.len() == 10
+        let _ = hear(mut a, c, o)
+        let page = a.page(w, NOON)
+        assert std.text.join(["${t.name} ${t.much}: ${t.about}" for t in page[0].tiles], ", ") == "Tokens 853 k: 821 k read, 33 k written, Cost $$1.23: $$0.04 a day, Chats 14: 61 k tokens each, Model calls 70: 5 in a chat"
+        assert page[0].tiles[0].on && !page[0].tiles[1].on
+        // Every day has its place, also those on which nothing was used.
+        let .Some(chart) = page[1].chart else { assert false; return }
+        assert chart.bars.len() == 30 && chart.bars[29] == ("Today", 87_106.0, "87 k tokens") && chart.bars[28].0 == "Yesterday" && chart.bars[0].0 == "Sunday, 29 November" && chart.bars[1].2 == "0 tokens"
+        assert chart.said == "28 k a day, most yesterday" && page[1].title == chart.said
+        assert std.text.join(["${m.0} ${m.1}" for m in chart.marks], ", ") == "1 30 Nov, 8 7 Dec, 15 14 Dec, 22 21 Dec, 29 Today"
+        assert std.text.join(["${s.title} ${s.note} ${s.about}" for s in page if s.kind is .Share], ", ") == "made-up-1 596 k 70 %, made-up-1-mini 257 k 30 %"
+        // Something else is counted, and there are others to compare with.
+        w.measure = .Chats
+        a.peers = [Peer { agent: "default", title: "Hermes", sum: .Some(u.sum) }, Peer { agent: "scribe", title: "Scribe", sum: .Some(Sum { chats: 42 }) }, Peer { agent: "forge", title: "Forge" }]
+        let shares = [s.clone() for s in a.page(w, NOON) if s.kind is .Share]
+        assert std.text.join(["${s.title} ${s.note} ${s.about}${if s.on.is_some() { " here" } else { "" }}" for s in shares], ", ") == "Scribe 42 75 %, Hermes 14 25 % here, Forge … , made-up-1 9 64 %, made-up-1-mini 5 36 %"
+        assert shares[0].deed == .Some(.Visit { agent: "scribe" }) && shares[0].share == 1.0
+        // It can be taken along.
+        let last = page[page.len() - 1]
+        assert last.buttons[0].deed is .Copy { text, .. } && text.starts_with("Day\tTokens\tDollars\tChats\tCalls\n2026-11-29\t34264\t0.0494\t1\t8\n") && text.contains("\nAltogether\t853448\t1.2309\t14\t70\n") && text.ends_with("\nmade-up-1-mini\t257471\t0.3714\t5\t26")
+        // Another time was not read yet: what was there stays, and says so.
+        let other = a.page(View_ { part: .Usage, days: 7 }, NOON)
+        assert other.len() == page.len() + 4 && other[0].tiles == page[0].tiles && other[1].title == "Reading…"
+        let _ = hear(mut a, .Usage { days: 7 }, .Failed { why: "Hermes is not running" })
+        assert page_of(a, View_ { part: .Usage, days: 7 }) == "Text:  !Hermes is not running"
+    }
+}
+
+test "what was used before is only compared when there was enough of it" {
+    provide { std.sys.Host } {
+        let (.Usage(u), .Usage(both)) = (Chore.Usage { days: 30 }.understood("default", 200, noted("usage")), Chore.Usage { days: 60 }.understood("default", 200, noted("usage twice"))) else { assert false; return }
+        assert both.daily.len() == 12
+        // The first chat is from the 20th of November, a third into the time before.
+        assert u.before_of(both, NOON / DAY).is_none()
+        let long = Usage { daily: [Day { day: NOON / DAY - 55, sum: Sum { tokens: 1000, chats: 1 } }], sum: both.sum.plus(Sum { tokens: 1000, chats: 1 }), ..both.clone() }
+        let .Some(b) = u.before_of(long, NOON / DAY) else { assert false; return }
+        assert b.tokens == 48_785 + 1951 + 40_866 + 1634 + 1000 && b.chats == 3 && b.calls == 5
+    }
+}
+
+test "a year is drawn by weeks" {
+    let u = Usage { days: 365, sum: Sum { chats: 60 }, daily: [Day { day: NOON / DAY, sum: Sum { chats: 2 } }, Day { day: NOON / DAY - 6, sum: Sum { chats: 5 } }, Day { day: NOON / DAY - 7, sum: Sum { chats: 1 } }, Day { day: NOON / DAY - 364, sum: Sum { chats: 52 } }] }
+    let c = u.chart(.Chats, NOON)
+    assert c.bars.len() == 52 && c.bars[51] == ("22 Dec to 28 Dec", 7.0, "7 chats") && c.bars[50].1 == 1.0
+    // The day that has no week of its own is put to the first.
+    assert c.bars[0].1 == 52.0 && c.said == "1.2 a week, most from ${c.bars[0].0}"
+    assert c.marks.len() == 12 && c.marks[0].1 == "Jan" && c.marks[11].1 == "Dec"
+}
+
+test "a log becomes entries, each with what belongs to it" {
+    provide { std.sys.Host } {
+        let all = records_of(noted("log"))
+        assert all.len() == 7
+        assert all[0].from == "gateway.control_socket" && all[0].text == "Gateway control socket listening at /home/somebody/.hermes/gateway.sock" && all[0].weight == 0 && clock(all[0].at) == "11:33"
+        assert all[2] == Record { at: all[2].at, weight: 1, from: "gateway.run", text: "No messaging platforms enabled." }
+        // The chat it is about is left out, and what comes below is kept.
+        let broke = all[5]
+        assert broke.weight == 2 && broke.from == "tools.web" && broke.text == "web_extract failed for https://example.org/opening-hours"
+        assert broke.rest == "Traceback (most recent call last):\n  File \"/home/somebody/tools/web_tools.py\", line 412, in web_extract\n    page = await fetch(url, timeout=30)\nTimeoutError: nobody answered within 30 s"
+        assert broke.fits("ERROR", ["timeouterror", "tools.web"]) && !broke.fits("", ["nothing like it"]) && !all[4].fits("WARNING", Vec.new())
+        // The end of an entry whose beginning is missing belongs to nobody.
+        assert records_of("  File \"x.py\"\nValueError\n2026-12-28 11:40:09,407 INFO a: b")[0] == Record { at: broke.at, from: "a", text: "b" }
+        // What is no name of a part stays in the text.
+        assert records_of("2026-12-28 11:40:09,407 INFO it says: hello")[0].text == "it says: hello"
+    }
+}
+
+test "a log on the screen: by days, unfolded where somebody looks closer" {
+    let a = the_first()
+    let w = View_ { part: .Logs }
+    assert page_of(a, w) == "Wait: "
+    let all: Vec<Record> = [Record { at: NOON - 5, n: 1, from: "b", text: "second" }, Record { at: NOON - 5, from: "a", text: "first" }, Record { at: NOON - DAY, weight: 2, from: "tools.web", text: "it broke", rest: "here\nand there" }]
+    // Whenever something new was written it is counted how much of it broke.
+    assert hear(mut a, .Logs { level: "", query: "" }, .Logs { all: all.clone(), more: false }) == [Chore.Ills]
+    assert hear(mut a, .Logs { level: "", query: "" }, .Logs { all: all.clone(), more: false }).len() == 0
+    assert page_of(a, w) == "Head: Today\nRecord: second (11:59:55)\nRecord: first (11:59:55)\nHead: Yesterday\nRecord: it broke (12:00:00)"
+    w.open = "log:${NOON - DAY}/0"
+    let page = a.page(w, NOON)
+    assert page[4].below == "it broke\nhere\nand there" && page[4].weight == 2 && page[4].deed == .Some(.Open { key: "" }) && page[1].deed == .Some(.Open { key: "log:${NOON - 5}/1" })
+    assert page[4].buttons[1].text == "Ask Hermes about it" && page[4].buttons[1].deed is .Discuss { text } && text.contains("```\ntools.web: it broke\nhere\nand there\n```")
+    // While whole files are gone through, what is there already is sifted at once.
+    w.query = "broke"
+    assert page_of(a, w) == "Head: Yesterday\nRecord: it broke (12:00:00) [Copy, Ask Hermes about it]\nWait: "
+    let _ = hear(mut a, .Logs { level: "", query: "broke" }, .Logs { all: [all[2].clone()], more: true })
+    assert page_of(a, w).ends_with("\nText: These are the newest 1. Search for words to find older ones.")
+    w.query = "nowhere"
+    let _ = hear(mut a, .Logs { level: "", query: "nowhere" }, .Logs { all: Vec.new(), more: false })
+    assert page_of(a, w) == "Text: Nothing like that stands in it."
+    let _ = hear(mut a, .Ills, .Ills { errors: 1, warnings: 12 })
+    assert a.line(w, NOON) == "1 error and 12 warnings within a day"
+}
+
+test "a piece of a log begins somewhere in a line" {
+    let b = std.bytes.of_str("2026-12-28 11:40:09,407 INFO a: the end of a line that names a time\n  and more\n2026-12-28 11:40:10,407 INFO a: b\n")
+    assert first_stamp(b.view_of(), false) == 0 && first_stamp(b.view_of(), true) == 79
+    assert first_stamp(std.bytes.of_str("no time\nat all").view_of(), false) == 14 && first_stamp(std.bytes.of_str("").view_of(), true) == 0
+}
+
+test "what stands in two files is there once" {
+    let of: fn(Vec<(i64, str)>) -> Vec<Record> = { all => [Record { at: x.0, text: x.1.clone() } for x in all] }
+    let said: fn(Vec<Record>) -> str = { all => std.text.join(["${x.at}${x.text}" for x in all], " ") }
+    assert said(united(of([(9, "a"), (7, "b"), (7, "b"), (3, "c")]), of([(9, "a"), (8, "d"), (7, "b"), (1, "e")]))) == "9a 8d 7b 7b 3c 1e"
+    assert said(united(of([(5, "a")]), of([(5, "a"), (5, "a"), (5, "b")]))) == "5a 5a 5b"
+    assert said(united(Vec.new(), of([(2, "x"), (1, "y")]))) == "2x 1y" && united(Vec.new(), Vec.new()).len() == 0
+    // Where the clock was set back in between nothing is lost.
+    assert united(of([(4, "a"), (9, "b"), (3, "c")]), of([(9, "b"), (2, "d")])).len() == 5
+}
+
+/// Writes a log of `n` lines, one a second, the last one at noon. Every thousandth is a warning, and one of them broke.
+priv fn write_log(path: str, n: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    for i in 0..n {
+        let at = NOON - (n - 1 - i)
+        let d = std.time.civil_from_days(at / DAY)
+        out.push("${d.year}-${two(d.month.to_i64())}-${two(d.day.to_i64())} ${clock(at)}:${two(at % 60)},001 ${if i % 1000 == 7 { "WARNING" } else if i == 77 { "ERROR" } else { "INFO" }} part.of.it: line number $i of a log that is long\n")
+        if i == 77 { out.push("  it broke here\n  and here, in the añil\n") }
+    }
+    std.sys.write_text(path, out)?
+}
+
+test "a log is read from its end, in pieces, and searched to its beginning" {
+    provide { std.sys.Host } {
+        let home = "/tmp/khorne-log-${std.sync.wait_clock_ns()}"
+        std.sys.Fs.make_dir_all("$home/logs")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        // Some pieces long: no entry is lost where one ends, and none is there twice.
+        write_log("$home/logs/agent.log", 20_000)?
+        let .Logs { all, more } = read_log(home, "", "") else { assert false; return }
+        assert all.len() == MOST_RECORDS && more && all[0].text == "line number 19999 of a log that is long" && all[0].at == NOON && all[399].text.starts_with("line number 19600 ")
+        let whole: Vec<Record> = Vec.new()
+        assert !sift_log(log_files(home, "agent.log"), Sieve_ { most: 100_000 }, mut whole)
+        assert whole.len() == 20_000
+        for i in 0..whole.len() { assert whole[i].text.starts_with("line number ${19_999 - i} ") }
+        let .Logs { all: found, more: none } = read_log(home, "", "añil BROKE") else { assert false; return }
+        assert found.len() == 1 && !none && found[0].weight == 2 && found[0].rest == "  it broke here\n  and here, in the añil"
+        let .Logs { all: ills, .. } = read_log(home, "WARNING", "") else { assert false; return }
+        assert ills.len() == 21 && ills[20].text.starts_with("line number 7 ")
+        // Within the last hour are the three from 17 007 on.
+        assert count_ills(home, NOON - 3600) == .Ills { errors: 0, warnings: 3 }
+        // What was put aside when the file got too long is read as well, and what broke also from a file of its own.
+        std.sys.Fs.rename("$home/logs/agent.log", "$home/logs/agent.log.1")?
+        std.sys.write_text("$home/logs/agent.log", "2026-12-28 12:00:01,000 INFO a: new\n")?
+        let .Logs { all: both, .. } = read_log(home, "", "") else { assert false; return }
+        assert both.len() == MOST_RECORDS && both[0].text == "new" && both[1].text.starts_with("line number 19999 ")
+        std.sys.write_text("$home/logs/errors.log", "2026-10-01 12:00:01,000 ERROR a: long ago\n2026-10-01 12:00:01,900 ERROR a: and once more\n")?
+        let .Logs { all: old, more: none_ } = read_log(home, "ERROR", "") else { assert false; return }
+        assert [(r.text.clone(), r.n) for r in old] == [("line number 77 of a log that is long", 0), ("and once more", 1), ("long ago", 0)] && !none_
+        // An agent that has written nothing has an empty log, and that is no trouble.
+        assert read_log("$home/nobody", "", "") == .Logs { all: Vec.new(), more: false }
+    }
+}
+
+test "what is new, taken apart" {
+    assert commit_of("feat(gateway): chats show who began them (#4711)") == Commit { what: "Chats show who began them", kind: "feat", part: "gateway" }
+    assert commit_of("fix!: it is spelled right") == Commit { what: "It is spelled right", kind: "fix" }
+    assert commit_of("Merge branch 'main' into: x") == Commit { what: "Merge branch 'main' into: x" }
+    assert commit_of("Perché no") == Commit { what: "Perché no" }
+    assert version_in_words("1.1.1+419.g589490d") == "1.1.1 and 419 changes" && version_in_words("1.1.1") == "1.1.1" && version_in_words("1.2.0+canary.20261228T010203Z") == "1.2.0"
+    provide { std.sys.Host } {
+        let a = the_first()
+        let w = View_ { part: .Updates }
+        assert page_of(a, w) == "Wait: "
+        let c: Chore = .Release { again: false }
+        let _ = hear(mut a, c, c.understood("default", 200, noted("release")))
+        let page = page_of(a, w)
+        assert page.starts_with("Banner: 7 changes to get [Update now, Look again]\nHead: New\nRow: Chats that were begun on the phone show who began them\nRow: A table is read as one, however wide it is\nHead: Repaired\nRow: A routine that ran over midnight is not run twice\nRow: The attic is spelled right\nHead: Other changes\nRow: How to keep a garden\nText: And 2 others before that.")
+        assert page.contains("\nHead: How it is updated\nChips: Which versions it gets (main) [Finished ones, Every night, Every change]")
+        assert a.line(w, NOON) == "Hermes 1.1.1 and 419 changes"
+        // One is asked before anything happens.
+        assert a.page(w, NOON)[0].buttons[0].deed is .Ask { chore: .Update, .. }
+        a.release = Release { version: "1.2.0", behind: 0 }
+        assert page_of(a, w) == "Banner: Hermes is up to date [Look again]"
+        // Where it came to the computer in another way it says how it is renewed there.
+        a.release = Release { version: "1.2.0", behind: -1, is_new: true, command: "docker pull hermes", note: "Pull the new image." }
+        assert page_of(a, w) == "Banner: There is something new [Copy the command, Look again]" && a.page(w, NOON)[0].about == "Pull the new image."
+        a.release = Release { version: "1.2.0", note: "The remote could not be reached" }
+        assert page_of(a, w) == "Banner: Nobody knows [Look again]" && a.page(w, NOON)[0].about == "The remote could not be reached"
+    }
+}
+
+test "how an update goes, and how it ends" {
+    provide { std.sys.Host } {
+        assert course_of(noted("update none")) == .Some(.Still) && course_of(noted("update cancelled")) == .Some(.Stopped) && course_of(noted("update done")) == .Some(.Done)
+        assert course_of(noted("update fails")) == .Some(.Broken { why: "The attic has no more room" })
+        let .Some(.Going(p)) = course_of(noted("update waits")) else { assert false; return }
+        assert p == Progress { action: "b0826c2acf0993b9b4367dd43bf2a182", waits: true, left: 60, can_stop: true, lines: ["Updating Hermes Agent...", "Waiting up to 60s for in-flight turns"] }
+        // A gateway that was started in the middle of it knows neither.
+        assert course_of("{\"running\":false,\"exit_code\":null,\"lines\":[\"half way\"]}").is_none() && course_of("<html>").is_none()
+        assert since("=== hermes-update started 2026-12-27 aaa ===\nold\n=== hermes-update started 2026-12-28 bbb ===\n→ new\n\n⏳ still waiting for idle\n✓ newer\n", "bbb") == ["new", "newer"]
+
+        let a = the_first()
+        let w = View_ { part: .Updates }
+        let r: Chore = .Release { again: false }
+        let _ = hear(mut a, r, r.understood("default", 200, noted("release")))
+        // It is under way from the moment it was wanted, and nobody watches the same one twice.
+        assert a.begin(.Update) && !a.begin(.Watch)
+        assert page_of(a, w).starts_with("Going: Hermes is being updated\n")
+        assert Chore.Update.understood("default", 200, "{\"ok\":true,\"action_id\":\"b08\"}") == .Begun { name: "b08" }
+        assert a.end(.Update, .Course(.Going(p.clone())), false).len() == 0
+        assert page_of(a, w).starts_with("Going: It waits for its turn [Do not wait, Stop]\n") && a.page(w, NOON)[0].about == "Somebody is still at work. It begins in 60 seconds at the latest."
+        let stop: Chore = .UpdateStop { action: p.action.clone() }
+        assert stop.plea("default").body == "{\"action_id\":\"b0826c2acf0993b9b4367dd43bf2a182\"}" && Chore.UpdateNow { action: "b08" }.plea("default").body == "{\"action_id\":\"b08\",\"escalate\":true}"
+        assert a.begin(stop) && page_of(a, w).starts_with("Going: It waits for its turn [Do not wait, Stopping…]\n")
+        // What is new is asked again once it is over.
+        assert a.end(.Update, .Course(.Broken { why: "The attic has no more room" }), true) == [Chore.Release { again: true }]
+        assert page_of(a, w).starts_with("Banner: It did not work !The attic has no more room [Try again, Look again]\n")
+        assert hear(mut a, .Update, .Course(.Done)) == [Chore.Release { again: true }] && page_of(a, w).starts_with("Banner: Hermes is new [Look again]")
+        // Whoever looks again wants to know how things are, not how they went. That does not end one that is under way.
+        a.move_on()
+        assert page_of(a, w).starts_with("Banner: 7 changes to get [")
+        a.course = .Going(p.clone())
+        a.move_on()
+        assert a.course is .Going(_)
+        // Without one under way nothing changes, and nobody is asked anything.
+        assert hear(mut a, .Watch, .Course(.Still)).len() == 0 && page_of(a, w).starts_with("Banner: 7 changes to get [")
+        // Hermes says in its own words why it does not.
+        let no = Chore.Update.understood("default", 200, "{\"ok\":false,\"message\":\"Update the image instead\"}")
+        assert no == .Failed { why: "Update the image instead" }
+        let _ = hear(mut a, .Update, no)
+        assert page_of(a, w).starts_with("Banner: 7 changes to get !Update the image instead [Update now, Look again]\n")
+    }
+}
+
+test "what a backup has come to, from what the script says" {
+    assert stage_of("") == ("", .None) && stage_of("=== save\n") == ("Looking for what there is…", .None)
+    assert stage_of("=== save\nScanning ~/.hermes ...\nBacking up 1204 files ...\n  500/1204 files ...\n  1000/1204 files ...\n").0 == "1 000 of 1 204 files"
+    assert stage_of("=== save\nBackup complete: /x.zip\n=== over 0\n") == ("", .Some(.Fine))
+    assert stage_of("=== save\nError: Another backup is already running\n=== over 2\n") == ("", .Some(.Failed { why: "Another backup is already running" }))
+    let stopped = "=== stop\n✓ Stopped gateway for this profile\n"
+    assert stage_of(stopped).0 == "Stopping Hermes…" && stage_of("$stopped=== save\n  500/1204 files ...\n").0 == "Putting away what is there now: 500 of 1 204 files"
+    let saved = "$stopped=== save\n  500/1204 files ...\nBackup complete: /x.zip\n"
+    assert stage_of("$saved=== bring\nImporting 386 files ...\n").0 == "Bringing back what was then" && stage_of("$saved=== bring\n=== start\n").0 == "Starting Hermes…"
+    assert stage_of("$saved=== bring\nDone.\n=== start\n{}\n=== over 0\n") == ("", .Some(.Fine))
+    assert stage_of("$saved=== bring\nBackup contains 3 files\nImport refused; no files restored: somebody holds it\n=== start\n{}\n=== over 1\n").1 == .Some(.Failed { why: "Import refused; no files restored: somebody holds it" })
+    assert stage_of("$stopped=== save\nError: no room left\n=== start\n{}\n=== over 1\n").1 == .Some(.Failed { why: "What is there now could not be put away, so nothing was changed. No room left" })
+    assert stage_of("=== stop\nRefusing to stop the gateway: 1 live session(s) would be interrupted.\n=== over busy\n").1 == .Some(.Failed { why: "Somebody is at work. Let them finish, or stop them first." })
+}
+
+test "backups are listed, and nothing else is ever deleted" {
+    assert backup_name(NOON + 61, false) == "khorne-2026-12-28-120101.zip" && backup_name(NOON, true) == "before-restore-2026-12-28-120000.zip"
+    provide { std.sys.Host } {
+        let root = "/tmp/khorne-backups-${std.sync.wait_clock_ns()}"
+        std.sys.Fs.make_dir_all("$root/backups/config")?
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let place = Place { root: root.clone(), command: "false", nonce: "", scratch: "$root/scratch", own: "$root/own" }
+        for name in ["khorne-1.zip", "pre-update-2.zip", "half.incomplete.zip", ".hidden.zip", "notes.txt"] { std.sys.write_text("$root/backups/$name", "x")? }
+        std.sys.write_text("$root/state.db", "x")?
+        let there = [leaf_name(b.path) for b in backups_in(place)]
+        there.sort_by { (x: str, y: str) -> Ordering => x.cmp(y) }
+        assert there == ["khorne-1.zip", "pre-update-2.zip"]
+        for path in ["$root/state.db", "$root/backups/notes.txt", "$root/backups/config", "$root/backups/../state.db", "$root/backups/config/x.zip"] { assert drop_backup(path, place) == .Failed { why: "This is not a backup" } }
+        assert (try std.sys.Fs.exists("$root/state.db")).ok() == .Some(true)
+        assert drop_backup("$root/backups/khorne-1.zip", place) == .Fine && backups_in(place).len() == 1
+        // One that somebody else has deleted meanwhile is gone as well.
+        assert drop_backup("$root/backups/khorne-1.zip", place) == .Fine
+        // Hermes is not started while one is brought back, but while one is only made, and afterwards.
+        assert !is_going_back(place)
+        std.sys.Fs.make_dir_all(place.own)?
+        for (said, waits) in [("=== stop\nstopped\n=== save\n", true), ("=== stop\nstopped\n=== save\n=== bring\n", true), ("=== stop\nstopped\n=== save\n=== bring\n=== start\n=== over 0\n", false), ("=== stop\nRefusing\n=== over busy\n", false), ("=== save\n  500/1204 files ...\n", false)] {
+            std.sys.write_text("${place.own}/backup.log", said)?
+            assert is_going_back(place) == waits
+        }
+    }
+}
+
+test "the page about backups" {
+    let a = the_first()
+    let w = View_ { part: .Backups }
+    a.backup_folder = "/x/backups"
+    assert page_of(a, w) == "Wait: "
+    let _ = hear(mut a, .Backups, .Backups(Vec.new()))
+    assert page_of(a, w) == "Banner: There is none yet [Make a backup now]\nHead: From somewhere else\nText: A backup of another computer that is put into this folder is listed here as well. Whoever has one can read everything in it, also the keys.\nButtons:  [Open the folder]"
+    let all: Vec<Backup> = [Backup { path: "/x/backups/khorne-1.zip", at: NOON - 3600, bytes: 812_000_000 }, Backup { path: "/x/backups/pre-update-1.zip", at: NOON - DAY, bytes: 797_000_000 }]
+    let _ = hear(mut a, .Backups, .Backups(all))
+    assert page_of(a, w).starts_with("Banner: The last one: Today, 11:00 [Make a backup now]\nHead: What there is\nRow: Today, 11:00 [Bring it back, Delete]\nRow: Yesterday, 12:00 [Bring it back, Delete]\n")
+    assert a.page(w, NOON)[3].about == "797 MB, from before an update" && a.line(w, NOON) == "2 backups, 1.6 GB"
+    // Both ask first, and say what will be.
+    let row = a.page(w, NOON)[3]
+    assert row.buttons[0].deed is .Ask { chore: .BackupRestore { path }, .. } && path == "/x/backups/pre-update-1.zip"
+    assert row.buttons[1].deed is .Ask { chore: .BackupDrop { .. }, .. } && row.buttons[1].bad
+    // While one is made there is nothing else to be done.
+    assert a.begin(.BackupMake)
+    let _ = a.end(.BackupMake, .Note { text: "500 of 1 204 files" }, false)
+    let _ = a.end(.BackupMake, .Note { text: "1 000 of 1 204 files" }, false)
+    let page = a.page(w, NOON)
+    assert page[0].title == "A backup is being made" && page[0].lines == ["1 000 of 1 204 files"] && !page.any(|s| s.kind is .Row && s.buttons.len() > 0)
+    assert a.end(.BackupMake, .Fine, true) == [Chore.Backups] && page_of(a, w).starts_with("Banner: The last one: Today, 11:00 [")
+    let back: Chore = .BackupRestore { path: "/x/backups/khorne-1.zip" }
+    assert a.begin(back) && a.page(w, NOON)[0].title == "Everything goes back to how it was"
+    let _ = a.end(back, .Failed { why: "Somebody is at work." }, true)
+    assert page_of(a, w).contains("Row: Today, 11:00 !Somebody is at work. [Bring it back, Delete]")
+    // One that is deleted is gone at once, and comes back when that did not work.
+    let drop: Chore = .BackupDrop { path: "/x/backups/khorne-1.zip" }
+    assert a.begin(drop) && a.backups.len() == 1 && a.end(drop, .Failed { why: "no" }, true) == [Chore.Backups]
+}
+
+test "what is saved before an update is Hermes' own setting" {
+    assert Chore.Rules.understood("x", 200, "{}") is .Rules(r) && r.saves == "quick"
+    for (said, means) in [("true", "full"), ("false", "off"), ("\"Full\"", "full"), ("\"off\"", "off"), ("7", "quick")] { assert Chore.Rules.understood("x", 200, "{\"updates\":{\"pre_update_backup\":$said}}") is .Rules(r) && r.saves == means }
+    let a = the_first()
+    let set: Chore = .RuleSet { path: "updates.pre_update_backup", value: "\"full\"" }
+    assert set.plea("default").body == "{\"config\":{\"updates\":{\"pre_update_backup\":\"full\"}}}"
+    assert a.begin(set) && a.rules.saves == "full"
+}
+
+test "what is about Hermes itself is there once, however many agents there are" {
+    let d = demo("chat")
+    let all = [f.title.clone() for f in d.find("updates", false)]
+    assert all.count(|t| t == "Updates") == 1 && d.find("usage of", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.shelves.len()
+    assert Part.Updates.is_common() && Part.Backups.is_common() && !Part.Usage.is_common() && !Part.Logs.is_common()
+}

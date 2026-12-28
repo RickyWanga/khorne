@@ -1,0 +1,220 @@
+/// What keeps things going takes more than a request: logs and backups are files on this computer, a backup is made by
+/// Hermes' own command, and an update takes Hermes away for a while. It is done in the tasks of squire.blood.
+namespace hermes
+
+// Logs
+
+/// The most of a log that is shown.
+const MOST_RECORDS: u64 = 400
+/// How much of a file is read at once, from its end, and how much of a log altogether.
+const PIECE: u64 = 400_000
+const MOST_LOG: u64 = 40_000_000
+/// How much of the whole log is gone through for what broke, where that stands in a file of its own as well.
+const SOME_LOG: u64 = 4_000_000
+
+/// What is wanted of a log: nothing lighter than `level`, all of `words`, nothing from before `since`, and no more than
+/// `most`. No more than `far` bytes are gone through for it.
+priv struct Sieve_ { level: str = "", words: Vec<str> = Vec.new(), since: i64 = 0, most: u64 = MOST_RECORDS, far: u64 = MOST_LOG }
+
+/// The files a log is in, the newest first.
+priv fn log_files(home: str, name: str) -> Vec<str> { ["$home/logs/$name", "$home/logs/$name.1", "$home/logs/$name.2", "$home/logs/$name.3"] }
+
+/// What fits, the newest first, and whether there may be more. What broke also stands in files of its own, which reach much
+/// further back. But Hermes only begins these with the first thing that breaks, so they are looked at besides the others and
+/// not instead of them.
+priv fn sift(home: str, want: Sieve_) -> (Vec<Record>, bool) needs { std.sys.Fs } {
+    let (all, ills): (Vec<Record>, Vec<Record>) = (Vec.new(), Vec.new())
+    if want.level.len() == 0 {
+        let more = sift_log(log_files(home, "agent.log"), want, mut all)
+        return (all, more)
+    }
+    let further = sift_log(log_files(home, "errors.log"), want, mut ills)
+    let far = if ills.len() > 0 { SOME_LOG } else { MOST_LOG }
+    let more = sift_log(log_files(home, "agent.log"), Sieve_ { far, words: want.words.clone(), level: want.level.clone(), ..want }, mut all) && far == MOST_LOG
+    let both = united(all, ills)
+    let cut = both.len() > want.most
+    if cut { both.truncate(want.most) }
+    (both, more || further || cut)
+}
+
+/// Goes back through `files` and puts what fits into `all`, the newest first. Whether there may be more of it.
+priv fn sift_log(files: Vec<str>, want: Sieve_, mut all: Vec<Record>) -> bool needs { std.sys.Fs } {
+    let read: u64 = 0
+    for f in files { if (try sift_file(f, want, mut read, mut all)).ok() is .Some(.Some(more)) { return more } }
+    false
+}
+
+/// The same for one of them. None when it was gone through, and older ones may still have something.
+priv fn sift_file(path: str, want: Sieve_, mut read: u64, mut all: Vec<Record>) -> Option<bool> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let end = std.sys.Fs.size(fd)?
+    // The beginning of what was read last, which belongs to what is before it.
+    let rest = std.bytes.Bytes.new()
+    while end > 0 {
+        if read >= want.far { return .Some(true) }
+        let start = end - std.num.min(end, PIECE)
+        let piece = std.bytes.Bytes.new()
+        while piece.len() < end - start { if std.sys.Fs.read_at(fd, start + piece.len(), end - start - piece.len(), mut piece)? == 0 { break } }
+        read += piece.len()
+        piece.push_bytes(rest.view_of())
+        // A piece begins somewhere in a line, so its first one is left to what is before it.
+        let cut = if start == 0 { 0 } else { first_stamp(piece.view_of(), true) }
+        let found = records_of(std.text.from_utf8_lossy(piece.view_of()[cut..piece.len()]))
+        for k in 0..found.len() {
+            let r = found[found.len() - 1 - k]
+            if r.at < want.since { return .Some(false) }
+            if !r.fits(want.level, want.words) { continue }
+            if all.len() >= want.most { return .Some(true) }
+            all.push(r.clone())
+        }
+        let left = std.bytes.Bytes.new()
+        left.push_bytes(piece.view_of()[0..cut])
+        rest = move left
+        end = start
+    }
+    .None
+}
+
+/// The newest of what the agent in `home` has written down.
+fn read_log(home: str, level: str, query: str) -> Outcome needs { std.sys.Fs } {
+    let (all, more) = sift(home, Sieve_ { level: level.clone(), words: sought_words(query) })
+    numbered(mut all)
+    .Logs { all, more }
+}
+
+/// How often something broke since `since`, which is a time on the wall.
+fn count_ills(home: str, since: i64) -> Outcome needs { std.sys.Fs } {
+    let (all, _) = sift(home, Sieve_ { level: "WARNING", since, most: 10_000 })
+    .Ills { errors: all.count(|r| r.weight == 2), warnings: all.count(|r| r.weight == 1) }
+}
+
+// Backups
+
+/// The folder they are in.
+pub fn Place.backups(p: Place) -> str { "${p.root}/backups" }
+
+/// What backups there are, the newest first.
+fn backups_in(place: Place) -> Vec<Backup> needs { std.sys.Clock, std.sys.Fs } {
+    let folder = place.backups()
+    let all: Vec<Backup> = Vec.new()
+    for e in (try std.sys.Fs.list(folder)).ok() ?? Vec.new() {
+        if !is_backup(e.name) { continue }
+        let path = "$folder/${e.name}"
+        if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() is .Some(s) && s.kind is .File { all.push(Backup { path, at: local_time(s.modified.ns / 1_000_000_000), bytes: s.len }) }
+    }
+    all.sort_by { (x: Backup, y: Backup) -> Ordering => y.at.cmp(x.at) }
+    all
+}
+
+/// Deletes a backup, and never anything else.
+fn drop_backup(path: str, place: Place) -> Outcome needs { std.sys.Fs } {
+    if above(path) != place.backups() || !is_backup(leaf_name(path)) { return .Failed { why: "This is not a backup" } }
+    match try std.sys.Fs.remove(path) { .Ok(_) => .Fine, .Err(e) => if e.kind is .NotFound { .Fine } else { .Failed { why: "It could not be deleted: ${e.kind.message()}" } } }
+}
+
+/// Makes a backup and, when it is given another one, brings that back. A backup that is half brought back is worse than
+/// none, so this goes on by itself even when khorne is closed in the middle of it. `stage_of` understands what it says.
+///
+/// Hermes has to be away while its files are changed, and refuses to go while somebody is at work. Whatever happens
+/// after that, it is started again at the end.
+const BY_ITSELF: str = "exec >\"$$3\" 2>&1 </dev/null
+if [ -n \"$$1\" ]; then
+    echo '=== stop'
+    said=$$(\"$$0\" gateway stop 2>&1)
+    echo \"$$said\"
+    case \"$$said\" in *Refusing*) echo '=== over busy'; exit;; esac
+fi
+echo '=== save'
+\"$$0\" backup --keep 0 --output \"$$2\"
+end=$$?
+if [ -n \"$$1\" ]; then
+    if [ $$end = 0 ]; then
+        echo '=== bring'
+        \"$$0\" import --force \"$$1\"
+        end=$$?
+    fi
+    echo '=== start'
+    \"$$0\" gateway ensure --json --timeout 60
+fi
+echo \"=== over $$end\"
+"
+
+/// Whether a backup is brought back right now, maybe on behalf of a khorne that was closed since. Hermes must not be started
+/// in the middle of that. One that was cut off, as by a power cut, is not waited for.
+fn is_going_back(place: Place) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    let log = "${place.own}/backup.log"
+    let .Some(s) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(log))).ok() else { return false }
+    let text = text_at(log)
+    std.sys.Clock.wall().ns - s.modified.ns < 900_000_000_000 && text.starts_with("=== stop") && !text.contains("\n=== over")
+}
+
+/// How long that may take before nobody waits for it anymore, and how long until it says its first word.
+const MOST_BACKUP_NS: u64 = 3600 * SECOND
+const FIRST_WORD_NS: u64 = 10 * SECOND
+
+/// Has it done, and tells how far it is. `from` is the backup to be brought back, or empty.
+fn back_up(q: Quest, from: str, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if from.len() > 0 && !((try std.sys.Fs.exists(from)).ok() ?? false) { return .Failed { why: "It is not there anymore" } }
+    // What the last one has said must not be taken for what this one says.
+    for f in [above(place.own), place.own.clone()] { let _ = try std.sys.Fs.create_dir_mode(f, 448) }
+    let log = "${place.own}/backup.log"
+    let _ = try std.sys.Fs.remove(log)
+    let to = "${place.backups()}/${backup_name(local_time(std.sys.Clock.wall().ns / 1_000_000_000), from.len() > 0)}"
+    let c = std.sys.command("setsid")
+    c.args = ["--fork", "/bin/sh", "-c", BY_ITSELF.clone(), place.command.clone(), from.clone(), to, log.clone()]
+    c.timeout_ns = 10 * SECOND
+    let begun = std.sync.wait_clock_ns()
+    if !((try std.sys.Process.run_status(c)).ok() is .Some(o) && o.status is .Code { code: 0 }) { return .Failed { why: "It could not be started" } }
+    let told = ""
+    while std.sync.wait_clock_ns() - begun < MOST_BACKUP_NS {
+        rest(LOOK_AGAIN_NS)
+        let (now, over) = stage_of(text_at(log))
+        if over is .Some(o) { return o.clone() }
+        if now.len() == 0 && std.sync.wait_clock_ns() - begun > FIRST_WORD_NS { return .Failed { why: "It could not be started" } }
+        if now != told {
+            told = now.clone()
+            let _ = out.send(Brought { agent: q.agent.clone(), chore: q.chore.clone(), outcome: .Note { text: now }, over: false })
+        }
+    }
+    .Failed { why: "It takes too long. It may still go on in the background." }
+}
+
+// An update
+
+/// How long an update may take, and how long it may be unknown what became of it once Hermes answers again.
+const MOST_UPDATE_NS: u64 = 3600 * SECOND
+const MOST_UNKNOWN_NS: u64 = 60 * SECOND
+
+/// Follows an update until it is over. Hermes is not there for some of it; how far it is stands in a file meanwhile.
+fn until_updated(q: Quest, action: str, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let path = "/api/actions/hermes-update/status?lines=40${if action.len() > 0 { "&action_id=${in_address(action)}" } else { "" }}"
+    let begun = std.sync.wait_clock_ns()
+    let told: Course = .Still
+    let unknown: u64 = 0
+    while std.sync.wait_clock_ns() - begun < MOST_UPDATE_NS {
+        rest(LOOK_AGAIN_NS * 2)
+        let answer = (try plead(Plea { path: path.clone() }, q.home, place.root, mut slot)).ok()
+        let known: Option<Course> = if answer is .Some(r) && r.status == 200 { course_of(r.text) } else { .None }
+        let now: Course = match known {
+            .Some(.Done) | .Some(.Stopped) | .Some(.Broken { .. }) => return .Course(known.unwrap_or(.Still))
+            .Some(.Going(p)) => {
+                unknown = 0
+                .Going(p.clone())
+            }
+            _ => {
+                let lines = since(text_at("${place.root}/logs/hermes-update.log"), action)
+                if answer.is_some() {
+                    if unknown == 0 { unknown = std.sync.wait_clock_ns() }
+                    if std.sync.wait_clock_ns() - unknown > MOST_UNKNOWN_NS { return .Course(.Broken { why: "Nobody knows how it ended.${if lines.len() > 0 { " The last it said was: ${lines[lines.len() - 1]}" } else { "" }}" }) }
+                }
+                .Going(Progress { action: action.clone(), lines, away: true })
+            }
+        }
+        if now != told {
+            told = now.clone()
+            let _ = out.send(Brought { agent: q.agent.clone(), chore: q.chore.clone(), outcome: .Course(now), over: false })
+        }
+    }
+    .Failed { why: "It takes too long. It may still go on in the background." }
+}

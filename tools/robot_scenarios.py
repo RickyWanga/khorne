@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -884,6 +885,8 @@ def starts(screen):
     stub = empty / "hermes"
     stub.write_text(f'#!/bin/sh\necho "$@" >> {told}\necho "no such thing here" >&2\nexit 3\n')
     stub.chmod(0o755)
+    (empty / "logs").mkdir(exist_ok=True)
+    (empty / "logs" / "agent.log").write_text("2026-10-02 08:15:00,001 ERROR gateway.run: the port is taken\n")
     calls = lambda: told.read_text().splitlines() if told.exists() else []
     with screen.khorne(HERMES_HOME=str(empty), KHORNE_HERMES=str(stub)):
         until("Hermes is started once", lambda: calls() == ["gateway ensure --json --timeout 60"], 5)
@@ -893,6 +896,11 @@ def starts(screen):
         screen.press("start:default")
         until("and again when somebody wants it", lambda: len(calls()) == 2, 5)
         screen.shot("2-why", 1)
+        # Its log is a file here, so it can be read without anybody to ask.
+        screen.press("arms:default")
+        screen.press("part:log")
+        screen.sees("what it has written can be read all the same", setup="logs", says=says("record: the port is taken"), trouble="Hermes is not running")
+        screen.shot("3-log")
 
 
 def returns(screen):
@@ -922,7 +930,200 @@ def at_setup(screen, agent, part):
         screen.press("arms")
     if part != "skills":
         screen.press(f"part:{part}")
-    screen.sees(f"the page is read: {part}", setup={"connections": "servers", "models": "minds", "safety": "rules", "self": "person"}.get(part, part), asked=0, reading=False, slats=lambda n: n > 0, seconds=15)
+    screen.sees(f"the page is read: {part}", setup={"connections": "servers", "models": "minds", "safety": "rules", "self": "person", "log": "logs"}.get(part, part), asked=0, reading=False, slats=lambda n: n > 0, seconds=15)
+
+
+def says(*parts):
+    """Passes when all of these stand on the page."""
+    return lambda t: all(p in t for p in parts)
+
+
+def insists(screen):
+    """Lets files go that have passed over a window which is slow to say that it does not take them. It says so before they
+    are let go, or after. The compositor takes that for khorne's own answer."""
+    box = HOME.parent / "passing"
+    box.mkdir(exist_ok=True)
+    (box / "a letter.md").write_text("It is on its way.\n")
+    with screen.khorne() as app:
+        screen.press("agent:default")
+        screen.sees("a chat", home=False)
+        with screen.files(box / "a letter.md") as files, screen.sleeper() as other:
+            writer = screen.place("writer")
+            for late in (False, True):
+                other.send_signal(signal.SIGSTOP)
+                screen.carry(files, (750, files[1]), (750, writer[1]))
+                screen.sees("they are over khorne", carried=True)
+                if not late:
+                    other.send_signal(signal.SIGCONT)
+                    time.sleep(0.5)
+                else:
+                    # Then nothing of them comes before that.
+                    screen.source.send_signal(signal.SIGSTOP)
+                screen.put()
+                if late:
+                    other.send_signal(signal.SIGCONT)
+                    time.sleep(0.4)
+                    screen.source.send_signal(signal.SIGCONT)
+                screen.sees("refused late, and there all the same" if late else "refused early, and there all the same", draft=lambda d: "a letter.md" in d, notice="", seconds=8)
+                assert app.poll() is None
+                screen.click(*writer)
+                screen.key("Ctrl", "a")
+                screen.key("Backspace")
+                screen.sees("away with it", draft="")
+
+
+def tallies(screen):
+    """Looks at what the agents have used, day by day, goes on to another one, and takes the numbers along."""
+    month, week, letters = (asks(f"/api/analytics/usage?days={d}", agent=a)["totals"]["total_sessions"] for d, a in ((30, ""), (7, ""), (7, "scribe")))
+    with screen.khorne():
+        at_setup(screen, "default", "usage")
+        # Others begin chats meanwhile, so what is shown is between what was there before and what is there now.
+        many = lambda t: int(re.search(r"Chats ([\d ]+);", t)[1].replace(" ", ""))
+        count = lambda days, agent="": asks(f"/api/analytics/usage?days={days}", agent=agent)["totals"]["total_sessions"]
+        screen.sees("it says what Hermes says", says=lambda t: month <= many(t) <= count(30) and "share: Forge" in t and "Cost $" in t)
+        screen.shot("1-month")
+        x, y = screen.place("plot")
+        wide = screen.told()["at"]["plot"][2]
+        # The numbers stand right of the days.
+        screen.move(x + wide / 2 - 66 - 8, y)
+        screen.sees("the last bar is today", bar=29)
+        screen.shot("2-today")
+        screen.move(x - wide / 2 + 5, y)
+        screen.sees("and the first a month ago", bar=0)
+        screen.move(x, y - 160)
+        screen.sees("away from it there is none", bar="")
+        screen.press("tile:cost")
+        screen.sees("it can be about the cost", says=lambda t: "bars: $" in t and "share: made-up-1 ($" in t)
+        screen.press("pick:0")
+        screen.sees("and about a week", says=lambda t: week <= many(t) <= count(7) and "Reading" not in t and many(t) < 999)
+        screen.shot("3-week")
+        screen.press("slat:share:agent/scribe")
+        screen.sees("another agent, and the same week", spot="scribe", setup="usage", says=lambda t: letters <= many(t) <= count(7, "scribe") and "bars: $" in t)
+        screen.wheel(30)
+        screen.press("do:copy/0")
+        screen.press("chats")
+        screen.key("Ctrl", "v")
+        screen.sees("the numbers can be taken along", setup="", draft=lambda d: d.startswith("Day") and "Altogether" in d and "made-up-1" in d)
+
+
+def digs(screen):
+    """Reads a log while it is written, looks for something old in it, and asks the agent about what broke."""
+    logs, word, old = HOME / "profiles" / "forge" / "logs", unique(), "o" + unique()
+    # What was put aside when the file got too long.
+    (logs / "agent.log.1").write_text(f"2026-10-02 08:15:00,001 INFO garden: the {old} was planted\n" + "".join(f"2026-10-02 08:15:{i % 60:02},002 INFO garden: it grows, day {i}\n" for i in range(3000)))
+
+    def note(level, text):
+        with open(logs / "agent.log", "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + f",123 {level} {text}\n")
+    with screen.khorne():
+        at_setup(screen, "forge", "log")
+        screen.shot("1-log")
+        note("INFO", f"garden: {word} is watered")
+        note("ERROR", f"garden: {word} broke\nTraceback (most recent call last):\n  File \"garden.py\", line 3, in water\nDrought: {word}")
+        screen.sees("what is written comes up by itself", says=says(f"record: {word} is watered", f"record: {word} broke"), seconds=8)
+        screen.press("pick:2")
+        screen.sees("only what broke", says=lambda t: f"{word} broke" in t and "is watered" not in t, reading=False)
+        here = lambda: next(k for k in screen.told()["at"] if k.startswith("slat:log:"))
+        screen.press(here())
+        until("it is unfolded where it stands", lambda: any(k.startswith("do:log:") for k in screen.told()["at"]))
+        screen.shot("2-unfolded")
+        screen.press("pick:0")
+        screen.press("sieve")
+        screen.write(old)
+        screen.sees("an old one is found where the log was put aside", says=lambda t: t.startswith("head: Friday, 2 October") and f"the {old} was planted" in t, reading=False, slats=2, seconds=8)
+        screen.shot("3-found")
+        screen.key("Escape")
+        screen.press("pick:2")
+        screen.sees("back to what broke", says=says(f"{word} broke"), reading=False)
+        screen.press(here())
+        screen.press(next(k for k in sorted(screen.told()["at"]) if k.startswith("do:log:") and k.endswith("/1")))
+        screen.sees("a chat begins with it", setup="", spot="forge", home=False, draft=says(f"garden: {word} broke", f"Drought: {word}", "What does it mean"))
+        screen.shot("4-asked")
+
+
+def renews(screen):
+    """Updates Hermes: waits for whoever is at work and stops it, sees it break, and has a new one in the end. The update is
+    made up; see GUARD in sandbox.py."""
+    guard = HOME.parent / "guard"
+
+    def will(*what):
+        for name in ("waits", "fails", "updated"):
+            (guard / name).touch() if name in what else (guard / name).unlink(missing_ok=True)
+    screen.after = will
+    will("waits")
+    # If this were not so, yours would be updated.
+    assert asks("/api/hermes/update/check?force=true")["branch"] == "made-up"
+    with screen.khorne():
+        at_setup(screen, "scribe", "updates")
+        screen.sees("it says what is new", says=says("banner: 7 changes to get", "head: New", "row: A table is read as one"))
+        screen.shot("1-new")
+        screen.press("do:release/0")
+        screen.sees("it asks first", doubt=True)
+        screen.press("sure")
+        screen.sees("it waits for its turn", says=says("going: It waits for its turn"), seconds=10)
+        screen.shot("2-waits")
+        screen.press("do:progress/1")
+        screen.sees("and can be stopped", says=says("banner: 7 changes to get (It was stopped"), renewal="", seconds=15)
+        will("fails")
+        screen.press("do:release/0")
+        screen.press("sure")
+        screen.sees("it is under way", says=says("going: Hermes is being updated"), renewal="Being updated")
+        screen.sees("it says why it broke", says=says("banner: It did not work"), trouble="The attic has no more room", seconds=20)
+        screen.shot("3-broke")
+        will()
+        screen.press("do:release/0")
+        screen.press("sure")
+        screen.sees("nobody is there while Hermes starts anew", up=0, renewal="Being updated", seconds=30)
+        screen.shot("4-away", 0.3)
+        screen.sees("Hermes is new", says=says("banner: Hermes is new"), renewal="", up=3, seconds=60)
+        screen.shot("5-new")
+        screen.press("do:release/0")
+        screen.sees("and there is nothing newer", says=says("banner: Hermes is up to date"), asked=0, seconds=15)
+
+
+def restores(screen):
+    """Makes a backup, has everything as it was then, and deletes it. Not while somebody is at work."""
+    kept, you = HOME / "backups", HOME / "memories" / "USER.md"
+    before = {*kept.glob("*.zip")}
+    screen.after = lambda: [z.unlink() for z in {*kept.glob("*.zip")} - before]
+    was = you.read_text()
+    with screen.khorne():
+        at_setup(screen, "forge", "backups")
+        screen.shot("1-none")
+        screen.press("do:backup/0")
+        made = until("a backup is made", lambda: [*{*kept.glob("khorne-*.zip")} - before], 30)[0]
+        screen.sees("and listed", says=says("banner: The last one: Today", "row: Today"), asked=0, seconds=30)
+        screen.shot("2-made")
+        you.write_text("Likes long answers.")
+        # Somebody is at work: nothing is stopped, and nothing is changed.
+        screen.press("chats")
+        chat = begun(screen, "tell me a story", "forge")
+        until("somebody is at work", lambda: busy(chat, "forge") != "idle")
+        at_setup(screen, "forge", "backups")
+        screen.press(f"do:backup:{made}/0")
+        screen.sees("it asks first", doubt=True)
+        screen.press("sure")
+        screen.sees("it does not interrupt anybody", trouble=lambda t: t.startswith("Somebody is at work"), up=3, asked=0, seconds=30)
+        screen.shot("3-busy")
+        assert you.read_text() == "Likes long answers." and busy(chat, "forge") != "idle"
+        screen.press("chats")
+        screen.key("Escape")
+        until("the story is over", lambda: busy(chat, "forge") == "idle", 40)
+        at_setup(screen, "forge", "backups")
+        screen.press(f"do:backup:{made}/0")
+        screen.press("sure")
+        screen.sees("everything goes back", says=says("going: Everything goes back to how it was"), renewal="Going back to a backup")
+        screen.sees("Hermes is away for it", up=0, seconds=20)
+        screen.shot("4-back", 0)
+        screen.sees("and comes back", up=3, renewal="", asked=0, says=says("brought back"), seconds=60)
+        screen.shot("5-there")
+        assert you.read_text() == was, you.read_text()
+        assert chat not in chats("forge"), "the chat from after the backup is still there"
+        assert len([*{*kept.glob("before-restore-*.zip")} - before]) == 1, "what was there was not put away"
+        screen.press(f"do:backup:{made}/1")
+        screen.press("sure")
+        until("it is deleted", lambda: not made.exists(), 10)
+        screen.sees("and gone from the list", slats=lambda n: n > 0, says=lambda t: t.count("row: ") == len([*kept.glob("*.zip")]), trouble="")
 
 
 def there(name, agent):
@@ -1341,9 +1542,157 @@ def recruits(screen):
         screen.sees("and the others are there", home=True, agents=3, setup="", seconds=20)
 
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "rules", "recalls", "recruits",
+def composes(screen):
+    """Writes with an input method: a message, a search, and in a terminal. Then with a key that puts an accent on the next one."""
+    box = HOME.parent
+    typed = box / "typed"
+    (box / "stubs").mkdir(exist_ok=True)
+    shell = box / "stubs" / "listens"
+    shell.write_text(f"#!/bin/sh\nexec cat > {typed}\n")
+    shell.chmod(0o755)
+    with screen.khorne(SHELL=str(shell)):
+        screen.press("writer")
+        screen.write("nihon")
+        screen.sees("it is put together in its place, and is no part of the message yet", composing="にほん", draft="")
+        screen.shot("1-composing", 0.2)
+        screen.key(" ")
+        screen.sees("the space bar makes words of it", composing="", draft="日本")
+        screen.write("kana")
+        screen.key("Enter")
+        screen.sees("Enter takes it, and sends nothing", composing="", draft="日本かな")
+        screen.write("ni")
+        screen.key("Escape")
+        screen.sees("Escape drops it", composing="", draft="日本かな")
+        # A click elsewhere: what was seen stays, and is there once.
+        screen.write("go")
+        screen.sees("it goes on", composing="ご")
+        x, y = screen.place("writer")
+        screen.click(x - screen.told()["at"]["writer"][2] / 2 + 3, y)
+        screen.sees("a click keeps it", composing="", draft="日本かなご")
+        time.sleep(0.5)
+        assert screen.told()["draft"] == "日本かなご"
+        screen.write("ka")
+        screen.sees("and it begins anew where that was", composing="か")
+        screen.key("Enter")
+        screen.sees("there", draft="か日本かなご")
+        # While another window has the keys nothing is lost, and nothing comes twice.
+        screen.write("na")
+        with screen.cover():
+            time.sleep(1.2)
+            screen.key("Enter")
+        screen.sees("back again", draft="かな日本かなご", composing="", seconds=8)
+        # The fields of the toolkit, and the terminal.
+        screen.press("agent:scribe")
+        screen.key("Ctrl", "f")
+        screen.write("kana")
+        screen.shot("2-search", 0.2)
+        screen.key(" ")
+        screen.sees("a search has it, too", query="仮名")
+        screen.key("Escape")
+        screen.key("Ctrl", "e")
+        screen.press("side:terminal")
+        screen.sees("a terminal is there", keys="Aim.Term")
+        time.sleep(0.5)
+        screen.write("nihongo")
+        screen.shot("3-terminal", 0.2)
+        screen.key(" ")
+        time.sleep(0.2)
+        screen.key("Enter")
+        screen.key("Ctrl", "d")
+        until("so has the terminal", lambda: typed.exists() and typed.read_text() == "日本語\n", 5)
+        # The other keyboard has dead keys. They come from the input method as well.
+        screen.press("writer")
+        screen.key("Ctrl", "a")
+        screen.key("Super", " ")
+        time.sleep(0.6)
+        screen.write("perch")
+        screen.key("dead acute")
+        screen.key("e")
+        screen.sees("dead keys work as ever", draft="perché", composing="")
+        screen.shot("4-accent", 0.2)
+
+
+def drops(screen):
+    """Drags files into the window: into a message, on the first page, into a terminal, and where nothing takes them."""
+    box = HOME.parent / "drag"
+    box.mkdir(exist_ok=True)
+    (box / "my notes.md").write_text("The key is under the third stone.\n")
+    (box / "photos").mkdir(exist_ok=True)
+    subprocess.run(["magick", "-size", "400x300", "gradient:#b3122e-#ffd7a8", str(box / "a.png")], check=True)
+    typed = box / "typed"
+    (box / "listens").write_text(f"#!/bin/sh\nexec cat > {typed}\n")
+    (box / "listens").chmod(0o755)
+    with screen.khorne(SHELL=str(box / "listens")):
+        screen.press("agent:default")
+        screen.sees("a chat", home=False)
+        with screen.files(box / "my notes.md", box / "photos", box / "a.png") as files:
+            message = screen.place("writer")
+            screen.carry(files, message)
+            screen.sees("it says what becomes of them", carried=True, draft="", enclosed=0)
+            screen.shot("1-held")
+            screen.put()
+            named = f'@file:"{box}/my notes.md" @folder:{box}/photos '
+            screen.sees("they are with the message", carried=False, draft=named, enclosed=1, notice="", seconds=12)
+            screen.shot("2-there")
+            # Away again without letting go of them.
+            screen.carry(files, message)
+            screen.move(4, 4)
+            screen.sees("nothing is held anymore", carried=False)
+            screen.put()
+            screen.sees("and nothing was added", draft=named, enclosed=1)
+            screen.press("arms")
+            screen.sees("no message here", setup="skills")
+            screen.carry(files, screen.place("part:memory"))
+            screen.shot("3-nowhere")
+            assert not screen.told()["carried"]
+            screen.put()
+            screen.press("chats")
+            screen.sees("it is as it was", setup="", draft=named)
+            screen.press("home")
+            screen.sees("the first page", home=True)
+            screen.carry(files, screen.place("writer"))
+            screen.sees("it takes them as well", carried=True)
+            screen.shot("4-home")
+            screen.put()
+            screen.sees("for whoever it is written to", home=True, enclosed=1, draft=lambda d: d.count("@file:") >= 1)
+            screen.press("agent:scribe")
+            screen.key("Ctrl", "k")
+            screen.write("terminal")
+            screen.key("Enter")
+            screen.sees("a terminal", keys="Aim.Term")
+            time.sleep(0.5)
+            before = screen.told()["draft"]
+            screen.carry(files, (SIZE[0] - 300, 420))
+            screen.shot("5-terminal")
+            screen.put()
+            # The keys are still with the window the files are from.
+            screen.click(SIZE[0] - 300, 420)
+            screen.key("Enter")
+            screen.key("Ctrl", "d")
+            until("the shell has their names", lambda: typed.exists() and typed.read_text() == f"'{box}/my notes.md' {box}/photos {box}/a.png \n", 5)
+            assert screen.told()["draft"] == before
+        # What was let go is what Hermes gets. There may be something new from it by now, which comes first.
+        screen.press("agent:default")
+        screen.key("Ctrl", "n")
+        screen.sees("the message is still there", spot="default", chat=lambda c: c.endswith("/"), draft=lambda d: "my notes.md" in d)
+        screen.press("writer")
+        screen.key("End")
+        words = f"what is in it {unique()}"
+        screen.write(words)
+        before = set(chats(""))
+        screen.key("Enter")
+        chat = until("it was sent", lambda: [i for i, c in chats("").items() if i not in before], 20)[0]
+        until("it is over", lambda: busy(chat) == "idle")
+        rows = gateway("", ("session.transcript", {"session_id": chat, "order": "latest", "limit": 50}))[0]["rows"]
+        said = next(r["text"] for r in rows if r.get("role") == "user")
+        assert "my notes.md" in said and words in said, said
+
+
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "rules", "recalls", "recruits", "composes", "drops", "insists", "tallies", "digs", "renews", "restores",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
-       "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud"]
+       "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud"]
+# These need GNOME Shell rather than its bare compositor.
+SHELL = ["composes"]
 # While these run, nothing else can.
-ALONE = ["homes", "remembers", "returns", "recruits"]
+ALONE = ["homes", "remembers", "returns", "recruits", "renews", "restores"]
 

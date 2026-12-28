@@ -227,15 +227,20 @@ priv fn paper(mut v: ui.View<Msg>, s: State, hint: str, running: bool, pen: Pen,
 /// A text that is being written. `most` lines of it are seen; with `many` a new one begins with Enter.
 priv fn sheet_of_paper(mut v: ui.View<Msg>, s: State, d: hermes.Draft, hint: str, running: bool, pen: Pen, most: u64, many: bool, k: Ink) {
     let f = font(pen.pt, PLAIN)
-    let lines = hermes.visual(d.text, pen.width - 2.0, |x| mixed_width(mut v, x, f))
-    let on = hermes.line_of(lines, d.caret)
+    // What an input method is putting together stands where it will be.
+    let here = s.focused && many == s.setup.is_some()
+    let (from_, to_) = (d.caret, d.caret + if here { s.composing.text.len() } else { 0 })
+    let text = if to_ > from_ { "${d.text[0..from_]}${s.composing.text}${d.text[from_..d.text.len()]}" } else { d.text.clone() }
+    let caret = if to_ > from_ { from_ + s.composing.caret } else { d.caret }
+    let lines = hermes.visual(text, pen.width - 2.0, |x| mixed_width(mut v, x, f))
+    let on = hermes.line_of(lines, caret)
     // The lines around the caret, when there are too many.
     let first = if on >= most { on + 1 - most } else { 0 }
     let end = std.num.min(lines.len(), first + most)
     // One line more on each side, for the arrow keys.
     let from = if first > 0 { first - 1 } else { 0 }
     let to = std.num.min(lines.len(), end + 1)
-    let stops: Vec<Vec<(u64, f32)>> = [stops_of(mut v, d.text, lines[n].0, lines[n].1, f) for n in from..to]
+    let stops: Vec<Vec<(u64, f32)>> = [stops_of(mut v, text, lines[n].0, lines[n].1, f) for n in from..to]
     let (a, b) = d.selection()
     v.stack("writer", ui.Box { w: .Fixed { pt: pen.width }, h: .Fixed { pt: (end - first).to_f32() * pen.line + 2.0 * pen.pad } }) { mut v =>
         for n in first..end {
@@ -247,17 +252,21 @@ priv fn sheet_of_paper(mut v: ui.View<Msg>, s: State, d: hermes.Draft, hint: str
                 let x1 = x_at(stops[n - from], std.num.min(b, lb)) + if b > lb { 6.0 } else { 0.0 }
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0, y, x1 - x0, pen.line), fill: k.select })
             }
-            mixed_line(mut v, d.text[la..lb], 0.0, y, pen.line, f, k.bright)
+            if to_ > from_ && from_ < lb && to_ > la {
+                let x0 = x_at(stops[n - from], std.num.max(from_, la))
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0, y + pen.line - 3.0, x_at(stops[n - from], std.num.min(to_, lb)) - x0, 1.5), fill: k.glow })
+            }
+            mixed_line(mut v, text[la..lb], 0.0, y, pen.line, f, k.bright)
         }
-        if d.text.len() == 0 { line(mut v, hint, 3.0, pen.pad, pen.width, pen.line, f, k.faint) }
-        if s.focused && many == s.setup.is_some() {
-            let x = x_at(stops[on - from], d.caret)
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, pen.pad + (on - first).to_f32() * pen.line + 2.0, 1.5, pen.line - 4.0), fill: k.glow })
+        if text.len() == 0 { line(mut v, hint, 3.0, pen.pad, pen.width, pen.line, f, k.faint) }
+        if here {
+            let x = x_at(stops[on - from], caret)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, pen.pad + (on - first).to_f32() * pen.line + 2.0, 1.5, pen.line - 4.0), fill: k.glow, caret: true })
         }
-        for n in first..end { mixed_over(mut v, s, "$n", d.text[lines[n].0..lines[n].1], 0.0, pen.pad + (n - first).to_f32() * pen.line, pen.line, f) }
+        for n in first..end { mixed_over(mut v, s, "$n", text[lines[n].0..lines[n].1], 0.0, pen.pad + (n - first).to_f32() * pen.line, pen.line, f) }
     }
     let hinted = !many && s.hints is .Some(h) && h.all.len() > 0
-    v.on_input { move e => if e.kind is .Wheel { dy, precise, .. } { if many { .Send(.Comb { by: if precise { dy } else { dy * 3.0 }, ease: !precise }) } else { rolled(e) } } else if hinted && e.kind is .Key { key: .Up | .Down | .Enter | .Tab | .Escape, .. } { hint_key(e, s) } else { heard(move e, pen, lines, stops, from, first, end, on, d, running, many) } }
+    v.on_input { move e => if e.kind is .Wheel { dy, precise, .. } { if many { .Send(.Comb { by: if precise { dy } else { dy * 3.0 }, ease: !precise }) } else { rolled(e) } } else if hinted && e.kind is .Key { key: .Up | .Down | .Enter | .Tab | .Escape, .. } { hint_key(e, s) } else { heard(move e, pen, lines, stops, from, first, end, on, caret, running, many) } }
 }
 
 /// A key while there are suggestions.
@@ -286,13 +295,14 @@ fn line_at(y: f32, pen: Pen, first: u64, end: u64) -> u64 {
 }
 
 /// What a key or click in the composer means. Messages rather than changes, as drawing changes nothing.
-priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Vec<Vec<(u64, f32)>>, from: u64, first: u64, end: u64, on: u64, d: hermes.Draft, running: bool, many: bool) -> ui.Reply<Msg> {
+priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Vec<Vec<(u64, f32)>>, from: u64, first: u64, end: u64, on: u64, caret: u64, running: bool, many: bool) -> ui.Reply<Msg> {
     let m = e.mods
     match e.kind {
         .Focus => .Send(.Focus { on: true })
         .Blur => .Send(.Focus { on: false })
         .Mods => .Send(.Ctrl { on: m.cmd })
-        .Text { text } => .Send(.Write { text: text.clone() })
+        .Text { text } => .Send(.Typed { text: text.clone() })
+        .Composing { text, caret } => .Send(.Compose { text: text.clone(), caret })
         .Down { clicks, .. } => {
             let at = nearest(stops[line_at(e.y, pen, first, end) - from], e.x)
             .Send(if clicks >= 3 { .SelectAll } else if clicks == 2 { .SelectWord { at } } else { .Place { at, select: m.shift } })
@@ -310,10 +320,10 @@ priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Ve
             // With these it is about another chat or agent.
             .Up | .Down if m.opt || m.cmd => .Pass
             .Up => if on == 0 { .Send(.Move { to: .Start, select: m.shift }) } else {
-                .Send(.Place { at: nearest(stops[on - 1 - from], x_at(stops[on - from], d.caret)), select: m.shift })
+                .Send(.Place { at: nearest(stops[on - 1 - from], x_at(stops[on - from], caret)), select: m.shift })
             }
             .Down => if on + 1 >= lines.len() { .Send(.Move { to: .End, select: m.shift }) } else {
-                .Send(.Place { at: nearest(stops[on + 1 - from], x_at(stops[on - from], d.caret)), select: m.shift })
+                .Send(.Place { at: nearest(stops[on + 1 - from], x_at(stops[on - from], caret)), select: m.shift })
             }
             .Escape => if many { .Send(.StepOut) } else if running { .Send(.Stop) } else { .Send(.Away) }
             .Char { ch } => {
@@ -324,4 +334,35 @@ priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Ve
         }
         _ => .Pass
     }
+}
+
+// Input methods, as for Chinese or Japanese
+
+/// Takes what an input method has put together so far.
+fn State.compose(mut s: State, text: str, caret: u64) {
+    // It comes in the place of what is selected.
+    if s.composing.text.len() == 0 && text.len() > 0 && s.penned().len() > 0 { s.pen { mut d => d.insert("") } }
+    s.composing = Composing { text: text.clone(), caret: std.num.min(caret, text.len()) }
+}
+
+/// How long after it was let go of an input method may still hand over what it had, in nanoseconds.
+const LATE: u64 = 400_000_000
+
+/// Takes text that was typed, `now`.
+fn State.typed(mut s: State, text: str, now: u64) {
+    s.composing = Composing {}
+    let kept = std.mem.replace(mut s.kept, "")
+    // It is there already.
+    if kept.len() > 0 && kept == text && now < s.kept_at + LATE { return }
+    s.pen { mut d => d.insert(text) }
+}
+
+/// Keeps what is being put together as it is. Whoever clicks somewhere else, or sends it, is not to lose what they see.
+fn State.keep_composing(mut s: State) {
+    let c = std.mem.replace(mut s.composing, Composing {})
+    if c.text.len() == 0 { return }
+    s.pen { mut d => d.insert(c.text) }
+    s.kept = c.text.clone()
+    s.kept_at = std.sync.wait_clock_ns()
+    s.ops.push(OP_UNHAND)
 }

@@ -171,6 +171,8 @@ pub struct Rules {
     pub remembers: bool = true
     pub knows_you: bool = true
     pub asks_to_remember: bool = false
+    /// What Hermes keeps before it is updated: `off`, `quick` or `full`. It is the same for all agents.
+    pub saves: str = "quick"
 }
 
 /// Something the agent would like to remember, and is not sure whether it may.
@@ -265,12 +267,39 @@ pub enum Chore {
     Rename { to: str }
     Create { name: str, about: str, soul: str, like: str }
     Delete
+
+    /// What was used in the last `days` days.
+    Usage { days: u64 }
+    /// What was written into its log last: all of it, or from `level` on, and with these words in it. Like the backups
+    /// these are files on this computer, and nothing Hermes is asked for: a log is needed most when Hermes does not start.
+    Logs { level: str, query: str }
+    /// How often something broke within a day.
+    Ills
+    /// How new Hermes is. With `again` it is found out anew; otherwise what was found within a day will do.
+    Release { again: bool }
+    /// Whether an update is under way that somebody else has begun, and how it goes.
+    Watch
+    Update
+    /// The update is not to wait for agents that are at work.
+    UpdateNow { action: str }
+    UpdateStop { action: str }
+    /// Which versions it gets.
+    Channel { name: str }
+    Backups
+    BackupMake
+    BackupDrop { path: str }
+    /// Everything becomes as it was then. What is there now is put into a backup before.
+    BackupRestore { path: str }
 }
+
+/// Whether it is about Hermes itself, and so the same for all agents.
+pub fn Chore.is_common(c: Chore) -> bool { c is .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Channel { .. } | .Backups | .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } }
 
 /// Whether it changes something. These are done one after the other, in the order in which they were asked for.
 pub fn Chore.changes(c: Chore) -> bool {
     !(c is .Skills | .SkillShop | .SkillSearch { .. } | .SkillSample { .. } | .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate | .Plugins | .PluginShop | .PluginAdd { .. } | .PluginUpdate { .. }
-        | .Tools | .Makers { .. } | .MakerSetup { .. } | .Servers | .ServerTry { .. } | .ServerSignIn { .. } | .Routines | .Targets | .RoutineRun { .. } | .Accounts | .SignIn { .. } | .Keys | .Endpoints | .Rules | .Memory | .Soul | .About)
+        | .Tools | .Makers { .. } | .MakerSetup { .. } | .Servers | .ServerTry { .. } | .ServerSignIn { .. } | .Routines | .Targets | .RoutineRun { .. } | .Accounts | .SignIn { .. } | .Keys | .Endpoints | .Rules | .Memory | .Soul | .About
+        | .Usage { .. } | .Logs { .. } | .Ills | .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Backups | .BackupMake | .BackupRestore { .. })
 }
 
 /// Whether Hermes only starts it, and has to be asked how far it has come.
@@ -306,6 +335,15 @@ pub fn Chore.row(c: Chore) -> str {
         .Rename { .. } => "form:name"
         .Create { .. } => "form:agent"
         .Delete => "delete"
+        .Usage { .. } => "usage"
+        .Logs { .. } => "log"
+        // These have no line of their own.
+        .Watch | .Ills => "watch"
+        .Release { .. } | .Update => "release"
+        .UpdateNow { .. } | .UpdateStop { .. } => "progress"
+        .Channel { .. } => "channel"
+        .BackupMake => "backup"
+        .BackupDrop { path } | .BackupRestore { path } => "backup:$path"
         _ => ""
     }
 }
@@ -324,6 +362,8 @@ pub fn Chore.then(c: Chore) -> Vec<Chore> {
         .KeySet { .. } | .KeyDrop { .. } => [.Keys, .Tools]
         .MemoryForget { .. } | .WishAnswer { .. } => [.Memory]
         .AboutSet { .. } => [.About]
+        .Update | .Watch => [.Release { again: true }]
+        .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } => [.Backups]
         _ => Vec.new()
     }
 }
@@ -387,6 +427,10 @@ priv struct Content { content: str }
 priv struct Described { description: str }
 @derive(std.Json)
 priv struct NewName { new_name: str }
+@derive(std.Json)
+priv struct OfAction { @std.Json(omit_empty) action_id: Option<str>, @std.Json(omit_empty) escalate: Option<bool> }
+@derive(std.Json)
+priv struct Followed { channel: str }
 @derive(std.Json)
 priv struct NewAgent { name: str, @std.Json(omit_empty) description: Option<str>, @std.Json(omit_empty) soul: Option<str>, @std.Json(omit_empty) clone_from: Option<str> }
 
@@ -497,6 +541,16 @@ pub fn Chore.plea(c: Chore, agent: str) -> Plea {
         .Rename { to } => Plea { pass: "native-profile-registry", patience: 60, ..change_at("PATCH", "/api/profiles/$who", std.json.encode(NewName { new_name: to.trim() })) }
         .Create { name, about, soul, like } => Plea { pass: "native-profile-create", patience: 120, ..change_at("POST", "/api/profiles", std.json.encode(NewAgent { name: name.clone(), description: filled_(about), soul: filled_(soul), clone_from: filled_(like) })) }
         .Delete => Plea { pass: "native-profile-registry", patience: 90, ..change_at("DELETE", "/api/profiles/$who", "") }
+
+        .Usage { days } => Plea { patience: 90, ..look_at("/api/analytics/usage?days=$days") }
+        .Release { again } => Plea { patience: 60, ..look_at("/api/hermes/update/check${if again { "?force=true" } else { "" }}") }
+        .Update => Plea { patience: 60, ..change_at("POST", "/api/hermes/update", "{}") }
+        .Watch => look_at("/api/actions/hermes-update/status?lines=30")
+        .UpdateNow { action } => Plea { patience: 60, ..change_at("POST", "/api/hermes/update", std.json.encode(OfAction { action_id: filled_(action), escalate: .Some(true) })) }
+        .UpdateStop { action } => Plea { patience: 60, ..change_at("POST", "/api/hermes/update/cancel", std.json.encode(OfAction { action_id: filled_(action), escalate: .None })) }
+        .Channel { name } => Plea { patience: 90, ..change_at("POST", "/api/hermes/update/channel", std.json.encode(Followed { channel: name.clone() })) }
+        // For these nobody is asked; see squire.blood.
+        .Logs { .. } | .Ills | .Backups | .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } => look_at("")
     }
 }
 
@@ -564,6 +618,13 @@ pub enum Outcome {
     About { text: str }
     /// There is an agent of this name now.
     Created { name: str }
+    Usage(Usage)
+    /// The newest first, and whether there are older ones.
+    Logs { all: Vec<Record>, more: bool }
+    Ills { errors: u64, warnings: u64 }
+    Release(Release)
+    Course(Course)
+    Backups(Vec<Backup>)
 }
 
 /// What Hermes says to a chore about `agent`: `status` is that of HTTP.
@@ -700,9 +761,11 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
 
         .Rules => {
             let (a, s, k, m) = (part_of(j, "approvals")?, part_of(j, "security")?, part_of(j, "checkpoints")?, part_of(j, "memory")?)
+            // It was once a switch.
+            let saves = if part_of(j, "updates")?.opt_field("pre_update_backup")? is .Some(v) { match v.kind()? { .Str => v.as_str()?.lower(), .Bool => if v.as_bool()? { "full" } else { "off" }, _ => "quick" } } else { "quick" }
             .Rules(Rules {
                 asks: a.str_or("mode", "manual")?, patience: a.u64_or("timeout", 300)?, allowed: strings_of(j, "command_allowlist")?, hides_secrets: s.bool_or("redact_secrets", true)?, goes_home: s.bool_or("allow_private_urls", false)?
-                keeps_copies: k.bool_or("enabled", false)?, remembers: m.bool_or("memory_enabled", true)?, knows_you: m.bool_or("user_profile_enabled", true)?, asks_to_remember: m.bool_or("write_approval", false)?
+                keeps_copies: k.bool_or("enabled", false)?, remembers: m.bool_or("memory_enabled", true)?, knows_you: m.bool_or("user_profile_enabled", true)?, asks_to_remember: m.bool_or("write_approval", false)?, saves
             })
         }
         .Memory => .Memory { work: Vec.new(), you: Vec.new(), wishes: all_of<Wishful>(j, "items") { x => {
@@ -717,6 +780,12 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
             .About { text: "" }
         }
         .Create { name, .. } => .Created { name: j.str_or("name", name)? }
+        .Usage { days } => .Usage(usage_of(j, days)?)
+        .Release { .. } | .Channel { .. } => .Release(release_of(j)?)
+        .Watch => .Course(course_of(text) ?? .Still)
+        // It says here why it cannot be done, and not with its status.
+        .Update => if j.bool_or("ok", false)? { .Begun { name: j.str_or("action_id", "")? } } else { let why = first_line(printable(j.str_or("message", "")?), 220); .Failed { why: if why.len() > 0 { why } else { "Hermes cannot update itself here" } } }
+        .UpdateNow { .. } => if j.bool_or("forced", false)? { .Fine } else { .Failed { why: "It has nothing to stop. It goes on as soon as it can." } }
         _ => .Fine
     }
 }

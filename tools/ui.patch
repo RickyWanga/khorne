@@ -62,6 +62,26 @@
              }
          }
      }
+--- a/ui/gpu/paint_rect.blood
++++ b/ui/gpu/paint_rect.blood
+@@ -22,6 +22,8 @@
+     border_w: f32 = 0.0
+     border_color: Color = Color.clear()
+     material: u32 = 0u32
++    /// khorne: it is where the text goes that is typed into this group. An input method shows there what it offers.
++    caret: bool = false
+ }
+ 
+ @budget(max_heap_allocs: 0)
+@@ -122,7 +124,7 @@
+     // A zero-size or transparent mark still edits the outer group.
+     v.memo_edit(node.to_u64())
+     let (border_w, border_color) = normalized_border(mark)
+-    if mark.emits(border_w) && mark.at.w > 0.0 && mark.at.h > 0.0 {
++    if (mark.emits(border_w) || mark.caret) && mark.at.w > 0.0 && mark.at.h > 0.0 {
+         let norm = ui.PaintRect { border_w, border_color, ..mark }
+         v.decl.paints.push(ui.engine.PaintAt { node, mark: norm })
+     }
 --- a/ui/linux/shaders.wgsl.inc
 +++ b/ui/linux/shaders.wgsl.inc
 @@ -784,6 +784,13 @@
@@ -80,7 +100,38 @@
      if (out_col.a <= 0.0005) { discard; }
 --- a/ui/linux/shell_linux.c
 +++ b/ui/linux/shell_linux.c
-@@ -1216,6 +1216,10 @@
+@@ -1015,7 +1015,7 @@
+ // Wait on the display, wake pipe and this window's armed watches together. A zero
+ // host is a Wayland protocol-only wait: it must not consume a wake-only watch.
+ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pollfd *display, int timeout) {
+-    struct pollfd fds[2 + UI_FD_WATCH_CAP];
++    struct pollfd fds[3 + UI_FD_WATCH_CAP];
+     uint64_t handles[UI_FD_WATCH_CAP];
+     fds[0] = display ? *display : (struct pollfd){ .fd = -1 };
+     fds[1] = (struct pollfd){ .fd = s->wake_fds[0], .events = POLLIN };
+@@ -1033,12 +1033,20 @@
+         s->fd_waiting = timeout > 0;
+         pthread_mutex_unlock(&g_fd_mu);
+     }
++    nfds_t watched = n;
++    // khorne: what was let go over the window comes in while everything else goes on.
++    if (s->dropping) {
++        fds[n++] = (struct pollfd){ .fd = s->drop_fd, .events = POLLIN };
++        int left = ms_until(s->drop_end, mono_ns());
++        if (left < timeout) timeout = left;
++    }
++    if (s->held && timeout > UI_DND_AGAIN_MS) timeout = UI_DND_AGAIN_MS;
+ 
+     int ready = poll(fds, n, timeout);
+     if (host) {
+         pthread_mutex_lock(&g_fd_mu);
+         s->fd_waiting = false;
+-        for (nfds_t i = 2; ready > 0 && i < n; i++) {
++        for (nfds_t i = 2; ready > 0 && i < watched; i++) {
+             if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) continue;
+             LinuxFdWatch *w = fd_watch_locked(handles[i - 2]);
+             if (!w || !w->armed) continue;
+@@ -1216,6 +1224,10 @@
              int t = ms_until(s->rep_next_ns, now);
              if (t < timeout) timeout = t;
          }
@@ -91,7 +142,15 @@
          if (s->dead) {
              // Its fd would report hangup at once on every read: sleep out the wait, never spin.
              (void)ui_linux_poll_fds(s, host, NULL, timeout);
-@@ -1245,6 +1249,7 @@
+@@ -1230,6 +1242,7 @@
+     if (!s->dead) {
+         if (s->kind == UI_SURFACE_WAYLAND) {
+             if (read_wayland) wayland_dispatch_pending(s);
++            wayland_drop_step(s);
+         } else {
+             pump_x11(s);
+             if (xcb_connection_has_error(s->xcb)) shell_die(s);
+@@ -1245,6 +1258,7 @@
              s->rep_next_ns = now + 1000000000uLL / (uint64_t)s->rep_rate;
          }
      }
@@ -99,7 +158,7 @@
      if (drive_ticks && now >= s->next_tick_ns) {
          push(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
          s->next_tick_ns = now + TICK_NS;
-@@ -2106,6 +2111,21 @@
+@@ -2106,6 +2120,41 @@
      return 1uLL;
  }
  
@@ -118,10 +177,30 @@
 +    return s && s->kind == UI_SURFACE_WAYLAND ? wayland_window_op(s, op) : 0u;
 +}
 +uint64_t blood_ui_open_maximized(uint64_t on) { wayland_open_maximized(on != 0u); return 1u; }
++// khorne: where files are held over the window, as `x << 32 | y` with one more in each; 0 where none are. Those that
++// were let go count until they are taken.
++uint64_t blood_ui_held(uint64_t host) {
++    BORROW_SHELL(s, host);
++    if (!s || !(s->held || s->dropped)) return 0u;
++    return (uint64_t)(uint32_t)(fmax(s->held_x, 0.0) + 1.0) << 32 | (uint64_t)(uint32_t)(fmax(s->held_y, 0.0) + 1.0);
++}
++// khorne: the addresses of what was let go over the window. They are forgotten once they were copied. Says how long
++// that is.
++uint64_t blood_ui_dropped(uint64_t host, uint8_t *out, uint64_t cap) {
++    BORROW_SHELL(s, host);
++    if (!s || !s->dropped) return 0u;
++    uint64_t len = (uint64_t)s->dropped_len;
++    if (!out || cap < len) return len;
++    memcpy(out, s->dropped, s->dropped_len);
++    free(s->dropped);
++    s->dropped = NULL;
++    s->dropped_len = 0u;
++    return len;
++}
  uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
  uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
      return blood_linux_post_event(host, kind, mods, a, b);
-@@ -2241,11 +2261,13 @@
+@@ -2241,11 +2290,13 @@
      if (scale_milli > 1600uLL) scale_milli = 1600uLL;
      float next_ui = (float)scale_milli / 1000.0f;
      if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1u;
@@ -135,7 +214,7 @@
      return 1u;
  }
  
-@@ -2578,6 +2600,10 @@
+@@ -2578,6 +2629,12 @@
  uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
      (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
  }
@@ -143,12 +222,14 @@
 +uint64_t blood_ui_window_state(uint64_t host) { (void)host; return 0u; }
 +uint64_t blood_ui_window_op(uint64_t host, uint64_t op) { (void)host; (void)op; return 0u; }
 +uint64_t blood_ui_open_maximized(uint64_t on) { (void)on; return 0u; }
++uint64_t blood_ui_held(uint64_t host) { (void)host; return 0u; }
++uint64_t blood_ui_dropped(uint64_t host, uint8_t *out, uint64_t cap) { (void)host; (void)out; (void)cap; return 0u; }
  uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
  uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
      return blood_linux_post_event(host, kind, mods, a, b);
 --- a/ui/linux/shell_linux.h
 +++ b/ui/linux/shell_linux.h
-@@ -47,6 +47,17 @@
+@@ -47,6 +47,21 @@
  #include <xkbcommon/xkbcommon-compose.h>
  #include <xkbcommon/xkbcommon-keysyms.h>
  
@@ -162,11 +243,15 @@
 +#define UI_WINDOW_MINIMIZE   2u
 +#define UI_WINDOW_MAXIMIZE   3u
 +#define UI_WINDOW_RESIZE     16u // plus the edges: 1 top, 2 bottom, 4 left, 8 right
++// khorne: an input method lets go of what it is putting together; files can be let go over the window, or not.
++#define UI_WINDOW_UNHAND     4u
++#define UI_WINDOW_TAKES      5u
++#define UI_WINDOW_TAKES_NONE 6u
 +
  #ifndef UI_LINUX_A11Y_ENABLED
  #define UI_LINUX_A11Y_ENABLED 0
  #endif
-@@ -147,6 +158,12 @@
+@@ -147,6 +162,12 @@
      struct wp_cursor_shape_manager_v1 *cur_mgr;
      struct wp_cursor_shape_device_v1 *cur_dev;
      uint32_t              cur_kind;
@@ -179,7 +264,36 @@
      uint32_t              ptr_serial;
      bool                  ptr_inside;
      bool                  ptr_down;
-@@ -185,6 +202,14 @@
+@@ -176,7 +197,28 @@
+     int32_t                           ti_preedit_pend_end;
+     char                              ti_commit_pend[UI_IME_BUF_CAP];
+     uint32_t                          ti_commit_pend_len;
++    // khorne: where what is typed goes, as it was said last; whether the compositor listens, and was asked to write.
++    UiImeCursor                       ti_want;
++    int32_t                           ti_at[4];
++    bool                              ti_entered;
++    bool                              ti_on;
+ #endif
++    // khorne: files that are held over the window, and those that were let go there, as a list of addresses.
++    bool                  takes_none;
++    bool                  held;
++    double                held_x, held_y;
++    uint64_t              held_said; // when the compositor was told last that they are taken
++    uint8_t              *dropped;
++    size_t                dropped_len;
++    // khorne: whoever they are from writes that list into a pipe, and has until `drop_end` for it.
++    bool                  dropping;
++    bool                  drop_agreed;
++    int                   drop_fd;
++    uint32_t              drop_serial;
++    uint64_t              drop_end;
++    struct wl_data_offer *drop_offer;
++    uint8_t              *drop_text;
++    size_t                drop_n, drop_cap;
+     struct wl_callback   *frame_cb;
+     bool                  frame_skipped;
+     bool                  configured;
+@@ -185,6 +227,14 @@
      bool                  acked_full; // the last acked configure was fullscreen
      double                ptr_x, ptr_y;
      bool                  axis_fine;
@@ -194,7 +308,15 @@
  
      // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
      struct xkb_context   *xkb_ctx;
-@@ -325,6 +350,11 @@
+@@ -320,11 +370,19 @@
+ UI_LINUX_INTERNAL bool     open_wayland(LinuxShell *s);
+ UI_LINUX_INTERNAL bool     wayland_wait(LinuxShell *s, uint64_t host, int timeout);
+ UI_LINUX_INTERNAL void     wayland_dispatch_pending(LinuxShell *s);
++// khorne: how often it is said that files are taken, while they are held.
++#define UI_DND_AGAIN_MS 80
++UI_LINUX_INTERNAL void     wayland_drop_step(LinuxShell *s);
+ UI_LINUX_INTERNAL void     wayland_request_frame(LinuxShell *s);
+ UI_LINUX_INTERNAL void     wayland_drop_frame(LinuxShell *s);
  UI_LINUX_INTERNAL bool     wayland_frame_ready(LinuxShell *s);
  UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s);
  UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
@@ -362,7 +484,219 @@
  #ifndef UI_RUN_ON_LIGHT
 --- a/ui/linux/wayland_linux.c
 +++ b/ui/linux/wayland_linux.c
-@@ -472,6 +472,7 @@
+@@ -66,6 +66,7 @@
+     struct wl_data_offer *offer;
+     char                  mime[WL_CLIP_MIME_CAP];
+     int                   rank;
++    bool                  files; // khorne: there is a list of addresses in it
+ } WlClipOffer;
+ 
+ typedef struct WlClipState {
+@@ -78,6 +79,10 @@
+     char                           sel_mime[WL_CLIP_MIME_CAP];
+     int                            sel_rank;
+     struct wl_data_offer          *dnd_offer;
++    // khorne: whether what is held over the window are files, what is to be done with them, and the enter it answers.
++    bool                           dnd_files;
++    uint32_t                       dnd_action;
++    uint32_t                       dnd_serial;
+     WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
+     uint32_t                       last_serial;
+     bool                           has_serial;
+@@ -114,10 +119,13 @@
+     cs->pend_ns = 0uLL;
+ }
+ 
++static void dnd_forget(LinuxShell *s);
++
+ static void wl_clip_destroy_slot(WlClipState *cs) {
+     if (cs->src) { wl_data_source_destroy(cs->src); cs->src = NULL; }
+     if (cs->sel_offer) { wl_data_offer_destroy(cs->sel_offer); cs->sel_offer = NULL; }
+     if (cs->dnd_offer) { wl_data_offer_destroy(cs->dnd_offer); cs->dnd_offer = NULL; }
++    if (cs->owner) dnd_forget((LinuxShell *)cs->owner);
+     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+         if (cs->pending_offers[i].offer) {
+             wl_data_offer_destroy(cs->pending_offers[i].offer);
+@@ -201,6 +209,7 @@
+     if (!cs || !offer || !mime) return;
+     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+         if (cs->pending_offers[i].offer == offer) {
++            if (strcmp(mime, "text/uri-list") == 0) cs->pending_offers[i].files = true;
+             wl_clip_record_mime(cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime);
+             return;
+         }
+@@ -210,7 +219,10 @@
+     }
+ }
+ static void wl_clip_offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+-static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
++static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) {
++    WlClipState *cs = (WlClipState *)d;
++    if (cs && cs->dnd_offer == o) cs->dnd_action = a;
++}
+ static const struct wl_data_offer_listener wl_clip_offer_l = {
+     .offer = wl_clip_offer_ev,
+     .source_actions = wl_clip_offer_src_actions,
+@@ -248,15 +260,111 @@
+     wl_data_offer_add_listener(id, &wl_clip_offer_l, cs);
+ }
+ 
++// khorne: files can be let go over the window. What is held there is news for the program, which draws it, so each
++// move is a reason for a new frame.
++#define DND_MOST       (1024u * 1024u)
++#define DND_TIMEOUT_NS 10000000000uLL
++#define DND_AGAIN_NS   ((uint64_t)UI_DND_AGAIN_MS * 1000000uLL)
++static LinuxShell *dnd_shell(const WlClipState *cs) { return (LinuxShell *)cs->owner; }
++
++// Says whether it can be let go here: files can, to be copied.
++static void dnd_say(struct wl_data_offer *o, uint32_t serial, bool takes) {
++    wl_data_offer_accept(o, serial, takes ? "text/uri-list" : NULL);
++    if (wl_data_offer_get_version(o) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION) {
++        uint32_t how = takes ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
++        wl_data_offer_set_actions(o, how, how);
++    }
++}
++
++// Mutter keeps one answer for all windows that files were dragged over. One that they have left, such as the one they are
++// from, says no to them, and when it is slow it does so after this one has said yes. So this is said again and again.
++static void dnd_answer(WlClipState *cs, LinuxShell *s) {
++    s->held = cs->dnd_files && !s->takes_none;
++    s->held_said = mono_ns();
++    dnd_say(cs->dnd_offer, cs->dnd_serial, s->held);
++}
++
++static void dnd_at(WlClipState *cs, LinuxShell *s, wl_fixed_t x, wl_fixed_t y) {
++    double us = (double)ui_scale_of(s);
++    s->held_x = wl_fixed_to_double(x) / us;
++    s->held_y = wl_fixed_to_double(y) / us;
++    bool was = s->held;
++    if (was || cs->dnd_files) dnd_answer(cs, s);
++    if (was || s->held) ui_linux_request_repaint(s);
++}
++
++// What was let go last does not matter anymore.
++static void dnd_forget(LinuxShell *s) {
++    if (!s->dropping) return;
++    s->dropping = false;
++    close(s->drop_fd);
++    wl_data_offer_destroy(s->drop_offer);
++    s->drop_offer = NULL;
++    free(s->drop_text);
++    s->drop_text = NULL;
++    s->drop_n = s->drop_cap = 0u;
++}
++
++// It is there, or will not come. A list with nothing but a remark in it says that.
++static void dnd_end(LinuxShell *s, bool whole) {
++    if (!whole || s->drop_n == 0u) {
++        free(s->drop_text);
++        s->drop_text = (uint8_t *)strdup("#\n");
++        s->drop_n = s->drop_text ? 2u : 0u;
++    }
++    free(s->dropped);
++    s->dropped = s->drop_text;
++    s->dropped_len = s->drop_n;
++    s->drop_text = NULL;
++    // Without an action that was agreed on this would be an error, and the end of the connection. Another window may have said
++    // no since, so it is agreed on once more in the same breath.
++    if (whole && s->drop_agreed && wl_data_offer_get_version(s->drop_offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION) {
++        dnd_say(s->drop_offer, s->drop_serial, true);
++        wl_data_offer_finish(s->drop_offer);
++    }
++    dnd_forget(s);
++    ui_linux_request_repaint(s);
++}
++
++// Says once more that files are taken while they are held, and reads as much of what was let go as was written by now. It never
++// waits for more.
++UI_LINUX_INTERNAL void wayland_drop_step(LinuxShell *s) {
++    if (s->held && mono_ns() >= s->held_said + DND_AGAIN_NS) {
++        WlClipState *cs = wl_clip_find(s);
++        if (cs && cs->dnd_offer) dnd_answer(cs, s);
++    }
++    while (s->dropping) {
++        if (s->drop_cap - s->drop_n < 4096u) {
++            uint8_t *more = s->drop_n < DND_MOST ? realloc(s->drop_text, s->drop_cap + 16384u) : NULL;
++            if (!more) { dnd_end(s, false); return; }
++            s->drop_text = more;
++            s->drop_cap += 16384u;
++        }
++        ssize_t got = read(s->drop_fd, s->drop_text + s->drop_n, s->drop_cap - s->drop_n);
++        if (got > 0) { s->drop_n += (size_t)got; continue; }
++        if (got == 0) { dnd_end(s, true); return; }
++        if (errno == EINTR) continue;
++        if (errno != EAGAIN || mono_ns() >= s->drop_end) dnd_end(s, false);
++        return;
++    }
++}
++
+ static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
+-    (void)dev; (void)sf; (void)x; (void)y;
++    (void)dev; (void)sf;
+     WlClipState *cs = (WlClipState *)d;
+     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
+     if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
+     cs->dnd_offer = id;
+     if (id) {
++        cs->dnd_files = false;
++        cs->dnd_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
++        cs->dnd_serial = ser;
++        for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
++            if (cs->pending_offers[i].offer == id) cs->dnd_files = cs->pending_offers[i].files;
++        }
+         (void)wl_clip_take_pending(cs, id, NULL, NULL);
+-        wl_data_offer_accept(id, ser, NULL);
++        dnd_answer(cs, dnd_shell(cs));
++        dnd_at(cs, dnd_shell(cs), x, y);
+     }
+ }
+ 
+@@ -266,12 +374,42 @@
+     if (cs && cs->dnd_offer) {
+         wl_data_offer_destroy(cs->dnd_offer);
+         cs->dnd_offer = NULL;
++        dnd_shell(cs)->held = false;
++        ui_linux_request_repaint(dnd_shell(cs));
+     }
+ }
+ static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
+-    (void)d; (void)dev; (void)tm; (void)x; (void)y;
++    (void)dev; (void)tm;
++    WlClipState *cs = (WlClipState *)d;
++    if (cs && cs->dnd_offer) dnd_at(cs, dnd_shell(cs), x, y);
++}
++static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
++    (void)dev;
++    WlClipState *cs = (WlClipState *)d;
++    if (!cs || !cs->dnd_offer) return;
++    LinuxShell *s = dnd_shell(cs);
++    struct wl_data_offer *o = cs->dnd_offer;
++    cs->dnd_offer = NULL;
++    int fds[2];
++    if (s->held && pipe(fds) == 0) {
++        int fl = fcntl(fds[0], F_GETFL, 0);
++        if (fl >= 0) (void)fcntl(fds[0], F_SETFL, fl | O_NONBLOCK);
++        for (int i = 0; i < 2; i++) (void)fcntl(fds[i], F_SETFD, FD_CLOEXEC);
++        wl_data_offer_receive(o, "text/uri-list", fds[1]);
++        close(fds[1]);
++        dnd_forget(s);
++        s->drop_fd = fds[0];
++        s->drop_offer = o;
++        s->drop_serial = cs->dnd_serial;
++        s->drop_agreed = cs->dnd_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
++        s->drop_end = mono_ns() + DND_TIMEOUT_NS;
++        s->dropping = true;
++    } else {
++        wl_data_offer_destroy(o);
++    }
++    s->held = false;
++    ui_linux_request_repaint(s);
+ }
+-static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+ 
+ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
+     (void)dev;
+@@ -472,6 +610,7 @@
      if (s->no_key) return;
      uint32_t kc = key + 8u;
      if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
@@ -370,7 +704,7 @@
          wl_clip_set_serial(s, ser);
          key_down(s, kc);
          if (s->xkb_map && s->rep_rate > 0 && xkb_keymap_key_repeats(s->xkb_map, kc)) {
-@@ -566,32 +567,90 @@
+@@ -566,32 +705,90 @@
      double us = (double)ui_scale_of(s);
      s->ptr_x = wl_fixed_to_double(x) / us;
      s->ptr_y = wl_fixed_to_double(y) / us;
@@ -466,7 +800,7 @@
  static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) { (void)d; (void)p; (void)axis; (void)v; }
  static const struct wl_pointer_listener ptr_l = {
      .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
-@@ -723,9 +782,14 @@
+@@ -723,9 +920,14 @@
      s->pending_w = w;
      s->pending_h = h;
      s->pending_full = false;
@@ -481,7 +815,7 @@
      }
  }
  static void top_close(void *d, struct xdg_toplevel *t) {
-@@ -739,15 +803,61 @@
+@@ -739,15 +941,61 @@
      return pt < 1L ? 1u : (pt > 16384L ? 16384u : (uint32_t)pt);
  }
  
@@ -532,19 +866,115 @@
 -        set_size(s, wayland_points(s, s->pending_w), wayland_points(s, s->pending_h));
 +        uint32_t m = 2u * (uint32_t)wayland_frame(s);
 +        set_size(s, wayland_points(s, s->pending_w) + m, wayland_points(s, s->pending_h) + m);
-+    }
+     }
 +    if (shrinks && s->back_w > 0u) {
 +        // The compositor never saw it at another size, so what it proposes means nothing.
 +        uint32_t m = 2u * (uint32_t)wayland_frame(s);
 +        set_size(s, s->back_w + m, s->back_h + m);
 +        s->back_w = s->back_h = 0u;
-     }
++    }
 +    wayland_apply_frame(s);
 +    if (other) ui_linux_request_repaint(s);
  }
  static const struct xdg_surface_listener surf_l = { .configure = surf_configure };
  
-@@ -1004,6 +1114,12 @@
+@@ -764,18 +1012,63 @@
+     *len_out = (uint32_t)n;
+ }
+ 
++// khorne: tells the compositor where what is typed goes, or that it goes nowhere. To ask for text once more would end
++// what is just being put together, so that is only done when it begins, and not whenever the caret has moved.
++static void ti_apply(LinuxShell *s) {
++    if (!s->ti || !s->ti_entered) return;
++    UiImeCursor w = s->ti_want;
++    if (w.active != 0u) {
++        float in[4] = { w.x, w.y, w.w > 0.0f ? w.w : 1.0f, w.h > 0.0f ? w.h : 16.0f };
++        int32_t at[4];
++        for (int i = 0; i < 4; i++) {
++            float v = isfinite(in[i]) ? in[i] * ui_scale_of(s) : 0.0f;
++            at[i] = (int32_t)lroundf(fminf(fmaxf(v, i < 2 ? -1000000.0f : 1.0f), 1000000.0f));
++        }
++        if (s->ti_on && memcmp(at, s->ti_at, sizeof at) == 0) return;
++        if (!s->ti_on) zwp_text_input_v3_enable(s->ti);
++        zwp_text_input_v3_set_cursor_rectangle(s->ti, at[0], at[1], at[2], at[3]);
++        memcpy(s->ti_at, at, sizeof at);
++    } else {
++        if (!s->ti_on) return;
++        zwp_text_input_v3_disable(s->ti);
++    }
++    s->ti_on = w.active != 0u;
++    zwp_text_input_v3_commit(s->ti);
++    if (s->wl_dpy) wl_display_flush(s->wl_dpy);
++}
++// khorne: has the input method forget what it is putting together, and begin anew.
++static void ti_unhand(LinuxShell *s) {
++    if (!s->ti || !s->ti_on) return;
++    zwp_text_input_v3_disable(s->ti);
++    zwp_text_input_v3_commit(s->ti);
++    s->ti_on = false;
++    pthread_mutex_lock(&s->mu);
++    s->ime_preedit_len = 0u;
++    s->ime_preedit[0] = '\0';
++    pthread_mutex_unlock(&s->mu);
++    ti_apply(s);
++}
++
+ static void ti_enter(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *surf) {
+-    (void)d; (void)ti; (void)surf;
++    (void)ti; (void)surf;
++    LinuxShell *s = d;
++    s->ti_entered = true;
++    s->ti_on = false;
++    ti_apply(s);
+ }
+ static void ti_leave(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *surf) {
+     (void)ti; (void)surf;
+     LinuxShell *s = d;
++    s->ti_entered = false;
++    s->ti_on = false;
+     s->ti_pending_preedit = false;
+     s->ti_preedit_pend_len = 0u;
+     s->ti_pending_commit = false;
+     s->ti_commit_pend_len = 0u;
+     pthread_mutex_lock(&s->mu);
+     bool had = s->ime_preedit_len > 0u;
++    // khorne: whoever goes to another window finds what they were putting together when they come back.
++    if (had) ui_linux_ime_queue_commit_locked(s, (const uint8_t *)s->ime_preedit, s->ime_preedit_len, true, mono_ns());
+     s->ime_preedit_len = 0u;
+     s->ime_preedit[0] = '\0';
+     if (had) (void)ui_linux_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = mono_ns() });
+@@ -807,14 +1100,15 @@
+         if (s->ti_commit_pend_len > 0u) {
+             ui_linux_ime_queue_commit_locked(s, (const uint8_t *)s->ti_commit_pend, s->ti_commit_pend_len, s->ime_preedit_len > 0u, ts);
+         }
+-        if (!s->ti_pending_preedit && s->ime_preedit_len > 0u) {
+-            s->ime_preedit_len = 0u;
+-            s->ime_preedit[0] = '\0';
+-            (void)ui_linux_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts });
+-        }
+         s->ti_pending_commit = false;
+         s->ti_commit_pend_len = 0u;
+     }
++    // khorne: what is not said again is gone, also when nothing comes in its place.
++    if (!s->ti_pending_preedit && s->ime_preedit_len > 0u) {
++        s->ime_preedit_len = 0u;
++        s->ime_preedit[0] = '\0';
++        (void)ui_linux_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts });
++    }
+     if (s->ti_pending_preedit) {
+         uint32_t plen = s->ti_preedit_pend_len;
+         if (plen > 0u) memcpy(s->ime_preedit, s->ti_preedit_pend, plen);
+@@ -914,7 +1208,8 @@
+     } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
+         WlClipState *cs = wl_clip_find(s);
+         if (cs && !cs->mgr) {
+-            uint32_t bind_ver = ver < 2u ? ver : 2u;
++            // khorne: from the third on it can be said that files are to be copied.
++            uint32_t bind_ver = ver < 3u ? ver : 3u;
+             cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
+             if (cs->mgr) {
+                 cs->mgr_ver = bind_ver;
+@@ -1004,6 +1299,12 @@
      xdg_toplevel_set_app_id(s->xdg_top, app_id);
      toplevel_min_size(s);
      if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
@@ -557,7 +987,18 @@
      if (s->deco_mgr) {
          s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(s->deco_mgr, s->xdg_top);
          if (s->deco) {
-@@ -1285,6 +1401,45 @@
+@@ -1019,6 +1320,10 @@
+ 
+ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
+     wl_clip_release(s);
++    free(s->dropped);
++    s->dropped = NULL;
++    s->dropped_len = 0u;
++    s->held = false;
+ #if UI_LINUX_HAS_TEXT_INPUT
+     if (s->ti) { zwp_text_input_v3_destroy(s->ti); s->ti = NULL; }
+     if (s->ti_mgr) { zwp_text_input_manager_v3_destroy(s->ti_mgr); s->ti_mgr = NULL; }
+@@ -1285,6 +1590,55 @@
      if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
  }
  
@@ -582,6 +1023,16 @@
 +// comes, so the button counts as let go outside the window.
 +UI_LINUX_INTERNAL uint64_t wayland_window_op(LinuxShell *s, uint64_t op) {
 +    if (s->dead || !s->xdg_top) return 0;
++    if (op == UI_WINDOW_TAKES || op == UI_WINDOW_TAKES_NONE) {
++        s->takes_none = op == UI_WINDOW_TAKES_NONE;
++        return 1;
++    }
++    if (op == UI_WINDOW_UNHAND) {
++#if UI_LINUX_HAS_TEXT_INPUT
++        ti_unhand(s);
++#endif
++        return 1;
++    }
 +    bool grabs = op == UI_WINDOW_MOVE || op >= UI_WINDOW_RESIZE;
 +    if (grabs) {
 +        if (!s->wl_seat || !s->ptr_down) return 0;
@@ -603,6 +1054,33 @@
  UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s) {
      if (s->dead || !s->xdg_base) return 0;
      // A shown window leaves the state it is in, so a refused request can be made again. A hidden one
+@@ -1342,24 +1696,8 @@
+ #if UI_LINUX_HAS_TEXT_INPUT
+ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor next) {
+     if (!s->ti) return 0u;
+-    if (next.active != 0u) {
+-        float ui_sc = ui_scale_of(s);
+-        zwp_text_input_v3_enable(s->ti);
+-        float cx = isfinite(next.x) ? fminf(fmaxf(next.x * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
+-        float cy = isfinite(next.y) ? fminf(fmaxf(next.y * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
+-        float cw_in = (isfinite(next.w) && next.w > 0.0f) ? next.w : 1.0f;
+-        float ch_in = (isfinite(next.h) && next.h > 0.0f) ? next.h : 16.0f;
+-        float cw = fminf(fmaxf(cw_in * ui_sc, 1.0f), 1000000.0f);
+-        float ch = fminf(fmaxf(ch_in * ui_sc, 1.0f), 1000000.0f);
+-        zwp_text_input_v3_set_cursor_rectangle(
+-            s->ti,
+-            (int32_t)lroundf(cx), (int32_t)lroundf(cy), (int32_t)lroundf(cw), (int32_t)lroundf(ch)
+-        );
+-    } else {
+-        zwp_text_input_v3_disable(s->ti);
+-    }
+-    zwp_text_input_v3_commit(s->ti);
+-    if (s->wl_dpy) wl_display_flush(s->wl_dpy);
++    s->ti_want = next;
++    ti_apply(s);
+     return 1u;
+ }
+ #endif
 --- a/ui/linux/wgpu_linux.c
 +++ b/ui/linux/wgpu_linux.c
 @@ -2192,6 +2192,8 @@
@@ -651,6 +1129,22 @@
          w_px += (double)pos[i].x_advance / 64.0;
      }
      float out_pt = w_px > 0.0 ? (float)(w_px / (double)sc) : 0.0f;
+--- a/ui/slab/field.blood
++++ b/ui/slab/field.blood
+@@ -219,6 +219,13 @@
+     shown.field_text.clear()
+     shown.field_preedit_node = ui.NO_NODE
+     shown.ime_cursor = ui.ImeCursor.inactive()
++    // khorne: whoever takes the keys without a field says where they write.
++    for p in decl.paints {
++        let i = p.node.to_u64()
++        if !p.mark.caret || i >= decl.id.len() || i >= shown.presented.len() || decl.id[i] != eph.focus { continue }
++        let (group, at) = (shown.presented[i], p.mark.at)
++        shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(group.x + at.x, group.y + at.y, at.w, at.h), 0u32, 0u32)
++    }
+     if fields.len == 0 { return }
+     let selection_color = ui.Color.srgb(88u8, 132u8, 255u8, 0.32)
+     for f in fields {
 --- a/ui/slab/slab.blood
 +++ b/ui/slab/slab.blood
 @@ -1002,7 +1002,7 @@

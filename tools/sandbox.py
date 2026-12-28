@@ -4,13 +4,17 @@
     tools/sandbox.py start     start it (build/sandbox/.hermes), then return
     tools/sandbox.py stop      stop it and delete it
     tools/sandbox.py bounce    stop its gateway, wait a moment, and start it again
+    tools/sandbox.py ensure    start its gateway if there is none
     tools/sandbox.py serve     what `start` runs in the background
 
 It shares nothing with your own Hermes: it has its own HOME and HERMES_HOME, an empty environment
 and a model on this machine that answers from a script (see `reply`). Nothing leaves the computer.
+Only its code is yours, so an update that is asked for in here is made up as well (see `GUARD`). It has a `hermes`
+command of its own, build/sandbox/.local/bin/hermes, which reaches nothing but the sandbox (see `COMMAND`).
 """
 import json
 import os
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -251,6 +255,81 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
 """
 
+# Hermes updates the folder its code is in, and that is yours. So in the gateway of the sandbox the command for that is another one,
+# which only says what an update says, and whoever looks for what is new is told of made-up changes. These are only told of when the
+# command is a made-up one: whoever tries the button has to see them first. The gateway runs this as it starts.
+GUARD = """import importlib.util, os, sys, time
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
+NEW = [("feat(gateway): chats that were begun on the phone show who began them", "somebody"), ("fix(cron): a routine that ran over midnight is not run twice", "somebody else"),
+       ("feat(tools): a table is read as one, however wide it is", "somebody"), ("fix: the attic is spelled right", "nobody"), ("docs: how to keep a garden", "nobody")]
+
+def guarded(root, args=(), **more):
+    args = [str(a) for a in args]
+    return [sys.executable, "-I", str(HERE / "updater.py"), *args] if "update" in args[:3] else guarded.real(root, args, **more)
+
+def looked(**_):
+    import hermes_cli._launchers as launchers
+    if launchers.runtime_command is not guarded:
+        raise RuntimeError("an update from here would be a real one")
+    new = [] if (HERE / "updated").exists() else NEW
+    return {"supported": True, "behind": len(new) + 2 if new else 0, "branch": "made-up", "commits": [{"sha": f"{i}" * 40, "summary": what, "author": who, "at": int(time.time() - 7200 * (i + 1)) * 1000} for i, (what, who) in enumerate(new)]}
+
+def patch(name, module):
+    if name == "hermes_cli._launchers":
+        guarded.real, module.runtime_command = module.runtime_command, guarded
+    elif name == "hermes_cli.gateway":
+        # Its home is called like a real one, and so would its service be. It has none, and must not stop yours.
+        module._installed_service_kind = lambda: None
+    else:
+        module.check_for_updates = looked
+
+class Guard:
+    def find_spec(self, name, path=None, target=None):
+        if name not in ("hermes_cli._launchers", "hermes_cli.source_check", "hermes_cli.gateway"):
+            return None
+        sys.meta_path.remove(self)
+        try:
+            spec = importlib.util.find_spec(name)
+        finally:
+            sys.meta_path.insert(0, self)
+        run = spec.loader.exec_module
+        spec.loader.exec_module = lambda module: (run(module), patch(name, module))[0]
+        return spec
+
+sys.meta_path.insert(0, Guard())
+"""
+UPDATER = """import os, signal, sys, time
+from pathlib import Path
+HERE, HOME, ACTION = Path(__file__).resolve().parent, Path(os.environ["HERMES_HOME"]), os.environ.get("HERMES_ACTION_ID", "")
+gate = HOME / "logs" / f".update-gate-{ACTION}"
+say = lambda line, wait=0.35: (print(line, flush=True), time.sleep(wait))
+say("Updating Hermes Agent...")
+if (HERE / "waits").exists():
+    say("  \u23f3 Waiting up to 60s for in-flight turns")
+    for left in range(60, 0, -1):
+        if gate.exists():
+            sys.exit(print("Cancelled.") or 1)
+        say(f"  \u23f3 still waiting for idle \u2014 {left}s left", 0.5)
+for line in ("  \u23f8 Paused for the update: default", "\u2192 Fetching updates...", "\u2192 Resolving Python dependencies", "\u2192 Installing Python dependencies", "\u2192 Building the web UI"):
+    say(line)
+if (HERE / "fails").exists():
+    sys.exit(print("\u2717 The attic has no more room", flush=True) or 1)
+(HERE / "updated").touch()
+say("\u2713 Code updated!")
+with open(HOME / "logs" / "update.log", "a") as log:
+    log.write(f"=== hermes-update completed {ACTION} ===\\n")
+# Then the gateway is started anew.
+os.kill(int((HERE.parent / "pid").read_text()), signal.SIGHUP)
+"""
+
+# What khorne runs when it wants something that is no request, such as a backup. A gateway is only ever started by this script:
+# one that Hermes starts itself may do without what is in its environment here, and so without the guard.
+COMMAND = """#!/bin/sh
+if [ "$1 $2" = "gateway ensure" ]; then exec {python} {script} ensure; fi
+exec env -i {env} {hermes} -m hermes_cli.main "$@"
+"""
+
 # Chats from before: agent, how many hours ago, title, pinned.
 BEFORE = [
     ("", 2, "Why did the backup take four hours", 0), ("", 5, "Rename the photos from Lisbon by date", 1), ("", 9, "Draft the reply to the landlord", 0),
@@ -274,8 +353,10 @@ def remember():
                 continue
             at, ident = time.time() - hours * 3600, f"made-up-{i}"
             said = [(title + "?", EVERYTHING if title.startswith("Everything") else ANSWER)] * (60 if title == "The long one" else 2)
-            db.execute("insert into sessions (id, source, model, started_at, last_activity_at, message_count, title, cwd, profile_name, pinned) values (?,?,?,?,?,?,?,?,?,?)",
-                       (ident, "cli", "made-up-1", at - 600, at, 2 * len(said), title, str(BOX), name or "default", pinned))
+            # Some of them with another model, and each with as much as it may have used.
+            read, model = 20_000 + i * 7919 % 90_000, "made-up-1" if i % 3 else "made-up-1-mini"
+            db.execute("insert into sessions (id, source, model, started_at, last_activity_at, message_count, title, cwd, profile_name, pinned, input_tokens, output_tokens, cache_read_tokens, estimated_cost_usd, api_call_count) "
+                       "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (ident, "cli", model, at - 600, at, 2 * len(said), title, str(BOX), name or "default", pinned, read, read // 25, read * 4, read * 1.5e-6, 2 + i % 7))
             for n, (ask, answer) in enumerate(said):
                 when = at - 2 * (len(said) - n)
                 for role, text in (("user", ask if n == 0 else f"And number {n + 1}?"), ("assistant", answer)):
@@ -305,7 +386,7 @@ def lend_libraries():
 def environment():
     return {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TZ": os.environ.get("TZ", "Europe/Rome"), "HOME": str(BOX),
             "HERMES_HOME": str(HOME), "HERMES_DISABLE_LAZY_INSTALLS": "1", "OPENAI_API_KEY": "made-up", "TERMINAL_ENV": "local",
-            "PYTHONPATH": str(REAL / "hermes-agent"), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+            "PYTHONPATH": f"{BOX / 'guard'}:{REAL / 'hermes-agent'}", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def serve():
@@ -326,6 +407,9 @@ def serve():
         (home / "memories" / "MEMORY.md").write_text("The attic is cold in winter.\n§\nThe build needs --jobs 2 here.")
         (home / "memories" / "USER.md").write_text("Likes short answers.")
     (BOX / "clock.py").write_text(CLOCK)
+    (BOX / "guard").mkdir(exist_ok=True)
+    (BOX / "guard" / "sitecustomize.py").write_text(GUARD)
+    (BOX / "guard" / "updater.py").write_text(UPDATER)
     # A plugin to add from this computer. It does nothing.
     (marks := BOX / "marks").mkdir()
     (marks / "plugin.yaml").write_text('name: marks\nversion: 1.0.0\ndescription: "Does nothing, and does it well"\nauthor: nobody\n')
@@ -333,19 +417,25 @@ def serve():
     for words in (["init", "-q"], ["add", "."], ["-c", "user.name=nobody", "-c", "user.email=nobody@example.org", "commit", "-qm", "Marks"]):
         subprocess.run(["git", *words], cwd=marks, env=environment(), check=True)
     lend_libraries()
+    command = BOX / ".local" / "bin" / "hermes"
+    command.parent.mkdir(parents=True, exist_ok=True)
+    command.write_text(COMMAND.format(python=shlex.quote(sys.executable), script=shlex.quote(str(Path(__file__).resolve())), hermes=shlex.quote(python()), env=" ".join(shlex.quote(f"{k}={v}") for k, v in environment().items())))
+    command.chmod(0o755)
     launch = lambda: subprocess.Popen([python(), "-m", "hermes_cli.main", "gateway", "run", "--quiet"], env=environment(), cwd=BOX, start_new_session=True,
                                       stdin=subprocess.DEVNULL, stdout=open(BOX / "gateway.log", "ab"), stderr=subprocess.STDOUT)
     again = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGHUP, lambda *_: again.set())
-    gateway = launch()
+    gateway, began = launch(), time.time()
     try:
-        while gateway.poll() is None:
+        # One that was stopped on purpose is missed by nobody until it is asked for again; only one that never started is a mistake.
+        while gateway.poll() is None or (HOME / "state.db").exists() and time.time() - began > 5:
             time.sleep(0.2)
             if again.is_set():
-                end(gateway)
-                time.sleep(2)
-                gateway = launch()
+                if gateway.poll() is None:
+                    end(gateway)
+                    time.sleep(2)
+                gateway, began = launch(), time.time()
                 again.clear()
     finally:
         end(gateway)
@@ -361,13 +451,20 @@ def end(gateway):
 
 
 def bounce():
-    was = (HOME / "gateway.pid").read_text()
+    was = (HOME / "gateway.pid").read_text() if (HOME / "gateway.pid").exists() else ""
     os.kill(int((BOX / "pid").read_text()), signal.SIGHUP)
     for _ in range(300):
         time.sleep(0.2)
         if (HOME / "gateway.pid").exists() and (HOME / "gateway.pid").read_text() != was and (HOME / "gateway.sock").exists():
             return time.sleep(1)
     sys.exit("the gateway did not come back")
+
+
+def ensure():
+    try:
+        os.kill(json.loads((HOME / "gateway.pid").read_text())["pid"], 0)
+    except (OSError, ValueError, KeyError):
+        bounce()
 
 
 def stop():
@@ -417,4 +514,4 @@ def start():
 
 
 if __name__ == "__main__":
-    {"start": start, "stop": stop, "serve": serve, "bounce": bounce}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"start": start, "stop": stop, "serve": serve, "bounce": bounce, "ensure": ensure}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

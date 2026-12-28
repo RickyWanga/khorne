@@ -21,7 +21,16 @@ pub struct Setup {
     priv sought: u64 = 0
     /// The agent could be reached when that was last looked at.
     priv up: bool = true
+    /// Which one it is of all pages that were opened.
+    priv turn: u64 = 0
+    /// The bar of its chart the pointer is at.
+    pub bar: Option<u64> = .None
 }
+
+/// How often it is looked whether something else stands in a log or a folder now, and how often where whole files are gone
+/// through for it.
+const REREAD_MS: i64 = 2500
+const RESEEK_MS: i64 = 10_000
 
 /// Which armory is that of `agent`. There is one for everybody who was ever looked at.
 priv fn State.armory_at(mut s: State, agent: str) -> u64 {
@@ -31,6 +40,22 @@ priv fn State.armory_at(mut s: State, agent: str) -> u64 {
 }
 
 pub fn State.armory(s: State, agent: str) -> Option<u64> { s.armories.find_index(|a| a.agent == agent) }
+
+/// Whose armory a page is made of. What is about Hermes itself is known of its first agent only.
+pub fn State.keeper(s: State, x: Setup) -> str {
+    if !x.w.part.is_common() || x.agent.len() == 0 { return x.agent.clone() }
+    let i = s.desk.book.shelves.find_index(|y| y.agent.is_default) ?? 0
+    if i < s.desk.book.shelves.len() { s.desk.book.shelves[i].agent.name.clone() } else { x.agent.clone() }
+}
+
+/// What Hermes is away for when it is meant to be; empty otherwise.
+pub fn State.renewal(s: State) -> str {
+    for a in s.armories {
+        if a.course is .Going(_) { return "Being updated" }
+        if a.busy.any(|c| c is .BackupRestore { .. }) { return "Going back to a backup" }
+    }
+    ""
+}
 
 /// Has something asked or changed about an agent.
 fn State.chore(mut s: State, agent: str, c: hermes.Chore) {
@@ -46,12 +71,19 @@ fn State.open_setup(mut s: State, part: hermes.Part) {
     if host >= s.desk.book.shelves.len() { return }
     if s.at_home() { s.on(.Enter { shelf: host }) }
     s.put_away()
-    s.setup = .Some(Setup { w: hermes.View_ { part }, agent: s.desk.book.shelves[host].agent.name.clone() })
+    let w = if s.setup is .Some(x) { x.w.turned(part) } else { hermes.View_ { part } }
+    s.turns += 1
+    s.setup = .Some(Setup { w, agent: s.desk.book.shelves[host].agent.name.clone(), turn: s.turns })
     s.peek = .None
     s.drawer = false
     s.read_page()
     // How much there is of everything stands next to the names of the pages.
     for c in [hermes.Chore.Skills, .Plugins, .Tools, .Servers, .Routines] { s.read_once(c) }
+    // These change without anybody here doing something, and are quickly told.
+    let (agent, first) = if s.setup is .Some(x) { (x.agent.clone(), s.keeper(Setup { w: hermes.View_ { part: .Updates }, agent: x.agent.clone() })) } else { return }
+    s.chore(agent, .Ills)
+    s.chore(first, .Release { again: false })
+    if part is .Logs | .Backups { s.later.push((REREAD_MS, .Reread { turn: s.turns })) }
     s.aim = .Sieve
 }
 
@@ -59,6 +91,15 @@ priv fn State.read_once(mut s: State, c: hermes.Chore) {
     let .Some(x) = s.setup else { return }
     let agent = x.agent.clone()
     if !(s.armory(agent) is .Some(i) && s.armories[i].is_known(c)) { s.chore(agent, c) }
+}
+
+/// What stands in a log or in a folder is looked at again and again while it is on the screen.
+fn State.reread(mut s: State, turn: u64) {
+    let .Some(x) = s.setup else { return }
+    if x.turn != turn { return }
+    let agent = s.keeper(x)
+    for c in x.w.needs() { if c is .Logs { .. } | .Backups { s.chore(agent, c) } }
+    s.later.push((if x.w.query.len() > 0 { RESEEK_MS } else { REREAD_MS }, .Reread { turn }))
 }
 
 fn State.close_setup(mut s: State) {
@@ -104,8 +145,13 @@ pub fn State.is_birth(s: State) -> bool { s.setup is .Some(x) && x.agent.len() =
 /// Reads what the open page needs.
 priv fn State.read_page(mut s: State) {
     let .Some(x) = s.setup else { return }
-    let (agent, needs) = (x.agent.clone(), x.w.needs())
-    if agent.len() > 0 { for c in needs { s.chore(agent, c) } }
+    let (agent, needs) = (s.keeper(x), x.w.needs())
+    if agent.len() == 0 { return }
+    for c in needs {
+        s.chore(agent, c)
+        // What one of them has used says more next to what the others have.
+        if c is .Usage { .. } { for y in s.desk.book.shelves.clone() { if y.agent.name != agent { s.chore(y.agent.name, c) } } }
+    }
 }
 
 fn State.with_setup(mut s: State, change: |mut Setup| -> ()) {
@@ -123,6 +169,12 @@ fn State.pen(mut s: State, change: |mut hermes.Draft| -> ()) {
     }
 }
 
+/// The same for whoever writes without an input method: what one was putting together is kept as it is.
+fn State.write(mut s: State, change: |mut hermes.Draft| -> ()) {
+    s.keep_composing()
+    s.pen(change)
+}
+
 /// What is selected of it.
 fn State.penned(s: State) -> str { if s.setup is .Some(x) && x.pad.len() > 0 { x.text.selected() } else { s.draft.selected() } }
 
@@ -138,7 +190,7 @@ fn State.fill(mut s: State, key: str, text: str) {
 /// What was missing in a form is no trouble anymore once somebody writes in it.
 priv fn State.forget_trouble(mut s: State, key: str) {
     let .Some(x) = s.setup else { return }
-    let (agent, slats) = (x.agent.clone(), [y.key.clone() for y in x.slats if y.trouble.len() > 0 && (y.kind is .Buttons | .Field)])
+    let (agent, slats) = (s.keeper(x), [y.key.clone() for y in x.slats if y.trouble.len() > 0 && (y.kind is .Buttons | .Field)])
     if s.armory(agent) is .Some(i) { s.armories[i].troubles.retain(|t| !(slats.contains(t.0) && (t.0 == key || t.0.starts_with("form:")))) }
 }
 
@@ -151,17 +203,17 @@ fn State.sieve(mut s: State, text: str) {
         let _ = x.list.scroll_to(0)
         x.sought += 1
         turn = x.sought
-        looks = x.w.part is .Skills && x.w.adding && text.trim().len() >= 2
+        looks = x.w.part is .Logs || (x.w.part is .Skills && x.w.adding && text.trim().len() >= 2)
     }
-    // Others are only asked once somebody has stopped typing.
+    // Others are only asked, and whole files only gone through, once somebody has stopped typing.
     if looks { s.later.push((450, .Sought { turn })) }
 }
 
-fn State.seek_skills(mut s: State, turn: u64) {
+fn State.seek_further(mut s: State, turn: u64) {
     let .Some(x) = s.setup else { return }
-    if x.sought != turn || !x.w.adding || !(x.w.part is .Skills) { return }
+    if x.sought != turn { return }
     let (agent, query) = (x.agent.clone(), x.w.query.trim())
-    if query.len() >= 2 { s.chore(agent, .SkillSearch { query }) }
+    if x.w.part is .Logs { s.read_page() } else if x.w.part is .Skills && x.w.adding && query.len() >= 2 { s.chore(agent, .SkillSearch { query }) }
 }
 
 /// Moves the page. With `ease` it glides there.
@@ -197,14 +249,17 @@ fn State.step_out(mut s: State) {
 /// Does what was pressed on a page.
 fn State.deed(mut s: State, d: hermes.Deed) {
     let .Some(x) = s.setup else { return }
-    let agent = x.agent.clone()
+    let agent = s.keeper(x)
     match d {
-        .Do { chore } => s.chore(agent, chore)
+        .Do { chore } => {
+            if chore is .Release { .. } && s.armory(agent) is .Some(i) { s.armories[i].move_on() }
+            s.chore(agent, chore)
+        }
         .Ask { title, text, yes, chore } => s.on(.Doubt { what: .Some(.Chore { title: title.clone(), text: text.clone(), yes: yes.clone(), agent, chore: chore.clone() }) })
         .Open { key } => {
             let known = if s.armory(agent) is .Some(i) { s.armories[i].filled(x.w.part, key) } else { Vec.new() }
-            // A key is put in right where it stands; anything else is another page.
-            let here = key.starts_with("key:") || x.w.open.starts_with("key:")
+            // A key is put in right where it stands, and what stands in a log is unfolded there. Anything else is another page.
+            let here = key.starts_with("key:") || x.w.open.starts_with("key:") || x.w.part is .Logs
             s.with_setup { mut x =>
                 x.w.open = key.clone()
                 x.w.adding = false
@@ -260,6 +315,29 @@ fn State.deed(mut s: State, d: hermes.Deed) {
         }
         .Turn { part } => s.open_setup(part)
         .All => s.with_setup { mut x => x.w.all = true }
+        .Period { days } => {
+            s.with_setup { mut x =>
+                x.w.days = days
+                x.bar = .None
+            }
+            s.read_page()
+        }
+        .Count { what } => s.with_setup { mut x => x.w.measure = what }
+        .Level { level } => {
+            s.with_setup { mut x =>
+                x.w.level = level.clone()
+                x.w.open = ""
+                let _ = x.list.scroll_to(0)
+            }
+            s.read_page()
+        }
+        // The page goes along by itself; see `arrange_setup`.
+        .Visit { agent } => if s.desk.book.shelf(agent) is .Some(i) && i != s.desk.host() { s.on(.Enter { shelf: i }) }
+        .Discuss { text } => {
+            s.close_setup()
+            s.on(.Begin)
+            s.draft.set(text)
+        }
     }
 }
 
@@ -294,7 +372,12 @@ priv fn State.birth_slats(s: State, x: Setup) -> Vec<hermes.Slat> {
 }
 
 /// How high a line is likely to be, until it was drawn.
-priv fn guess(x: hermes.Slat) -> f32 { match x.kind { .Head => 48.0, .Row => if x.about.len() > 0 { 58.0 } else { 44.0 }, .Field => 100.0, .Pad => 236.0, .Chips => 84.0, .Text => 46.0, .Buttons => 58.0, .Figures => 128.0, .Wait => 64.0 } }
+priv fn guess(x: hermes.Slat) -> f32 {
+    match x.kind {
+        .Head => 48.0, .Row => if x.about.len() > 0 { 58.0 } else { 44.0 }, .Field => 100.0, .Pad => 236.0, .Chips => 84.0, .Text => 46.0, .Buttons => 58.0, .Figures => 128.0, .Wait => 64.0
+        .Tiles => 112.0, .Bars => 290.0, .Share => 34.0, .Record => if x.below.len() > 0 { 160.0 } else { 30.0 }, .Banner => 150.0, .Going => 190.0
+    }
+}
 
 /// Brings the open page in line with what is known. To be called before drawing.
 fn State.arrange_setup(mut s: State) {
@@ -308,10 +391,13 @@ fn State.arrange_setup(mut s: State) {
             return s.open_setup(part)
         }
     }
-    let i = s.armory_at(x.agent)
+    let whose = s.keeper(x)
+    let i = s.armory_at(whose)
+    let host = if x.agent.len() > 0 { s.desk.book.shelf(whose) ?? host } else { host }
     if x.agent.len() > 0 {
         let shelf = s.desk.book.shelves[host]
         s.armories[i].title = hermes.short_name(shelf.agent.title)
+        s.armories[i].backup_folder = "${shelf.agent.home}/backups"
         s.armories[i].is_first = shelf.agent.is_default
         s.armories[i].mind = if shelf.own.model.len() > 0 { shelf.own.clone() } else { hermes.Fit { model: shelf.agent.model.clone() } }
     }
@@ -324,6 +410,14 @@ fn State.arrange_setup(mut s: State) {
             s.armories[i].forgive()
             s.read_page()
         }
+    }
+    if s.setup is .Some(x) && x.w.part is .Usage {
+        let days = x.w.days
+        let peers = [hermes.Peer {
+            agent: y.agent.name.clone(), title: hermes.short_name(y.agent.title)
+            sum: if s.armory(y.agent.name) is .Some(n) && s.armories[n].usage.find_index(|u| u.days == days) is .Some(k) { .Some(s.armories[n].usage[k].sum) } else { .None }
+        } for y in s.desk.book.shelves]
+        s.armories[i].peers = peers
     }
     let a = s.armories[i]
     let .Some(x) = s.setup else { return }
@@ -351,9 +445,11 @@ fn State.arrange_setup(mut s: State) {
             // Lines that were there keep their height, so that nothing jumps.
             let heights = [if x.slats.find_index(|y| y.key == z.key && y.kind == z.kind) is .Some(n) && n < x.list.len() { x.list.rows.height(n) } else { ui.engine.units(guess(z)) } for z in slats]
             let (at, view) = (x.list.offset(), x.list.view)
+            // What is looked at stays where it is when something comes in above it, unless one is at the top to see just that.
+            let first: Option<(str, i64)> = if at > 0 && at < x.list.rows.total() && x.list.rows.seek(at).row < x.slats.len() { let n = x.list.rows.seek(at).row; .Some((x.slats[n].key.clone(), at - x.list.rows.top(n))) } else { .None }
             x.list = ui.VList.from(slats.len() + 8, 0, heights, [false for _ in slats], 600.0, 300.0)
             x.list.view = view
-            let _ = x.list.scroll_to(at)
+            let _ = x.list.scroll_to(if first is .Some((key, below)) && slats.find_index(|y| y.key == key) is .Some(n) { x.list.rows.top(n) + below } else { at })
             x.slats = slats.clone()
         }
     }
@@ -378,11 +474,30 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
         }
         _ => {}
     }
+    // Whoever has gone somewhere else meanwhile is told there what became of it.
+    let at: hermes.Part = if b.chore is .Update | .Watch { .Updates } else { .Backups }
+    if b.over && b.chore is .Update | .Watch | .BackupMake | .BackupRestore { .. } && !(s.setup is .Some(x) && x.w.part == at) {
+        let what: str = if at is .Updates { "Hermes could not be updated" } else if b.chore is .BackupMake { "The backup could not be made" } else { "The backup could not be brought back" }
+        match b.outcome { .Failed { why } | .Course(.Broken { why }) => if why.len() > 0 { s.desk.notice = "$what: $why" }, _ => {} }
+    }
     if !went_well || !b.over { return }
     // Which models there are to choose from, and which commands, comes from what it is set up with.
     match b.chore {
         .KeySet { .. } | .KeyDrop { .. } | .MakerKey { .. } | .EndpointAdd { .. } | .EndpointRemove { .. } | .EndpointUse { .. } | .MindSet { .. } | .SignIn { .. } | .SignOut { .. } => s.desk.relearn(b.agent, true)
         .SkillSwitch { .. } | .SkillAdd { .. } | .SkillRemove { .. } | .PluginSwitch { .. } | .PluginAdd { .. } | .PluginRemove { .. } => s.desk.relearn(b.agent, false)
+        .BackupMake => s.say_shortly("The backup is made")
+        .Update | .Watch => if b.outcome is .Course(.Done) { s.say_shortly("Hermes is new") }
+        // Everything is as it was then, so nothing of what was known is certain, not even who there is.
+        .BackupRestore { .. } => {
+            for a in mut s.armories {
+                a.known.clear()
+                a.usage.clear()
+                a.log_of = .None
+            }
+            s.desk.recount()
+            s.read_page()
+            s.say_shortly("It is all as it was")
+        }
         _ => {}
     }
     // What was filled in is done with.

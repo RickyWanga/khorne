@@ -246,7 +246,7 @@ fn State.accept(mut s: State, n: u64) -> bool {
     let pick = h.all[n].clone()
     s.draft.place(h.from, false)
     s.draft.place(h.from + h.word.len(), true)
-    s.draft.insert(if pick.path.len() > 0 { "@file:${if pick.path.contains(" ") { "\"${pick.path}\"" } else { pick.path }} " } else { "${pick.text} " })
+    s.draft.insert(if pick.path.len() > 0 { "${hermes.reference_to(pick.path)} " } else { "${pick.text} " })
     true
 }
 
@@ -271,21 +271,37 @@ fn hints(mut v: ui.View<Msg>, s: State, k: Ink) {
 
 // What goes with a message
 
+/// How many pictures Hermes takes with a message, and how many files it reads for one.
+const MOST_PICTURES: u64 = 10
+const MOST_NAMED: u64 = 16
+
 /// Takes a picture that is to go with the message.
 fn State.enclose(mut s: State, x: hermes.Enclosed) {
     if s.enclosed.any(|e| e.path == x.path) { return }
+    if s.enclosed.len() >= MOST_PICTURES {
+        s.desk.notice = "Hermes takes $MOST_PICTURES pictures with a message at most"
+        return
+    }
     s.enclosed.push(x.clone())
     s.want(x.path, .Picture, 0)
 }
 
-/// Takes files that were chosen: pictures are shown to the agent, the others it reads by their names.
+/// Takes files that were chosen: pictures are shown to the agent, the others it reads by their names, and so it does a
+/// folder. The address of a page of the web is written down as it is.
 fn State.take_files(mut s: State, paths: Vec<str>) {
+    s.keep_composing()
+    let named: u64 = 0
     for p in paths {
-        if hermes.kind_of(p).0 is .Picture && hermes.ending(p) != "svg" { s.bench.errands.push(.Enclose { path: p.clone() }) } else {
-            let gap = if s.draft.caret > 0 && s.draft.text.byte(s.draft.caret - 1) > ' ' { " " } else { "" }
-            s.draft.insert("$gap@file:${if p.contains(" ") { "\"$p\"" } else { p }} ")
+        if hermes.kind_of(p).0 is .Picture && hermes.ending(p) != "svg" && !p.ends_with("/") && !hermes.is_address(p) {
+            s.bench.errands.push(.Enclose { path: p.clone() })
+            continue
         }
+        named += 1
+        if named > MOST_NAMED { continue }
+        let gap = if s.draft.caret > 0 && s.draft.text.byte(s.draft.caret - 1) > ' ' { " " } else { "" }
+        s.draft.insert("$gap${if hermes.is_address(p) { p } else { hermes.reference_to(p) }} ")
     }
+    if named > MOST_NAMED { s.desk.notice = "Hermes reads $MOST_NAMED files for a message at most, so ${named - MOST_NAMED} were left out. It can be told of their folder instead." }
     s.hints = .None
     s.aim = .Writer
 }

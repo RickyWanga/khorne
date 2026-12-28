@@ -12,7 +12,7 @@ Each scenario runs build/khorne on `mutter --headless` with a D-Bus of its own, 
 moves the pointer, types, looks at the screen and asks the sandbox's gateway what has arrived. Where things
 are khorne says itself, with `--tell`; what is clicked is still whatever lies there. Your
 desktop and your Hermes are not touched. Needs mutter, PyGObject, GStreamer's PipeWire source and
-ImageMagick.
+ImageMagick; GTK 4 for what is dragged, and GNOME Shell and IBus for input methods.
 """
 import asyncio
 import contextlib
@@ -20,6 +20,7 @@ import itertools
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -36,13 +37,36 @@ SIZE = (1500, 960)
 POINTER = True
 DISPLAY = f"khorne-robot-{os.getpid()}"
 KEYS = {"Enter": 0xFF0D, "Escape": 0xFF1B, "Ctrl": 0xFFE3, "Alt": 0xFFE9, "Shift": 0xFFE1, "Left": 0xFF51, "Up": 0xFF52, "Right": 0xFF53, "Down": 0xFF54,
-        "PageUp": 0xFF55, "PageDown": 0xFF56, "Home": 0xFF50, "End": 0xFF57, "Backspace": 0xFF08, "Tab": 0xFF09, "F1": 0xFFBE}
+        "PageUp": 0xFF55, "PageDown": 0xFF56, "Home": 0xFF50, "End": 0xFF57, "Backspace": 0xFF08, "Tab": 0xFF09, "F1": 0xFFBE,
+        "Super": 0xFFEB, "dead acute": 0xFE51}
+# A bus on which nothing is started but by those who are on it. The services of a desktop would do their work in your home.
+BUS = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+"""
+# A small green window with files that can be dragged out of it.
+FILES = """import sys, gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk
+def up(app):
+    look = Gtk.CssProvider()
+    look.load_from_data(b"window { background: #00c853; }", -1)
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), look, 800)
+    files = Gtk.DragSource(actions=Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+    files.set_content(Gdk.ContentProvider.new_for_bytes("text/uri-list", GLib.Bytes(("\\r\\n".join(sys.argv[1:]) + "\\r\\n").encode())))
+    window = Gtk.ApplicationWindow(application=app, default_width=110, default_height=110, decorated=False, child=Gtk.Label(label="files"))
+    window.add_controller(files)
+    window.present()
+app = Gtk.Application(application_id="org.khorne.Files", flags=Gio.ApplicationFlags.NON_UNIQUE)
+app.connect("activate", up)
+app.run()
+"""
 
 
 class Screen:
     """The compositor: its picture, and a hand on its mouse and keyboard."""
 
-    def __init__(self, name, look="quiet"):
+    def __init__(self, name, look="quiet", shell=False):
         import gi
         gi.require_version("Gst", "1.0")
         from gi.repository import Gio, GLib, Gst
@@ -52,8 +76,10 @@ class Screen:
         env = {**os.environ, "GSETTINGS_BACKEND": "memory"}
         for gone in ("DISPLAY", "WAYLAND_DISPLAY"):
             env.pop(gone, None)
-        self.mutter = subprocess.Popen(["mutter", "--headless", "--wayland", "--no-x11", "--wayland-display", DISPLAY, "--virtual-monitor", f"{SIZE[0]}x{SIZE[1]}"],
-                                       env=env, stdout=open(OUT / f"{name}.mutter.log", "wb"), stderr=subprocess.STDOUT)
+        # The bar of the shell, which windows keep clear of.
+        self.above = 32 if shell else 0
+        self.mutter = subprocess.Popen([*(["gnome-shell", "--headless"] if shell else ["mutter", "--headless", "--wayland", "--no-x11"]), "--wayland-display", DISPLAY, "--virtual-monitor", f"{SIZE[0]}x{SIZE[1]}"],
+                                       env=env | (self.gnome() if shell else {}), stdout=open(OUT / f"{name}.mutter.log", "wb"), stderr=subprocess.STDOUT)
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.wait(lambda: self.owned("org.gnome.Mutter.RemoteDesktop") and self.owned("org.gnome.Mutter.ScreenCast"), 15, "the compositor")
         self.hand = self.call("RemoteDesktop", "/org/gnome/Mutter/RemoteDesktop", "", "CreateSession").unpack()[0]
@@ -70,7 +96,94 @@ class Screen:
         self.pipe.set_state(Gst.State.PLAYING)
         # The mouse and the keyboard come into being with their first use, which no program gets to see.
         self.key("Shift")
-        self.move(5, 5)
+        # In the shell this corner does something.
+        self.move(*((SIZE[0] / 2, 500) if shell else (5, 5)))
+        if shell:
+            # It begins with a look at all windows, of which there are none.
+            looks = lambda: self.bus.call_sync("org.gnome.Shell", "/org/gnome/Shell", "org.freedesktop.DBus.Properties", "Get", self.GLib.Variant("(ss)", ("org.gnome.Shell", "OverviewActive")), None, 0, 5000).unpack()[0]
+            self.wait(looks, 10, "the shell")
+            # As long as it still moves it does not listen.
+            time.sleep(1.5)
+            self.key("Escape")
+            self.wait(lambda: not looks(), 5, "a free desktop")
+            time.sleep(0.6)
+
+    def gnome(self):
+        """What GNOME Shell needs to be here in the place of the bare compositor: only the shell hands on what an input method
+        says. It has a home, settings and buses of its own, and as its keyboards the made-up input method and one with dead keys."""
+        box = OUT / f"{self.name}.gnome"
+        shutil.rmtree(box, ignore_errors=True)
+        for part in ("config/glib-2.0/settings", "cache", "data", "ibus"):
+            (box / part).mkdir(parents=True)
+        (box / "config/glib-2.0/settings/keyfile").write_text("""[org/gnome/desktop/input-sources]
+sources=[('ibus', 'khorne-robot'), ('xkb', 'us+intl')]
+
+[org/gnome/desktop/notifications]
+show-banners=false
+
+[org/gnome/shell]
+welcome-dialog-last-shown-version='99'
+
+[org/gnome/mutter]
+center-new-windows=true
+""")
+        about = lambda **all: "".join(f"<{k}>{v}</{k}>" for k, v in all.items())
+        (box / "ibus/robot.xml").write_text("<component>" + about(name="org.khorne.Robot", description="Made up", exec=f"{sys.executable} {ROOT}/tools/robot_ime.py", version=1, author="nobody", license="MIT", homepage="https://example.org", textdomain="none",
+                                            engines="<engine>" + about(name="khorne-robot", language="ja", license="MIT", author="nobody", layout="us", longname="Made up", description="Made up", rank=99) + "</engine>") + "</component>")
+        return {"GSETTINGS_BACKEND": "keyfile", "HOME": str(box), "XDG_CONFIG_HOME": str(box / "config"), "XDG_CACHE_HOME": str(box / "cache"), "XDG_DATA_HOME": str(box / "data"),
+                "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"], "IBUS_COMPONENT_PATH": f"{box}/ibus:/usr/share/ibus/component"}
+
+    @contextlib.contextmanager
+    def files(self, *paths):
+        """Another window, from which these files can be dragged. Gives back where on the screen it is."""
+        env = {k: v for k, v in os.environ.items() if k != "DISPLAY"} | {"WAYLAND_DISPLAY": DISPLAY, "GDK_BACKEND": "wayland", "GSETTINGS_BACKEND": "memory"}
+        window = self.source = subprocess.Popen([sys.executable, "-c", FILES, *(Path(p).as_uri() if str(p).startswith("/") else p for p in paths)], env=env, stderr=subprocess.DEVNULL)
+
+        def green():
+            w, h, data = self.look()
+            all = [(x, y) for y in range(0, h, 8) for x in range(0, w, 8) if data[(y * w + x) * 4:(y * w + x) * 4 + 3] == b"\x00\xc8\x53"]
+            return all and tuple(sum(p[i] for p in all) / len(all) for i in (0, 1))
+        try:
+            x, y = until("a window with files is there", green, 10)
+            # It comes up in the middle. There is some room left of khorne, where nothing covers it.
+            self.hold("Super")
+            self.drag(x, y, 62, y)
+            self.let_go("Super")
+            yield until("it is out of the way", lambda: (at := green()) and at[0] < 130 and at)
+        finally:
+            window.terminate()
+            # It may be asleep.
+            window.send_signal(signal.SIGCONT)
+            window.wait(5)
+
+    @contextlib.contextmanager
+    def sleeper(self):
+        """A small window in the middle, in front of khorne, which takes nothing. Gives back its process, to be stopped and woken."""
+        env = {k: v for k, v in os.environ.items() if k != "DISPLAY"} | {"WAYLAND_DISPLAY": DISPLAY, "GDK_BACKEND": "wayland", "GSETTINGS_BACKEND": "memory"}
+        window = subprocess.Popen([sys.executable, "-c", FILES.replace("#00c853", "#2962ff").replace("110", "240")], env=env, stderr=subprocess.DEVNULL)
+        try:
+            until("a window is in the way", lambda: self.pixel(SIZE[0] // 2 + 60, SIZE[1] // 2 + 60)[2] > 200, 10)
+            yield window
+        finally:
+            window.terminate()
+            window.send_signal(signal.SIGCONT)
+            window.wait(5)
+
+    def carry(self, at, *way):
+        """Takes what is at one point to another, or to several one after the other, and holds it there."""
+        self.move(*at)
+        self.tell("NotifyPointerButton", "(ib)", 0x110, True)
+        time.sleep(0.15)
+        for to in way:
+            for i in range(1, 16):
+                self.move(at[0] + (to[0] - at[0]) * i / 15, at[1] + (to[1] - at[1]) * i / 15)
+            at = to
+        time.sleep(0.2)
+
+    def put(self):
+        """Lets go of it."""
+        self.tell("NotifyPointerButton", "(ib)", 0x110, False)
+        time.sleep(0.4)
 
     def owned(self, name):
         return self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", self.GLib.Variant("(s)", (name,)), None, 0, 2000).unpack()[0]
@@ -203,9 +316,10 @@ class Screen:
     @contextlib.contextmanager
     def khorne(self, *args, **more):
         """The program, on this screen. It is an error when it ends by itself."""
-        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
-        # Its home is the sandbox's, so that no picture shows what is in yours.
-        env.update({"WAYLAND_DISPLAY": DISPLAY, "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1"} | {k: v for k, v in more.items() if k != "remember"})
+        env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
+        # Its home is the sandbox's, so that no picture shows what is in yours. Without the address of a bus programs would
+        # find that of your desktop, and tell you there what made-up agents have done.
+        env.update({"WAYLAND_DISPLAY": DISPLAY, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1"} | {k: v for k, v in more.items() if k != "remember"})
         log = OUT / f"{self.name}.log"
         self.tell_file = OUT / f"{self.name}.told"
         self.tell_file.unlink(missing_ok=True)
@@ -234,7 +348,7 @@ class Screen:
                 time.sleep(0.02)
             # New windows come up in the middle of the screen. What khorne tells are points, from the corner of its shadow.
             (w, h), zoom = (int(n) for n in self.told()["size"].split("x")), self.told()["zoom"] / 100
-            self.corner = [(SIZE[i] - n * zoom) / 2 - self.told()["margin"] * zoom for i, n in enumerate((w, h))]
+            self.corner = [(SIZE[i] + self.above * i - n * zoom) / 2 - self.told()["margin"] * zoom for i, n in enumerate((w, h))]
             time.sleep(0.2)
             yield app
             if app.poll() is not None and app.returncode != 0:
@@ -368,7 +482,7 @@ def play(name):
     """One scenario, on a screen of its own."""
     import robot_scenarios
     scenario, _, look = name.partition(":")
-    screen = Screen(name, look or "quiet")
+    screen = Screen(name, look or "quiet", scenario in robot_scenarios.SHELL)
     os.environ["KHORNE_SCREEN"] = DISPLAY
     try:
         getattr(robot_scenarios, scenario)(screen)
@@ -387,12 +501,15 @@ def main(names):
         return 0 if {"-h", "--help"} & {*names} else 2
     began = time.time()
 
+    (OUT / "bus.conf").write_text(BUS)
+
     def run(name):
-        done = subprocess.run(["dbus-run-session", "--", sys.executable, "-u", __file__, name], env={**os.environ, "KHORNE_ROBOT": "1", "GIO_USE_VFS": "local"},
+        done = subprocess.run(["dbus-run-session", "--config-file", str(OUT / "bus.conf"), "--", sys.executable, "-u", __file__, name], env={**os.environ, "KHORNE_ROBOT": "1", "GIO_USE_VFS": "local"},
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         return name, done.returncode, done.stdout
     failed = 0
-    # Each takes a compositor and a window: a few at a time. Those that would disturb the others come last.
+    # Each takes a compositor and a window: a few at a time. More would not be done sooner, as they all wait for the same gateway,
+    # and it would answer some of them too late. Those that would disturb the others come last.
     alone = [n for n in names if n.partition(":")[0] in robot_scenarios.ALONE]
     with ThreadPoolExecutor(6) as pool:
         for name, code, said in itertools.chain(pool.map(run, [n for n in names if n not in alone]), map(run, alone)):

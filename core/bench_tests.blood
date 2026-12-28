@@ -101,3 +101,18 @@ test "paths" {
     assert !is_path("journalctl") && !is_path("and/or") && !is_path("https://x.y/z.md") && !is_path("rm -r /x") && !is_path("a.b.c()")
     assert weight(999) == "999 bytes" && weight(4100) == "4.1 KB" && weight(212_000_000_000) == "212 GB"
 }
+
+test "a drag brings a list of addresses" {
+    assert addresses_of("file:///home/me/a.md\r\nfile:///home/me/my%20notes/perch%C3%A9.md\r\n") == ["/home/me/a.md", "/home/me/my notes/perché.md"]
+    assert addresses_of("# from a file manager\nfile://attic/srv/x\n\nhttps://example.org/a%20b\n") == ["/srv/x", "https://example.org/a%20b"]
+    assert addresses_of("file:/srv/100%25.txt\nfile:///a%zz%4") == ["/srv/100%.txt", "/a%zz%4"]
+    assert addresses_of("smb://attic/films") == ["smb://attic/films"] && addresses_of("").len() == 0
+}
+
+test "files and folders are named so that Hermes and a shell read them as one" {
+    assert reference_to("/home/me/a-b_1.md") == "@file:/home/me/a-b_1.md" && reference_to("/home/me/perché.md") == "@file:/home/me/perché.md"
+    assert reference_to("/home/me/my notes/") == "@folder:\"/home/me/my notes\"" && reference_to("/srv/") == "@folder:/srv" && reference_to("/") == "@file:/"
+    // What stands at the end of a sentence would be taken off.
+    assert reference_to("/a/b (1).txt") == "@file:\"/a/b (1).txt\"" && reference_to("/a/etc.") == "@file:\"/a/etc.\"" && reference_to("/a/7\" disk") == "@file:`/a/7\" disk`"
+    assert for_shell("/home/me/a.md") == "/home/me/a.md" && for_shell("/home/me/it's here") == "'/home/me/it'\\''s here'" && for_shell("/a/$(x)") == "'/a/$(x)'"
+}
