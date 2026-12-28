@@ -119,6 +119,18 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
                 let .Some(i) = printed(p) else { continue }
                 .Engraved { key: p.key.clone(), w: i.w, h: i.h, pixels: std.mem.take(mut i.pixels) }
             }
+            .Gather { agent, home, since } => {
+                let h = if ran("python3", trove_args(home, since), 40) is .Some(said) { haul_of(agent, said) } else { Haul { agent: agent.clone(), why: "It takes python3 to look through what was said" } }
+                for t in mut h.things { t.at = local_time(t.at) }
+                .Gathered { haul: h, whole: since == 0 }
+            }
+            .Glance { path, stuff, high } => .Glanced(glance(path, stuff, high))
+            .Reveal { path } => {
+                // Whatever shows folders here knows how to point at one of its files. If nothing does, the folder is opened.
+                if ran("dbus-send", ["--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:${address_of(path)}", "string:"], 10).is_some() { continue }
+                if ran("setsid", ["-f", "xdg-open", above(path)], 10).is_some() { continue }
+                .Failed { why: "Could not show the folder of ${leaf_name(path)}" }
+            }
             .Launch { path } => {
                 // It is let go of, as some of these programs run for as long as their window is open.
                 if ran("setsid", ["-f", "xdg-open", path.clone()], 10).is_some() { continue }
@@ -308,6 +320,129 @@ priv fn drawn(path: str, kind: Kind, page: u64, wide: u64, place: Place) -> Fetc
         if (try image.resample(p, w, h, .Bilinear)).ok() is .Some(small) { p = small }
     }
     .Drawn { path: path.clone(), page, w: p.w, h: p.h, full, pages, pixels: std.mem.take(mut p.pixels) }
+}
+
+// From afar
+
+/// The most of a text that is read to show how it begins.
+const FIRST_BYTES: u64 = 6000
+/// How many parts of a sound its loudness is told of.
+const BARS: u64 = 44
+
+/// How a file looks from afar. What has nothing to show is known by its name alone.
+priv fn glance(path: str, stuff: Stuff, high: u64) -> Glance needs { std.sys.Fs, std.sys.Process } {
+    let g = Glance { path: path.clone() }
+    let end = ending(path)
+    let file: Option<Vec<u8>> = match stuff {
+        .Picture if end == "svg" => ran_bytes("rsvg-convert", ["--format", "png", "--keep-aspect-ratio", "--height", "$high", path.clone()], 20)
+        .Picture => if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() is .Some(s) && s.len <= MOST_PICTURE { (try std.sys.Fs.read(path)).ok() } else { Option<Vec<u8>>.None }
+        .Paper if end == "pdf" => ran_bytes("pdftoppm", ["-png", "-f", "1", "-l", "1", "-scale-to-x", "-1", "-scale-to-y", "$high", path.clone()], 20)
+        .Film => {
+            g.long = length_of(path)
+            ran_bytes("ffmpeg", ["-nostdin", "-v", "error", "-ss", if g.long > 4 { "2" } else { "0" }, "-i", path.clone(), "-frames:v", "1", "-vf", "scale=-2:$high", "-f", "image2pipe", "-c:v", "png", "-"], 20)
+        }
+        _ => .None
+    }
+    if file is .Some(file) && file.len() > 0 {
+        let .Some(p) = (try image.decode(file.view_of(), image.Caps.default())).ok() else { return g }
+        // A long one is as wide as the narrowest place there is for it, and seen from its top.
+        let by = std.num.min(std.num.max(high.to_f64() / p.h.to_f64(), high.to_f64() * 0.6 / p.w.to_f64()), 1.0)
+        let (w, h) = (std.num.max((p.w.to_f64() * by).round().to_u64(), 1).to_u32(), std.num.max((p.h.to_f64() * by).round().to_u64(), 1).to_u32())
+        let .Some(small) = (try image.resample(p, w, h, .Box)).ok() else { return g }
+        return Glance { w, h, pixels: std.mem.take(mut small.pixels), ..g }
+    }
+    match stuff {
+        .Paper if is_packed(end) => if ran("python3", ["-I", "-c", UNPACK.clone(), path.clone()], 10) is .Some(text) { g.lines = first_lines(text, 30) }
+        .Paper | .Code => if (try start_of(path, if end is "html" | "htm" { 60_000 } else { FIRST_BYTES })).ok() is .Some(bytes) {
+            for i in 0..bytes.len() { if bytes.byte(i) == 0 { return g } }
+            let text = std.text.from_utf8_lossy(bytes.view_of())
+            g.lines = first_lines(if end is "html" | "htm" { without_tags(text) } else { text }, 30)
+        }
+        .Sound => {
+            g.long = length_of(path)
+            if ran_bytes("ffmpeg", ["-nostdin", "-v", "error", "-t", "120", "-i", path.clone(), "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], 20) is .Some(pcm) { g.wave = waves_in(pcm, BARS) }
+        }
+        _ => {}
+    }
+    g
+}
+
+/// How long a sound or a film is, in seconds.
+priv fn length_of(path: str) -> u64 needs { std.sys.Process } {
+    let said = ran("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path.clone()], 10) ?? ""
+    std.num.max((try std.num.parse_f64(said.trim())).ok() ?? 0.0, 0.0).round().to_u64()
+}
+
+/// How loud each of `n` parts of a sound is, next to the loudest. `pcm` is one channel of 16 bits.
+fn waves_in(pcm: Vec<u8>, n: u64) -> Vec<f32> {
+    let all = pcm.len() / 2
+    if all < n { return Vec.new() }
+    let out: Vec<f32> = Vec.new()
+    let most: f32 = 0.0
+    for i in 0..n {
+        let (from, to) = (all * i / n, all * (i + 1) / n)
+        let sum: f64 = 0.0
+        for k in from..to {
+            let x = (pcm[2 * k].to_i64() + pcm[2 * k + 1].to_i64() * 256)
+            let y = (if x >= 32768 { x - 65536 } else { x }).to_f64() / 32768.0
+            sum += y * y
+        }
+        out.push(std.f64.sqrt(sum / std.num.max(to - from, 1).to_f64()).to_f32())
+        most = std.num.max(most, out[i])
+    }
+    if most > 0.0 { for x in mut out { x = x / most } }
+    out
+}
+
+/// Files of an office, which are archives with their words in them.
+priv fn is_packed(end: str) -> bool { end is "docx" | "odt" | "xlsx" | "ods" | "pptx" | "odp" | "epub" }
+
+const UNPACK: str = r#"import html, re, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+names = z.namelist()
+of = next((n for n in ("word/document.xml", "content.xml", "ppt/slides/slide1.xml", "xl/sharedStrings.xml") if n in names), None) or next(n for n in sorted(names) if n.endswith((".xhtml", ".html")))
+text = z.open(of).read(400000).decode("utf-8", "replace")
+text = re.sub(r"</(?:w:p|text:p|text:h|a:p|si|p|h[1-6])>", "\n", text)
+print(html.unescape(re.sub(r"<[^>]*>", "", text))[:4000])
+"#
+
+/// The words of a page of the web, one line for each piece of it.
+fn without_tags(page: str) -> str {
+    let out = ""
+    let rest = page.clone()
+    loop {
+        let from = (try rest.find("<")).ok() ?? break
+        out.push(std.text.join([w.clone() for w in rest[0..from].clone().replace("\n", " ").split(" ") if w.len() > 0], " "))
+        rest = rest[from..rest.len()].clone()
+        let low = rest[0..std.num.min(rest.len(), 9)].clone().lower()
+        // What is in these is for nobody to read.
+        let shut: str = if low.starts_with("<script") { "</script" } else if low.starts_with("<style") { "</style" } else if low.starts_with("<!--") { "-->" } else { ">" }
+        let to = (try rest.find(shut)).ok() ?? break
+        rest = rest[to + shut.len()..rest.len()].clone()
+        if shut.starts_with("</") { rest = rest[((try rest.find(">")).ok() ?? break) + 1..rest.len()].clone() }
+        let closes = low.starts_with("</")
+        let name = low[if closes { 2 } else { 1 }..low.len()].clone().split(">")[0].split(" ")[0].clone()
+        if !closes && name is "h1" | "title" { out.push("\n# ") } else if is_block(name) { out.push("\n") } else if out.len() > 0 && !closes && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") }
+        // A word may go on behind what is only a part of the line, or not.
+        if closes && !is_block(name) && rest.starts_with(" ") { out.push(" ") }
+    }
+    let text = out
+    for (word, sign) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&mdash;", "—"), ("&ndash;", "–"), ("&amp;", "&")] { text = text.replace(word, sign) }
+    text
+}
+
+/// Whether a line ends with such a part of a page.
+priv fn is_block(name: str) -> bool { name is "p" | "br" | "li" | "ul" | "ol" | "div" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "title" | "header" | "section" | "table" | "pre" | "body" | "article" }
+
+/// A path as an address that any program understands.
+fn address_of(path: str) -> str {
+    let out = "file://"
+    let hex = "0123456789ABCDEF"
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '.' || b == '_' || b == '-' || b == '~' { out.push(path[i..i + 1]) } else { out.push("%${hex[(b / 16).to_u64()..(b / 16).to_u64() + 1]}${hex[(b % 16).to_u64()..(b % 16).to_u64() + 1]}") }
+    }
+    out
 }
 
 /// What `pdfinfo` says about how many pages there are.

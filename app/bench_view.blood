@@ -2,7 +2,8 @@
 namespace khorne
 
 fn bench_id() -> ui.Id { inside().child("bench") }
-fn page_id() -> ui.Id { bench_id().child("body").child("page") }
+fn body_id() -> ui.Id { bench_id().child("body") }
+fn page_id() -> ui.Id { body_id().child("page") }
 fn leaf_field() -> ui.Id { bench_id().child("find").child("box").child("field") }
 
 /// The room left and right of what is written there.
@@ -13,16 +14,21 @@ const LEAN: f32 = 44.0
 fn bench(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.bench
     v.col("bench", ui.Box { w: .Fixed { pt: s.beside() }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }), pad: side(if k.loud { LEAN - PAGE_EDGE + 22.0 } else { 0.0 }, 0.0, 0.0, 0.0) }) { mut v =>
-        tabs(mut v, s, k)
+        if s.library.open { whence(mut v, s, k) } else { tabs(mut v, s, k) }
         handle(mut v, s)
         if b.has_doc() { title_bar(mut v, s, k) } else if b.side is .Files { finder(mut v, s, k) }
         v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if b.doc is .Some(d) { document(mut v, s, d, k) } else if b.reading.len() > 0 { waiting(mut v, k) } else if b.side is .Terminal { terminal_view(mut v, s, k) } else { strips(mut v, s, k) }
             if !(b.side is .Terminal) || b.has_doc() { scrollbar(mut v, s.page, k) }
         }
-        if b.has_doc() { v.on_input { move e => over_text(move e, s, true) } }
-        v.on_input { move e => browsed(e) }
+        v.on_input { move e => if s.is_covered() && e.kind is .Key { .. } { kept_away(e, s) } else if s.bench.has_doc() { over_text(move e, s, true) } else { browsed(e) } }
     }
+}
+
+/// The keys while nothing else is on the window: one goes back with them, and in the library from one thing to the next.
+priv fn kept_away(e: ui.InputEvent, s: State) -> ui.Reply<Msg> {
+    if e.kind is .Key { key: .Escape, .. } { return .Send(if s.library.open || s.bench.has_doc() { .Away } else { .Beside }) }
+    if s.library.open { along_the_wall(e, s) } else { .Pass }
 }
 
 /// How wide a page of it is.
@@ -39,12 +45,14 @@ fn browsed(e: ui.InputEvent) -> ui.Reply<Msg> {
 /// at its foot to the slab that sends a message.
 priv fn leaning(mut v: ui.View<Msg>, s: State, k: Ink) {
     let (h, foot) = (s.high(), std.num.min(s.foot_high, s.high()))
+    let paged = s.library.open || s.setup.is_some()
     let x = s.inner() - s.beside()
     placed(mut v, "print", x, s.cut().bar) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: s.beside() }, h: .Fixed { pt: h } }) { mut v => grain(mut v, s, s.beside(), h, 0.55) } }
     placed(mut v, "lean", x, s.cut().bar) { mut v =>
         v.canvas_static("edge", ui.Size { w: LEAN, h }) { mut c =>
             shape(mut c, [pt(-1.0, 0.0), pt(LEAN, 0.0), pt(0.0, h), pt(-1.0, h)], k.bg)
-            shape(mut c, [pt(-1.0, h - foot), pt(LEAN * foot / h, h - foot), pt(0.0, h), pt(-1.0, h)], k.red)
+            // Only below a chat is there something that sends a message.
+            if !paged { shape(mut c, [pt(-1.0, h - foot), pt(LEAN * foot / h, h - foot), pt(0.0, h), pt(-1.0, h)], k.red) }
         }
     }
     placed(mut v, "seam", x - 6.0, s.cut().bar) { mut v =>

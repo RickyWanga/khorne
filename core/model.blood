@@ -47,7 +47,79 @@ pub struct Chat {
     pub count: u64 = 0
     /// Until when it is kept in the lists although Hermes does not name it: it was only just begun.
     pub fresh: i64 = 0
+    /// Who is in it, if it is a group.
+    pub seats: Vec<Seat> = Vec.new()
 }
+
+// Groups
+
+/// What the place is called where groups are, beside the names of agents. No agent can be called that.
+pub const GROUPS: str = "@groups"
+/// How many agents a group has at least and at most.
+pub const LEAST_SEATS: u64 = 2
+pub const MOST_SEATS: u64 = 6
+
+/// How somebody in a group is doing, or how they have fared with what was said last.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Stance {
+    Idle
+    /// It is their turn soon.
+    Next
+    Working
+    /// They need somebody's leave.
+    Asking
+    Done
+    /// They had nothing to add.
+    Passed
+    Failed
+    Stopped
+    /// They cannot be reached.
+    Away
+}
+
+/// Somebody who is in a group.
+@derive(std.Eq, std.Show)
+pub struct Seat {
+    /// What the group knows them by, and what one calls them with to ask only them: `@scribe`.
+    pub id: str
+    pub handle: str
+    /// The agent, and its name. One that is lent by another computer is not `here`.
+    pub agent: str
+    pub title: str
+    pub here: bool = true
+    pub stance: Stance = .Idle
+    /// Since when they are at it, in seconds since 1970, and what they are doing it with.
+    pub since: i64 = 0
+    pub tool: str = ""
+}
+
+/// Who answers when nobody was named.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Answers {
+    Everyone
+    /// Whoever it is something for. Hermes asks a model who that is.
+    Fitting
+    /// One of them, who gives it to others.
+    Lead
+}
+
+/// What a group is, besides what is said in it.
+@derive(std.Eq, std.Show)
+pub struct Circle {
+    pub seats: Vec<Seat> = Vec.new()
+    pub purpose: str = ""
+    pub notes: str = ""
+    pub answers: Answers = .Everyone
+    /// By what the group knows whoever leads it.
+    pub lead: str = ""
+    /// How often they have gone round the table with what was said last, and how often they may. 0 while nobody is at work.
+    pub round: u64 = 0
+    pub rounds: u64 = 0
+    /// They have gone on for as long as they may without being asked.
+    pub paused: bool = false
+}
+
+pub fn Circle.seat(c: Circle, id: str) -> Option<u64> { c.seats.find_index(|s| s.id == id) }
 
 /// What a chat is called until it has a name.
 pub const UNNAMED: str = "New chat"
@@ -63,12 +135,13 @@ pub enum ToolState { Running, Done, Failed }
 pub enum Item {
     /// `at` is in seconds since 1970, 0 when unknown; `row` is its number in Hermes' store, 0 until it has one.
     User { text: str, at: i64 = 0, row: u64 = 0, pictures: Vec<str> = Vec.new() }
-    Agent { text: str, row: u64 = 0 }
+    /// `by` is who of a group it was, by what the group knows them by.
+    Agent { text: str, row: u64 = 0, by: str = "" }
     Thought { text: str }
     /// `files` are those it changed, `diff` is how.
-    Tool { id: str, name: str, about: str, state: ToolState, millis: u64, result: str, files: Vec<str> = Vec.new(), diff: str = "" }
+    Tool { id: str, name: str, about: str, state: ToolState, millis: u64, result: str, files: Vec<str> = Vec.new(), diff: str = "", by: str = "" }
     Note { text: str }
-    Trouble { text: str }
+    Trouble { text: str, by: str = "" }
     /// What a command answered. It is no part of the chat.
     Answer { command: str, text: str }
 }
@@ -115,6 +188,8 @@ pub struct Question {
     /// What it wants to run.
     pub command: str = ""
     pub choices: Vec<str> = Vec.new()
+    /// Who of a group asks.
+    pub by: str = ""
 }
 
 /// A chat as it is when it is opened.
@@ -134,6 +209,21 @@ pub struct Opening {
     pub provider: str = ""
     pub effort: str = ""
     pub folder: str = ""
+}
+
+/// A group as it is now. What was said is told as a whole each time; entries that were there keep their keys.
+@derive(std.Eq)
+pub struct Following {
+    pub chat: str
+    pub entries: Vec<Entry> = Vec.new()
+    /// There is more before the first one.
+    pub older: bool = false
+    pub running: bool = false
+    pub since: i64 = 0
+    /// What is going on, in a few words.
+    pub doing: str = ""
+    pub questions: Vec<Question> = Vec.new()
+    pub circle: Circle = Circle {}
 }
 
 /// One step of a turn, as it happens.
@@ -174,6 +264,11 @@ pub enum Event {
     /// What a chat that nobody has open waits for. None when it is a question that needs words.
     Wants { chat: str, question: Option<Question> }
     Opened(Opening)
+    Followed(Following)
+    /// This Hermes has no groups.
+    NoGroups
+    /// The agents that can be in a group; none when that is not known.
+    Seatable(Vec<str>)
     /// The page before the first item there was.
     Earlier { chat: str, items: Vec<Item>, older: Option<str> }
     Turn { chat: str, generation: u64, step: Step }
@@ -217,9 +312,9 @@ pub enum Order {
     Earlier { chat: str, older: str }
     /// The window looks at something else now. The chat goes on by itself.
     Leave { chat: str }
-    Say { chat: str, text: str, attached: bool, enclosed: Vec<Enclosed> = Vec.new() }
-    /// A new chat with its first message.
-    Begin { key: u64, text: str, fit: Fit = Fit {}, enclosed: Vec<Enclosed> = Vec.new() }
+    Say { chat: str, text: str, attached: bool, enclosed: Vec<Enclosed> = Vec.new(), spoken: bool = false }
+    /// A new chat with its first message. A group begins with those who are in it.
+    Begin { key: u64, text: str, fit: Fit = Fit {}, enclosed: Vec<Enclosed> = Vec.new(), spoken: bool = false, seats: Vec<Seat> = Vec.new(), title: str = "" }
     Change { chat: str, what: Change }
     Models
     Commands
@@ -231,6 +326,10 @@ pub enum Order {
     /// Answers a question of a chat that is not open.
     Settle { chat: str, question: str, choice: str }
     Pin { chat: str, on: bool }
+    /// Changes who is in a group, and what it is there for.
+    Arrange { chat: str, circle: Circle }
+    /// Lets those in a group go on for longer.
+    GoOn { chat: str }
     Portrait { name: str }
     /// Asks anew which agents there are.
     Agents

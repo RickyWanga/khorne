@@ -1,0 +1,397 @@
+/// Speaking instead of writing, and having answers read aloud. What is heard and said is up to `hermes.herald`; here it is
+/// decided what that means for the message being written, for the chat, and for a conversation in which nobody types.
+namespace khorne
+
+/// The calls are those of tools/ui-sound.c. 0 is the microphone, 1 the loudspeaker.
+shareable extern service Drum {
+    fn open(which: u64, rate: u64) -> u64 = "blood_ui_sound_open"
+    fn state(which: u64) -> u64 = "blood_ui_sound_state"
+    fn why(which: u64, mut out: [u8]) -> u64 = "blood_ui_sound_why"
+    fn take(mut out: [u8]) -> u64 = "blood_ui_sound_take"
+    fn give(pcm: [u8], last: u64) -> u64 = "blood_ui_sound_give"
+    fn close(which: u64) -> u64 = "blood_ui_sound_close"
+}
+
+pub layer Drums: hermes.Sound needs { Drum } {
+    fn open(ear: bool, rate: u64) { let _ = Drum.open(if ear { 0 } else { 1 }, rate) }
+    fn state(ear: bool) -> u64 { Drum.state(if ear { 0 } else { 1 }) }
+    fn why(ear: bool) -> str {
+        let out = std.buf.filled<u8>(200, 0u8)
+        let n = Drum.why(if ear { 0 } else { 1 }, mut std.buf.slice_mut<u8>(mut out, 0, 200))
+        std.text.from_utf8_lossy(std.buf.slice<u8>(out, 0, n))
+    }
+    fn take(mut into: std.bytes.Bytes) {
+        let out = std.buf.filled<u8>(32_000, 0u8)
+        loop {
+            let n = Drum.take(mut std.buf.slice_mut<u8>(mut out, 0, 32_000))
+            into.push_bytes(std.buf.slice<u8>(out, 0, n))
+            if n < 32_000 { break }
+        }
+    }
+    fn give(pcm: [u8], last: bool) -> u64 { Drum.give(pcm, if last { 1 } else { 0 }) }
+    fn close(ear: bool) { let _ = Drum.close(if ear { 0 } else { 1 }) }
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Tongue {
+    Idle
+    /// Somebody speaks, and it is heard.
+    Listening
+    /// What was said is being written down.
+    Writing
+    /// An answer is read aloud.
+    Reading
+}
+
+/// A conversation in which nobody types: what is said is sent, the answer is read, and then it listens again.
+pub struct Talk {
+    pub agent: str
+    /// Empty until the chat has a name.
+    pub chat: str
+    /// What was read of the answer so far, and whether all of it was handed over.
+    pub fed: str = ""
+    pub ended: bool = false
+    /// Something is under way with the agent: since `asked`, and it has `begun` once Hermes says so.
+    pub waits: bool = false
+    pub asked: i64 = 0
+    pub begun: bool = false
+    /// Questions it was told to look at.
+    pub told: Vec<str> = Vec.new()
+}
+
+pub struct Voice {
+    pub now: Tongue = .Idle
+    /// When that began, by the clock of the window.
+    pub since: u64 = 0
+    /// How loud it was, the newest last, and how many of these there ever were.
+    pub levels: Vec<f32> = Vec.new()
+    pub count: u64 = 0
+    /// Where the words belong that are heard: `agent/chat`, or `new`. For what is read it is where it was said.
+    pub at: str = ""
+    /// The message that is read: its name in the chat.
+    pub key: str = ""
+    /// It is sent as soon as it is written down.
+    pub send: bool = false
+    /// Nothing at all comes from the microphone.
+    pub deaf: bool = false
+    /// The key that began it is still held.
+    pub held: bool = false
+    pub pressed: u64 = 0
+    pub talk: Option<Talk> = .None
+}
+
+/// How many levels are kept: some more than fit on a window.
+const MOST_LEVELS: u64 = 400
+/// How long it may take until an answer begins, in seconds.
+const UNTIL_IT_BEGINS: i64 = 30
+/// How long the key is held by those who let go of it when they are done.
+const HELD: u64 = 600_000_000
+
+pub fn State.is_heard(s: State) -> bool { s.voice.now is .Listening | .Writing }
+
+/// Whether what is heard belongs to the message on the screen.
+pub fn State.is_dictated(s: State) -> bool { s.is_heard() && s.voice.talk.is_none() && s.voice.at == s.addressee() }
+
+/// Whether a message of the open chat is being read.
+pub fn State.is_read(s: State, key: str) -> bool { s.voice.now is .Reading && s.voice.key == key && s.voice.at == s.open_chat() }
+
+/// The folder of the agent a message would go to.
+priv fn State.home_of(s: State, agent: str) -> str { if s.desk.book.shelf(agent) is .Some(i) { s.desk.book.shelves[i].agent.home.clone() } else { "" } }
+
+priv fn State.partner(s: State) -> str {
+    let i = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
+    // A group hears with the ears of the first one in it, and speaks with that voice.
+    if i >= s.desk.book.agents() { i = 0; if s.group() is .Some(c) { for x in c.seats { if s.shelf_of(x) is .Some(n) { i = n; break } } } }
+    if i < s.desk.book.shelves.len() { s.desk.book.shelves[i].agent.name.clone() } else { "" }
+}
+
+priv fn State.becomes(mut s: State, now: Tongue) {
+    s.voice.now = now
+    s.voice.since = std.sync.wait_clock_ns()
+    s.voice.levels.clear()
+    s.voice.deaf = false
+}
+
+// Speaking instead of writing
+
+/// The button, or its key: begins, or says that this was all.
+fn State.speak(mut s: State, by_key: bool) {
+    let now = std.sync.wait_clock_ns()
+    let last = std.mem.replace(mut s.voice.pressed, now)
+    // A key that is held comes again and again.
+    if by_key && s.voice.held && now - last < 1_500_000_000 { return }
+    s.voice.held = by_key
+    match s.voice.now {
+        .Listening => return s.finish(false)
+        .Writing => return
+        _ => {}
+    }
+    if s.setup.is_some() || s.library.open || s.settings || s.palette.is_some() { return }
+    let agent = s.partner()
+    let home = s.home_of(agent)
+    if home.len() == 0 { return }
+    s.keep_composing()
+    s.becomes(.Listening)
+    s.voice.at = s.addressee()
+    s.voice.send = false
+    s.voice.key = ""
+    s.aim = .Writer
+    s.bids.push(.Listen { home, free: false })
+}
+
+/// The key is let go. Whoever has held it is done with that.
+fn State.let_up(mut s: State) {
+    if !s.voice.held { return }
+    s.voice.held = false
+    if s.voice.now is .Listening && s.voice.talk.is_none() && std.sync.wait_clock_ns() - s.voice.since > HELD { s.finish(false) }
+}
+
+/// That was all. With `send` it goes out as soon as it is written down.
+fn State.finish(mut s: State, send: bool) {
+    if !(s.voice.now is .Listening) { return }
+    s.voice.send = send
+    s.bids.push(.Enough)
+}
+
+/// Lets go of all of it: nobody listens anymore, and nothing is read. False when there was nothing of it.
+fn State.hush(mut s: State) -> bool {
+    if s.voice.now is .Idle && s.voice.talk.is_none() { return false }
+    if s.is_heard() { s.composing = Composing {} }
+    s.voice.talk = .None
+    s.becomes(.Idle)
+    s.voice.key = ""
+    s.bids.push(.Hush)
+    true
+}
+
+/// Puts what was said where the caret is, in the message it was meant for.
+priv fn State.put_down(mut s: State, text: str) {
+    if s.voice.at == s.addressee() {
+        s.composing = Composing {}
+        let (a, b) = s.draft.selection()
+        let words = hermes.fitted_in(s.draft.text[0..a].clone(), text, s.draft.text[b..s.draft.text.len()].clone())
+        s.draft.insert(words)
+        s.want_emoji(words)
+        return
+    }
+    // Somebody has gone somewhere else meanwhile.
+    let at = s.voice.at.clone()
+    let i = s.drafts.find_index(|d| d.0 == at) ?? s.drafts.len()
+    if i == s.drafts.len() { s.drafts.push((at, hermes.Draft.new(), Vec.new())) }
+    let before = s.drafts[i].1.text.clone()
+    s.drafts[i].1.go(.End, false)
+    s.drafts[i].1.insert(hermes.fitted_in(before, text, ""))
+}
+
+// Reading aloud
+
+/// Reads a message, or stops with that.
+fn State.aloud(mut s: State, key: str, text: str) {
+    let same = s.is_read(key)
+    let _ = s.hush()
+    if same { return }
+    let words = hermes.aloud(text)
+    let agent = s.partner()
+    let home = s.home_of(agent)
+    if words.len() == 0 || home.len() == 0 { return s.say_shortly("There is nothing to read in it") }
+    s.becomes(.Reading)
+    s.voice.key = key.clone()
+    s.voice.at = s.open_chat()
+    s.bids.push(.Read { home, text: words })
+    s.bids.push(.End)
+    s.epoch += 1
+}
+
+// Talking
+
+/// Begins to talk with the agent, or ends that.
+fn State.converse(mut s: State) {
+    if s.voice.talk.is_some() {
+        let _ = s.hush()
+        return
+    }
+    if s.setup.is_some() || s.library.open || s.settings || s.palette.is_some() || s.in_group() { return }
+    let _ = s.hush()
+    let _ = s.come_in()
+    if s.desk.thread.is_none() { s.desk.begin() }
+    let .Some(t) = s.desk.thread else { return }
+    // What it has said already is not read.
+    s.voice.talk = .Some(Talk { agent: t.agent.clone(), chat: t.chat.clone(), fed: if t.running { last_answer(t) } else { "" }, waits: t.running, asked: s.desk.time, begun: is_at_it(t) })
+    s.aim = .Writer
+    s.listen_on()
+}
+
+priv fn State.listen_on(mut s: State) {
+    let .Some(k) = s.voice.talk else { return }
+    let home = s.home_of(k.agent)
+    s.becomes(.Listening)
+    s.voice.at = "${k.agent}/${k.chat}"
+    s.bids.push(.Listen { home, free: true })
+}
+
+/// Whoever is read to has heard enough, or has thought of something.
+fn State.break_in(mut s: State) {
+    if s.voice.talk.is_none() { return }
+    if s.voice.now is .Listening { return s.finish(false) }
+    if s.voice.now is .Writing { return }
+    s.with_talk { mut k =>
+        k.ended = true
+        k.waits = false
+    }
+    s.bids.push(.Hush)
+    s.listen_on()
+}
+
+priv fn State.with_talk(mut s: State, change: |mut Talk| -> ()) {
+    let .Some(k) = std.mem.take(mut s.voice.talk) else { return }
+    change(mut k)
+    s.voice.talk = .Some(move k)
+}
+
+/// Sends what was said in a conversation. Without words it goes on listening.
+priv fn State.reply_with(mut s: State, text: str) {
+    if hermes.is_farewell(text) {
+        let _ = s.hush()
+        return s.say_shortly("Until next time")
+    }
+    if text.len() == 0 { return s.listen_on() }
+    s.desk.spoken = true
+    if !s.desk.say(text) {
+        s.desk.spoken = false
+        s.draft.set(text)
+        let _ = s.hush()
+        return
+    }
+    s.follow = true
+    s.becomes(.Idle)
+    let now = s.desk.time
+    s.with_talk { mut k =>
+        k.fed = ""
+        k.ended = false
+        k.waits = true
+        k.asked = now
+        k.begun = false
+    }
+}
+
+/// What the agent has said to the last message, as far as it stands there.
+priv fn last_answer(t: hermes.Thread) -> str {
+    let out: Vec<str> = Vec.new()
+    for e in t.entries { match e.item {
+        .User { .. } => out.clear()
+        .Agent { text, .. } if text.trim_view().len() > 0 => out.push(text.clone())
+        _ => {}
+    } }
+    std.text.join(out, "\n\n")
+}
+
+/// Whether Hermes has begun with what was said last.
+priv fn is_at_it(t: hermes.Thread) -> bool { t.running && t.doing != "Sending" }
+
+/// Whether it was not sent, or something went wrong with it.
+priv fn has_failed(t: hermes.Thread) -> bool { t.problem.len() > 0 || t.entries.len() > 0 && t.entries[t.entries.len() - 1].item is .Trouble { .. } }
+
+/// What of `all` comes after `read`, which is how it begins. Read anew it may have other blanks than while it was written.
+fn what_is_left(all: str, read: str) -> str {
+    let (i, k): (u64, u64) = (0, 0)
+    let blank: fn(u8) -> bool = { b => b is ' ' | '\n' | '\t' }
+    while k < read.len() {
+        if blank(read.byte(k)) { k += 1; continue }
+        while i < all.len() && blank(all.byte(i)) { i += 1 }
+        if i >= all.len() || all.byte(i) != read.byte(k) { return "" }
+        i += 1
+        k += 1
+    }
+    all[i..all.len()].clone()
+}
+
+/// Goes on with a conversation: reads what has come, as soon as a sentence of it is whole. To be called before drawing.
+fn State.go_on_talking(mut s: State) {
+    let (agent, chat_, fed, told, over): (str, str, str, Vec<str>, bool) = if s.voice.talk is .Some(k) { (k.agent.clone(), k.chat.clone(), k.fed.clone(), k.told.clone(), !k.waits || k.ended) } else { return }
+    // Whoever goes to another chat does not talk in this one anymore.
+    let (chat, running, begun, failed, all, asks, question): (str, bool, bool, bool, str, Vec<str>, str) = if s.desk.thread is .Some(t) && t.agent == agent && (chat_.len() == 0 || t.chat == chat_) {
+        let asks = [q.id.clone() for q in t.questions if !told.contains(q.id)]
+        (t.chat.clone(), t.running, is_at_it(t), has_failed(t), last_answer(t), asks, if t.questions.len() == 0 { "" } else if t.questions[0].approval { "I need your leave for something. Have a look." } else { t.questions[0].text.clone() })
+    } else {
+        let _ = s.hush()
+        return
+    }
+    if chat_ != chat { s.with_talk { mut k => k.chat = chat.clone() } }
+    if over { return }
+    if begun { s.with_talk { mut k => k.begun = true } }
+    // A chat that was only just read anew, as after a connection was lost, may say that nothing is going on: it has not begun yet.
+    if !running && !failed && all.len() == 0 && s.voice.talk is .Some(k) && !k.begun && s.desk.time - k.asked < UNTIL_IT_BEGINS { return }
+    let new = what_is_left(all, fed)
+    let whole = if running { hermes.whole_sentences(new).0 } else { new }
+    let said = hermes.aloud(whole)
+    // It cannot go on before somebody has looked at it.
+    let extra = if asks.len() > 0 { question } else { "" }
+    if said.len() > 0 || extra.len() > 0 {
+        let words = "$said${if said.len() > 0 && extra.len() > 0 { "\n" } else { "" }}$extra\n"
+        if s.voice.now is .Reading { s.bids.push(.More { text: words }) } else {
+            s.becomes(.Reading)
+            s.voice.key = ""
+            s.voice.at = "$agent/$chat"
+            s.bids.push(.Read { home: s.home_of(agent), text: words })
+        }
+    }
+    s.with_talk { mut k =>
+        k.fed.push(whole)
+        for a in asks { k.told.push(a.clone()) }
+        if !running { k.ended = true }
+    }
+    if running { return }
+    if s.voice.now is .Reading { s.bids.push(.End) } else {
+        s.with_talk { mut k => k.waits = false }
+        s.listen_on()
+    }
+}
+
+// What it tells
+
+fn State.hear_herald(mut s: State, t: hermes.Told) {
+    match t {
+        .Hearing { levels } | .Reading { levels } => {
+            // What was still on its way when it was hushed.
+            if s.voice.now is .Idle | .Writing { return }
+            for l in levels { s.voice.levels.push(l) }
+            s.voice.count += levels.len()
+            if s.voice.levels.len() > MOST_LEVELS { s.voice.levels.drop_front(s.voice.levels.len() - MOST_LEVELS) }
+        }
+        .Deaf => s.voice.deaf = s.voice.now is .Listening
+        .Words { text } => if s.is_heard() {
+            // It stands where it will be, as what an input method puts together does.
+            if s.is_dictated() || s.voice.talk.is_some() { s.composing = Composing { text: hermes.fitted_in(s.draft.text[0..s.draft.caret].clone(), text, ""), caret: 0 } }
+            s.composing.caret = s.composing.text.len()
+        }
+        .Writing => if s.voice.now is .Listening { s.becomes(.Writing) }
+        .Heard { text } => {
+            if !s.is_heard() { return }
+            let send = s.voice.send
+            s.composing = Composing {}
+            if s.voice.talk.is_some() { return s.reply_with(text) }
+            s.becomes(.Idle)
+            if text.len() == 0 { return s.say_shortly("Nothing was understood") }
+            s.put_down(text)
+            if send && s.voice.at == s.addressee() { s.on(.Submit) }
+        }
+        .Silent => if s.voice.now is .Reading {
+            s.becomes(.Idle)
+            s.voice.key = ""
+            s.epoch += 1
+            if s.voice.talk is .Some(k) && k.ended {
+                s.with_talk { mut k => k.waits = false }
+                s.listen_on()
+            }
+        }
+        .Broken { why } => {
+            if s.voice.now is .Idle { return }
+            if s.is_heard() { s.composing = Composing {} }
+            s.voice.talk = .None
+            s.becomes(.Idle)
+            s.voice.key = ""
+            s.epoch += 1
+            s.desk.notice = why.clone()
+        }
+    }
+}

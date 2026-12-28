@@ -1,0 +1,457 @@
+/// The library: everything the agents have ever made, hung up on a wall, the newest first. What was made is found, and where it
+/// hangs is decided, in core/trove.blood; here is what of it is looked at. It is drawn in library_view.blood.
+namespace khorne
+
+/// How something looks from afar.
+pub struct Glimpse {
+    pub path: str
+    pub id: ui.ImageId = ui.ImageId.none()
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub lines: Vec<str> = Vec.new()
+    pub tones: Vec<Vec<syntax.Span>> = Vec.new()
+    pub wave: Vec<f32> = Vec.new()
+    pub long: u64 = 0
+    /// When its file was changed for the last time, and when it was last in sight.
+    changed: i64 = 0
+    seen: u64 = 0
+}
+
+/// How far somebody has looked through what an agent has said.
+struct Searched {
+    agent: str
+    newest: u64 = 0
+    busy: bool = false
+    /// How many things are not where they were anymore, and why nothing could be found out.
+    gone: u64 = 0
+    why: str = ""
+    /// What the agent's chats looked like then: when something was last said, and how much. And when that was, by the clock of
+    /// the window.
+    last: i64 = 0
+    said: u64 = 0
+    at: u64 = 0
+}
+
+pub struct Library {
+    pub open: bool = false
+    pub things: Vec<hermes.Thing> = Vec.new()
+    searched: Vec<Searched> = Vec.new()
+    pub sight: hermes.Sight = hermes.Sight {}
+    pub planks: Vec<hermes.Plank> = Vec.new()
+    /// How many there are of each of `hermes.STUFFS`, and of all of them, whatever kind is looked at.
+    pub counts: Vec<u64> = Vec.new()
+    pub all: u64 = 0
+    pub list: ui.VList = empty_list()
+    pub eased: f32 = 0.0
+    /// What was picked: whose it is, and its path. It is to stay in sight when the wall is hung anew.
+    pub pick: Option<(str, str)> = .None
+    priv chase: u64 = 0
+    pub glimpses: Vec<Glimpse> = Vec.new()
+    /// Files that are being looked at from afar, and when they were changed.
+    priv asked: Vec<(str, i64)> = Vec.new()
+    /// What the wall was hung for, and what somebody wanted to see then.
+    priv of: str = ""
+    priv wanted: hermes.Sight = hermes.Sight {}
+    /// Goes up when other things are there.
+    priv rev: u64 = 0
+    /// How often it was opened or left, and how often it was looked at.
+    priv turn: u64 = 0
+    priv looks: u64 = 0
+    /// What hangs in the first row that is seen, and how far below the top.
+    priv anchor: Option<(str, str, i64)> = .None
+    /// What stood beside the chat before.
+    priv was_open: bool = false
+    priv was_shown: str = ""
+}
+
+/// How high a row of things is with their names, and the name of a day. Both are the same in either look.
+const HUNG: f32 = hermes.HUNG_H + 57.0
+const DAY_HIGH: f32 = 56.0
+/// The room left and right of the wall.
+const WALL_EDGE: f32 = 36.0
+/// How many files are looked at from afar at once, and how many of these looks are kept.
+const MOST_ASKED: u64 = 9
+const MOST_GLIMPSES: u64 = 160
+/// Something may be made at any time. It is not looked for more often than this, in nanoseconds.
+const LOOK_AGAIN: u64 = 2_500_000_000
+/// For how many looks at it something picked is kept in sight while everything around it finds its place.
+const CHASE: u64 = 14
+/// How long pictures are kept for whoever comes back, in milliseconds.
+const KEEP_GLIMPSES: i64 = 90_000
+
+fn State.wall_w(s: State) -> f32 { s.talk() - 2.0 * WALL_EDGE }
+
+/// Which of all things that is.
+fn Library.find(l: Library, agent: str, path: str) -> Option<u64> { l.things.find_index(|t| t.path == path && t.agent == agent) }
+
+fn Library.glimpse(l: Library, path: str) -> Option<u64> { l.glimpses.find_index(|g| g.path == path) }
+
+/// Somebody is still looking through what was said.
+fn Library.is_busy(l: Library) -> bool { l.searched.any(|x| x.busy) }
+
+// Coming and going
+
+/// Opens it. With an agent it shows what that one has made.
+fn State.open_library(mut s: State, agent: Option<str>) {
+    if s.desk.book.shelves.len() == 0 { return }
+    if agent is .Some(name) { s.library.sight = hermes.Sight { agent: name.clone() } }
+    if s.library.open { return s.aim = .Sieve }
+    s.close_setup()
+    s.sit()
+    s.keep_composing()
+    // Whoever was speaking is done with that; nobody would see what became of it here.
+    if s.voice.talk.is_some() { let _ = s.hush() } else { s.finish(false) }
+    s.library.open = true
+    s.library.turn += 1
+    s.library.was_open = s.bench.open
+    s.library.was_shown = if s.bench.has_doc() { s.bench.path() } else { "" }
+    if s.bench.has_doc() { s.bench.close() }
+    s.bench.open = false
+    s.drawer = false
+    s.peek = .None
+    s.poised = .None
+    s.gather(true)
+    s.aim = .Sieve
+}
+
+/// Leaves it, for where one was before.
+fn State.close_library(mut s: State) {
+    if !s.library.open { return }
+    if s.bench.has_doc() { s.bench.close() }
+    let (open, path) = (s.library.was_open, s.library.was_shown.clone())
+    s.bench.open = open
+    if open && path.len() > 0 { s.bench.look(path, "") }
+    s.library.open = false
+    s.library.turn += 1
+    s.later.push((KEEP_GLIMPSES, .Unlearn { turn: s.library.turn }))
+    s.aim = .Writer
+}
+
+/// Leaves whatever stands in the place of a chat.
+fn State.leave_pages(mut s: State) {
+    s.table = .None
+    s.close_library()
+    s.close_setup()
+}
+
+/// Lets go of all pictures once nobody has come back for a while.
+fn State.unlearn(mut s: State, turn: u64) {
+    if s.library.open || s.library.turn != turn { return }
+    for g in std.mem.take(mut s.library.glimpses) { if !g.id.is_none() { s.unhung.push(g.id) } }
+}
+
+/// One step back: what is looked at closely is put away, then what was looked for, and in the end the library.
+fn State.step_back_there(mut s: State) {
+    if s.bench.open { return s.lay_by() }
+    if s.library.sight.query.len() > 0 { return s.rummage("") }
+    if s.was is .Wall && s.library.pick.is_some() {
+        s.library.pick = .None
+        s.aim = .Sieve
+        return
+    }
+    s.close_library()
+}
+
+/// Puts away what is looked at closely. It stays picked.
+fn State.lay_by(mut s: State) {
+    if s.bench.has_doc() { s.bench.close() }
+    s.bench.open = false
+    s.library.chase = CHASE
+    s.aim = .Wall
+}
+
+// What was made
+
+/// What can be seen of an agent's chats from here: when something was last said, and how much.
+priv fn mark_of_chats(x: hermes.Shelf) -> (i64, u64) {
+    let (last, n): (i64, u64) = (0, 0)
+    for c in x.chats {
+        last = std.num.max(last, c.at)
+        n += c.count + 1
+    }
+    (last, n)
+}
+
+/// Looks for what was made since the last time, or for all of it `anew`.
+fn State.gather(mut s: State, anew: bool) {
+    let now = std.sync.wait_clock_ns()
+    for x in s.desk.book.shelves {
+        if x.agent.home.len() == 0 { continue }
+        let i = s.library.searched.find_index(|y| y.agent == x.agent.name) ?? {
+            s.library.searched.push(Searched { agent: x.agent.name.clone() })
+            s.library.searched.len() - 1
+        }
+        let y = s.library.searched[i].clone()
+        if y.busy { continue }
+        let (last, said) = mark_of_chats(x)
+        s.library.searched[i] = Searched { busy: true, last, said, at: now, ..y.clone() }
+        s.bench.errands.push(.Gather { agent: x.agent.name.clone(), home: x.agent.home.clone(), since: if anew { 0 } else { y.newest } })
+    }
+}
+
+/// Looks again for what agents have made of whom something is heard meanwhile.
+priv fn State.look_again(mut s: State) {
+    let now = std.sync.wait_clock_ns()
+    let new = false
+    for x in s.desk.book.shelves {
+        let .Some(i) = s.library.searched.find_index(|y| y.agent == x.agent.name) else {
+            new = new || x.agent.home.len() > 0
+            continue
+        }
+        let y = s.library.searched[i].clone()
+        let (last, said) = mark_of_chats(x)
+        if y.busy || now - y.at < LOOK_AGAIN || (y.last == last && y.said == said) { continue }
+        s.library.searched[i] = Searched { busy: true, last, said, at: now, ..y.clone() }
+        s.bench.errands.push(.Gather { agent: x.agent.name.clone(), home: x.agent.home.clone(), since: y.newest })
+    }
+    // Somebody who was not there when it was opened.
+    if new { s.gather(false) }
+}
+
+/// Takes what an agent has made: all of it, or what is new.
+fn State.hear_haul(mut s: State, h: hermes.Haul, whole: bool) {
+    let .Some(i) = s.library.searched.find_index(|y| y.agent == h.agent) else { return }
+    let y = s.library.searched[i].clone()
+    s.library.searched[i] = Searched { busy: false, why: h.why.clone(), gone: if whole { h.gone } else { y.gone + h.gone }, newest: std.num.max(y.newest, h.newest), ..y }
+    if h.why.len() > 0 || !whole && h.things.len() == 0 { return }
+    let here: Set<str> = Set.new()
+    for t in h.things { let _ = here.insert(t.path.clone()) }
+    s.library.things.retain(|t| t.agent != h.agent || !whole && !here.contains(t.path))
+    for t in h.things { s.library.things.push(t.clone()) }
+    s.library.things.sort_by { (a: hermes.Thing, b: hermes.Thing) -> Ordering => b.at.cmp(a.at) }
+    s.library.rev += 1
+    if s.palette.is_some() { s.find_again() }
+}
+
+/// Keeps how something looks, and says which picture is not needed anymore. `id` is its picture, if it has one.
+fn State.keep_glimpse(mut s: State, g: hermes.Glance, id: ui.ImageId) -> Vec<ui.ImageId> {
+    let gone: Vec<ui.ImageId> = Vec.new()
+    let changed = if s.library.asked.find_index(|a| a.0 == g.path) is .Some(i) { s.library.asked[i].1 } else { 0 }
+    s.library.asked.retain(|a| a.0 != g.path)
+    if s.library.glimpse(g.path) is .Some(i) {
+        if !s.library.glimpses[i].id.is_none() { gone.push(s.library.glimpses[i].id) }
+        let _ = (try s.library.glimpses.remove(i)).ok()
+    }
+    let x = Glimpse { path: g.path.clone(), id, w: g.w.to_f32(), h: g.h.to_f32(), lines: g.lines.clone(), wave: g.wave.clone(), long: g.long, changed, seen: s.library.looks }
+    let lang = hermes.kind_of(g.path).1
+    if lang.len() > 0 && x.lines.len() > 0 && !(hermes.ending(g.path) is "html" | "htm") {
+        let lexer = syntax.start(lang)
+        for l in x.lines {
+            let spans: Vec<syntax.Span> = Vec.new()
+            syntax.lex_line(mut lexer, l, mut spans)
+            x.tones.push(spans)
+        }
+    }
+    s.library.glimpses.push(move x)
+    // The one that was not seen for the longest goes.
+    if s.library.glimpses.len() > MOST_GLIMPSES {
+        let old: u64 = 0
+        for i in 1..s.library.glimpses.len() { if s.library.glimpses[i].seen < s.library.glimpses[old].seen { old = i } }
+        if !s.library.glimpses[old].id.is_none() { gone.push(s.library.glimpses[old].id) }
+        let _ = (try s.library.glimpses.remove(old)).ok()
+    }
+    s.epoch += 1
+    gone
+}
+
+/// Asks how the things look that are in sight, and those a little further down.
+priv fn State.want_glimpses(mut s: State) {
+    let at = s.library.list.shown()
+    let high = std.num.clamp((2.0 * hermes.HUNG_H * std.num.max(s.dots, 1.0) / 1.7).to_u64(), 180, 440)
+    s.library.looks += 1
+    for n in at.first..std.num.min(at.end + 3, s.library.planks.len()) {
+        let .Row { all } = s.library.planks[n].clone() else { continue }
+        for h in all {
+            if h.at >= s.library.things.len() { continue }
+            let t = s.library.things[h.at].clone()
+            if t.stuff is .Link | .Other { continue }
+            if s.library.glimpse(t.path) is .Some(i) {
+                s.library.glimpses[i].seen = s.library.looks
+                // It has changed since.
+                if s.library.glimpses[i].changed == t.changed || t.changed == 0 { continue }
+            }
+            if s.library.asked.len() >= MOST_ASKED { return }
+            if s.library.asked.any(|a| a.0 == t.path) { continue }
+            s.library.asked.push((t.path.clone(), t.changed))
+            s.bench.errands.push(.Glance { path: t.path.clone(), stuff: t.stuff, high })
+        }
+    }
+}
+
+// The wall
+
+/// Brings the wall in line with what is there and what somebody wants to see of it. To be called before drawing.
+fn State.arrange_library(mut s: State) {
+    if !s.library.open { return }
+    s.look_again()
+    let w = s.wall_w()
+    // Behind something that takes all the room it stays as it was.
+    if w > 0.0 {
+        let day = s.desk.book.now / hermes.DAY
+        let of = "${w.round().to_i64()}/$day/${s.library.rev}"
+        if of != s.library.of || s.library.sight != s.library.wanted { s.hang_up(w, of) }
+        // What is above the wall finds its height only as it is drawn.
+        if s.library.chase > 0 {
+            s.library.chase -= 1
+            s.bring_in_sight()
+        }
+        s.library.anchor = s.library.at_top()
+    }
+    s.want_glimpses()
+}
+
+priv fn State.hang_up(mut s: State, w: f32, of: str) {
+    // What is at the top stays there when only something came in or the window has another size.
+    let held: Option<(str, str, i64)> = if s.library.sight == s.library.wanted { s.library.anchor.clone() } else { .None }
+    s.library.wanted = s.library.sight.clone()
+    s.library.of = of.clone()
+    let kinds = hermes.Sight { stuff: .None, ..s.library.sight.clone() }
+    s.library.counts = [0u64 for _ in 0..hermes.STUFFS.len()]
+    s.library.all = 0
+    for t in s.library.things {
+        if !kinds.takes(t) { continue }
+        s.library.all += 1
+        for i in 0..hermes.STUFFS.len() { if hermes.alike(hermes.STUFFS[i].0, t.stuff) { s.library.counts[i] += 1 } }
+    }
+    s.library.planks = hermes.hung_up(s.library.things, s.library.sight, w, s.desk.book.now)
+    let heights = [ui.engine.units(if p is .Day { .. } { DAY_HIGH } else { HUNG }) for p in s.library.planks]
+    // At the end is what cannot be shown.
+    heights.push(ui.engine.units(90.0))
+    let view = s.library.list.view
+    s.library.list = ui.VList.from(heights.len() + 8, 0, heights, [false for _ in heights], 600.0, 300.0)
+    s.library.list.view = view
+    let to: i64 = 0
+    if held is .Some((agent, path, below)) && s.library.plank_of(agent, path) is .Some(n) { to = s.library.list.rows.top(n) - below }
+    let _ = s.library.list.scroll_to(to)
+    if s.library.pick is .Some((agent, path)) && s.library.plank_of(agent, path).is_none() { s.library.pick = .None }
+    s.epoch += 1
+}
+
+priv fn Library.at_top(l: Library) -> Option<(str, str, i64)> {
+    let top = l.list.offset()
+    if top <= 0 || top >= l.list.rows.total() { return .None }
+    for n in l.list.rows.seek(top).row..l.planks.len() {
+        if l.planks[n] is .Row { all } && all[0].at < l.things.len() { return .Some((l.things[all[0].at].agent.clone(), l.things[all[0].at].path.clone(), l.list.rows.top(n) - top)) }
+    }
+    .None
+}
+
+/// Which row something hangs in.
+fn Library.plank_of(l: Library, agent: str, path: str) -> Option<u64> {
+    let .Some(at) = l.find(agent, path) else { return .None }
+    l.planks.find_index(|p| p is .Row { all } && all.any(|h| h.at == at))
+}
+
+// Looking around
+
+/// Looks for words.
+fn State.rummage(mut s: State, text: str) { s.library.sight = hermes.Sight { query: text.clone(), spread: Vec.new(), ..s.library.sight.clone() } }
+
+/// Shows only one kind of thing, or all of them once more.
+fn State.sort_out(mut s: State, stuff: Option<hermes.Stuff>) { s.library.sight = hermes.Sight { stuff: if stuff == s.library.sight.stuff { .None } else { stuff }, spread: Vec.new(), ..s.library.sight.clone() } }
+
+/// Shows only what one agent has made; all of them for an empty name.
+fn State.sort_by_maker(mut s: State, agent: str) { s.library.sight = hermes.Sight { agent: if agent == s.library.sight.agent { "" } else { agent.clone() }, spread: Vec.new(), ..s.library.sight.clone() } }
+
+/// Moves the wall. With `ease` it glides there.
+fn State.stroll(mut s: State, by: f32, ease: bool) {
+    s.library.chase = 0
+    let was = s.library.list.offset()
+    let _ = s.library.list.scroll_by(by)
+    if ease { s.library.eased += points(s.library.list.offset() - was) }
+}
+
+/// Spreads a pile out where it lies, or puts it together again.
+fn State.spread_out(mut s: State, pile: str) {
+    let was = points(s.library.list.offset())
+    if s.library.sight.spread.contains(pile) { s.library.sight.spread.retain(|p| p != pile) } else { s.library.sight.spread.push(pile.clone()) }
+    // It is the same wall with more on it.
+    s.library.wanted = s.library.sight.clone()
+    s.library.of = ""
+    s.arrange_library()
+    if was <= 0.0 { let _ = s.library.list.scroll_to(0) }
+}
+
+/// Picks what hangs beside, above or below what is picked now. What is looked at closely changes with it.
+fn State.walk(mut s: State, dx: i64, dy: i64) {
+    let from: Option<u64> = if s.library.pick is .Some((agent, path)) { s.library.find(agent, path) } else { .None }
+    // Above the first row is where one writes what is looked for.
+    if dy < 0 && (from.is_none() || hermes.walked(s.library.planks, from, dx, dy) == from) && !s.bench.open {
+        s.library.pick = .None
+        s.aim = .Sieve
+        return
+    }
+    // One begins where one is.
+    let first = if from.is_none() && s.library.at_top() is .Some((agent, path, _)) { s.library.find(agent, path) } else { hermes.walked(s.library.planks, from, dx, dy) }
+    let .Some(to) = first else { return }
+    let t = s.library.things[to].clone()
+    s.library.pick = .Some((t.agent.clone(), t.path.clone()))
+    s.aim = .Wall
+    s.bring_in_sight()
+    if s.bench.open && !(t.stuff is .Link) && s.bench.path() != t.path { s.bench.look(t.path, "") }
+}
+
+/// Moves the wall until what is picked is in sight, with the name of its day when that is right above it.
+fn State.bring_in_sight(mut s: State) {
+    let .Some((agent, path)) = s.library.pick.clone() else { return }
+    let .Some(n) = s.library.plank_of(agent, path) else { return }
+    let rows = s.library.list.rows.clone()
+    let was = s.library.list.offset()
+    let top = if n > 0 && s.library.planks[n - 1] is .Day { .. } { rows.top(n - 1) } else { rows.top(n) }
+    if top < was { let _ = s.library.list.scroll_to(top) } else if rows.top(n) + rows.height(n) > was + s.library.list.view { let _ = s.library.list.scroll_to(rows.top(n) + rows.height(n) - s.library.list.view) }
+    let by = points(s.library.list.offset() - was)
+    if std.f32.abs(by) < 1200.0 { s.library.eased += by }
+}
+
+/// Looks at something closely. A page of the web is opened where such pages are looked at.
+fn State.regard(mut s: State, agent: str, path: str) {
+    let .Some(i) = s.library.find(agent, path) else { return }
+    let t = s.library.things[i].clone()
+    s.library.pick = .Some((agent.clone(), path.clone()))
+    s.aim = .Wall
+    if t.stuff is .Link | .Film { return s.bench.errands.push(.Launch { path: t.path.clone() }) }
+    // Once more on the same one puts it away.
+    if s.bench.open && s.bench.path() == t.path { return s.lay_by() }
+    s.bench.look(t.path, "")
+    s.library.chase = CHASE
+    s.bring_in_sight()
+}
+
+/// The same for what is picked, or for the first thing there is.
+fn State.regard_pick(mut s: State) {
+    if s.library.pick.is_none() { s.library.pick = if hermes.walked(s.library.planks, .None, 0, 0) is .Some(i) { .Some((s.library.things[i].agent.clone(), s.library.things[i].path.clone())) } else { .None } }
+    if s.library.pick.clone() is .Some((agent, path)) { s.regard(agent, path) }
+}
+
+/// Shows one thing that was found by its name.
+fn State.look_up(mut s: State, agent: str, path: str) {
+    let link = if s.library.find(agent, path) is .Some(i) { s.library.things[i].stuff is .Link } else { return }
+    if link { return s.bench.errands.push(.Launch { path: path.clone() }) }
+    s.open_library(.None)
+    s.library.sight = hermes.Sight {}
+    s.arrange_library()
+    s.regard(agent, path)
+}
+
+/// The chat something was made in, if that is in the lists.
+fn State.chat_of(s: State, t: hermes.Thing) -> Option<hermes.Who> {
+    let at = s.desk.book.find(t.agent, t.chat) ?? s.desk.book.find(t.agent, t.owner) ?? return .None
+    .Some(s.desk.book.who(at))
+}
+
+/// Goes to where it was made.
+fn State.whence(mut s: State, agent: str, path: str) {
+    let .Some(i) = s.library.find(agent, path) else { return }
+    let t = s.library.things[i].clone()
+    let .Some(who) = s.chat_of(t) else { return }
+    s.close_library()
+    s.act(.Read { who, row: t.row })
+}
+
+/// Begins a message about it, to whoever has made it.
+fn State.speak_of(mut s: State, agent: str, path: str) {
+    let .Some(shelf) = s.desk.book.shelf(agent) else { return }
+    s.close_library()
+    s.on(.Greet { shelf })
+    s.take_files([path.clone()])
+}

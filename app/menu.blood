@@ -3,7 +3,7 @@ namespace khorne
 
 /// What a menu is about. What is in it is found when it is drawn.
 @derive(std.Eq)
-pub enum About { Chat { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 } }
+pub enum About { Chat { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 }, Thing { agent: str, path: str }, Answers }
 
 @derive(std.Eq)
 pub struct Menu { pub about: About, pub x: f32, pub y: f32, pub pick: u64 = NONE }
@@ -35,6 +35,12 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
         .Chat { who } => {
             let .Some(at) = s.desk.book.at(who) else { return Vec.new() }
             let c = s.desk.book.chat(at)
+            if who.agent == hermes.GROUPS {
+                let out: Vec<Choice> = [Choice { text: "Rename…", icon: .Some(.Pen), msg: .Doubt { what: .Some(.Rename { who: who.clone(), title: c.title.clone() }) } }]
+                if s.desk.current() == .Some(at) { out.push(Choice { text: "Who is in it, and what for…", icon: .Some(.Table), msg: .Table }) }
+                out.push(Choice { text: "End this group…", icon: .Some(.Bin), bad: true, msg: .EndGroup { who: who.clone() } })
+                return out
+            }
             [
                 Choice { text: "Rename…", icon: .Some(.Pen), msg: .Doubt { what: .Some(.Rename { who: who.clone(), title: c.title.clone() }) } }
                 Choice { text: if c.pinned { "Unpin" } else { "Pin" }, icon: .Some(.Pin), msg: .Pin { who: who.clone() } }
@@ -46,12 +52,34 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
         // What can be done with an agent as a whole.
         .Agent { shelf } => [
             Choice { text: "New chat", icon: .Some(.Pen), msg: .Greet { shelf } }
+            Choice { text: "What it has made", icon: .Some(.Books), msg: .MadeBy { agent: s.desk.book.shelves[shelf].agent.name.clone() } }
             Choice { text: "Skills and setup", icon: .Some(.Gear), msg: .Arm { shelf } }
             Choice { text: "New agent…", icon: .Some(.Plus), msg: .Birth }
         ]
+        .Thing { agent, path } => {
+            let .Some(i) = s.library.find(agent, path) else { return Vec.new() }
+            let t = s.library.things[i]
+            let link = t.stuff is .Link
+            let who = if s.desk.book.shelf(agent) is .Some(n) { hermes.short_name(s.desk.book.shelves[n].agent.title) } else { "" }
+            let out: Vec<Choice> = Vec.new()
+            if s.chat_of(t).is_some() { out.push(Choice { text: "Go to where it was made", icon: .Some(.Go), msg: .Whence { agent: agent.clone(), path: path.clone() } }) }
+            if who.len() > 0 { out.push(Choice { text: "Ask $who about it", icon: .Some(.Pen), msg: .SpeakOf { agent: agent.clone(), path: path.clone() } }) }
+            out.push(Choice { text: if link { "Open in the browser" } else { "Open with another program" }, icon: .Some(.Jump), msg: .Launch { path: path.clone() } })
+            if !link { out.push(Choice { text: "Show it in its folder", icon: .Some(.Folder), msg: .Reveal { path: path.clone() } }) }
+            out.push(Choice { text: if link { "Copy the address" } else { "Copy its path" }, icon: .Some(.Copy), msg: .CopyText { key: "thing", text: path.clone() } })
+            // Those that were spread out can lie on a pile again.
+            for p in s.library.sight.spread { if p.ends_with("/${t.agent}/${t.chat}") && p.contains("/${t.stuff}/") { out.push(Choice { text: "Put them on a pile again", icon: .Some(.Box), msg: .Spread { pile: p.clone() } }) } }
+            out
+        }
+        .Answers => {
+            let c = s.at_table()
+            [Choice { text: text.clone(), on: c.answers == how && (!(how is .Lead) || c.lead == lead), msg: .LetAnswer { how, lead: lead.clone() } } for (text, how, lead) in ways_to_answer(c)]
+        }
         .Agents => {
             let host = s.desk.host()
-            [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), about: s.desk.book.scene(i).word, on: i == host, msg: .Address { agent: s.desk.book.shelves[i].agent.name.clone() } } for i in 0..s.desk.book.shelves.len()]
+            let all = [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), about: s.desk.book.scene(i).word, on: i == host, msg: .Address { agent: s.desk.book.shelves[i].agent.name.clone() } } for i in 0..s.desk.book.agents()]
+            if s.desk.book.groups().is_some() { all.push(Choice { text: "Several of them…", icon: .Some(.Table), msg: .Convene }) }
+            all
         }
         .Effort => {
             let now = s.effort()
@@ -91,7 +119,7 @@ fn menu(mut v: ui.View<Msg>, s: State, k: Ink) {
     // It stays within the window, above what it belongs to when there is no room below.
     let x = std.num.clamp(m.x - margin, 8.0, std.num.max(s.inner() - MENU - 8.0, 8.0))
     let tall = s.h - 2.0 * margin
-    let y = if m.y - margin + high > tall - 8.0 { std.num.max(m.y - margin - high - if m.about is .Effort | .Agents { 34.0 } else { 0.0 }, 8.0) } else { m.y - margin }
+    let y = if m.y - margin + high > tall - 8.0 { std.num.max(m.y - margin - high - if m.about is .Effort | .Agents | .Answers { 34.0 } else { 0.0 }, 8.0) } else { m.y - margin }
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.on_click(.Menu { menu: .None })
         placed(mut v, "at", x, y) { mut v =>
@@ -129,7 +157,7 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.col("card", ui.Box { w: .Fixed { pt: (s.inner() + wide) / 2.0 }, pad: side((s.inner() - wide) / 2.0, std.num.max(s.h * 0.24, 24.0), 0.0, 0.0) }) { mut v =>
             v.col("box", ui.Box { gap: 14.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.all(24.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8 }) }) { mut v =>
                 v.on_click(.Nothing)
-                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { .. } => ("Delete this chat?", "Delete"), .Chore { title, yes, .. } => (title.clone(), yes.clone()) }
+                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { who } => if who.agent == hermes.GROUPS { ("End this group?", "End it") } else { ("Delete this chat?", "Delete") }, .Chore { title, yes, .. } => (title.clone(), yes.clone()) }
                 headline(mut v, "title", title, fitting(mut v, title, 40.0, wide - 48.0), .Fill, k.bone)
                 match d {
                     .Rename { who, title } => {
@@ -143,7 +171,7 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
                     }
                     .Delete { who } => {
                         let name = if s.desk.book.at(who) is .Some(at) { s.desk.book.chat(at).title.clone() } else { "" }
-                        v.text_box("about", "“$name” and everything said in it are gone for good. To only put it away, archive it.", .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+                        v.text_box("about", if who.agent == hermes.GROUPS { "Nobody can read “$name” or say anything in it anymore. The agents stay, and so does what they have made." } else { "“$name” and everything said in it are gone for good. To only put it away, archive it." }, .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                     }
                     .Chore { text, .. } => v.text_box("about", text, .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                 }
@@ -208,6 +236,11 @@ fn State.suggest(mut s: State) {
         for h in move rest { best.push(move h) }
         s.set_hints(from, word, best)
         return
+    }
+    if word.starts_with("@") && s.in_group() {
+        // Whoever sits at the table is meant before any file.
+        let all = s.callable(word)
+        if all.len() > 0 { return s.set_hints(from, word, all) }
     }
     if word.starts_with("@") {
         let had = if s.hints is .Some(h) && h.from == from { h.word.clone() } else { "" }

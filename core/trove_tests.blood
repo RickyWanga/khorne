@@ -1,0 +1,103 @@
+namespace hermes
+
+priv fn made(path: str, stuff: Stuff, at: i64, chat: str = "a", agent: str = "default") -> Thing { Thing { agent: agent.clone(), chat: chat.clone(), title: "Chat $chat", stuff, path: path.clone(), at } }
+
+test "what a thing is called" {
+    assert made("/srv/a/report.md", .Paper, 0).name() == "report.md"
+    let link: fn(str, str) -> Thing = { (path, label) -> Thing => Thing { agent: "", stuff: .Link, path: path.clone(), label: label.clone() } }
+    assert link("https://www.example.org/a/how-to-keep_bees/?x=1", "").name() == "how to keep bees" && link("https://www.example.org/a/", "").domain() == "example.org"
+    assert link("https://example.org", "").name() == "example.org" && link("https://example.org/", "").name() == "example.org" && link("https://example.org/x", "The bees").name() == "The bees"
+    assert link("https://example.org/x-y", "https://example.org/x-y").name() == "x y"
+}
+
+const MIDDAY: i64 = 20_000 * DAY + 43_200
+
+/// What hangs in each row, by its path, piles with how many more there are, and how far the last one reaches.
+priv fn on_wall(all: Vec<Thing>, planks: Vec<Plank>) -> Vec<str> {
+    [match p { .Day { text, n } => "$text $n", .Row { all: row } => "${std.text.join(["${all[h.at].path}${if h.more > 0 { "+${h.more}" } else { "" }}" for h in row], " ")} ${(row[row.len() - 1].x + row[row.len() - 1].w).round().to_u64()}" } for p in planks]
+}
+
+test "a wall of things, the newest first, in rows that fill it" {
+    let all: Vec<Thing> = [
+        Thing { w: 300, h: 148, ..made("/a.png", .Picture, MIDDAY) }, made("/b.md", .Paper, MIDDAY - 10), Thing { w: 1000, h: 100, ..made("/c.png", .Picture, MIDDAY - 20) }, made("/d.pdf", .Paper, MIDDAY - 30)
+        made("/e.py", .Code, MIDDAY - DAY), made("/f.py", .Code, MIDDAY - DAY - 1), made("/g.py", .Code, MIDDAY - DAY - 2), made("/h.py", .Code, MIDDAY - DAY - 3, "b"), made("/i.mp3", .Sound, MIDDAY - DAY - 4)
+        made("https://x.org/1", .Link, MIDDAY - 40 * DAY), made("https://x.org/2", .Link, MIDDAY - 40 * DAY - 1)
+    ]
+    assert on_wall(all, hung_up(all, Sight {}, 700.0, MIDDAY)) == ["Today 4", "/a.png /b.md /c.png 700", "/d.pdf 118", "Yesterday 5", "/e.py+2 /h.py /i.mp3 616", "August 2", "https://x.org/1 https://x.org/2 442"]
+    let pile = if hung_up(all, Sight {}, 700.0, MIDDAY)[4] is .Row { all: row } { row[0].pile.clone() } else { "" }
+    let spread = hung_up(all, Sight { spread: [pile] }, 700.0, MIDDAY)
+    assert on_wall(all, spread)[4] == "/e.py /f.py /g.py 700" && on_wall(all, spread)[5] == "/h.py /i.mp3 406"
+    // Whoever looks for code, or for a word, gets to see each of them.
+    assert on_wall(all, hung_up(all, Sight { stuff: .Some(.Code) }, 2000.0, MIDDAY)) == ["Yesterday 4", "/e.py /f.py /g.py /h.py 826"]
+    assert on_wall(all, hung_up(all, Sight { query: " PY  chat" }, 2000.0, MIDDAY)) == ["Yesterday 4", "/e.py /f.py /g.py /h.py 826"] && on_wall(all, hung_up(all, Sight { query: "F.py" }, 700.0, MIDDAY)) == ["Yesterday 1", "/f.py 196"]
+    assert on_wall(all, hung_up(all, Sight { stuff: .Some(.Film) }, 700.0, MIDDAY)) == ["Yesterday 1", "/i.mp3 196"] && hung_up(all, Sight { agent: "forge" }, 700.0, MIDDAY).len() == 0
+    // It is never narrower than one of them, even in a very small window.
+    assert on_wall(all, hung_up([all[0].clone()], Sight {}, 120.0, MIDDAY)) == ["Today 1", "/a.png 120"]
+}
+
+test "one walks along the wall" {
+    let all: Vec<Thing> = [made("/a.png", .Picture, MIDDAY), made("/b.png", .Picture, MIDDAY - 1), made("/c.png", .Picture, MIDDAY - 2), made("/d.md", .Paper, MIDDAY - 3), made("/e.md", .Paper, MIDDAY - DAY)]
+    let planks = hung_up(all, Sight {}, 600.0, MIDDAY)
+    assert on_wall(all, planks) == ["Today 4", "/a.png /b.png /c.png 600", "/d.md 118", "Yesterday 1", "/e.md 118"]
+    assert walked(planks, .None, 1, 0) == .Some(0) && walked(planks, .Some(0), 1, 0) == .Some(1) && walked(planks, .Some(2), 1, 0) == .Some(3) && walked(planks, .Some(3), -1, 0) == .Some(2)
+    assert walked(planks, .Some(0), -1, 0) == .Some(0) && walked(planks, .Some(4), 1, 0) == .Some(4) && walked(planks, .Some(1), 0, 1) == .Some(3) && walked(planks, .Some(3), 0, -1) == .Some(0) && walked(planks, .Some(3), 0, 1) == .Some(4)
+    // What was filtered away is no place to start from.
+    assert walked(hung_up(all, Sight { stuff: .Some(.Paper) }, 600.0, MIDDAY), .Some(0), 0, 1) == .Some(3) && walked([], .Some(0), 1, 0).is_none()
+}
+
+test "the first lines, from afar" {
+    assert first_lines("\n\n# A\n\n\n\ntext\tand more\n\nend", 4) == ["# A", "", "text    and more"] && first_lines("def f():\n    return 1  \n", 9) == ["def f():", "    return 1"] && first_lines("", 4).len() == 0
+}
+
+test "the first lines of a table" {
+    assert first_cells(["night,files", "Mon,\"48 210\"", ""]) == [["night", "files"], ["Mon", "48 210"]] && first_cells(["a;b,c", "1;2"]) == [["a", "b,c"], ["1", "2"]]
+    assert first_cells(["one line, that is all"]).len() == 0 && first_cells(["Dear city, hello", "no comma"]).len() == 0
+}
+
+/// A chat with things in it, as Hermes keeps it. `ROOT` is where they are.
+const MADE_UP: str = r#"
+import json, os, sqlite3, sys, time
+root = sys.argv[1]
+for d in ("home", "work"):
+    os.makedirs(os.path.join(root, d), exist_ok=True)
+now = time.time()
+def file(name, content, age=0):
+    path = os.path.join(root, "work", name)
+    open(path, "wb").write(content)
+    os.utime(path, (now - age, now - age))
+    return path
+file("chart.png", b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + (640).to_bytes(4, "big") + (360).to_bytes(4, "big") + b"\0" * 20)
+file("report.md", b"Report"), file("tool.py", b"print(1)"), file("spoken.mp3", b"x"), file("old.pdf", b"%PDF", 90000), file("new.pdf", b"%PDF"), file("read.txt", b"x"), file("my notes.md", b"x")
+db = sqlite3.connect(os.path.join(root, "home", "state.db"))
+db.execute("create table sessions (id text, source text, parent_session_id text, started_at real, end_reason text, title text, chat_id text, cwd text)")
+db.execute("create table messages (id integer primary key, session_id text, role text, content text, tool_calls text, tool_name text, timestamp real, active integer default 1, compacted integer default 0)")
+work = os.path.join(root, "work")
+for s in (("one", "gui", None, 1, "compression", "The disks", "", work), ("two", "gui", "one", 2, None, "The disks again", "tip", work), ("kid", "subagent", "two", 3, None, None, None, work), ("bare", "cli", None, 4, None, None, None, work)):
+    db.execute("insert into sessions values (?,?,?,?,?,?,?,?)", s)
+write = lambda path: json.dumps([{"id": "x", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": path, "content": "x"})}}])
+for m in (("one", "user", "Look at https://not.mine/", None, None), ("one", "assistant", "", write("tool.py"), None), ("one", "assistant", "Saved to `%s/new.pdf`, as was `%s/old.pdf`. See [the manual](https://www.example.org/manual) and http://localhost:1/x" % (work, work), None, None),
+          ("two", "assistant", "", write(work + "/gone.py"), None), ("two", "tool", json.dumps({"success": True, "image": work + "/chart.png"}), None, "image_generate"), ("two", "tool", "MEDIA:/etc/passwd", None, "terminal"),
+          ("kid", "assistant", "", write("~/../..%s/report.md" % work), None), ("two", "assistant", "I looked at %s/read.txt for that." % work, None, None), ("two", "assistant", "![A chart](chart.png)\nMEDIA:\"%s/my notes.md\"\nMEDIA:%s/spoken.mp3" % (work, work), None, None), ("bare", "user", "What  is\nthis?", None, None), ("bare", "assistant", "It is at https://example.org/bees.", None, None)):
+    db.execute("insert into messages (session_id, role, content, tool_calls, tool_name, timestamp) values (?,?,?,?,?,?)", (*m, now))
+db.commit()
+"#
+
+test "everything an agent has made is found in what it has said" {
+    provide { std.sys.Host } {
+        let root = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "khorne-trove-${std.sys.Process.pid()}")
+        let _ = try std.sys.Fs.remove_tree(root)
+        assert ran("python3", ["-I", "-c", MADE_UP.clone(), root.clone()], 20).is_some()
+        let h = haul_of("default", ran("python3", trove_args("$root/home", 0), 20) ?? "")
+        let lines = ["${t.stuff} ${t.path.replace("$root/work/", "")} (${t.title}, ${t.chat} ${t.row}${if t.w > 0 { ", ${t.w}x${t.h}" } else { "" }})".replace("Stuff.", "") for t in h.things]
+        assert lines == [
+            "Link https://example.org/bees (What is this?, bare 11)", "Paper my notes.md (The disks again, two 9)", "Sound spoken.mp3 (The disks again, two 9)", "Picture chart.png (The disks again, two 9, 640x360)"
+            "Paper report.md (The disks again, two 0)", "Link https://www.example.org/manual (The disks again, two 0)", "Paper new.pdf (The disks again, two 0)", "Code tool.py (The disks again, two 0)"
+        ]
+        assert h.newest == 11 && h.gone == 1 && h.why == "" && h.things[3].label == "A chart" && h.things[5].label == "the manual" && h.things[1].size == 1
+        // The next time only what is newer is looked at.
+        let next = haul_of("default", ran("python3", trove_args("$root/home", 9), 20) ?? "")
+        assert next.things.len() == 1 && next.newest == 11
+        assert haul_of("default", ran("python3", trove_args("$root/nowhere", 0), 20) ?? "").why.len() > 0 && haul_of("x", "").things.len() == 0
+        std.sys.Fs.remove_tree(root)?
+    }
+}

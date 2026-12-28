@@ -16,6 +16,10 @@ fn State.told(s: State) -> str {
         "draft ${quoted(s.draft.text)}"
         "composing ${quoted(s.composing.text)}"
         "carried ${s.carried.is_some()}"
+        "voice ${"${s.voice.now}".replace("Tongue.", "")}"
+        "talk ${s.voice.talk.is_some()}"
+        "loud ${s.voice.levels.count(|l| l > 0.3)}"
+        "deaf ${s.voice.deaf}"
         "enclosed ${s.enclosed.len()}"
         "editing ${s.editing.is_some()}"
         "scroll ${points(s.list.offset()).to_i64()}"
@@ -24,6 +28,7 @@ fn State.told(s: State) -> str {
         "page ${points(s.page.offset()).to_i64()}"
         "pan ${s.pan.to_i64()}"
         "finds ${if s.palette is .Some(p) { p.finds.len() } else { 0 }}"
+        "named ${quoted(if s.palette is .Some(p) { std.text.join([f.title.clone() for f in p.finds[0..std.num.min(p.finds.len(), 20)]], " | ") } else { "" })}"
         "found ${if s.palette is .Some(p) { p.finds.count(|f| f.sort is .Said) } else { 0 }}"
         "lit ${s.lit.is_some()}"
         "menu ${s.menu.is_some()}"
@@ -48,6 +53,22 @@ fn State.told(s: State) -> str {
         "says ${quoted(if s.setup is .Some(x) { std.text.join([in_words(y) for y in x.slats[0..std.num.min(x.slats.len(), 40)]], "\n") } else { "" })}"
         "bar ${if s.setup is .Some(x) && x.bar is .Some(i) { "$i" } else { "" }}"
         "renewal ${quoted(s.renewal())}"
+        "needs ${quoted(std.text.join(s.needs(), " "))}"
+        "groups ${if s.desk.book.groups() is .Some(i) { s.desk.book.shelves[i].chats.len() } else { 0 }}"
+        "table ${s.table.is_some()}"
+        "seats ${quoted(std.text.join(["${x.handle}:${x.stance}".replace("Stance.", "") for x in s.at_table().seats], " "))}"
+        "answers ${quoted(answers_name(s.at_table()))}"
+        "paused ${s.at_table().paused}"
+        "talk_of ${quoted(if s.in_group() && s.desk.thread is .Some(t) { std.text.join([spoken_of(e.item) for e in t.entries], "\n") } else { "" })}"
+        "library ${s.library.open}"
+        "gathering ${s.library.is_busy()}"
+        "things ${s.library.things.len()}"
+        "hung ${quoted(std.text.join(s.on_the_wall(), " | "))}"
+        "picked ${quoted(if s.library.pick is .Some((_, path)) { hermes.leaf_name(path) } else { "" })}"
+        "glimpses ${s.library.glimpses.len()}"
+        "seen ${quoted(std.text.join([hermes.leaf_name(g.path) for g in s.library.glimpses if g.w > 0.0 || g.lines.len() > 0 || g.wave.len() > 0], " "))}"
+        "strolled ${points(s.library.list.offset()).to_i64()}"
+        "line ${quoted(if s.library.open { s.library_line() } else { "" })}"
         "combed ${if s.setup is .Some(x) { points(x.list.offset()).to_i64() } else { 0 }}"
         "trouble ${quoted(if s.setup is .Some(x) { std.text.join([y.trouble.clone() for y in x.slats if y.trouble.len() > 0], " | ") } else { "" })}"
         "look ${s.look}"
@@ -59,12 +80,22 @@ fn State.told(s: State) -> str {
         "margin ${s.frame.margin().to_i64()}"
         "size ${s.inner().to_i64()}x${(s.h - 2.0 * s.frame.margin()).to_i64()}"
         "faces ${s.faces.len()}"
-        "agents ${s.desk.book.shelves.count(|x| x.read)}"
-        "up ${s.desk.book.shelves.count(|x| x.reach is .Up)}"
+        "agents ${s.desk.book.shelves.count(|x| x.read && !x.is_groups())}"
+        "up ${s.desk.book.shelves.count(|x| x.reach is .Up && !x.is_groups())}"
         "notice ${quoted(s.desk.notice)}"
     ]
     if s.desk.thread is .Some(t) { for x in ["title ${quoted(t.title)}", "said ${t.entries.len()}", "running ${t.running}", "problem ${quoted(t.problem)}", "asks ${t.questions.len()}"] { lines.push(x.clone()) } }
     std.text.join(lines, "\n")
+}
+
+/// Which question each agent has on the first page: `forge:@groups/g`.
+priv fn State.needs(s: State) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for i in 0..s.desk.book.agents() {
+        let x = s.desk.book.scene(i)
+        if x.asks.is_some() && x.who is .Some(w) { out.push("${s.desk.book.shelves[i].agent.name}:${w.agent}/${w.chat}") }
+    }
+    out
 }
 
 /// A line of a page as what it is and what it says.
@@ -73,6 +104,20 @@ priv fn in_words(y: hermes.Slat) -> str {
     for t in y.tiles { more.push("${t.name} ${t.much}") }
     for l in y.lines { more.push(l.clone()) }
     "${"${y.kind}".replace("Kind_.", "").lower()}: ${y.title}${if more.len() > 0 { " (${std.text.join(more, "; ")})" } else { "" }}"
+}
+
+/// An entry of a group: who has said it, and how it begins.
+priv fn spoken_of(i: hermes.Item) -> str {
+    match i {
+        .User { text, .. } => "you: ${hermes.first_line(text, 70)}", .Agent { text, by, .. } => "$by: ${hermes.first_line(text, 70)}", .Note { text } => "- $text", .Trouble { by, .. } => "! $by"
+        .Tool { name, by, .. } => "($by $name)", .Answer { command, .. } => "/ $command", .Thought { .. } => "…"
+    }
+}
+
+/// What hangs in the library, day by day. A pile has a number behind its name.
+fn State.on_the_wall(s: State) -> Vec<str> {
+    let l = s.library
+    [match p { .Day { text, .. } => "$text:", .Row { all } => std.text.join(["${l.things[h.at].name()}${if h.more > 0 { "+${h.more}" } else { "" }}" for h in all if h.at < l.things.len()], ", ") } for p in l.planks]
 }
 
 /// Where the parts are that somebody could click: a name, and the middle of it in points.
@@ -97,10 +142,15 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         ("back", bench.child("title").child("about").child("back"))
         ("start", s.shelf_at().child("body").child("away").child("do"))
     ]
-    for t in ["attach", "with", "model", "effort"] { all.push((t.clone(), if s.at_home() { strip.child("words").child("tools").child(t) } else { box.child("column").child("tools").child(t) })) }
+    let ear = if s.at_home() { strip.child("words").child("tools").child("ear") } else { box.child("column").child("tools").child("ear") }
+    for x in ["no", "done"] { all.push(("ear:$x", ear.child(x))) }
+    all.push(("end", main.child("foot").child("stage").child("in").child("top").child("end")))
+    all.push(("stage", main.child("foot").child("stage")))
+    all.push(("reads", bar.child("reads")))
+    for t in ["attach", "speak", "talk", "with", "model", "effort"] { all.push((t.clone(), if s.at_home() { strip.child("words").child("tools").child(t) } else { box.child("column").child("tools").child(t) })) }
     for t in ["changes", "files", "terminal"] { all.push(("side:$t", bench.child("tabs").child(t))) }
     for t in ["quiet", "loud"] { all.push(("look:$t", sheet.child("cards").child(t))) }
-    for i in 0..b.shelves.len() {
+    for i in 0..b.agents() {
         let name = b.shelves[i].agent.name
         let words = window.child("wall").child("captions")
         all.push(("agent:$name", if !s.at_home() { inside().child("rail").child(name).child("cell") } else if loud { words.child("hit$i").child("in") } else { window.child("home").child("cell$i").child("in") }))
@@ -129,7 +179,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let begin = shelf.child("top").child("begin")
     for (name, id) in [("arms", begin.child("arms")), ("chats", begin.child("new")), ("birth", bar.child("birth")), ("sieve", sieve_id(s)), ("pages", setup_id(s).child("head").child("title").child("pages")), ("add", setup_id(s).child("head").child("tools").child("add"))] { all.push((name.clone(), id)) }
     for (_, key, _) in hermes.PARTS { all.push(("part:$key", shelf.child("parts").child(key))) }
-    for i in 0..b.shelves.len() {
+    for i in 0..b.agents() {
         all.push(("arms:${b.shelves[i].agent.name}", window.child("home").child("legend$i").child("in").child("words").child("how").child("arms")))
         all.push(("arms:${b.shelves[i].agent.name}", window.child("wall").child("captions").child("words$i").child("in").child("words").child("foot").child("setup").child("arms")))
     }
@@ -150,6 +200,35 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
             }
         }
     }
+    all.push(("groups", if s.at_home() { bar.child("groups") } else { inside().child("rail").child("end").child("groups") }))
+    all.push(("go-on", main.child("foot").child("above").child("in").child("paused").child("go-on")))
+    for t in ["answers", "table"] { all.push(("tool:$t", box.child("column").child("tools").child(t))) }
+    if s.at_table().seats.len() + b.agents() > 0 {
+        let page = table_id().child("card").child("box").child("pages").child("in")
+        let room = main.child("body").child("gathering").child("words")
+        for i in 0..b.agents() { for from in [page, room] { for r in 0..i + 1 { all.push(("chair:${b.shelves[i].agent.name}", from.child("chairs").child("all").child("r$r").child("c-${b.shelves[i].agent.name}").child("tile"))) } } }
+        for x in ["purpose", "notes"] { all.push(("table:$x", page.child(x).child("field"))) }
+        for (name, key) in [("keep", "keep"), ("leave", "leave"), ("end-group", "end")] { all.push((name.clone(), page.child("buttons").child(key))) }
+        for i in 0..8u64 { for r in 0..i + 1 { all.push(("way:$i", page.child("answers").child("all").child("r$r").child("a$i"))) } }
+        for x in s.at_table().seats { for line in [main.child("header").child("line"), main.child("header")] { all.push(("seat:${x.handle}", line.child("faces").child("s-${x.id}"))) } }
+    }
+    all.push(("library", if s.at_home() { bar.child("library") } else { inside().child("rail").child("end").child("library") }))
+    if s.library.open {
+        let head = library_id().child("head")
+        all.push(("rummage", rummage_id()))
+        all.push(("whence", bench.child("whence").child("go")))
+        for from in [head, head.child("both")] {
+            for x in s.kinds() { for r in 0..8u64 { all.push(("kind:${x.key}", from.child("kinds").child("all").child("r$r").child(x.key))) } }
+            for x in s.makers() { for r in 0..8u64 { all.push(("by:${x.key}", from.child("makers").child("all").child("r$r").child(x.key))) } }
+        }
+        let shown = s.library.list.shown()
+        for n in shown.first..std.num.min(shown.end, s.library.planks.len()) {
+            if s.library.planks[n] is .Row { all: row } { for h in row { if h.at < s.library.things.len() {
+                let t = s.library.things[h.at]
+                all.push(("thing:${t.name()}", wall_id().child("plank").index(n).child("${t.agent}/${t.path}").child("face")))
+            } } }
+        }
+    }
     for i in 0..4u64 { all.push(("pick:$i", setup_id(s).child("head").child("tools").child("picks").child("p$i"))) }
     if s.menu is .Some(m) { for i in 0..s.choices(m.about).len() { all.push(("menu:$i", menu_id().child("c$i"))) } }
     if s.palette is .Some(p) { for i in 0..p.finds.len() { all.push(("find:$i", window.child("palette").child("card").child("box").child("finds").child("f$i"))) } }
@@ -161,7 +240,8 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         for n in at.first..std.num.min(at.end, rows.len()) {
             let said = list_id().child("row").index(n).child("said")
             all.push(("steps:$n", said.child("aside").child("steps")))
-            for key in ["edit", "copy"] { for from in [said.child("aside"), said.child("aside").child("top")] { all.push(("$key:$n", from.child("do").child(key))) } }
+            all.push(("hush:$n", said.child("aside").child("top").child("reads")))
+            for key in ["edit", "copy", "listen"] { for from in [said.child("aside"), said.child("aside").child("top")] { all.push(("$key:$n", from.child("do").child(key))) } }
             if rows[n].says() is .Some(i) && t.entries[i].item is .Agent { text } {
                 let ps = hermes.paragraphs(hermes.with_formulas(hermes.with_media(text)))
                 for x in 0..ps.len() {

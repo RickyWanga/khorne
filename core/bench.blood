@@ -98,6 +98,12 @@ pub enum Errand {
     Settle { file: str }
     /// Prints a layer of a figure.
     Engrave(Print)
+    /// Finds everything an agent has made that was told of after message `since`; see trove.blood.
+    Gather { agent: str, home: str, since: u64 }
+    /// Looks at a file from afar: as a picture `high` pixels high, its first lines, or how loud it is.
+    Glance { path: str, stuff: Stuff, high: u64 }
+    /// Shows a file among the others in its folder.
+    Reveal { path: str }
 }
 
 /// What came of it.
@@ -131,7 +137,14 @@ pub enum Fetched {
     Settled { file: str, why: str }
     /// White of the shape that was asked for, `w` by `h` pixels.
     Engraved { key: str, w: u32, h: u32, pixels: Vec<u8> }
+    /// What was made; all of it when `whole`.
+    Gathered { haul: Haul, whole: bool }
+    Glanced(Glance)
 }
+
+/// How a file looks from afar: a picture of `w` by `h` pixels, words, or how loud each part of it is. `long` is in seconds.
+@derive(std.Eq)
+pub struct Glance { pub path: str, pub w: u32 = 0, pub h: u32 = 0, pub pixels: Vec<u8> = Vec.new(), pub lines: Vec<str> = Vec.new(), pub wave: Vec<f32> = Vec.new(), pub long: u64 = 0 }
 
 /// A line of the tree of files.
 @derive(std.Eq)
@@ -312,7 +325,7 @@ pub fn Bench.hear(mut b: Bench, f: Fetched) {
             if d.path == path { d.pages = pages }
             b.doc = .Some(move d)
         }
-        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Settled { .. } => {}
+        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Settled { .. } | .Gathered { .. } | .Glanced(_) => {}
     }
 }
 

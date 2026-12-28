@@ -69,7 +69,7 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
             let on = i == p.pick
             let said = f.sort is .Said
             if i == first || f.sort != p.finds[i - 1].sort {
-                let head: str = if p.models { "Models" } else { match f.sort { .Chat => "Chats", .Agent => "Agents", .Action => "Do", .Said => "In what was said" } }
+                let head: str = if p.models { "Models" } else { match f.sort { .Chat => "Chats", .Agent => "Agents", .Action => "Do", .Said => "In what was said", .Made => "In the library" } }
                 v.row("h$i", ui.Box { h: .Fixed { pt: 36.0 }, align: .End, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v => v.text("text", if k.loud { head.upper() } else { head }, v.style(words(if k.loud { TINY } else { SMALL }, STRONG, if k.loud { k.red } else { k.faint }))) }
             }
             let (ink, soft) = if on && k.loud { (k.black, k.black) } else { (if on { k.bright } else { k.text }, k.faint) }
@@ -80,6 +80,7 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                 v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 14.0, pad: side(16.0, 0.0, 16.0, 0.0) }) { mut v =>
                     let who: str = match f.act {
                         .Look { who } | .Read { who, .. } => if s.desk.book.shelf(who.agent) is .Some(x) { hermes.short_name(s.desk.book.shelves[x].agent.title) } else { "" }
+                        .Made { agent, .. } => if s.desk.book.shelf(agent) is .Some(x) { hermes.short_name(s.desk.book.shelves[x].agent.title) } else { "" }
                         .Begin { shelf } | .Go { spot: .One { shelf } } => hermes.short_name(s.desk.book.shelves[shelf].agent.title)
                         _ => if p.models { f.about.clone() } else { "" }
                     }
@@ -90,6 +91,8 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                             said_line(mut v, f.about, width - 210.0, if on && k.loud { k.black } else { k.muted }, if on && k.loud { k.black } else { k.glow })
                         }
                     } else { label(mut v, "title", f.title, words(15.0, if on { STRONG } else { MEDIUM }, ink)) }
+                    // In which chat it was made.
+                    if f.sort is .Made && f.about.len() > 0 && width > 620.0 { v.text_box("where", "in “${hermes.first_line(f.about, 60)}”", .Fixed { pt: width * 0.42 }, .Fixed { pt: 22.0 }, v.style(words(16.4, FELL, soft))) }
                     if f.keys == "In use" { icon(mut v, "used", .Done, 15.0, if on && k.loud { k.black } else { k.glow }) } else if f.keys.len() > 0 && !(on && k.loud) { keycaps(mut v, "keys", f.keys, k) }
                 }
             }

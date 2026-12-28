@@ -15,14 +15,14 @@ its agents, chats, skills and settings with every other way you use them.
 
 | | khorne | Hermes Desktop | |
 |---|--:|--:|--:|
-| Everything is on the screen after | 0.5 s | 3.0 s | 6 × |
-| Memory | 94 MB | 740 MB | 8 × |
+| Everything is on the screen after | 0.5 s | 3.1 s | 6 × |
+| Memory | 74 MB | 713 MB | 9 × |
 | Processes | 1 | 13 | |
-| Size on the disk | 19 MB | 337 MB | 17 × |
+| Size on the disk | 21 MB | 337 MB | 16 × |
 
 Both had the same Hermes and the same chats, and a window as large as the screen; the numbers are medians of five starts
 each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Its
-loading screen ends with an animation: whoever has asked their computer for less motion waits 1.6 s instead of 3.0. Memory
+loading screen ends with an animation: whoever has asked their computer for less motion waits 1.6 s instead of 3.1. Memory
 is that of all processes, without what is on the graphics card. [`tools/compare.py`](tools/compare.py) measures all of it
 again on yours.
 
@@ -44,6 +44,15 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 - **Agents are places.** Step inside, and the others stay at your side, small. The list belongs to the agent you are
   with, so nothing is mixed up.
 - **What was done stands in the margin**, next to the words it led to. A click shows all of it.
+- **Several at one table.** In a group your agents talk with you and with each other. Each one reads what the others have
+  said, adds what is missing, and is silent when there is nothing to add. Name one with `@`, and only that one answers. Who
+  is at work, who is next and who needs you stands above it.
+- **A library of all they have made:** pictures, papers, tables, code, sounds, films and links, out of every chat there ever
+  was, day by day, and each looks like what is in it. A click shows it beside the others, and another one goes to where it
+  was made.
+- **Speak instead of writing.** Hold `Ctrl T` while you speak, have an answer read to you, or talk with an agent, and
+  nobody has to type until you have had enough. Who writes it down and whose voice it is can be chosen for each agent. Both
+  can be this computer.
 - **A viewer beside the chat** for what an agent has made: changes line by line, Markdown, code, tables, pictures, PDF
   and HTML. It follows along while the file changes. The files of the folder and a terminal are there, too.
 - **Everything by its name.** `Ctrl K` finds chats, agents, things to do, and words in everything that was ever said,
@@ -61,6 +70,10 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   write it.
 
 `F1` shows all keys.
+
+![A group of three agents about moving house. One of them asks for leave to send a mail](assets/group.webp)
+
+![The library: pictures, papers, code, a table, sounds and links that were made today and yesterday](assets/library.webp)
 
 ![The skills of an agent, each with a switch](assets/setup.webp)
 
@@ -113,16 +126,19 @@ tools/release.sh               # makes the one file, in a container
 
 ### What it uses
 
-These programs are used when they are there, each for one thing: `python3` (searching what was said), `git` (changes), `curl`
-or `wget` (the next khorne), `pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML), `zenity` (choosing files), `wl-paste`
-(pasting pictures), `notify-send` (telling you when an agent is done), `setsid` (backups that go on when the window is
-closed), `xdg-open`.
+These programs are used when they are there, each for one thing: `python3` (searching what was said, and the library), `git`
+(changes), `curl` or `wget` (the next khorne), `pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML),
+`ffmpeg` (what a film or a sound looks like in the library), `zenity` (choosing files), `wl-paste` (pasting pictures),
+`notify-send` (telling you when an agent is done), `setsid` (backups that go on when the window is closed), `xdg-open`. The
+microphone and the loudspeaker are reached through PipeWire or PulseAudio.
 
 If the window stays empty, `khorne --check` says what of Hermes can be reached.
 
 ## What leaves your computer
 
-Nothing about you, your agents or your chats does so through khorne. What agents say goes wherever you have told Hermes.
+Nothing about you, your agents or your chats does so through khorne. What agents say goes wherever you have told Hermes, and
+so does what you say to them: the page *Voice* of an agent tells where that is. The microphone is open while you see that it
+is, and at no other time.
 
 khorne asks GitHub whether there is a newer one, when it is opened and once a day after that. There is a switch for it in the
 settings, and `KHORNE_NO_UPDATE=1` does the same.
@@ -135,7 +151,7 @@ would say so before it does.
 - Anything but Linux with Wayland.
 - Screen readers.
 - Setting up Telegram and the like. Chats from there are shown.
-- Talking and listening, the library, group chats, and Hermes on another computer.
+- Hermes on another computer.
 - PDF and HTML are shown as pictures: their text cannot be selected.
 - Displays with fractional scaling were not tried.
 
@@ -159,14 +175,16 @@ input methods, and files dropped on a window.
 ```sh
 blood test core && blood test app
 
-tools/sandbox.py start         # a Hermes of its own, with made-up agents and a made-up model
-tools/robot.py                 # uses khorne on it like a person would, on a screen nobody sees
+tools/robot.py                 # uses khorne like a person would, on a screen nobody sees
+
+tools/sandbox.py start         # a Hermes with made-up agents and a made-up model, to try something on it yourself
 tools/sandbox.py stop
 ```
 
-The robot clicks, types and scrolls through some seventy scenes in both looks, and compares what is on the window with
-what should be. Neither touches your own Hermes: the sandbox has its own `hermes` command, and an update of it is made
-up.
+The robot clicks, types, speaks and scrolls through more than eighty scenes in both looks, and compares what is on the window
+with what should be, in about two minutes. It has such a Hermes of its own, and touches neither yours nor your microphone or
+loudspeaker: a sandbox has its own `hermes` command, an update of it is made up, and what the two say to each other are
+tones, one for each letter.
 
 ## Where the champions come from
 

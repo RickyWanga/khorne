@@ -4,12 +4,12 @@ namespace hermes
 
 /// The pages of an agent.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Part { Skills, Plugins, Tools, Servers, Routines, Minds, Rules, Memory, Person, Usage, Logs, Updates, Backups }
+pub enum Part { Skills, Plugins, Tools, Servers, Routines, Minds, Voice, Rules, Memory, Person, Usage, Logs, Updates, Backups }
 
 /// All of them in their order: what each is called in a word, and as a title.
-pub const PARTS: [(Part, str, str); 13] = [
+pub const PARTS: [(Part, str, str); 14] = [
     (Part.Skills, "skills", "Skills"), (Part.Plugins, "plugins", "Plugins"), (Part.Tools, "tools", "Tools"), (Part.Servers, "connections", "Connections"), (Part.Routines, "routines", "Routines")
-    (Part.Minds, "models", "Models and keys"), (Part.Rules, "safety", "Safety"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Who it is")
+    (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Rules, "safety", "Safety"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Who it is")
     (Part.Usage, "usage", "Usage"), (Part.Logs, "log", "Log"), (Part.Updates, "updates", "Updates"), (Part.Backups, "backups", "Backups")
 ]
 
@@ -22,6 +22,8 @@ pub fn Part.title(p: Part) -> str {
 @derive(std.Eq)
 pub enum Deed {
     Do { chore: Chore }
+    /// Says something, to hear how that sounds.
+    Hear { text: str }
     /// Asks first whether it is meant.
     Ask { title: str, text: str, yes: str, chore: Chore }
     /// Shows what belongs to a line: `tool:web`, `form:routine/a1`; empty goes back.
@@ -213,7 +215,7 @@ pub fn View_.needs(w: View_) -> Vec<Chore> {
         .Servers => [.Servers]
         .Routines => [.Routines, .Targets]
         .Minds => [.Accounts, .Keys, .Endpoints]
-        .Rules => [.Rules]
+        .Rules | .Voice => [.Rules]
         .Memory => [.Rules, .Memory]
         .Person => [.Soul, .About]
         .Usage => [.Usage { days: w.days }]
@@ -394,6 +396,10 @@ priv fn Rules.set(mut r: Rules, path: str, value: str) {
         "memory.memory_enabled" => r.remembers = on
         "memory.user_profile_enabled" => r.knows_you = on
         "memory.write_approval" => r.asks_to_remember = on
+        "stt.provider" => r.hears = (try c.as_str()).ok() ?? r.hears.clone()
+        "stt.language" => r.tongue = (try c.as_str()).ok() ?? r.tongue.clone()
+        "stt.streaming" => r.streams = on
+        "tts.provider" => r.speaks = (try c.as_str()).ok() ?? r.speaks.clone()
         "updates.pre_update_backup" => r.saves = (try c.as_str()).ok() ?? r.saves.clone()
         _ => {}
     }
@@ -422,6 +428,7 @@ pub fn Armory.line(a: Armory, w: View_, now: i64) -> str {
         }
         .Minds => if a.mind.model.len() > 0 { "It thinks with ${a.mind.model}" } else { "What it thinks with, and what it may use" }
         .Rules => "What it may do without asking"
+        .Voice => a.voice_line()
         .Memory => if a.is_known(.Memory) { let n = a.work.len() + a.you.len(); if n == 0 { "It has written nothing down yet" } else { "It has written down ${counted(n, "thing")}" } } else { reading }
         .Person => if a.about.len() > 0 { a.about.clone() } else { "Its name, and how it should be" }
         .Usage | .Logs | .Updates | .Backups => a.upkeep_line(w.part)
@@ -515,6 +522,7 @@ pub fn Armory.page(a: Armory, w: View_, now: i64) -> Vec<Slat> {
         .Routines => if w.adding || w.open.starts_with("form:routine") { a.routine_form(w) } else { a.routine_rows(now) }
         .Minds => if w.adding { a.endpoint_form(w) } else { a.mind_rows(w) }
         .Rules => a.rule_rows()
+        .Voice => a.voice_rows()
         .Memory => a.memory_rows()
         .Person => a.self_rows(w)
         .Usage => a.usage_rows(w, now)
@@ -892,7 +900,7 @@ priv fn Armory.endpoint_form(a: Armory, w: View_) -> Vec<Slat> {
     ]
 }
 
-priv fn Armory.switch_(a: Armory, path: str, title: str, about: str, on: bool) -> Slat {
+fn Armory.switch_(a: Armory, path: str, title: str, about: str, on: bool) -> Slat {
     a.dressed(Slat { key: "rule:$path", title: title.clone(), about: about.clone(), on: .Some(on), flip: .Some(.Do { chore: .RuleSet { path: path.clone(), value: "${!on}" } }) })
 }
 

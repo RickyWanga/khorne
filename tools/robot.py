@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Uses khorne like a person would, on a GNOME compositor nobody sees.
 
-    tools/sandbox.py start          first: the disposable Hermes it is tried on
-    tools/robot.py [SCENARIO...]    all of them when none is named; pictures go to build/robot/
+    tools/robot.py                  all scenarios, on four sandboxes of their own, which are gone afterwards
+    tools/sandbox.py start          first, for some of them: the disposable Hermes they are tried on
+    tools/robot.py SCENARIO...      only these; pictures go to build/robot/
 
-A scenario with ":loud" behind its name is played in the loud look.
+A scenario with ":loud" behind its name is played in the loud look. "talks#1 talks#2" plays the same one twice at once, to find
+out what happens only now and then.
 
 KHORNE_BIN names another program to try than build/khorne.
 
@@ -16,7 +18,6 @@ ImageMagick; GTK 4 for what is dragged, and GNOME Shell and IBus for input metho
 """
 import asyncio
 import contextlib
-import itertools
 import json
 import os
 import shutil
@@ -24,14 +25,17 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import robot_voice
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "robot"
-HOME = ROOT / "build" / "sandbox" / ".hermes"
+HOME = ROOT / "build" / os.environ.get("KHORNE_BOX", "sandbox") / ".hermes"
 SIZE = (1500, 960)
 # Whether pictures show the pointer.
 POINTER = True
@@ -71,7 +75,7 @@ class Screen:
         gi.require_version("Gst", "1.0")
         from gi.repository import Gio, GLib, Gst
         self.Gio, self.GLib, self.Gst = Gio, GLib, Gst
-        self.name, self.look_of_it, self.corner = name.replace(":", "-"), look, None
+        self.name, self.look_of_it, self.corner = name.replace(":", "-").replace("#", "-"), look, None
         name = self.name
         env = {**os.environ, "GSETTINGS_BACKEND": "memory"}
         for gone in ("DISPLAY", "WAYLAND_DISPLAY"):
@@ -246,10 +250,22 @@ center-new-windows=true
     def over(self, name):
         self.move(*self.place(name))
 
+    def those(self, begin, seconds=5):
+        """What there is on the screen with a name that begins like that, once there is any of it and it stays."""
+        end, was = time.time() + seconds, None
+        while time.time() < end:
+            now = [n for n in self.told().get("at", {}) if n.startswith(begin)]
+            if now and now == was:
+                return now
+            was = now
+            time.sleep(0.08)
+        raise SystemExit(f"  NO  there is nothing like {begin}")
+
     def listed(self):
         """The chats of the list that are on the screen, from the top."""
-        at = self.told().get("at", {})
-        return sorted((n for n in at if n.startswith("chat:")), key=lambda n: at[n][1])
+        names = self.those("chat:")
+        at = self.told()["at"]
+        return sorted((n for n in names if n in at), key=lambda n: at[n][1])
 
     def drag(self, x, y, to_x, to_y):
         self.move(x, y)
@@ -314,8 +330,8 @@ center-new-windows=true
         return path
 
     @contextlib.contextmanager
-    def khorne(self, *args, **more):
-        """The program, on this screen. It is an error when it ends by itself."""
+    def khorne(self, *args, size=None, **more):
+        """The program, on this screen, `size` large. It is an error when it ends by itself."""
         env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
         # Its home is the sandbox's, so that no picture shows what is in yours. Without the address of a bus programs would
         # find that of your desktop, and tell you there what made-up agents have done.
@@ -327,10 +343,15 @@ center-new-windows=true
         memory = OUT / f"{self.name}.state"
         if not more.pop("remember", False):
             shutil.rmtree(memory, ignore_errors=True)
-            if self.look_of_it != "quiet":
+            if self.look_of_it != "quiet" or size:
                 (memory / "khorne").mkdir(parents=True)
-                (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it}))
+                (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it} | ({"w": size[0], "h": size[1]} if size else {})))
         env["XDG_STATE_HOME"] = str(memory)
+        # It never hears what is said where you are, nor speaks there.
+        self.mic, self.speaker = (OUT / f"{self.name}.{x}" for x in ("mic", "speaker"))
+        for f in (self.mic, self.speaker):
+            f.write_bytes(b"")
+        env.update({"KHORNE_PULSE": str(OUT / "libpulse.so"), "KHORNE_ROBOT_MIC": str(self.mic), "KHORNE_ROBOT_SPEAKER": str(self.speaker)})
         app = subprocess.Popen([os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne")), "--tell", str(self.tell_file), *args], env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT)
         try:
             # The bar is as good as black, and nothing else on this screen is.
@@ -343,13 +364,18 @@ center-new-windows=true
             while env["HERMES_HOME"] == str(HOME) and not (self.told().get("chats") and ("--demo" in args or (self.told().get("faces") == 3 and self.told().get("agents") == 3))) and time.time() - began < 8:
                 time.sleep(0.02)
             print(f"  ok  the chats are there after {time.time() - began:.2f} s")
-            # Its first picture may be from before it had a shadow. A window as large as the screen has none.
-            while not (self.told().get("margin") or self.told().get("full")) and time.time() - began < 8:
-                time.sleep(0.02)
+            # Its first pictures may be from before it had a shadow, and the next ones from before it has grown by that. A window as
+            # large as the screen has none.
+            said, was = {}, []
+            while len(was) < 4 or len({*was[-4:]}) > 1 or not (said.get("margin") or said.get("full")):
+                if time.time() - began > 12:
+                    raise SystemExit(f"  NO  the window does not come to rest: {was[-4:]}")
+                time.sleep(0.05)
+                said = self.told()
+                was.append(tuple(said.get(x) for x in ("size", "margin", "full", "zoom")))
             # New windows come up in the middle of the screen. What khorne tells are points, from the corner of its shadow.
-            (w, h), zoom = (int(n) for n in self.told()["size"].split("x")), self.told()["zoom"] / 100
-            self.corner = [(SIZE[i] + self.above * i - n * zoom) / 2 - self.told()["margin"] * zoom for i, n in enumerate((w, h))]
-            time.sleep(0.2)
+            (w, h), zoom = (int(n) for n in said["size"].split("x")), said["zoom"] / 100
+            self.corner = [(SIZE[i] + self.above * i - n * zoom) / 2 - said["margin"] * zoom for i, n in enumerate((w, h))]
             yield app
             if app.poll() is not None and app.returncode != 0:
                 raise SystemExit(f"  NO  khorne ended with {app.returncode}: {log.read_text()[-2000:]}")
@@ -359,6 +385,17 @@ center-new-windows=true
         finally:
             app.terminate()
             app.wait(10)
+
+    def says(self, text):
+        """Speaks into the microphone, and waits until that is said."""
+        sound = robot_voice.tones(text)
+        with self.mic.open("ab") as f:
+            f.write(sound)
+        time.sleep(len(sound) / 32000)
+
+    def heard(self):
+        """What has come out of the loudspeaker so far."""
+        return robot_voice.letters(self.speaker.read_bytes(), 24000, 2.0)
 
     def cover(self):
         """Another window in front of everything, which has the keys. End it to go back."""
@@ -406,9 +443,9 @@ center-new-windows=true
         """Waits until the window shows what is wanted: a value, or one that passes a test."""
         fits = lambda t: all(w(t.get(k)) if callable(w) else t.get(k) == w for k, w in want.items())
         end = time.time() + seconds
-        while not fits(self.told()):
+        while not (got := attempt(lambda: fits(self.told())))[0]:
             if time.time() > end:
-                raise SystemExit(f"  NO  {what}: { {k: self.told().get(k) for k in want} }")
+                raise SystemExit(f"  NO  {what}: { {k: self.told().get(k) for k in want} }{got[1]}")
             time.sleep(0.05)
         print(f"  ok  {what}")
         return self.told()
@@ -419,8 +456,8 @@ center-new-windows=true
         self.mutter.wait(10)
 
 
-def gateway(agent, *calls):
-    """Asks the sandbox's gateway, as khorne does: [(method, params)] to [result]."""
+def gateway(agent, *calls, scope=None):
+    """Asks the sandbox's gateway, as khorne does: [(method, params)] to [result]. With the scope `host` it is about all agents."""
     import websockets
     home = str(HOME / "profiles" / agent if agent else HOME)
 
@@ -432,7 +469,7 @@ def gateway(agent, *calls):
 
     async def run():
         e = ask("resolve-profile", {"home": home})["endpoint"]
-        t = ask("session-ticket", {"profile_id": e["profile_id"], "instance_id": e["instance_id"], "purpose": "interactive"})["ticket"]
+        t = ask("session-ticket", {"profile_id": e["profile_id"], "instance_id": e["instance_id"], "purpose": "interactive"} | ({"scope": scope} if scope else {}))["ticket"]
         out = []
         async with websockets.connect(e["ws_url"], subprotocols=[e["ws_protocol"], e["ticket_protocol_prefix"] + t], origin=None, max_size=2**26) as ws:
             for i, (method, params) in enumerate(calls):
@@ -467,21 +504,29 @@ def chats(agent=""):
     return {c["session_id"]: c for c in stored["sessions"] + live["sessions"]}
 
 
+def attempt(done):
+    """What it gives, and why it gives nothing: as long as something is still on its way, a test may not find what it looks at."""
+    try:
+        return done(), ""
+    except (AttributeError, IndexError, KeyError, StopIteration, TypeError, ValueError) as e:
+        return None, f", for {type(e).__name__}: {e}"
+
+
 def until(what, done, seconds=20):
-    end = time.time() + seconds
+    end, why = time.time() + seconds, ""
     while time.time() < end:
-        got = done()
+        got, why = attempt(done)
         if got:
             print(f"  ok  {what}")
             return got
         time.sleep(0.25)
-    raise SystemExit(f"  NO  {what}")
+    raise SystemExit(f"  NO  {what}{why}")
 
 
 def play(name):
     """One scenario, on a screen of its own."""
     import robot_scenarios
-    scenario, _, look = name.partition(":")
+    scenario, _, look = name.partition("#")[0].partition(":")
     screen = Screen(name, look or "quiet", scenario in robot_scenarios.SHELL)
     os.environ["KHORNE_SCREEN"] = DISPLAY
     try:
@@ -495,28 +540,51 @@ def play(name):
 def main(names):
     OUT.mkdir(parents=True, exist_ok=True)
     import robot_scenarios
-    names = names or robot_scenarios.ALL
-    if any(not hasattr(robot_scenarios, n.partition(":")[0]) for n in names):
+    if any(not hasattr(robot_scenarios, n.partition("#")[0].partition(":")[0]) for n in names):
         print(__doc__ + "\nScenarios: " + " ".join(robot_scenarios.ALL))
         return 0 if {"-h", "--help"} & {*names} else 2
-    began = time.time()
+    whole, names = not names, names or robot_scenarios.ALL
+    began, failed, lock = time.time(), [], threading.Lock()
 
     (OUT / "bus.conf").write_text(BUS)
+    subprocess.run(["clang", "-shared", "-fPIC", "-O1", str(ROOT / "tools" / "robot_pulse.c"), "-o", str(OUT / "libpulse.so")], check=True)
 
-    def run(name):
-        done = subprocess.run(["dbus-run-session", "--config-file", str(OUT / "bus.conf"), "--", sys.executable, "-u", __file__, name], env={**os.environ, "KHORNE_ROBOT": "1", "GIO_USE_VFS": "local"},
+    def run(name, more):
+        since = time.time()
+        done = subprocess.run(["dbus-run-session", "--config-file", str(OUT / "bus.conf"), "--", sys.executable, "-u", __file__, name], env={**os.environ, **more, "KHORNE_ROBOT": "1", "GIO_USE_VFS": "local"},
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        return name, done.returncode, done.stdout
-    failed = 0
+        with lock:
+            if done.returncode:
+                failed.append(name)
+            print(f"{name}: {'ok' if done.returncode == 0 else 'FAILED'} after {time.time() - since:.1f} s\n{done.stdout.rstrip()}", flush=True)
+
+    def play_all(names, many, more={}):
+        with ThreadPoolExecutor(many) as pool:
+            list(pool.map(lambda n: run(n, more), names))
+
+    def on_its_own(box, names, many):
+        """These on a sandbox that nobody else uses."""
+        keep = lambda what: subprocess.run([sys.executable, str(ROOT / "tools" / "sandbox.py"), what], env={**os.environ, "KHORNE_BOX": box}, stdout=subprocess.DEVNULL, check=True)
+        keep("start")
+        try:
+            play_all(names, many, {"KHORNE_BOX": box})
+        finally:
+            keep("stop")
+
     # Each takes a compositor and a window: a few at a time. More would not be done sooner, as they all wait for the same gateway,
-    # and it would answer some of them too late. Those that would disturb the others come last.
-    alone = [n for n in names if n.partition(":")[0] in robot_scenarios.ALONE]
-    with ThreadPoolExecutor(6) as pool:
-        for name, code, said in itertools.chain(pool.map(run, [n for n in names if n not in alone]), map(run, alone)):
-            failed += code != 0
-            print(f"{name}: {'ok' if code == 0 else 'FAILED'}\n{said.rstrip()}", flush=True)
-    print(f"{len(names) - failed} of {len(names)} in {time.time() - began:.1f} s")
-    return failed != 0
+    # and it would answer some of them too late. Those that would disturb the others come last, or have a sandbox for themselves.
+    alone = [n for n in names if n.partition("#")[0].partition(":")[0] in robot_scenarios.ALONE]
+    rest = [n for n in names if n not in alone]
+    if whole:
+        # More of them at once would not be much sooner either, and some would find the computer too busy.
+        parts = [*((rest[n::2], 6) for n in range(2)), *((alone[n::2], 1) for n in range(2))]
+        with ThreadPoolExecutor(len(parts)) as pool:
+            list(pool.map(lambda n: on_its_own(f"sandbox-{n + 1}", *parts[n]), range(len(parts))))
+    else:
+        play_all(rest, 6)
+        play_all(alone, 1)
+    print(f"{len(names) - len(failed)} of {len(names)} in {time.time() - began:.1f} s{'; not ' + ', '.join(failed) if failed else ''}")
+    return bool(failed)
 
 
 if __name__ == "__main__":

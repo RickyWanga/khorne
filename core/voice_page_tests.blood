@@ -1,0 +1,30 @@
+namespace hermes
+
+/// What can be picked in a row, and what is.
+priv fn picked(s: Slat) -> (str, Vec<str>) {
+    let on = [b.text.clone() for b in s.buttons if b.deed is .Do { chore: .RuleSet { value, .. } } && value == s.note]
+    (if on.len() == 1 { on[0].clone() } else { "${on.len()}" }, [b.text.clone() for b in s.buttons])
+}
+
+test "how an agent hears and speaks" {
+    let a = Armory { agent: "scribe", title: "Scribe" }
+    let w = View_ { part: .Voice }
+    assert a.page(w, 0).len() == 1 && w.needs() == [Chore.Rules]
+    let .Rules(r) = Chore.Rules.understood("scribe", 200, "{\"stt\":{\"provider\":\"elevenlabs\",\"language\":\"it\",\"streaming\":true},\"tts\":{\"provider\":\"my-own\"}}") else { return assert false }
+    assert r.hears == "elevenlabs" && r.tongue == "it" && r.streams && r.speaks == "my-own" && r.asks == "manual"
+    let _ = a.end(.Rules, .Rules(r), true)
+    let page = a.page(w, 0)
+    let rows = [x.clone() for x in page if x.kind is .Chips]
+    assert rows.len() == 3 && picked(rows[0]).0 == "Italiano" && picked(rows[1]).0 == "ElevenLabs"
+    // One that khorne does not know is not lost.
+    assert picked(rows[2]).0 == "my-own" && picked(rows[2]).1.len() == MOUTHS.len() + 1
+    assert a.line(w, 0) == "It understands Italiano" && page.any(|x| x.key == "rule:stt.streaming" && x.on == .Some(true))
+    // Without any of it things are as Hermes has them by itself.
+    let .Rules(bare_) = Chore.Rules.understood("scribe", 200, "{}") else { return assert false }
+    let _ = a.end(.Rules, .Rules(bare_), true)
+    let rows = [x.clone() for x in a.page(w, 0) if x.kind is .Chips]
+    assert picked(rows[0]).0 == "English" && picked(rows[1]).0 == "Whatever there is" && picked(rows[2]).0 == "Edge"
+    let _ = a.begin(.RuleSet { path: "stt.language", value: "\"\"" })
+    let _ = a.end(.RuleSet { path: "stt.language", value: "\"\"" }, .Fine, true)
+    assert a.rules.tongue == "" && a.line(w, 0) == "It understands every language"
+}

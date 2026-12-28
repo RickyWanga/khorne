@@ -1,0 +1,432 @@
+/// Groups: who sits at the table, what each of them is doing, and what the group is there for. What is said in one is read and
+/// written like any chat; see chat.blood and composer.blood.
+namespace khorne
+
+// Who is in it
+
+/// The open group.
+fn State.group(s: State) -> Option<hermes.Circle> { if s.desk.thread is .Some(t) && t.agent == hermes.GROUPS && !s.library.open { t.circle.clone() } else { .None } }
+
+/// Whether what is read and written now is that of a group.
+fn State.in_group(s: State) -> bool { s.desk.thread is .Some(t) && t.agent == hermes.GROUPS }
+
+/// Whether a group is about to be made.
+fn State.is_convening(s: State) -> bool { s.in_group() && s.is_fresh() }
+
+/// An agent as somebody at a table.
+priv fn State.seat_for(s: State, shelf: u64) -> hermes.Seat {
+    let a = s.desk.book.shelves[shelf].agent
+    // Hermes' first agent is called `default` by nobody.
+    let handle = if a.is_default && s.desk.book.shelf("hermes").is_none() { "hermes" } else { a.name.clone() }
+    hermes.Seat { id: a.name.clone(), handle, agent: a.name.clone(), title: hermes.short_name(a.title) }
+}
+
+/// Which agent of this computer somebody at a table is.
+fn State.shelf_of(s: State, x: hermes.Seat) -> Option<u64> { if x.here && s.desk.book.shelf(x.agent) is .Some(i) && i < s.desk.book.agents() { .Some(i) } else { .None } }
+
+/// Goes to where a new group is made. All of them are at the table already, unless there are many.
+fn State.convene(mut s: State) {
+    let .Some(shelf) = s.desk.book.groups() else { return }
+    s.leave_pages()
+    s.sit()
+    s.desk.go(.One { shelf })
+    s.desk.begin()
+    s.seat_everybody()
+    s.drawer = false
+    s.follow = true
+    s.aim = .Writer
+}
+
+/// How many are at the table without having been asked for.
+const SEATED_BY_THEMSELVES: u64 = 4
+
+fn State.seat_everybody(mut s: State) {
+    if !s.is_convening() { return }
+    let n = s.desk.book.agents()
+    if n > SEATED_BY_THEMSELVES || s.group() is .Some(c) && c.seats.len() > 0 { return }
+    let seats = [s.seat_for(i) for i in 0..n if s.desk.book.can_sit(i)]
+    s.desk.arrange(hermes.Circle { seats })
+}
+
+/// The group as it is being changed: on the page for that, or before there is one.
+fn State.at_table(s: State) -> hermes.Circle { if s.table is .Some(c) { c.clone() } else { s.group() ?? hermes.Circle {} } }
+
+priv fn State.lay(mut s: State, c: hermes.Circle) { if s.table.is_some() { s.table = .Some(c.clone()) } else if s.is_convening() { s.desk.arrange(c) } }
+
+/// Has an agent sit down, or leave the table.
+fn State.seat(mut s: State, agent: str) {
+    let c = s.at_table()
+    let .Some(i) = s.desk.book.shelf(agent) else { return }
+    if c.seats.find_index(|x| x.here && x.agent == agent) is .Some(n) {
+        // Whoever leads it cannot leave it as well.
+        if c.lead == c.seats[n].id { c.lead = ""; c.answers = .Everyone }
+        let _ = (try c.seats.remove(n)).ok()
+    } else if !s.desk.book.can_sit(i) { return s.say_shortly("${hermes.short_name(s.desk.book.shelves[i].agent.title)} has a Hermes of its own, and cannot come") } else if c.seats.len() < hermes.MOST_SEATS { c.seats.push(s.seat_for(i)) } else { return s.say_shortly("There is room for ${hermes.MOST_SEATS} at the table") }
+    s.lay(c)
+    if s.table.is_none() { s.desk.notice = "" }
+}
+
+/// Who answers when nobody is named; with a name the one who leads it.
+fn State.let_answer(mut s: State, how: hermes.Answers, lead: str) {
+    let c = s.at_table()
+    c.answers = how
+    c.lead = if how is .Lead { lead.clone() } else { "" }
+    if s.table.is_some() { s.table = .Some(c) } else { s.desk.arrange(c) }
+}
+
+/// Opens the page of the group, or leaves it as it was.
+fn State.lay_table(mut s: State) {
+    if s.table.is_some() {
+        s.table = .None
+        s.aim = s.was
+        return
+    }
+    if s.group() is .Some(c) && !s.is_convening() {
+        s.table = .Some(c)
+        s.peek = .None
+        s.aim = .Table
+    }
+}
+
+/// Keeps what was changed on it.
+fn State.keep_table(mut s: State) {
+    let .Some(c) = std.mem.take(mut s.table) else { return }
+    s.aim = .Writer
+    if c.seats.len() < hermes.LEAST_SEATS { return s.desk.notice = "A group has two of them at least" }
+    s.desk.arrange(c)
+}
+
+/// Writes down that this is for one of them only.
+fn State.call_on(mut s: State, handle: str) {
+    let gap = if s.draft.caret > 0 && s.draft.text.byte(s.draft.caret - 1) > ' ' { " " } else { "" }
+    s.write { mut d => d.insert("$gap@$handle ") }
+    s.aim = .Writer
+}
+
+/// Who fits the word that is being typed, which begins with `@`.
+fn State.callable(s: State, word: str) -> Vec<Hint> {
+    let q = hermes.folded(word[1..word.len()].clone())
+    let c = s.at_table()
+    let out = [Hint { text: "@${x.handle}", about: "only ${hermes.short_name(x.title)} answers" } for x in c.seats if hermes.folded(x.handle).starts_with(q) || hermes.folded(x.title).starts_with(q)]
+    if "everyone".starts_with(q) && c.seats.len() > 0 { out.push(Hint { text: "@everyone", about: "all of them answer" }) }
+    out
+}
+
+/// What a name in a message stands for: `@scribe` is written as `Scribe`, in bold. What is code stays as it is.
+fn with_names(text: str, c: hermes.Circle) -> str {
+    if !text.contains("@") { return text.clone() }
+    let out = ""
+    let i: u64 = 0
+    let coded = false
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '`' { coded = !coded }
+        if b != '@' || coded || (i > 0 && !(text.byte(i - 1) is ' ' | '\n' | '(' | ',' | '"' | '*' | '_' | '-')) {
+            let j = i + 1
+            while j < text.len() && !text.is_char_boundary(j) { j += 1 }
+            out.push(text[i..j])
+            i = j
+            continue
+        }
+        let j = i + 1
+        while j < text.len() && is_of_name(text.byte(j)) { j += 1 }
+        // A full stop behind a name is none of it.
+        while j > i + 1 && text.byte(j - 1) is '.' | ':' | '-' { j -= 1 }
+        let name = text[i + 1..j].clone().lower()
+        let known = c.seats.find_index(|x| x.handle.lower() == name || x.here && x.agent == name)
+        let shown = if known is .Some(n) { hermes.short_name(c.seats[n].title) } else if name is "all" | "everyone" { "everyone" } else { "" }
+        out.push(if shown.len() > 0 { "**@$shown**" } else { text[i..j] })
+        i = j
+    }
+    out
+}
+
+priv fn is_of_name(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b is '_' | '-' | '.' | ':' }
+
+// Their faces
+
+/// How big somebody is seen where one chooses who sits down.
+const CHAIR_W: f32 = 148.0
+const CHAIR_H: f32 = 184.0
+const CHAIR_SCALE: f32 = 0.6
+
+fn State.at_chair(s: State, i: u64) -> Stand {
+    let (fx, fy) = face_at(s.figure(i))
+    Stand { x: 0.0, y: 0.0, w: CHAIR_W, h: CHAIR_H, scale: CHAIR_SCALE, left: CHAIR_W / 2.0 - fx * CHAIR_SCALE, top: CHAIR_H * 0.43 - fy * CHAIR_SCALE }
+}
+
+/// Asks for the figures as they are needed there.
+fn State.want_chairs(mut s: State) {
+    if s.table.is_none() && !s.is_convening() { return }
+    let layers: Vec<(hermes.Layer, str)> = if s.look is .Loud { [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] } else { [(hermes.Layer.Lit, "lit")] }
+    for i in 0..s.desk.book.agents() {
+        let t = s.at_chair(i)
+        for (layer, name) in layers {
+            s.want_print(Want {
+                name: "${s.print_of(i, "chair")}/$name", figure: s.figure(i), layer, reach: 1.15, left: std.num.max(0.0 - t.left / t.scale, 0.0).to_u64(), top: std.num.max(0.0 - t.top / t.scale, 0.0).to_u64()
+                wide: (t.w / t.scale).to_u64(), tall: (t.h / t.scale).to_u64(), w: (t.w * s.dots).round().to_u64(), h: (t.h * s.dots).round().to_u64()
+            })
+        }
+    }
+}
+
+/// The light on somebody at a table.
+priv fn mood_of(x: hermes.Stance) -> hermes.Mood { match x { .Working => .Working, .Asking => .Asking, .Done | .Next => .Done, .Failed | .Away => .Away, .Idle | .Passed | .Stopped => .Resting } }
+
+/// Somebody's face, `w` by `h` points, in the light of what they are doing.
+fn face(mut v: ui.View<Msg>, key: str, s: State, x: hermes.Seat, w: f32, h: f32, mood: hermes.Mood, k: Ink) {
+    let p = paint_of(mood)
+    let ground = if k.loud { p.ground } else { rgb(0x160a0d) }
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ground), clip_children: true }) }) { mut v =>
+        let .Some(i) = s.shelf_of(x) else {
+            // Somebody from elsewhere has no figure here.
+            v.row("first", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("letter", hermes.first_line(x.title, 1).replace("…", "").upper(), v.style(words(h * 0.6, HEAD, if k.loud { p.text } else { light_of(mood).1 }))) }
+            return
+        }
+        if !k.loud {
+            if s.print(s.print_of(i, "rail")) is .Some(q) {
+                // As much of it as has the shape of the place.
+                let (iw, ih) = (q.w.to_f32(), q.h.to_f32())
+                let by = std.num.max(w / iw, h / ih)
+                let (u, t) = (w / (iw * by), h / (ih * by))
+                v.image_inked("figure", ui.Size { w, h }, q.id, ui.Inked { ink: light_of(mood).0, u0: (1.0 - u) / 2.0, v0: (1.0 - t) * 0.4, u1: (1.0 + u) / 2.0, v1: (1.0 - t) * 0.4 + t })
+            }
+            return
+        }
+        // Beside a chat each has a plate, and this is cut out of it.
+        let t = s.at_plate(i)
+        let (fx, fy) = (t.w / 2.0, std.num.min(t.h * 0.4, 130.0))
+        let (cw, ch) = (76.0f32, 76.0 * h / w)
+        let (left, top) = (fx - cw / 2.0, std.num.clamp(fy - ch * 0.52, 0.0, std.num.max(t.h - ch, 0.0)))
+        for (name, ink) in [("body", p.body), ("ink", k.black)] {
+            if s.print(s.print_of(i, "loud/rail/$name")) is .Some(q) { v.image_inked(name, ui.Size { w, h }, q.id, ui.Inked { ink, u0: left / t.w, v0: top / t.h, u1: (left + cw) / t.w, v1: std.num.min((top + ch) / t.h, 1.0) }) }
+        }
+    }
+}
+
+/// How somebody is doing, in a word or two; empty when that says nothing.
+priv fn State.in_a_word(s: State, x: hermes.Seat) -> str {
+    match x.stance {
+        .Working => if x.since > 0 { hermes.ticking(s.desk.time - x.since) } else { "at it" }
+        .Asking => "asks you"
+        .Next => "next"
+        .Failed => "failed"
+        .Away => "away"
+        .Passed => "passes"
+        .Stopped => "stopped"
+        .Done | .Idle => ""
+    }
+}
+
+/// How big somebody is seen in the header, and how far it is to the next.
+const FACE_W: f32 = 46.0
+const FACE_H: f32 = 54.0
+const FACE_STEP: f32 = 58.0
+
+/// Everybody at the table, each in the light of what they are doing.
+priv fn faces_of(mut v: ui.View<Msg>, s: State, c: hermes.Circle, k: Ink) {
+    v.row("faces", ui.Box { w: .Hug, gap: FACE_STEP - FACE_W }) { mut v =>
+        for y in c.seats {
+            v.col("s-${y.id}", ui.Box { w: .Fixed { pt: FACE_W }, gap: 3.0 }) { mut v =>
+                v.on_click(.CallOn { handle: y.handle.clone() })
+                v.stack("tile", ui.Box { h: .Fixed { pt: FACE_H } }) { mut v =>
+                    face(mut v, "face", s, y, FACE_W, FACE_H, mood_of(y.stance), k)
+                    // Whoever is at it is underlined, and whoever needs somebody is framed.
+                    if y.stance is .Working { v.col("under", ui.Box { h: .Fill, justify: .End }) { mut v => running(mut v, "run", FACE_W, if k.loud { k.bone } else { k.glow }) } }
+                    v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if y.stance is .Asking { k.bone } else if y.stance is .Failed | .Away { k.trouble.with_alpha(0.7) } else { ui.Color.clear() }), hover_border: .Some(k.bone), inherit_hover: true, border_w: 2.0 }) })
+                }
+                let word = s.in_a_word(y)
+                label(mut v, "name", if word.len() > 0 { word } else { hermes.short_name(y.title) }, ui.Style { text_align: .Some(.Center), hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY - 0.8, if word.len() > 0 { STRONG } else { MEDIUM }, match y.stance { .Working => k.glow, .Asking => k.bone, .Failed | .Away => k.trouble, _ => k.faint }) })
+            }
+        }
+    }
+}
+
+/// What a group is called, those in it, and what it is about.
+fn table_header(mut v: ui.View<Msg>, s: State, x: hermes.Thread, k: Ink) {
+    let c = s.group() ?? hermes.Circle {}
+    let edge = s.cut().gutter
+    let size: f32 = if k.loud { 62.0 } else { 46.0 }
+    let step = FACE_STEP
+    let whole = s.talk() - 2.0 * edge - 70.0
+    // Where there is no room for all of them beside the name, they stand below it.
+    let beside = whole - step * c.seats.len().to_f32() >= 230.0
+    let room = if beside { whole - step * c.seats.len().to_f32() - 16.0 } else { whole }
+    v.col("header", ui.Box { pad: side(edge, if k.loud { 18.0 } else { 20.0 }, 14.0, 10.0), gap: 6.0 }) { mut v =>
+        v.row("line", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+                headline(mut v, "title", x.title, std.num.max(fitting(mut v, x.title, size, room), size * 0.6), .Fill, k.bone)
+                label(mut v, "about", s.about_group(x, c), words(16.6, FELL, k.muted))
+            }
+            if beside {
+                faces_of(mut v, s, c, k)
+                v.spacer("gap", .Fixed { pt: 12.0 }, .Fill)
+            }
+            if s.desk.current() is .Some(at) {
+                plain_button(mut v, "more", .More, 15.0, k.muted, .Nothing, k)
+                let who = s.desk.book.who(at)
+                v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Chat { who: who.clone() }, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }) } else { .Pass } }
+            }
+            plain_button(mut v, "beside", .Beside, 16.0, if s.bench.open { k.glow } else { k.muted }, .Beside, k)
+        }
+        if !beside { faces_of(mut v, s, c, k) }
+    }
+    handle(mut v, s)
+}
+
+/// What is going on in it, or what it is about.
+priv fn State.about_group(s: State, t: hermes.Thread, c: hermes.Circle) -> str {
+    if s.desk.book.shelf(hermes.GROUPS) is .Some(i) && s.desk.book.shelves[i].is_away() { return "Not connected, trying again" }
+    if c.seats.find_index(|x| x.stance is .Asking) is .Some(i) { return "${hermes.short_name(c.seats[i].title)} needs your leave for something" }
+    let at_it = [x.clone() for x in c.seats if x.stance is .Working]
+    if at_it.len() == 1 {
+        let round = if c.round > 1 { ", for the ${match c.round { 2 => "second", 3 => "third", _ => "${c.round}th" }} time" } else { "" }
+        return "${hermes.short_name(at_it[0].title)} ${if at_it[0].tool.len() > 0 { "uses ${at_it[0].tool.lower()}" } else { "is speaking" }}$round"
+    }
+    if at_it.len() > 1 { return "${hermes.named_together([hermes.short_name(x.title) for x in at_it])} are at it" }
+    if t.running { return "They are listening…" }
+    if c.purpose.len() > 0 { return hermes.first_line(c.purpose, 160) }
+    let all = [hermes.short_name(x.title) for x in c.seats]
+    all.push("you")
+    hermes.named_together(all)
+}
+
+/// What stands above the message while they are at it, or have stopped by themselves.
+fn above_message(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(c) = s.group() else { return }
+    if s.desk.thread is .Some(t) && t.running && t.questions.len() == 0 {
+        let next = [hermes.short_name(x.title) for x in c.seats if x.stance is .Next]
+        let all = [x.clone() for x in c.seats if x.stance is .Working]
+        for x in all {
+            v.row("at-${x.id}", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 10.0, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v =>
+                face(mut v, "face", s, x, 24.0, 28.0, .Working, k)
+                v.text("name", hermes.short_name(x.title), v.style(words(PLAINLY, STRONG, k.text)))
+                label(mut v, "what", if x.tool.len() > 0 { "uses ${x.tool.lower()}" } else { "is speaking" }, words(17.0, FELL, k.muted))
+                if next.len() > 0 { v.text("next", "then ${hermes.named_together(next)}", v.style(words(SMALL, PLAIN, k.faint))) }
+                beat(mut v, "beat", k.red)
+            }
+        }
+        if all.len() == 0 { v.row("listening", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 10.0, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v =>
+            label(mut v, "what", "They are listening…", words(17.0, FELL, k.muted))
+            beat(mut v, "beat", k.red)
+        } }
+    }
+    if c.paused { v.row("paused", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 14.0 }) { mut v =>
+        label(mut v, "text", "They have more to say, but have stopped by themselves.", words(17.4, FELL, k.bone))
+        act(mut v, "go-on", "Let them go on", true, .GoOn, k)
+    } }
+}
+
+// Making one
+
+/// Who is to sit at the table, before anything is said.
+fn gathering(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let edge = s.cut().gutter
+    let w = s.talk() - 2.0 * edge
+    let size = fitting(mut v, "Who sits at the table?", if k.loud { 118.0 } else { 74.0 }, w - 50.0)
+    v.stack("gathering", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v =>
+        v.col("words", ui.Box { h: .Fill, pad: side(edge, std.num.clamp(s.high() * 0.07, 18.0, 58.0), edge, 0.0) }) { mut v =>
+            headline(mut v, "title", "Who sits at the table?", size, .Fill, if k.loud { k.red } else { k.bone })
+            v.text_box("about", "They talk with you and with each other. Whoever is named with an @ answers alone.", .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 9.0, 0.0, 26.0), ..words(18.4, FELL, k.muted) }))
+            chairs(mut v, s, w, k)
+        }
+        v.row("buttons", ui.Box { justify: .End, pad: side(0.0, 24.0, 14.0, 0.0) }) { mut v => plain_button(mut v, "beside", .Beside, 16.0, if s.bench.open { k.glow } else { k.muted }, .Beside, k) }
+    }
+}
+
+/// All agents as large as that is of use. Those who sit at the table are in the light.
+priv fn chairs(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    let c = s.at_table()
+    let n = s.desk.book.agents()
+    let gap: f32 = 14.0
+    // Many of them are smaller, but not so small that one could not tell them apart.
+    let per = std.num.max((n.to_f32() / 2.0).ceil(), std.num.min(n.to_f32(), 4.0))
+    let cw = std.num.clamp((w - (per - 1.0) * gap) / per, 84.0, CHAIR_W)
+    let ch = cw * CHAIR_H / CHAIR_W
+    let wide = [cw for _ in 0..n]
+    v.scroll("chairs", ui.Box { h: .Hug }) { mut v => flowing(mut v, "all", wide, w, ch + 46.0) { mut v, i =>
+        let a = s.desk.book.shelves[i].agent
+        let on = c.seats.any(|x| x.here && x.agent == a.name)
+        let mood: hermes.Mood = if on { .Working } else { .Away }
+        let t = std.num.clamp(v.spring("t-${a.name}", if on { 1.0 } else { 0.0 }, FLIP), 0.0, 1.0)
+        v.col("c-${a.name}", ui.Box { w: .Fixed { pt: cw + if i + 1 < n { gap - 8.0 } else { 0.0 } }, gap: 6.0 }) { mut v =>
+            v.on_click(.Seat { agent: a.name.clone() })
+            v.stack("tile", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(if k.loud { ui.Color.mix_srgb(rgb(0x17080c), k.red, t) } else { rgb(0x160a0d) }), clip_children: true }) }) { mut v =>
+                let layers: Vec<(str, ui.Color)> = if k.loud { [("body", ui.Color.mix_srgb(rgb(0x5a1120), k.red, t)), ("ink", k.black)] } else { [("lit", ui.Color.mix_srgb(light_of(.Resting).0, light_of(.Asking).0, t))] }
+                for (name, ink) in layers { if s.print("${s.print_of(i, "chair")}/$name") is .Some(p) { v.image_inked(name, ui.Size { w: cw, h: ch }, p.id, ui.Inked { ink }) } }
+                v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(k.red.with_alpha(if k.loud { 0.0 } else { t })), hover_border: .Some(k.bone), inherit_hover: true, border_w: 3.0 }) })
+                if on { v.row("mark", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if k.loud { k.black } else { k.red }) }), ..square(20.0) }) { mut v => icon(mut v, "done", .Done, 13.0, if k.loud { k.bone } else { k.black }) } } }
+            }
+            let name = hermes.short_name(a.title)
+            headline(mut v, "name", name, fitting(mut v, name, 30.0, cw), .Fill, ui.Color.mix_srgb(k.faint, k.bone, t))
+        }
+    } }
+}
+
+// Changing one
+
+fn table_id() -> ui.Id { ui.key("root").child("frame").child("window").child("table") }
+const TABLE: f32 = 820.0
+
+/// What a group is there for, who is in it, and who answers.
+fn table_page(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(c) = s.table else { return }
+    let wide = std.num.min(TABLE, s.inner() - 80.0)
+    let title = if s.desk.thread is .Some(t) { t.title.clone() } else { "The table" }
+    page_over(mut v, s, "table", title, wide, .Table, k) { mut v =>
+        v.col("in", ui.Box { gap: 22.0, pad: side(0.0, 0.0, 6.0, 20.0) }) { mut v =>
+            chairs(mut v, s, wide, k)
+            v.col("purpose", ui.Box { gap: 7.0 }) { mut v =>
+                v.text("title", "What it is about", v.style(words(PLAINLY, STRONG, k.text)))
+                table_field(mut v, "Moving house, from the first box to the last", c.purpose, k) { move t => .Purpose { text: t } }
+            }
+            v.col("notes", ui.Box { gap: 7.0 }) { mut v =>
+                v.text("title", "What all of them should know", v.style(words(PLAINLY, STRONG, k.text)))
+                table_field(mut v, "We move on the 14th. The piano stays.", c.notes, k) { move t => .Notes { text: t } }
+            }
+            v.col("answers", ui.Box { gap: 9.0 }) { mut v =>
+                v.text("title", "Who answers when nobody is named", v.style(words(PLAINLY, STRONG, k.text)))
+                let all = ways_to_answer(c)
+                let widths = [v.measure_text(x.0, font(PLAINLY - 0.4, MEDIUM)) + 28.0 for x in all]
+                flowing(mut v, "all", widths, wide, 30.0) { mut v, i =>
+                    let (text, how, lead) = all[i].clone()
+                    let on = c.answers == how && (!(how is .Lead) || c.lead == lead)
+                    v.row("a$i", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { k.bg }), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.rule }), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
+                        v.on_click(.LetAnswer { how, lead: lead.clone() })
+                        v.text("text", text, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
+                    }
+                }
+                v.text_box("about", match c.answers { .Everyone => "One after the other. Whoever has nothing to add stays silent.", .Fitting => "Hermes asks a model whom a message is for. That costs a short question each time.", .Lead => "Whoever leads it answers, or gives it to others." }, .Fill, .Hug, v.style(words(16.4, FELL, k.faint)))
+            }
+            v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, align: .End, gap: 8.0 }) { mut v =>
+                act(mut v, "keep", "Keep it like that", true, .KeepTable, k)
+                act(mut v, "leave", "Cancel", false, .Table, k)
+                v.space()
+                if s.desk.current() is .Some(at) {
+                    v.row("end", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(6.0, 0.0, 6.0, 0.0) }) }) { mut v =>
+                        v.on_click(.EndGroup { who: s.desk.book.who(at) })
+                        v.text("text", "End this group", v.style(ui.Style { hover_color: .Some(k.trouble), inherit_hover: true, ..words(14.0, MEDIUM, k.faint) }))
+                    }
+                }
+            }
+        }
+    }
+    v.on_input { move e => if e.kind is .Key { key: .Escape, .. } { .Send(.Table) } else { .Pass } }
+}
+
+priv fn table_field(mut v: ui.View<Msg>, hint: str, value: str, k: Ink, send: |move str| -> Msg) {
+    v.field("field", hint, value, ui.FieldSpec {
+        h: .Fixed { pt: 40.0 }
+        style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY - 0.4, PLAIN, if value.len() > 0 { k.bright } else { k.faint.with_alpha(0.7) }) })
+    }) { move t => send(move t) }
+    v.on_key(.Escape, ui.Mods {}, .Table)
+    v.on_key(.Enter, ui.Mods {}, .KeepTable)
+}
+
+fn ways_to_answer(c: hermes.Circle) -> Vec<(str, hermes.Answers, str)> {
+    let out: Vec<(str, hermes.Answers, str)> = [("All of them", hermes.Answers.Everyone, ""), ("Whoever it is something for", hermes.Answers.Fitting, "")]
+    for x in c.seats { out.push(("${hermes.short_name(x.title)} leads", hermes.Answers.Lead, x.id.clone())) }
+    out
+}
+
+fn answers_name(c: hermes.Circle) -> str { match c.answers { .Everyone => "all of them", .Fitting => "whoever fits", .Lead => if c.seat(c.lead) is .Some(i) { "${hermes.short_name(c.seats[i].title)} first" } else { "one first" } } }

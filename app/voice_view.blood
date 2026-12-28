@@ -1,0 +1,105 @@
+/// How it looks when khorne hears or speaks: a wave, and what can be done about it.
+namespace khorne
+
+/// The bars of a wave: how wide one is, and how far it is to the next.
+const REED: f32 = 3.0
+const REEDS: f32 = 5.0
+
+/// How loud it was in the last moments, the newest at the right. It flows, as each new level pushes the others on.
+fn wave(mut v: ui.View<Msg>, key: str, s: State, w: f32, h: f32, ink: ui.Color, still: ui.Color) {
+    let x = s.voice
+    let n = x.levels.len()
+    // How many of all the levels have come in by now.
+    let here = v.spring("$key/flow", x.count.to_f32(), ui.motion.LEAD)
+    let behind = std.num.clamp((x.count.to_f32() - here) * REEDS, 0.0, w)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for i in 0..(w / REEDS).to_u64() + 2 {
+            let at = w - REED - i.to_f32() * REEDS + behind
+            if at > w || at < -REED { continue }
+            let l = if i < n { x.levels[n - 1 - i] } else { 0.0 }
+            let high = std.num.max(std.f32.pow(l, 1.25) * h, 2.0)
+            // Where it goes out it fades.
+            let fade_ = std.num.clamp(at / 60.0, 0.0, 1.0)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, (h - high) / 2.0, REED, high), fill: (if l > 0.12 { ink } else { still }).scale_alpha(fade_), radius: 1.5 })
+        }
+    }
+}
+
+/// How long it goes on.
+priv fn State.spoken_for(s: State) -> str { hermes.ticking(((std.sync.wait_clock_ns() - s.voice.since) / 1_000_000_000).to_i64()) }
+
+/// Takes the place of what a message goes with while it is spoken.
+fn dictating(mut v: ui.View<Msg>, s: State, width: f32, k: Ink) {
+    let writes = s.voice.now is .Writing
+    v.row("ear", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 24.0 }, align: .Center, gap: 12.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+        if writes {
+            spinner(mut v, "wait", 13.0, k.glow)
+            label(mut v, "text", "Writing it down…", words(PLAINLY - 0.4, MEDIUM, k.muted))
+        } else {
+            pulse(mut v, "mark", 8.0, k.red)
+            v.text("time", s.spoken_for(), v.style(words(TINY, MONO, k.glow)))
+            let room = width - 330.0
+            if s.voice.deaf { label(mut v, "deaf", "Nothing comes from the microphone. Is it muted?", words(PLAINLY - 0.4, MEDIUM, k.trouble)) } else if room > 60.0 { wave(mut v, "wave", s, room, 24.0, k.bone, k.faint.with_alpha(0.5)) } else { v.space() }
+        }
+        v.space()
+        small_button(mut v, "no", .Close, "Never mind", .Silence, k)
+        if !writes { small_button(mut v, "done", .Done, "That’s it", .Speak { key: false }, k) }
+    }
+}
+
+/// Beside a message that is read: that it is, and how to end it.
+fn reading_mark(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    v.row("reads", ui.Box { h: .Fixed { pt: SMALL * 1.45 }, justify: .End, align: .Center, gap: 9.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(.Silence)
+        v.text("word", "Hush", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY + 0.4, MEDIUM, k.bone) }))
+        wave(mut v, "wave", s, std.num.min(46.0, w - 40.0), 16.0, k.red, k.red.with_alpha(0.5))
+    }
+}
+
+/// How high the place is where one talks.
+const STAGE: f32 = 178.0
+
+/// A conversation takes the place of the message: who is heard, how loud, and what was understood.
+fn stage(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(t) = s.voice.talk else { return }
+    let name = if s.desk.book.shelf(t.agent) is .Some(i) { hermes.short_name(s.desk.book.shelves[i].agent.title) } else { "Hermes" }
+    let (at, width) = (if k.loud { s.cut().gutter } else { s.column_at() }, if k.loud { s.talk() - 2.0 * s.cut().gutter } else { s.column() })
+    let (word, ink) = match s.voice.now {
+        .Listening => (if s.voice.deaf { "I hear nothing" } else { "I am listening" }, k.bone)
+        .Writing => ("One moment", k.bone)
+        .Reading => ("$name speaks", if k.loud { k.red } else { k.glow })
+        .Idle => ("$name is at it", if k.loud { k.red } else { k.glow })
+    }
+    let busy = s.voice.now is .Idle | .Writing
+    let since = if s.voice.now is .Idle && s.desk.thread is .Some(x) && x.since > 0 && s.desk.time - x.since >= 2 { hermes.ticking(s.desk.time - x.since) } else { "" }
+    v.col("stage", ui.Box { h: .Fixed { pt: STAGE }, pad: side(at, 16.0, 0.0, 0.0), style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+        v.on_click(.BreakIn)
+        v.col("in", ui.Box { w: .Fixed { pt: width }, gap: 12.0 }) { mut v =>
+            v.row("top", ui.Box { h: .Fixed { pt: head_high(40.0) }, align: .Center, gap: 14.0 }) { mut v =>
+                headline(mut v, "word", word, 40.0, .Hug, ink)
+                if since.len() > 0 { v.text("since", since, v.style(words(PLAINLY, MONO, k.glow))) }
+                v.space()
+                small_button(mut v, "end", .Close, "End", .Talk, k)
+            }
+            if busy {
+                v.row("light", ui.Box { h: .Fixed { pt: 54.0 }, align: .Center }) { mut v => running(mut v, "line", width, k.glow) }
+            } else { wave(mut v, "wave", s, width, 54.0, if s.voice.now is .Listening { k.bone } else { k.red }, k.faint.with_alpha(0.45)) }
+            // What was understood so far, or what can be done.
+            let said = s.composing.text.trim()
+            let hint = match s.voice.now { .Listening => if s.voice.deaf { "Nothing comes from the microphone. Is it muted?" } else { "Just speak. “Stop” ends it." }, .Reading => "Space: let me say something", _ => "" }
+            label(mut v, "said", if said.len() > 0 { said } else { hint }, words(19.0, FELL, if said.len() > 0 { k.bright } else { k.faint }))
+        }
+        // Who writes all the same begins to write again.
+        v.on_input { move e => match e.kind { .Key { key: .Space | .Enter, .. } => .Send(.BreakIn), .Key { key: .Escape, .. } => .Send(.Talk), _ => .Pass } }
+    }
+}
+
+/// In the bar, wherever one is: something is read aloud.
+fn read_in_words(s: State) -> str {
+    if !(s.voice.now is .Reading) || s.voice.talk.is_some() { return "" }
+    // Where it is on the screen it says so itself.
+    if s.voice.at == s.open_chat() && !s.at_home() { return "" }
+    let agent = if (try s.voice.at.find("/")).ok() is .Some(i) { s.voice.at[0..i].clone() } else { "" }
+    let name = if s.desk.book.shelf(agent) is .Some(i) { hermes.short_name(s.desk.book.shelves[i].agent.title) } else { "Hermes" }
+    "$name reads aloud"
+}

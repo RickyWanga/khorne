@@ -35,3 +35,39 @@ test "the empty end of a page is cut off, but not all of it" {
     cut_below(mut q)
     assert q.h == 35 && q.pixels.len() == 35 * 8
 }
+
+test "a page of the web in words" {
+    let page = "<!DOCTYPE html><html><head><title>Disk &amp; memory</title><style>p { color: red }</style><script>if (a < b) go()</script></head>\n<body><h1>What <em>grew</em></h1><p>The log,\n  and <b>nothing</b> else.</p><!-- <p>not this</p> --><ul><li>one<li>two</ul></body>"
+    assert std.text.join(first_lines(without_tags(page), 9), "|") == "# Disk & memory||# What grew||The log, and nothing else.||one|two"
+    assert without_tags("no tags").len() == 0 && without_tags("a < b").len() > 0
+}
+
+test "how loud the parts of a sound are" {
+    let pcm: Vec<u8> = Vec.new()
+    for i in 0..400u64 { let x: i64 = if i < 100 { 0 } else if i % 2 == 0 { 16000 } else { -16000 }; for b in [x & 255, (x >> 8) & 255] { pcm.push(b.to_u8()) } }
+    assert waves_in(pcm, 4) == [0.0f32, 1.0, 1.0, 1.0] && waves_in([1u8, 2], 4).len() == 0
+}
+
+test "a path as an address" { assert address_of("/h/My notes, é.md") == "file:///h/My%20notes%2C%20%C3%A9.md" }
+
+test "files are seen from afar" {
+    provide { std.sys.Host } {
+        let root = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "khorne-afar-${std.sys.Process.pid()}")
+        let _ = try std.sys.Fs.remove_tree(root)
+        std.sys.Fs.create_dir_mode(root, 448)?
+        let draw: fn(u32, u32) -> Vec<u8> = { (w, h) -> Vec<u8> => image.png.encode(image.Image { w, h, pixels: Vec.filled(w.to_u64() * h.to_u64() * 4, 200u8) }) ?? Vec.new() }
+        std.sys.Fs.write("$root/wide.png", draw(900, 600))?
+        std.sys.Fs.write("$root/long.png", draw(600, 6000))?
+        std.sys.Fs.write("$root/small.png", draw(40, 20))?
+        let wide = glance("$root/wide.png", .Picture, 300)
+        let long = glance("$root/long.png", .Picture, 300)
+        let small = glance("$root/small.png", .Picture, 300)
+        assert (wide.w, wide.h, wide.pixels.len()) == (450, 300, 450 * 300 * 4) && (long.w, long.h) == (180, 1800) && (small.w, small.h) == (40, 20)
+        std.sys.Fs.write("$root/a.md", std.bytes.of_str("# A\n\ntext"))?
+        std.sys.Fs.write("$root/b.txt", [1u8, 0, 2])?
+        assert glance("$root/a.md", .Paper, 300).lines == ["# A", "", "text"] && glance("$root/b.txt", .Paper, 300).lines.len() == 0 && glance("$root/none.png", .Picture, 300).w == 0
+        assert ran("python3", ["-I", "-c", "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], 'w'); z.writestr('word/document.xml', '<w:p><w:t>Dear city,</w:t></w:p><w:p><w:t>the lamp &amp; the bench</w:t></w:p>')", "$root/c.docx"], 20).is_some()
+        assert std.text.join(glance("$root/c.docx", .Paper, 300).lines, "|") == "Dear city,|the lamp & the bench"
+        std.sys.Fs.remove_tree(root)?
+    }
+}

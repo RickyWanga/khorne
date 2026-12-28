@@ -76,6 +76,8 @@ pub enum Shape {
     Plain
     /// And what is going on.
     Busy
+    /// Its title, and who is in it.
+    Party
     /// And what it asks, with the answers.
     Card
 }
@@ -96,9 +98,44 @@ pub struct Book {
     pub pins: bool = true
     /// The time on the wall, in seconds since 1970.
     pub now: i64 = 0
+    /// The agents that can be in a group; none when that is not known.
+    pub seatable: Vec<str> = Vec.new()
 }
 
+/// Whether an agent can be in a group.
+pub fn Book.can_sit(b: Book, shelf: u64) -> bool { b.seatable.len() == 0 || b.seatable.contains(b.shelves[shelf].agent.name) }
+
 pub fn Book.shelf(b: Book, name: str) -> Option<u64> { b.shelves.find_index(|s| s.agent.name == name) }
+
+/// Where the groups are: behind all agents, if there are any groups.
+pub fn Book.groups(b: Book) -> Option<u64> { let n = b.shelves.len(); if n > 0 && b.shelves[n - 1].is_groups() { .Some(n - 1) } else { .None } }
+
+/// How many agents there are. They come first.
+pub fn Book.agents(b: Book) -> u64 { b.groups() ?? b.shelves.len() }
+
+pub fn Shelf.is_groups(s: Shelf) -> bool { s.agent.name == GROUPS }
+
+/// Whether one is where the groups are.
+pub fn Book.at_groups(b: Book) -> bool { b.spot is .One { shelf } && b.groups() == .Some(shelf) }
+
+/// The group an agent is busy in, or needs somebody in. Of several it is the one that has waited longest, so that it does not
+/// become another one while somebody is about to answer.
+fn Book.seat_in(b: Book, agent: str, stance: Stance) -> Option<(At, Seat)> {
+    let shelf = b.groups() ?? return .None
+    let x = b.shelves[shelf]
+    let out: Option<(At, Seat)> = .None
+    let first: i64 = 0
+    for i in 0..x.chats.len() {
+        for s in x.chats[i].seats {
+            if !(s.here && s.agent == agent && s.stance == stance) { continue }
+            let turn = if stance is .Asking { x.turn_of(x.chats[i].id).to_i64() } else { s.since }
+            if out.is_some() && turn >= first { continue }
+            first = turn
+            out = .Some((At { shelf, chat: i }, s.clone()))
+        }
+    }
+    out
+}
 
 pub fn Book.chat(b: Book, at: At) -> view Chat { b.shelves[at.shelf].chats[at.chat] }
 
@@ -124,6 +161,8 @@ pub fn Book.meet(mut b: Book, all: Vec<Agent>) -> Vec<Agent> {
             new.push(a.clone())
         }
     }
+    // The groups stay behind them, as long as there is somebody to talk with each other.
+    if b.shelves.len() >= LEAST_SEATS && old.find_index(|s| s.is_groups()) is .Some(i) { b.shelves.push(old[i].clone()) }
     if was is .Some(name) { b.spot = if b.shelf(name) is .Some(i) { .One { shelf: i } } else { .All } }
     new
 }
@@ -164,7 +203,7 @@ pub fn Book.lines(b: Book) -> Vec<Line> {
             out.push(.Head { kind: .Dated, text: title.clone(), count: 0, open: true })
             last = title
         }
-        out.push(.Row { at, note: b.note(at, .Dated), shape: .Plain })
+        out.push(.Row { at, note: b.note(at, .Dated), shape: b.shape(at) })
     }
     b.group(mut out, .Scheduled, "Scheduled runs", all, b.scheduled) { c => c.is_scheduled() && !c.pinned && c.doing is .Idle }
     out
@@ -182,7 +221,7 @@ priv fn Book.found(b: Book, all: Vec<At>) -> Vec<Line> {
     let words = folded(b.query).split(" ")
     let rows = [at for at in all if matches(b.chat(at).title, words)]
     let out: Vec<Line> = [.Head { kind: .Found, text: if rows.len() == 0 { "Nothing found" } else { "Found" }, count: rows.len(), open: true }]
-    for at in rows { out.push(.Row { at, note: b.note(at, .Found), shape: .Plain }) }
+    for at in rows { out.push(.Row { at, note: b.note(at, .Found), shape: if at.shelf < b.agents() { .Plain } else { .Party } }) }
     out
 }
 
@@ -202,6 +241,7 @@ priv fn matches(title: str, words: Vec<str>) -> bool {
 
 priv fn Book.shape(b: Book, at: At) -> Shape {
     let c = b.chat(at)
+    if at.shelf >= b.agents() && !(c.doing is .Waiting { .. } && b.shelves[at.shelf].want(c.id).is_some()) { return .Party }
     match c.doing {
         .Idle => .Plain
         .Working { .. } => .Busy
@@ -268,6 +308,12 @@ fn short_date(local: i64, now: i64) -> str {
     let month = MONTHS[(d.month - 1).to_u64()][0..3].clone()
     if d.year == date_of(now).year { "${d.day.to_u64()} $month" } else { "$month ${d.year}" }
 }
+
+/// When something was made: `09:05` on the last two days, `Tue 09:05` in the last week, and the day from then on.
+pub fn told_at(local: i64, now: i64) -> str { let days = now / DAY - local / DAY; if days <= 1 { clock(local) } else if days < 7 { "${weekday(local)} ${clock(local)}" } else { short_date(local, now) } }
+
+/// `March 2024`.
+pub fn month_of(local: i64) -> str { let d = date_of(local); "${MONTHS[(d.month - 1).to_u64()]} ${d.year}" }
 
 /// `48s`, `5m`, `2h`, `3d`.
 pub fn lasting(seconds: i64) -> str {

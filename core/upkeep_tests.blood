@@ -361,6 +361,6 @@ test "what is saved before an update is Hermes' own setting" {
 test "what is about Hermes itself is there once, however many agents there are" {
     let d = demo("chat")
     let all = [f.title.clone() for f in d.find("updates", false)]
-    assert all.count(|t| t == "Updates") == 1 && d.find("usage of", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.shelves.len()
+    assert all.count(|t| t == "Updates") == 1 && d.find("usage of", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.agents()
     assert Part.Updates.is_common() && Part.Backups.is_common() && !Part.Usage.is_common() && !Part.Logs.is_common()
 }

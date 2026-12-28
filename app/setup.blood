@@ -68,7 +68,8 @@ fn State.chore(mut s: State, agent: str, c: hermes.Chore) {
 /// Opens a page of the agent that is looked at.
 fn State.open_setup(mut s: State, part: hermes.Part) {
     let host = s.desk.host()
-    if host >= s.desk.book.shelves.len() { return }
+    if host >= s.desk.book.agents() { return }
+    s.close_library()
     if s.at_home() { s.on(.Enter { shelf: host }) }
     s.put_away()
     let w = if s.setup is .Some(x) { x.w.turned(part) } else { hermes.View_ { part } }
@@ -134,6 +135,7 @@ priv fn State.put_away(mut s: State) -> bool {
 /// The page on which a new agent is made.
 fn State.open_birth(mut s: State) {
     if s.desk.book.shelves.len() == 0 { return }
+    s.close_library()
     s.setup = .Some(Setup { w: hermes.View_ { part: .Person, adding: true } })
     s.peek = .None
     s.aim = .Sieve
@@ -150,7 +152,7 @@ priv fn State.read_page(mut s: State) {
     for c in needs {
         s.chore(agent, c)
         // What one of them has used says more next to what the others have.
-        if c is .Usage { .. } { for y in s.desk.book.shelves.clone() { if y.agent.name != agent { s.chore(y.agent.name, c) } } }
+        if c is .Usage { .. } { for y in s.desk.book.shelves.clone() { if y.agent.name != agent && !y.is_groups() { s.chore(y.agent.name, c) } } }
     }
 }
 
@@ -304,6 +306,7 @@ fn State.deed(mut s: State, d: hermes.Deed) {
             s.lay_out(if path.starts_with("~") { "$home/${path[1..path.len()]}" } else { path })
         }
         .Browse { url } => s.bench.errands.push(.Launch { path: url.clone() })
+        .Hear { text } => s.aloud("try", text)
         .Copy { key, text } => {
             s.on(.CopyText { key: key.clone(), text: text.clone() })
             s.say_shortly("Copied")
@@ -358,7 +361,7 @@ priv fn State.bring_forth(mut s: State) {
 priv fn State.birth_slats(s: State, x: Setup) -> Vec<hermes.Slat> {
     let like = x.w.field("birth.like")
     let name = hermes.as_agent_name(x.w.field("birth.name"))
-    let all: Vec<hermes.Button> = [hermes.Button { text: "${hermes.short_name(y.agent.title)}", deed: .Fill { key: "birth.like", text: y.agent.name.clone() } } for y in s.desk.book.shelves]
+    let all: Vec<hermes.Button> = [hermes.Button { text: "${hermes.short_name(y.agent.title)}", deed: .Fill { key: "birth.like", text: y.agent.name.clone() } } for y in s.desk.book.shelves if !y.is_groups()]
     all.push(hermes.Button { text: "Nobody", deed: .Fill { key: "birth.like", text: "-" } })
     let c: hermes.Chore = .Create { name: "", about: "", soul: "", like: "" }
     let (busy, trouble) = if s.armory("") is .Some(i) { (s.armories[i].is_busy(c.row()), if s.armories[i].troubles.len() > 0 { s.armories[i].troubles[0].1.clone() } else { "" }) } else { (false, "") }
@@ -384,7 +387,7 @@ fn State.arrange_setup(mut s: State) {
     let .Some(x) = s.setup else { return }
     let host = s.desk.host()
     if x.agent.len() > 0 {
-        if host >= s.desk.book.shelves.len() || s.at_home() { return s.close_setup() }
+        if host >= s.desk.book.agents() || s.at_home() { return s.close_setup() }
         // Somebody went on to another agent: the same page of that one.
         if s.desk.book.shelves[host].agent.name != x.agent {
             let part = x.w.part
@@ -416,7 +419,7 @@ fn State.arrange_setup(mut s: State) {
         let peers = [hermes.Peer {
             agent: y.agent.name.clone(), title: hermes.short_name(y.agent.title)
             sum: if s.armory(y.agent.name) is .Some(n) && s.armories[n].usage.find_index(|u| u.days == days) is .Some(k) { .Some(s.armories[n].usage[k].sum) } else { .None }
-        } for y in s.desk.book.shelves]
+        } for y in s.desk.book.shelves if !y.is_groups()]
         s.armories[i].peers = peers
     }
     let a = s.armories[i]

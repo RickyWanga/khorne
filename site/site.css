@@ -22,7 +22,7 @@ a{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-und
 a:hover{text-decoration-thickness:2px}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 :focus-visible{outline:3px solid var(--bone);outline-offset:3px}
-.pitch :focus-visible,.setup :focus-visible,.numbers :focus-visible,.plate[data-s=ask] :focus-visible{outline-color:var(--blood)}
+.pitch :focus-visible,.pale :focus-visible,.numbers :focus-visible,.plate[data-s=ask] :focus-visible{outline-color:var(--blood)}
 .get :focus-visible{outline-color:var(--ink)}
 code,kbd,pre{font-family:GMono,ui-monospace,monospace}
 h1,h2,h3,.mark,.act,.state,output{font-family:League,"Arial Narrow",Impact,sans-serif;font-weight:400;font-stretch:75%;text-transform:uppercase}
@@ -127,10 +127,10 @@ section>header p{font-size:clamp(18px,1.5vw,21px);line-height:1.5;padding-bottom
 .pair h2{font-size:clamp(70px,9.4vw,150px)}
 .pair p{font-size:clamp(17px,1.35vw,19.5px);line-height:1.55;margin-top:16px;max-width:33em}
 .pair .clip{margin-top:auto;padding-top:clamp(26px,3vw,44px)}
-.pair .find{background:var(--ash);margin-right:calc(-1*var(--cut)/2);padding-right:calc(var(--side) + var(--cut)*.7);clip-path:polygon(0 0,100% 0,calc(100% - var(--cut)) 100%,0 100%)}
-.pair .setup{background:var(--bone);color:#2a1a17;margin-left:calc(-1*var(--cut)/2);padding-left:calc(var(--side) + var(--cut)*.7);clip-path:polygon(calc(var(--cut) + var(--gap)) 0,100% 0,100% 100%,var(--gap) 100%)}
-.setup h2{color:var(--ink)} .setup figcaption{color:var(--brown)}
-kbd{font-size:.84em;font-weight:550;border:1px solid #6b3a43;padding:2px 7px;color:var(--bone)}
+.pair>:first-child{background:var(--ash);margin-right:calc(-1*var(--cut)/2);padding-right:calc(var(--side) + var(--cut)*.7);clip-path:polygon(0 0,100% 0,calc(100% - var(--cut)) 100%,0 100%)}
+.pair>:last-child{background:var(--ash);margin-left:calc(-1*var(--cut)/2);padding-left:calc(var(--side) + var(--cut)*.7);clip-path:polygon(calc(var(--cut) + var(--gap)) 0,100% 0,100% 100%,var(--gap) 100%)}
+.pair>.pale{background:var(--bone);color:#2a1a17} .pale h2{color:var(--ink)} .pale figcaption{color:var(--brown)}
+kbd{font-size:.84em;font-weight:550;border:1px solid #6b3a43;padding:2px 7px;color:var(--bone)} .pale kbd{border-color:#a08d80;color:var(--ink)}
 
 /* ----------------------------------------------------------------- looks */
 .both{overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px #4b0e19;--x:50%;--tilt:3.4%;touch-action:pan-y}
@@ -161,7 +161,7 @@ kbd{font-size:.84em;font-weight:550;border:1px solid #6b3a43;padding:2px 7px;col
 .measure .ours{--c:var(--blood)}
 .measure dt{font-weight:600} .measure dd{font-weight:600}
 /* A bar of blocks: each is 10 MB, and the last one is as wide as what is left. All bars share one scale. */
-.measure dl div::after{content:"";grid-column:1/-1;height:20px;width:calc(var(--v)/740*100%);background:linear-gradient(90deg,var(--c) calc(100% - var(--thin,2px)),#0000 0) 0 0/calc(1000%/var(--v)) 100%}
+.measure dl div::after{content:"";grid-column:1/-1;height:20px;width:calc(var(--v)/713*100%);background:linear-gradient(90deg,var(--c) calc(100% - var(--thin,2px)),#0000 0) 0 0/calc(1000%/var(--v)) 100%}
 .small{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px clamp(24px,4vw,60px);margin-top:clamp(32px,4vw,56px);font-size:15px;line-height:1.55;color:var(--brown)}
 .yet{margin-top:clamp(40px,5vw,72px);border-top:4px solid var(--ink);padding-top:22px}
 .yet p{margin-top:8px}
@@ -226,8 +226,8 @@ footer{padding:34px var(--side) 40px;font-size:15px;line-height:1.6;color:var(--
   .doing{font-size:21px} .plate[data-s=work] .doing{font-size:24px}
   .act{padding-inline:15px;font-size:27px}
   .pair{grid-template-columns:minmax(0,1fr);clip-path:none}
-  .pair .find,.pair .setup{margin:0;padding:calc(34px + var(--slope)) var(--side) calc(26px + var(--slope));clip-path:polygon(0 var(--slope),100% 0,100% calc(100% - var(--slope)),0 100%)}
-  .pair .setup{margin-top:calc(var(--gap) - var(--slope))}
+  .pair>:first-child,.pair>:last-child{margin:0;padding:calc(34px + var(--slope)) var(--side) calc(26px + var(--slope));clip-path:polygon(0 var(--slope),100% 0,100% calc(100% - var(--slope)),0 100%)}
+  .pair>:last-child{margin-top:calc(var(--gap) - var(--slope))}
   .race{grid-template-columns:minmax(0,1fr)} .again{justify-self:start;grid-row:5}
   .measure{grid-template-columns:minmax(0,1fr)} .measure p{grid-column:1} .measure dl{--thin:1px}
   .get{padding-top:calc(76vw + var(--slope))} .get .fig{--fh:128vw;left:-6vw;top:0;-webkit-mask:linear-gradient(#0000,#000 4%,#000 40%,#0000 62%);mask:linear-gradient(#0000,#000 4%,#000 40%,#0000 62%)}

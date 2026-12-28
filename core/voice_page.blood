@@ -1,0 +1,53 @@
+/// The page about how an agent hears and speaks: who writes down what is said to it, in which language, and whose voice it has.
+/// The services are Hermes'; where they want a key, that belongs to the others of its keys.
+namespace hermes
+
+const EARS: [(str, str); 9] = [("", "Whatever there is"), ("local", "This computer"), ("openai", "OpenAI"), ("groq", "Groq"), ("elevenlabs", "ElevenLabs"), ("mistral", "Mistral"), ("xai", "xAI"), ("gemini", "Gemini"), ("deepinfra", "DeepInfra")]
+const MOUTHS: [(str, str); 11] = [("edge", "Edge"), ("openai", "OpenAI"), ("elevenlabs", "ElevenLabs"), ("piper", "Piper"), ("kittentts", "KittenTTS"), ("neutts", "NeuTTS"), ("minimax", "MiniMax"), ("mistral", "Mistral"), ("xai", "xAI"), ("gemini", "Gemini"), ("deepinfra", "DeepInfra")]
+const TONGUES: [(str, str); 14] = [("", "Whichever it is"), ("en", "English"), ("it", "Italiano"), ("de", "Deutsch"), ("es", "Español"), ("fr", "Français"), ("pt", "Português"), ("nl", "Nederlands"), ("pl", "Polski"), ("tr", "Türkçe"), ("ru", "Русский"), ("ja", "日本語"), ("zh", "中文"), ("ko", "한국어")]
+/// Those that write along while somebody speaks.
+const QUICK: [str; 3] = ["openai", "xai", "elevenlabs"]
+
+priv fn called(all: [(str, str)], id: str) -> str {
+    for (x, name) in all { if x == id { return name.clone() } }
+    id.clone()
+}
+
+fn Armory.voice_line(a: Armory) -> str {
+    if !a.is_known(.Rules) { return "How it hears and speaks" }
+    let tongue = if a.rules.tongue.len() == 0 { "every language" } else { called(TONGUES, a.rules.tongue) }
+    "It understands $tongue"
+}
+
+/// One of several services or languages, for the setting `path`. One that khorne does not know stands among them as well.
+priv fn Armory.choice(a: Armory, path: str, title: str, about: str, now: str, all: [(str, str)]) -> Slat {
+    let there: Vec<(str, str)> = [(x.0.clone(), x.1.clone()) for x in all]
+    if !there.any(|x| x.0 == now) { there.push((now.clone(), now.clone())) }
+    a.dressed(Slat { kind: .Chips, key: "rule:$path", title: title.clone(), about: about.clone(), note: std.json.encode(now.clone()), buttons: [button(name, .Do { chore: .RuleSet { path: path.clone(), value: std.json.encode(id.clone()) } }) for (id, name) in there] })
+}
+
+fn Armory.voice_rows(a: Armory) -> Vec<Slat> {
+    if !a.is_known(.Rules) { return a.not_yet("rules") }
+    let r = a.rules
+    let hears = match r.hears {
+        "" => "What Hermes finds by itself: what belongs to a subscription, or else a model on this computer."
+        "local" => "A small model writes it down here. Nothing you say leaves the computer. The first time it has to be fetched."
+        _ => "What you say goes to ${called(EARS, r.hears)}. Its key belongs under “Models and keys”."
+    }
+    let speaks = match r.speaks {
+        "" | "edge" => "A voice of Microsoft's that costs nothing. What is read aloud goes there."
+        "piper" | "kittentts" | "neutts" => "A voice that is made on this computer. Nothing leaves it."
+        _ => "What is read aloud goes to ${called(MOUTHS, r.speaks)}. Its key belongs under “Models and keys”, and which of its voices it is under “Tools”."
+    }
+    let quick = QUICK.any(|x| x == r.hears)
+    [
+        head("How it hears you")
+        a.choice("stt.language", "Which language you speak", "Told in advance it is understood better, above all when you say little.", r.tongue, TONGUES)
+        a.choice("stt.provider", "Who writes it down", hears, r.hears, EARS)
+        a.switch_("stt.streaming", "Your words appear while you speak", if quick { "And they are there as soon as you are done." } else { "OpenAI, xAI and ElevenLabs can do that. A model on this computer shows them in any case." }, r.streams)
+        head("How it speaks")
+        a.choice("tts.provider", "Whose voice it has", speaks, if r.speaks.len() == 0 { "edge" } else { r.speaks.clone() }, MOUTHS)
+        Slat { kind: .Buttons, key: "try", buttons: [first("Say something", .Hear { text: "I am ${a.title}, and this is how I sound. What should be done?" })] }
+        text_("how", "In a chat, “Speak” writes down what you say, and “Listen” at an answer reads it to you. “Talk” does both, for as long as you like: nobody has to type then.")
+    ]
+}

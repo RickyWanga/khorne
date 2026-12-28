@@ -54,7 +54,7 @@ fn settings(mut v: ui.View<Msg>, s: State, k: Ink) {
             }
         }
         part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
-        for i in 0..s.desk.book.shelves.len() {
+        for i in 0..s.desk.book.agents() {
             let a = s.desk.book.shelves[i].agent
             v.row("f-${a.name}", ui.Box { h: .Fixed { pt: THUMB_H + 24.0 }, align: .Center, gap: 4.0 }) { mut v =>
                 headline(mut v, "name", hermes.short_name(a.title), 34.0, .Fill, k.bone)

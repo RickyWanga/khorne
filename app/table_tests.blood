@@ -1,0 +1,168 @@
+/// What is done with groups, tried without a window.
+namespace khorne
+
+/// A window with agents of these names, and with groups.
+priv fn with_agents(names: Vec<str>) -> State {
+    let s = State {}
+    s.desk.time = 1000
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: n.clone(), title: if n == "default" { "Hermes" } else { hermes.spoken(n) }, home: "/h/$n", is_default: n == "default" } for n in names])] })
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.Up, .Chats(Vec.new())] })
+    let _ = s.desk.take_requests()
+    s.arrange()
+    s
+}
+
+priv fn State.at_it(s: State) -> str { std.text.join([x.handle.clone() for x in s.at_table().seats], " ") }
+
+/// What the groups were asked for since the last time.
+priv fn State.ordered_there(mut s: State) -> Vec<hermes.Order> { [match r { .Tell { order, .. } => order.clone(), _ => hermes.Order.Knock } for r in s.desk.take_requests() if r is .Tell { agent, .. } && agent == hermes.GROUPS] }
+
+test "groups are behind the agents, and no agent" {
+    let s = with_agents(["default", "forge", "scribe"])
+    assert s.desk.book.agents() == 3 && s.desk.book.groups() == .Some(3) && s.at_home()
+    s.on(.Groups)
+    assert s.desk.book.at_groups() && !s.at_home() && !s.is_about(0) && s.is_convening() && s.at_it() == "hermes forge scribe"
+    // The first page still writes to an agent.
+    s.on(.Home)
+    assert s.at_home() && s.desk.host() == 0
+    // Alone there is nobody to talk with.
+    let one = with_agents(["default"])
+    assert one.desk.book.groups().is_none() && one.desk.book.agents() == 1
+}
+
+test "a group begins with those who sit at the table" {
+    let s = with_agents(["default", "forge", "scribe"])
+    s.on(.Convene)
+    s.on(.Seat { agent: "forge" })
+    s.on(.Seat { agent: "scribe" })
+    s.on(.Typed { text: "Hello" })
+    s.on(.Submit)
+    assert s.desk.notice.contains("two of them") && s.draft.text == "Hello" && s.ordered_there().len() == 0
+    s.on(.Seat { agent: "scribe" })
+    assert s.at_it() == "hermes scribe" && s.desk.notice == ""
+    s.on(.Submit)
+    let all = s.ordered_there()
+    let .Begin { text, seats, title, .. } = all[0] else { assert false; return }
+    assert text == "Hello" && title == "Hello" && [x.agent.clone() for x in seats] == ["default", "scribe"] && s.draft.text == ""
+}
+
+test "many are asked one by one, and no more than there is room for" {
+    let s = with_agents(["default", "a", "b", "c", "d", "e", "f"])
+    s.on(.Convene)
+    assert s.at_it() == ""
+    for n in ["a", "b", "c", "d", "e", "f", "default"] { s.on(.Seat { agent: n.clone() }) }
+    assert s.at_it() == "a b c d e f" && s.toast.contains("room for 6")
+    s.desk.book.seatable = ["default", "a"]
+    s.on(.Seat { agent: "a" })
+    s.on(.Seat { agent: "b" })
+    s.on(.Seat { agent: "b" })
+    assert s.at_it() == "c d e f" && s.toast.contains("Hermes of its own")
+}
+
+test "a name in a message stands for somebody" {
+    let c = hermes.Circle { seats: [hermes.Seat { id: "default", handle: "hermes", agent: "default", title: "Hermes" }, hermes.Seat { id: "x", handle: "lumi-verse", agent: "lumi-verse", title: "Lumi Verse Agent" }] }
+    assert with_names("@hermes, ask @lumi-verse. Or @all?", c) == "**@Hermes**, ask **@Lumi Verse**. Or **@everyone**?"
+    assert with_names("me@hermes.example and `@hermes` and @nobody", c) == "me@hermes.example and `@hermes` and @nobody"
+    assert with_names("perché @default?", c) == "perché **@Hermes**?"
+}
+
+test "whoever sits there is offered for an @" {
+    let s = with_agents(["default", "forge", "scribe"])
+    s.on(.Convene)
+    s.on(.Typed { text: "@" })
+    assert s.hints is .Some(h) && [x.text.clone() for x in h.all] == ["@hermes", "@forge", "@scribe", "@everyone"]
+    s.on(.Typed { text: "sc" })
+    s.on(.Accept { n: 0 })
+    assert s.draft.text == "@scribe "
+}
+
+/// The same window with a group that is looked at.
+priv fn at_a_group() -> State {
+    let s = with_agents(["default", "forge", "scribe"])
+    let seats: Vec<hermes.Seat> = [hermes.Seat { id: "default", handle: "hermes", agent: "default", title: "Hermes" }, hermes.Seat { id: "forge", handle: "forge", agent: "forge", title: "Forge" }]
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.Chats([hermes.Chat { id: "g", title: "The attic", source: "group", at: 5, local: 5, live: true, seats: seats.clone() }])] })
+    s.on(.Groups)
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.Followed(hermes.Following { chat: "g", circle: hermes.Circle { seats, purpose: "The house" } })] })
+    s.arrange()
+    let _ = s.desk.take_requests()
+    s
+}
+
+test "what is changed at the table is only kept when somebody says so" {
+    let s = at_a_group()
+    assert s.group() is .Some(c) && c.purpose == "The house"
+    s.on(.Table)
+    s.on(.Seat { agent: "scribe" })
+    s.on(.Notes { text: "Mind the step" })
+    s.on(.Table)
+    assert s.table.is_none() && s.ordered_there().len() == 0 && s.at_it() == "hermes forge"
+    s.on(.Table)
+    s.on(.Seat { agent: "scribe" })
+    s.on(.LetAnswer { how: .Lead, lead: "scribe" })
+    // Whoever leaves does not lead it.
+    s.on(.Seat { agent: "scribe" })
+    assert s.at_table().answers is .Everyone && s.at_table().lead == ""
+    s.on(.Seat { agent: "scribe" })
+    s.on(.LetAnswer { how: .Lead, lead: "scribe" })
+    s.on(.KeepTable)
+    let all = s.ordered_there()
+    let .Arrange { chat, circle } = all[0] else { assert false; return }
+    assert chat == "g" && circle.answers is .Lead && circle.lead == "scribe" && circle.seats.len() == 3 && s.table.is_none() && s.at_it() == "hermes forge scribe"
+}
+
+test "an agent is at work in a group, and asks there" {
+    let s = at_a_group()
+    let q = hermes.Question { id: "q", generation: 1, approval: true, text: "delete", command: "rm", choices: ["once", "deny"], by: "forge" }
+    let seats = [hermes.Seat { stance: if x.id == "forge" { hermes.Stance.Asking } else { .Working }, since: 990, ..x.clone() } for x in s.at_table().seats]
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.Chats([hermes.Chat { id: "g", title: "The attic", source: "group", at: 5, local: 5, live: true, doing: .Working { since: 990 }, seats }]), .Doings([("g", hermes.Doing.Waiting { since: 990 })]), .Wants { chat: "g", question: .Some(q) }] })
+    s.desk.book.now = 1000
+    for a in ["default", "forge"] { s.desk.hear(hermes.Heard { agent: a.clone(), events: [.Up] }) }
+    let (h, f) = (s.desk.book.scene(0), s.desk.book.scene(1))
+    assert h.mood is .Working && h.line == "in The attic" && f.mood is .Asking && f.asks is .Some(x) && x.id == "q" && f.who == .Some(hermes.Who { agent: hermes.GROUPS, chat: "g" })
+    assert s.desk.calls.any(|c| c.agent == "Forge" && c.waits && c.title == "The attic")
+    // Leave is given from the first page, and Forge's own chats are where they were.
+    s.on(.Home)
+    let _ = s.desk.take_requests()
+    s.on(.Settle { who: hermes.Who { agent: hermes.GROUPS, chat: "g" }, question: "q", choice: "once" })
+    assert s.ordered_there() == [hermes.Order.Settle { chat: "g", question: "q", choice: "once" }] && s.desk.book.pressing(1).is_none()
+}
+
+priv fn asking(id: str, at: i64) -> hermes.Chat { hermes.Chat { id: id.clone(), title: id.clone(), source: "group", at, local: at, live: true, doing: .Working { since: at }, seats: [hermes.Seat { id: "forge", handle: "forge", agent: "forge", title: "Forge", stance: .Asking, since: at }] } }
+
+priv fn wanting(id: str) -> hermes.Event { .Wants { chat: id.clone(), question: .Some(hermes.Question { id: "q$id", generation: 1, approval: true, text: id.clone(), choices: ["once", "deny"], by: "forge" }) } }
+
+priv fn State.asked_of(s: State, shelf: u64) -> str { if s.desk.book.scene(shelf).asks is .Some(q) { q.text.clone() } else { "nothing" } }
+
+test "asked in two groups at once, one is answered after the other" {
+    let s = at_a_group()
+    s.desk.hear(hermes.Heard { agent: "forge", events: [.Up] })
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.Chats([asking("g", 5)]), wanting("g")] })
+    assert s.asked_of(1) == "g"
+    // The other one is above it in the list by now.
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.Chats([asking("h", 9), asking("g", 5)]), wanting("h")] })
+    assert s.asked_of(1) == "g"
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.Wants { chat: "g", question: .None }] })
+    assert s.asked_of(1) == "h"
+}
+
+test "after a group was ended there is room for the next" {
+    let s = at_a_group()
+    s.on(.EndGroup { who: hermes.Who { agent: hermes.GROUPS, chat: "g" } })
+    assert s.doubt.is_some()
+    s.on(.Sure)
+    s.arrange()
+    assert s.ordered_there()[0] is .Change { what: .Delete, .. } && s.is_convening() && s.at_it() == "hermes forge scribe"
+}
+
+test "an older Hermes has no groups, and a newer one has them again" {
+    let s = at_a_group()
+    s.desk.hear(hermes.Heard { agent: hermes.GROUPS, events: [.NoGroups] })
+    s.arrange()
+    assert s.desk.book.groups().is_none() && s.at_home() && s.desk.thread.is_none()
+    let agents = [x.agent.clone() for x in s.desk.book.shelves]
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Agents(agents.clone())] })
+    assert s.desk.book.groups().is_none()
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Chats(Vec.new()), .Up, .Agents(agents)] })
+    assert s.desk.book.groups() == .Some(3)
+}

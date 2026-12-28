@@ -1,0 +1,13 @@
+# What the agents have made: a picture is looked at closely, then what hangs beside it, and in the end something is looked
+# for by the chat it was made in. library:loud
+500 move 700 thing:nights.png
+1400 click
+2900 key Right
+4300 key Right
+5200 key Right
+6100 key Right
+7700 key Escape
+8100 move 500 rummage
+8600 click
+8900 type 700 landlord
+11800 cut

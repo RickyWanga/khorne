@@ -1,0 +1,86 @@
+namespace hermes
+
+/// A tone, `ms` milliseconds long and as loud as `peak`, in samples of 16 bit.
+priv fn tone(peak: f64, ms: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    for i in 0..ms * EAR_RATE / 1000 {
+        let s = (std.f64.sin(i.to_f64() * 440.0 * 6.283185307 / EAR_RATE.to_f64()) * peak * 32767.0).round().to_i64()
+        let n = if s < 0 { s + 65536 } else { s }
+        out.push((n & 0xff).to_u8())
+        out.push((n >> 8).to_u8())
+    }
+    out
+}
+
+test "how loud something is" {
+    assert loudness([]) == -96.0 && loudness(tone(0.0, 40).view_of()) == -96.0
+    let full = loudness(tone(1.0, 40).view_of())
+    assert full > -3.2 && full < -2.9
+    let tenth = loudness(tone(0.1, 40).view_of())
+    assert tenth > -23.2 && tenth < -22.9
+    assert level(-96.0) == 0.0 && level(0.0) == 1.0 && level(-34.0) == 0.5
+    let (all, used) = levels_of(tone(0.1, 90).view_of(), EAR_RATE)
+    assert all.len() == 2 && used == 2 * EAR_RATE / LEVELS * 2
+}
+
+/// Hears `ms` of something as loud as `db`.
+priv fn Ear.hears(mut e: Ear, db: f32, ms: u64) { for _ in 0..ms * LEVELS / 1000 { e.hear(db) } }
+
+test "somebody is done once they are silent for long enough" {
+    let e = Ear {}
+    e.hears(-62.0, 1000)
+    assert !e.spoken && !e.is_done("") && !e.dead
+    // A door slams.
+    e.hears(-20.0, 80)
+    assert !e.spoken
+    e.hears(-62.0, 1000)
+    e.hears(-28.0, 800)
+    assert e.spoken && !e.is_done("What is new")
+    e.hears(-61.0, 400)
+    // A breath.
+    assert !e.is_done("What is new") && !e.is_done("What is new.")
+    e.hears(-28.0, 400)
+    e.hears(-61.0, 960)
+    assert e.is_done("What is new?") && !e.is_done("What is new") && !e.is_done("What is new and") && !e.is_done("")
+    e.hears(-61.0, 640)
+    assert e.is_done("What is new") && e.is_done("") && !e.is_done("What is new and")
+    e.hears(-61.0, 1000)
+    assert e.is_done("What is new and")
+}
+
+test "a noisy room is no speech, and a dead microphone is told from a quiet one" {
+    let e = Ear {}
+    e.hears(-44.0, 4000)
+    assert !e.spoken
+    e.hears(-22.0, 400)
+    assert e.spoken
+    let dead = Ear {}
+    dead.hears(-96.0, 3000)
+    assert dead.dead && !dead.spoken
+}
+
+test "a sound as a file, and back" {
+    let pcm = tone(0.5, 20)
+    let file = as_wav(pcm.view_of(), EAR_RATE)
+    assert file.len() == 44 + pcm.len()
+    assert from_wav(file.view_of()) == .Some((EAR_RATE, 44, 44 + pcm.len()))
+    assert from_wav(pcm.view_of()).is_none() && from_wav([]).is_none()
+}
+
+test "what was said fits in where the caret is" {
+    assert fitted_in("", " Hello there. ", "") == "Hello there." && fitted_in("Dear Ada,", "how are you?", "") == " how are you?"
+    assert fitted_in("Dear Ada,\n", "how are you?", "Yours") == "how are you? " && fitted_in("(", "really", ")") == "really" && fitted_in("a", "  ", "b") == ""
+    assert is_farewell("Stop.") && is_farewell(" that's all! ") && is_farewell("Basta") && !is_farewell("Stop the server") && !is_farewell("")
+}
+
+test "an answer as one would tell it" {
+    assert aloud("# The log\n\nHere is **what** I found:\n\n1. It `grew`, see https://example.org/x\n2. Nothing else\n\n```sh\nls -la\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThat is all 🎉") == "The log.\nHere is what I found:\nIt grew, see a link.\nNothing else.\nHere is some code.\nHere is a table.\nThat is all."
+    assert aloud("") == "" && aloud("```\na\n```\n\n```\nb\n```") == "Here is some code."
+}
+
+test "sentences are read as soon as they are whole" {
+    assert whole_sentences("I look at it. The log has 2.5 GB, and") == ("I look at it.", " The log has 2.5 GB, and")
+    assert whole_sentences("Is it so? Yes! No") == ("Is it so? Yes!", " No") && whole_sentences("So it ends.") == ("", "So it ends.")
+    assert whole_sentences("First\n\nSecond") == ("First\n\n", "Second") && whole_sentences("1. One thing") == ("", "1. One thing")
+    assert whole_sentences("See:\n```\na. b. c.\n") == ("", "See:\n```\na. b. c.\n") && whole_sentences("Perché no? Già") == ("Perché no?", " Già")
+}

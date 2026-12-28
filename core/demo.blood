@@ -67,7 +67,8 @@ pub fn demo(scene: str) -> Desk {
         d.book.shelves[4].chats[0].live = true
         d.book.shelves[5].news.push(d.book.shelves[5].chats[0].id.clone())
     }
-    if scene == "one" { let _ = d.book.meet([d.book.shelves[0].agent.clone()]) }
+    if scene == "one" { let _ = d.book.meet([d.book.shelves[0].agent.clone()]) } else { d.demo_groups(scene) }
+    if scene.starts_with("group") { return d }
     match scene {
         "home" | "settings" | "help" | "many" | "many-settings" | "birth" => {}
         "question" => {

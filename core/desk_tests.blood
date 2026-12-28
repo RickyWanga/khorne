@@ -26,8 +26,10 @@ priv fn asked(mut d: Desk) -> Vec<(str, Order)> {
 test "the first agent brings the others" {
     let d = desk()
     let met = [r.clone() for r in d.take_requests() if r is .Meet { .. }]
-    assert met.len() == 2
+    assert met.len() == 3
     assert met[1] == Request.Meet { agent: "scribe", home: "/h/profiles/scribe", main: false }
+    // Two of them can talk with each other, which takes a connection for both.
+    assert met[2] == Request.Meet { agent: GROUPS, home: "/h", main: false }
 }
 
 test "opening a chat reads it, and only a loaded one is followed" {
@@ -114,7 +116,8 @@ test "after a break the open chat is read again" {
     let _ = asked(mut d)
     d.hear(Heard { agent: "default", events: [.Down { why: "gone", absent: false }] })
     d.hear(Heard { agent: "default", events: [.Up] })
-    assert asked(mut d) == [("default", Order.Open { chat: "b", live: true })]
+    // It may be another Hermes by now, with other agents.
+    assert asked(mut d) == [("default", Order.Agents), ("default", Order.Open { chat: "b", live: true })]
 }
 
 test "the rail is walked in a circle, all agents first" {
@@ -123,8 +126,10 @@ test "the rail is walked in a circle, all agents first" {
     assert d.book.spot == .One { shelf: 0 }
     d.turn(-1)
     d.turn(-1)
+    assert d.book.at_groups()
+    d.turn(-1)
     assert d.book.spot == .One { shelf: 1 }
-    d.turn(1)
+    d.turn(2)
     assert d.book.spot == .All
 }
 

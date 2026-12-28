@@ -4,7 +4,7 @@
 namespace hermes
 
 /// Which khorne this is. A release has the same number, with a `v` before it.
-pub const VERSION: str = "0.3"
+pub const VERSION: str = "0.4"
 
 /// Where the newest one is told of. Nobody is asked while this is empty.
 pub const HEIR_URL: str = "https://api.github.com/repos/RickyWanga/khorne/releases/latest"
@@ -82,13 +82,19 @@ fn heir_of(text: str) -> Option<Heir> {
 
 /// The lines of its lists. What else is said there is for whoever opens the page.
 priv fn news_in(body: str) -> Vec<str> {
-    let out: Vec<str> = Vec.new()
+    let all: Vec<str> = Vec.new()
+    // One that is long may go on in the next line, a little further in.
+    let goes_on = false
     for l in body.split("\n") {
         let t = l.trim()
-        if !(t.starts_with("- ") || t.starts_with("* ")) || out.len() == MOST_NEWS { continue }
-        let said = first_line(printable(bare(t[2..t.len()].clone())), 240)
-        if said.len() > 0 { out.push(said) }
+        if t.starts_with("- ") || t.starts_with("* ") {
+            all.push(t[2..t.len()].clone())
+            goes_on = true
+        } else if goes_on && t.len() > 0 && l.starts_with(" ") { all[all.len() - 1] = "${all[all.len() - 1]} $t" } else { goes_on = false }
     }
+    let out = [first_line(printable(bare(x)), 240) for x in all]
+    out.retain(|x| x.len() > 0)
+    out.truncate(MOST_NEWS)
     out
 }
 const MOST_NEWS: u64 = 9

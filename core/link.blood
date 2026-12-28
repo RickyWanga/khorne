@@ -93,6 +93,8 @@ pub struct Link {
     priv heard_at: u64 = 0
     /// Names of messages sent from here, to know them when they come back.
     priv sent: Vec<str> = Vec.new()
+    /// Messages that were spoken and are not sent yet.
+    priv spoken: Vec<str> = Vec.new()
     /// Messages of others that were reported already.
     priv reported: Vec<str> = Vec.new()
     /// Chats whose question was asked for.
@@ -138,7 +140,7 @@ priv struct ResumeParams { session_id: str, display_projection: bool = true, omi
 @derive(std.Json)
 priv struct SinceParams { session_id: str, last_seen: u64, replay_epoch: str }
 @derive(std.Json)
-priv struct SubmitParams { session_id: str, submission_id: str, text: str, surface: str = "desktop", @std.Json(omit_empty) attachments: Option<Vec<Attachment>> }
+priv struct SubmitParams { session_id: str, submission_id: str, text: str, surface: str = "desktop", @std.Json(omit_empty) attachments: Option<Vec<Attachment>>, @std.Json(omit_empty) voice_turn: Option<bool> }
 @derive(std.Eq, std.Json)
 priv struct Attachment { path: str, mime: str }
 @derive(std.Json)
@@ -267,11 +269,15 @@ pub fn Link.tell(mut l: Link, o: Order) {
             l.held.retain(|h| h != chat)
             l.let_go(chat)
         }
-        .Say { chat, text, attached, enclosed } => if attached { l.enclose(chat, text, enclosed, Vec.new()) } else {
-            l.hold(chat)
-            l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Join { chat: chat.clone(), text: text.clone(), enclosed: enclosed.clone() })
+        .Say { chat, text, attached, enclosed, spoken } => {
+            if spoken { l.spoken.push(text.clone()) }
+            if attached { l.enclose(chat, text, enclosed, Vec.new()) } else {
+                l.hold(chat)
+                l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Join { chat: chat.clone(), text: text.clone(), enclosed: enclosed.clone() })
+            }
         }
-        .Begin { key, text, fit, enclosed } => {
+        .Begin { key, text, fit, enclosed, spoken } => {
+            if spoken { l.spoken.push(text.clone()) }
             let client: Option<Name> = if l.named { .Some(Name { name: CLIENT, version: VERSION }) } else { .None }
             let id = l.made_up()
             l.send("session.create", CreateParams { request_id: move id, client: move client, model: filled(fit.model), provider: filled(fit.provider), reasoning: filled(fit.effort) }, .Create { key, text: text.clone(), enclosed: enclosed.clone() })
@@ -303,6 +309,8 @@ pub fn Link.tell(mut l: Link, o: Order) {
             l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Settle { chat: chat.clone(), question: question.clone(), choice: choice.clone() })
         }
         .Pin { chat, on } => l.pin(chat, on, 0, false)
+        // These are for groups, which are talked about elsewhere.
+        .Arrange { .. } | .GoOn { .. } => {}
         .Portrait { name } => l.send("profiles.get_asset", AssetParams { name: name.clone() }, .Face { name: name.clone() })
     }
 }
@@ -317,7 +325,9 @@ priv fn Link.note_answer(mut l: Link, chat: str, question: str) {
 priv fn Link.submit(mut l: Link, chat: str, text: str, move with: Vec<Attachment>) {
     let id = l.made_up()
     l.sent.push(id.clone())
-    l.send("prompt.submit", SubmitParams { session_id: chat.clone(), submission_id: move id, text: text.clone(), attachments: if with.len() > 0 { .Some(with) } else { .None } }, .Say { chat: chat.clone() })
+    // Whoever is spoken to answers shorter, and in a way that can be listened to.
+    let voice_turn: Option<bool> = if l.spoken.find_index(|x| x == text) is .Some(i) { let _ = (try l.spoken.remove(i)).ok(); .Some(true) } else { .None }
+    l.send("prompt.submit", SubmitParams { session_id: chat.clone(), submission_id: move id, text: text.clone(), attachments: if with.len() > 0 { .Some(with) } else { .None }, voice_turn }, .Say { chat: chat.clone() })
 }
 
 /// Hands over the pictures that go with a message, one after the other, and then says it.

@@ -40,11 +40,14 @@ race() { # NAME
     magick "$box/race-$1.png" -quality 84 "$out/race-$1.webp"
     ls -l "$out/race-$1.mp4" "$out/race-$1.webp"
 }
-for what in ${*:-inside find setup looks race}; do
+for what in ${*:-inside find setup group library voice looks race}; do
     case "$what" in
     inside) take inside home:loud 1240x775 1860:1162 10.5; take inside home:loud 560x840 small840:1260 10.5 ;;
     find) take find question:loud 860x640 1290:960 3; take find question:loud 560x620 small840:930 3 ;;
     setup) take setup setup-skills:loud 860x640 1290:960 1.2; take setup setup-skills:loud 560x620 small840:930 1.2 ;;
+    group) take group group/begins:loud 1240x775 1860:1162 11.3; take group group/begins:loud 560x840 small840:1260 11.3 ;;
+    library) take library library:loud 860x640 1290:960 7.2; take library library:loud 560x620 small840:930 1.3 ;;
+    voice) take voice chat:loud 860x640 1290:960 3.5; take voice chat:loud 560x620 small840:930 3.5 ;;
     looks) shot loud home:loud; shot quiet home ;;
     race) race khorne; race hermes ;;
     esac

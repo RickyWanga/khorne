@@ -1,0 +1,442 @@
+/// The library: everything agents have ever made. Hermes keeps no list of that, but it is all told of in its chats, so these are
+/// gone through: with Python, which Hermes needs anyway, and only for reading. That takes less than a second for years of
+/// chats, so nothing is written down about it, and what is deleted there is gone here as well.
+namespace hermes
+
+/// Takes a folder, the numbers of the messages to begin before and to end after, and how long it may look, in seconds.
+const TROVE: str = r#"import json, os, re, sqlite3, struct, sys, time, urllib.parse
+# Everything an agent has made, from the database of its chats: `home`, only messages before number `before` (0 for all) and
+# after `since`, and for how long it may look. What it finds is printed as JSON, the newest first, with the number from which
+# it can go on.
+home, before, since, until = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), time.monotonic() + float(sys.argv[4])
+KINDS = {k: n for n, ks in {
+    "picture": "png jpg jpeg gif webp svg bmp avif heic tif tiff ico", "paper": "pdf md markdown txt doc docx odt rtf html htm tex epub csv tsv xls xlsx ods ppt pptx odp",
+    "sound": "mp3 wav ogg opus flac m4a aac", "film": "mp4 webm mkv mov avi", "other": "zip tar gz tgz xz zst 7z iso img deb rpm apk appimage bin db sqlite"}.items() for k in ks.split()}
+# Tools that hand over what they have made, and what they call it.
+MAKERS = ("image_generate", "text_to_speech", "video_generate", "browser_vision", "browser_screenshot", "image_edit", "music_generate")
+NAMES = {"image", "images", "video", "audio", "file_path", "output_path", "screenshot_path", "saved_to", "media", "path", "files"}
+# A path in a sentence is something that was made only if the sentence says so.
+CUE = re.compile(r"\b(?:creat|wrote|written|sav|generat|export|render|produc|stor|download|here(?:'s| is| are)|salvat|ecco|scritt|gespeichert|erstellt|hier ist)", re.I)
+MEDIA = re.compile(r"MEDIA:\s*(\"[^\"\n]+\"|'[^'\n]+'|`[^`\n]+`|\S+)")
+MARKED = re.compile(r"(!?)\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+PATH = re.compile(r"(?:^|[\s(\"'`])((?:/|~/)[^\s\"'`<>|*?]+\.[A-Za-z0-9]{1,8})(?=$|[\s)\"'`.,;:!?])")
+LINK = re.compile(r"https?://[^\s<>\"'`)\]]+")
+out, cwd = [], {}
+
+
+def there(path, folder):
+    path = urllib.parse.unquote(path[7:]) if path.startswith("file://") else path
+    path = os.path.normpath(os.path.join(folder or os.path.expanduser("~"), os.path.expanduser(path)))
+    return path
+
+
+def kind_of(path):
+    return KINDS.get(path.rpartition(".")[2].lower() if "." in os.path.basename(path) else "", "code")
+
+
+def add(row, chat, at, target, label="", sure=True):
+    if target.startswith(("http://", "https://")):
+        host = urllib.parse.urlsplit(target).hostname or ""
+        if host and not host.startswith(("localhost", "127.", "0.0.0.0", "::1")):
+            out.append({"row": row, "chat": chat, "at": at, "kind": "link", "path": target.rstrip(".,;:!?*_"), "label": label[:200]})
+        return
+    if "://" in target and not target.startswith("file://") or target.startswith(('#', 'data:', 'mailto:')):
+        return
+    path = there(target, cwd.get(chat))
+    if sure or kind_of(path) != "code":
+        out.append({"row": row, "chat": chat, "at": at, "kind": kind_of(path), "path": path, "label": label[:200], "sure": sure})
+
+
+def size_of(path):
+    """How wide and high a picture is, from its first bytes."""
+    with open(path, "rb") as f:
+        b = f.read(32)
+        if b[:8] == b"\x89PNG\r\n\x1a\n":
+            return struct.unpack(">II", b[16:24])
+        if b[:3] == b"GIF":
+            return struct.unpack("<HH", b[6:10])
+        if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+            if b[12:16] == b"VP8X":
+                return 1 + int.from_bytes(b[24:27], "little"), 1 + int.from_bytes(b[27:30], "little")
+            if b[12:16] == b"VP8L":
+                n = int.from_bytes(b[21:25], "little")
+                return 1 + (n & 0x3FFF), 1 + (n >> 14 & 0x3FFF)
+            return tuple(n & 0x3FFF for n in struct.unpack("<HH", b[26:30]))
+        if b[:2] == b"\xff\xd8":
+            at = 2
+            for _ in range(200):
+                f.seek(at)
+                mark = f.read(9)
+                if len(mark) < 9 or mark[0] != 0xFF:
+                    break
+                if 0xC0 <= mark[1] <= 0xCF and mark[1] not in (0xC4, 0xC8, 0xCC):
+                    return tuple(reversed(struct.unpack(">HH", mark[5:9])))
+                at += 2 + struct.unpack(">H", mark[2:4])[0]
+        if b"<svg" in b or b"<?xml" in b or path.endswith(".svg"):
+            f.seek(0)
+            m = re.search(rb"viewBox\s*=\s*['\"][\d.\s-]*?([\d.]+)[\s,]+([\d.]+)\s*['\"]", f.read(4000))
+            if m:
+                return tuple(max(int(float(n)), 1) for n in m.groups())
+    return 0, 0
+
+
+def values(x, deep=0):
+    if isinstance(x, dict) and deep < 4:
+        for k, v in x.items():
+            if isinstance(v, str) and k in NAMES:
+                yield v
+            elif k in NAMES or k in ("result", "data", "output"):
+                yield from values(v, deep + 1)
+    elif isinstance(x, list) and deep < 4:
+        for v in x[:20]:
+            if isinstance(v, str):
+                yield v
+            else:
+                yield from values(v, deep + 1)
+
+
+def look(row, chat, role, text, calls, tool, at):
+    if role == "tool":
+        try:
+            found = [*values(json.loads(text))]
+        except (ValueError, TypeError):
+            found = [m.strip("\"'`") for m in MEDIA.findall(text or "")]
+        for v in found:
+            if v.startswith(("/", "~", "file://", "http")):
+                add(row, chat, at, v)
+        return
+    if calls and '"write_file"' in calls:
+        try:
+            for c in json.loads(calls):
+                f = c.get("function") or {}
+                if f.get("name") == "write_file":
+                    path = json.loads(f.get("arguments") or "{}").get("path")
+                    if isinstance(path, str) and path:
+                        add(row, chat, at, path)
+        except (ValueError, TypeError, AttributeError):
+            pass
+    if not text:
+        return
+    for m in MEDIA.findall(text):
+        add(row, chat, at, m.strip("\"'`*_"))
+    if "](" in text:
+        for _, label, target in MARKED.findall(text):
+            add(row, chat, at, target, label)
+        text = MARKED.sub(" ", text)
+    if "/" in text:
+        for line in text.split("\n"):
+            for m in PATH.finditer(line) if CUE.search(line) else ():
+                add(row, chat, at, m.group(1), sure=False)
+    for m in LINK.findall(text) if "http" in text else ():
+        add(row, chat, at, m)
+
+
+try:
+    db = sqlite3.connect("file:" + urllib.parse.quote(home) + "/state.db?mode=ro", uri=True, timeout=0.5)
+    cwd = dict(db.execute("select id, cwd from sessions where cwd is not null"))
+    top = db.execute("select max(id) from messages").fetchone()[0] or 0
+    at = min(before - 1, top) if before else top
+    held = {c for (c,) in db.execute("select name from pragma_table_info('messages')")}
+    alive = "(m.active = 1 or m.compacted = 1)" if "compacted" in held else "m.active = 1"
+    while at > since:
+        low = max(at - 6000, since)
+        for r in db.execute(f"""select m.id, m.session_id, m.role, m.content, m.tool_calls, m.tool_name, m.timestamp from messages m where m.id > ? and m.id <= ? and {alive}
+                and (m.role = 'assistant' and (m.content like '%http%' or m.content like '%MEDIA:%' or m.content like '%](%' or m.content like '%/%.%' or m.tool_calls like '%"write_file"%')
+                or m.role = 'tool' and m.tool_name in ({','.join('?' * len(MAKERS))})) order by m.id desc""", (low, at, *MAKERS)):
+            look(*r)
+        at = low
+        if time.monotonic() > until:
+            break
+    # Each thing once, as it was told of last, and with the chat as it is called now.
+    seen, chats, all_ = {}, {}, []
+    for x in out:
+        if x["path"] in seen:
+            first = seen[x["path"]]
+            first["label"] = first["label"] or x["label"]
+            continue
+        if x["kind"] != "link":
+            try:
+                s = os.stat(x["path"])
+            except (OSError, ValueError):
+                s = None
+            if s is None or not os.path.isfile(x["path"]):
+                x["gone"] = True
+            elif not x["sure"] and s.st_mtime < x["at"] - 3600:
+                # It was there before anybody spoke of it.
+                continue
+            else:
+                x["size"], x["changed"] = s.st_size, int(s.st_mtime)
+                if x["kind"] == "picture":
+                    try:
+                        x["w"], x["h"] = size_of(x["path"])
+                    except (OSError, ValueError, struct.error):
+                        pass
+        seen[x["path"]] = x
+        all_.append(x)
+    ask = lambda q, *a: db.execute(q, a).fetchone()
+
+    def known_as(chat):
+        # What came after it when it was made shorter; and if it is that of a helper, the chat the helper was called in.
+        for _ in range(30):
+            for _ in range(30):
+                later = ask("select c.id from sessions c join sessions p on p.id = c.parent_session_id where p.id = ? and p.end_reason = 'compression' order by c.started_at desc limit 1", chat)
+                if not later:
+                    break
+                chat = later[0]
+            title, owner, parent, source = ask("select coalesce(title, ''), coalesce(chat_id, ''), parent_session_id, source from sessions where id = ?", chat) or ("", "", None, "")
+            if not parent or title and source != "subagent":
+                break
+            chat = parent
+        if not title:
+            first = ask("select content from messages where session_id = ? and role = 'user' order by id limit 1", chat)
+            title = " ".join((first and first[0] or "").split())[:120]
+        return chat, title, owner
+
+    for x in all_:
+        if x["chat"] not in chats:
+            chats[x["chat"]] = known_as(x["chat"])
+        chat, x["title"], x["owner"] = chats[x["chat"]]
+        if chat != x["chat"]:
+            x["row"] = 0
+        x["chat"] = chat
+    print(json.dumps({"before": at if at > since else 0, "newest": top, "things": all_}))
+except sqlite3.Error as e:
+    print(json.dumps({"before": 0, "newest": 0, "things": [], "why": str(e)}))
+"#
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Stuff { Picture, Paper, Code, Sound, Film, Other, Link }
+
+/// The kinds one can pick, and what they are called.
+pub const STUFFS: [(Stuff, str); 6] = [(Stuff.Picture, "Pictures"), (Stuff.Paper, "Documents"), (Stuff.Code, "Code"), (Stuff.Sound, "Sound and film"), (Stuff.Link, "Links"), (Stuff.Other, "Archives")]
+
+/// Something an agent has made, or found on the web.
+@derive(std.Eq)
+pub struct Thing {
+    pub agent: str
+    /// Where it was made: the chat, another name it may be known by, the number of the message, and what the chat is called.
+    pub chat: str = ""
+    pub owner: str = ""
+    pub row: u64 = 0
+    pub title: str = ""
+    pub stuff: Stuff = .Other
+    /// A file, or an address of the web, and what the agent has called it.
+    pub path: str
+    pub label: str = ""
+    /// When, as the clock on the wall showed it.
+    pub at: i64 = 0
+    pub size: u64 = 0
+    pub changed: i64 = 0
+    /// How wide and high a picture is, if that is known.
+    pub w: u64 = 0
+    pub h: u64 = 0
+}
+
+/// What an agent has made since the last time somebody looked.
+@derive(std.Eq)
+pub struct Haul { pub agent: str, pub newest: u64 = 0, pub things: Vec<Thing> = Vec.new(), pub gone: u64 = 0, pub why: str = "" }
+
+fn trove_args(home: str, since: u64) -> Vec<str> { ["-I", "-c", TROVE.clone(), home.clone(), "0", "$since", "30"] }
+
+priv fn stuff_of(kind: str) -> Stuff { match kind { "picture" => .Picture, "paper" => .Paper, "code" => .Code, "sound" => .Sound, "film" => .Film, "link" => .Link, _ => .Other } }
+
+fn haul_of(agent: str, said: str) -> Haul {
+    let h = Haul { agent: agent.clone() }
+    let _ = try {
+        let j = std.json.Cursor.new(said)
+        h.newest = j.u64_or("newest", 0)?
+        h.why = j.str_or("why", "")?
+        let rows = j.opt_field("things")? ?? std.json.Cursor.new("[]")
+        while rows.next_elem()? is .Some(x) {
+            if x.bool_or("gone", false)? {
+                h.gone += 1
+                continue
+            }
+            h.things.push(Thing {
+                agent: agent.clone(), chat: x.str_or("chat", "")?, owner: x.str_or("owner", "")?, row: x.u64_or("row", 0)?, title: first_line(bare(x.str_or("title", "")?), 120), stuff: stuff_of(x.str_or("kind", "")?)
+                path: x.str_or("path", "")?, label: first_line(printable(x.str_or("label", "")?), 160), at: (x.opt_f64("at")? ?? 0.0).to_i64(), size: x.u64_or("size", 0)?, changed: x.opt_i64("changed")? ?? 0, w: x.u64_or("w", 0)?, h: x.u64_or("h", 0)?
+            })
+        }
+    } catch { std.json.Bad { .. } => () }
+    h
+}
+
+/// What it is called: a file by its name, a page of the web by what it was called, or else by its address.
+pub fn Thing.name(t: Thing) -> str {
+    if !(t.stuff is .Link) { return leaf_name(t.path) }
+    if t.label.len() > 0 && !t.label.starts_with("http") { return t.label.clone() }
+    let rest = t.path[t.domain_at()..t.path.len()].clone()
+    let from = (try rest.find("/")).ok() ?? return rest
+    let last = [p.clone() for p in rest[from..rest.len()].clone().split("?")[0].split("#")[0].split("/") if p.len() > 0]
+    if last.len() == 0 { rest[0..from].clone() } else { last[last.len() - 1].replace("-", " ").replace("_", " ") }
+}
+
+priv fn Thing.domain_at(t: Thing) -> u64 { let i = ((try t.path.find("://")).ok() ?? return 0) + 3; if t.path[i..t.path.len()].starts_with("www.") { i + 4 } else { i } }
+
+/// Whose page of the web it is.
+pub fn Thing.domain(t: Thing) -> str {
+    let rest = t.path[t.domain_at()..t.path.len()].clone()
+    rest[0..(try rest.find("/")).ok() ?? rest.len()].clone()
+}
+
+// What is looked at
+
+/// What somebody wants to see of it.
+@derive(std.Eq)
+pub struct Sight {
+    /// Empty for all of them.
+    pub agent: str = ""
+    pub stuff: Option<Stuff> = .None
+    pub query: str = ""
+    /// Piles that were spread out.
+    pub spread: Vec<str> = Vec.new()
+}
+
+/// Whether two kinds are picked as one.
+pub fn alike(a: Stuff, b: Stuff) -> bool { a == b || a is .Sound | .Film && b is .Sound | .Film }
+
+pub fn Sight.takes(s: Sight, t: Thing) -> bool {
+    if s.agent.len() > 0 && t.agent != s.agent { return false }
+    if s.stuff is .Some(x) && !alike(x, t.stuff) { return false }
+    let q = folded(s.query.trim())
+    if q.len() == 0 { return true }
+    let all = folded("${t.name()} ${t.path} ${t.title} ${t.agent}")
+    !q.split(" ").any(|w| w.len() > 0 && !all.contains(w))
+}
+
+/// Something on the wall: which of the things, or a pile of them, and where in its row it lies.
+@derive(std.Eq)
+pub struct Hung { pub at: u64, pub more: u64 = 0, pub pile: str = "", pub x: f32 = 0.0, pub w: f32 }
+
+@derive(std.Eq)
+pub enum Plank {
+    /// When that was, and how much there is of it.
+    Day { text: str, n: u64 }
+    Row { all: Vec<Hung> }
+}
+
+/// How high everything on the wall is, and how far apart.
+pub const HUNG_H: f32 = 148.0
+pub const HUNG_GAP: f32 = 14.0
+/// From how many on what is alike lies on a pile: files of code, and pages of the web, of one chat.
+const PILE: u64 = 3
+
+/// How wide something is by itself.
+priv fn Thing.breadth(t: Thing) -> f32 {
+    match t.stuff {
+        .Picture => if t.w > 0 && t.h > 0 { std.num.clamp(HUNG_H * t.w.to_f32() / t.h.to_f32(), 88.0, 330.0) } else { 180.0 }
+        .Paper => if ending(t.path) is "csv" | "tsv" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" { 196.0 } else { 118.0 }
+        .Code => 196.0, .Sound => 196.0, .Film => 236.0, .Link => 214.0, .Other => 132.0
+    }
+}
+
+/// Hangs what somebody wants to see on a wall that is `width` wide: the newest first, under the days they were made on, in rows
+/// that fill it from one side to the other. `things` are sorted by time already.
+pub fn hung_up(things: Vec<Thing>, s: Sight, width: f32, now: i64) -> Vec<Plank> {
+    let out: Vec<Plank> = Vec.new()
+    // What is looked for is not hidden in a pile.
+    let piles = s.query.trim_view().len() == 0
+    let i: u64 = 0
+    let wanted = [n for n in 0..things.len() if s.takes(things[n])]
+    while i < wanted.len() {
+        let group = day_group(things[wanted[i]].at, now)
+        let end = i
+        while end < wanted.len() && day_group(things[wanted[end]].at, now) == group { end += 1 }
+        out.push(.Day { text: group.clone(), n: end - i })
+        let row: Vec<Hung> = Vec.new()
+        let sum: f32 = 0.0
+        let done: Vec<str> = Vec.new()
+        for k in i..end {
+            let t = things[wanted[k]]
+            let h = Hung { at: wanted[k], w: t.breadth() }
+            if piles && t.stuff is .Code | .Link && s.stuff.is_none() {
+                let pile = "$group/${t.stuff}/${t.agent}/${t.chat}"
+                if done.contains(pile) { continue }
+                if !s.spread.contains(pile) {
+                    let n = [x for x in i..end if things[wanted[x]].stuff == t.stuff && things[wanted[x]].agent == t.agent && things[wanted[x]].chat == t.chat].len()
+                    if n >= PILE {
+                        done.push(pile.clone())
+                        h.more = n - 1
+                        h.pile = pile
+                    }
+                }
+            }
+            // One that would have to be made much smaller begins a new row.
+            if row.len() > 0 && sum + HUNG_GAP + h.w * 0.72 > width {
+                out.push(settled_in(std.mem.take(mut row), sum, width, true))
+                sum = 0.0
+            }
+            sum += h.w + if row.len() > 0 { HUNG_GAP } else { 0.0 }
+            row.push(move h)
+        }
+        if row.len() > 0 { out.push(settled_in(move row, sum, width, sum > width)) }
+        i = end
+    }
+    out
+}
+
+/// Gives each its place. A row that is full is as wide as the wall.
+priv fn settled_in(move row: Vec<Hung>, sum: f32, width: f32, full: bool) -> Plank {
+    let gaps = (row.len() - 1).to_f32() * HUNG_GAP
+    let by = if full && sum > gaps { std.num.clamp((width - gaps) / (sum - gaps), 0.3, 1.5) } else { 1.0 }
+    let x: f32 = 0.0
+    for h in mut row {
+        h.w = h.w * by
+        h.x = x
+        x += h.w + HUNG_GAP
+    }
+    .Row { all: row }
+}
+
+/// The columns of the first lines of a table, if it is one.
+pub fn first_cells(lines: Vec<str>) -> Vec<Vec<str>> {
+    if lines.len() < 2 { return Vec.new() }
+    for by in ["\t", ";", ","] {
+        // Blanks were put in the place of tabs before.
+        let sign: str = if by == "\t" { "    " } else { by }
+        let n = lines[0].split(sign).len()
+        if n > 1 && lines[1].split(sign).len() == n { return [[c.trim().replace("\"", "") for c in l.split(sign)] for l in lines if l.len() > 0] }
+    }
+    Vec.new()
+}
+
+/// The one beside, above or below another one on the wall. `from` is one of the things.
+pub fn walked(planks: Vec<Plank>, from: Option<u64>, dx: i64, dy: i64) -> Option<u64> {
+    let rows: Vec<Vec<Hung>> = Vec.new()
+    for p in planks { if p is .Row { all } { rows.push(all.clone()) } }
+    if rows.len() == 0 { return .None }
+    let .Some(at) = from else { return .Some(rows[0][0].at) }
+    for r in 0..rows.len() {
+        let .Some(i) = rows[r].find_index(|h| h.at == at) else { continue }
+        if dy != 0 {
+            let to = r.to_i64() + dy
+            if to < 0 || to >= rows.len().to_i64() { return .Some(at) }
+            // The one whose middle is nearest.
+            let (middle, best) = (rows[r][i].x + rows[r][i].w / 2.0, 0u64)
+            let there = rows[to.to_u64()]
+            for k in 0..there.len() { if std.f32.abs(there[k].x + there[k].w / 2.0 - middle) < std.f32.abs(there[best].x + there[best].w / 2.0 - middle) { best = k } }
+            return .Some(there[best].at)
+        }
+        let to = i.to_i64() + dx
+        if to < 0 { return .Some(if r == 0 { at } else { rows[r - 1][rows[r - 1].len() - 1].at }) }
+        if to >= rows[r].len().to_i64() { return .Some(if r + 1 < rows.len() { rows[r + 1][0].at } else { at }) }
+        return .Some(rows[r][to.to_u64()].at)
+    }
+    .Some(rows[0][0].at)
+}
+
+/// The first lines of a text, as they are seen from afar: without what is empty twice, and none longer than can be seen.
+pub fn first_lines(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for l in text.split("\n") {
+        let t = printable(l).trim_end().clone()
+        if t.trim_view().len() == 0 && (out.len() == 0 || out[out.len() - 1].len() == 0) { continue }
+        let line = t.replace("\t", "    ")
+        let i = std.num.min(line.len(), 500)
+        while !line.is_char_boundary(i) { i -= 1 }
+        out.push(line[0..i].clone())
+        if out.len() == most { break }
+    }
+    if out.len() > 0 && out[out.len() - 1].len() == 0 { let _ = (try out.pop()).ok() }
+    out
+}

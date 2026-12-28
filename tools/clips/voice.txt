@@ -1,0 +1,12 @@
+# Nobody types: somebody says something, Hermes answers aloud, and listens again. chat:loud
+0 ended
+500 move 600 talk
+1200 click
+1700 hears 1900 And how long did it take tonight?
+3900 heard And how long did it take tonight?
+4000 started
+4900 says 1300 Twenty-one minutes, as it did before. It had 1.3 million files less to read.
+5300 reads 4100
+6400 ended
+9900 hears 1000 Good. Then tell me
+11300 cut

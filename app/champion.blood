@@ -62,7 +62,7 @@ fn Stand.towards(a: Stand, b: Stand, t: f32) -> Stand {
 
 /// How the quiet first page is divided: agents in a row, how wide each is, and how high.
 fn State.grid(s: State) -> (u64, f32, f32) {
-    let n = std.num.max(s.desk.book.shelves.len(), 1)
+    let n = std.num.max(s.desk.book.agents(), 1)
     let per = std.num.clamp((s.inner() / 270.0).to_u64(), 1, n)
     let rows = (n + per - 1) / per
     // Two full rows look better than one and a single one below.
@@ -87,9 +87,12 @@ const TILE_H: f32 = 76.0
 const TILE_SCALE: f32 = 0.375
 const TILE_TOP: f32 = 14.0
 const TILE_STEP: f32 = 122.0
+const RAIL_END: f32 = 160.0
+/// The same in the loud look.
+const PLATES_END: f32 = 90.0
 
-/// How far it is from one agent to the next in the rail; less when there are many.
-fn State.rail_step(s: State) -> f32 { std.num.clamp((s.high() - 2.0 * TILE_TOP) / std.num.max(s.desk.book.shelves.len(), 1).to_f32(), 58.0, TILE_STEP) }
+/// How far it is from one agent to the next in the rail; less when there are many. At its end are the ways to the groups and to the library.
+fn State.rail_step(s: State) -> f32 { std.num.clamp((s.high() - TILE_TOP - RAIL_END) / std.num.max(s.desk.book.agents(), 1).to_f32(), 58.0, TILE_STEP) }
 
 /// Where agent `i` stands beside a chat.
 fn State.at_rail(s: State, i: u64) -> Stand {
@@ -115,7 +118,7 @@ fn State.want_print(mut s: State, move x: Want) {
 fn State.want_figures(mut s: State) {
     s.want_thumbs()
     if s.look is .Loud { return s.want_posters() }
-    for i in 0..s.desk.book.shelves.len() {
+    for i in 0..s.desk.book.agents() {
         let f = s.figure(i)
         let version = if s.faces.find_index(|x| "$OWN:${x.0}" == f) is .Some(a) { s.faces[a].2 } else { 0 }
         let key = if version > 0 { "$f@$version" } else { f.clone() }
@@ -187,12 +190,12 @@ fn portraits(mut v: ui.View<Msg>, s: State, k: Ink) {
     let home = s.at_home()
     let far = v.spring("walk", if home { 1.0 } else { 0.0 }, WALK)
     v.stack("portraits", ui.Box { h: .Fill }) { mut v =>
-        for i in 0..s.desk.book.shelves.len() {
+        for i in 0..s.desk.book.agents() {
             let name = s.desk.book.shelves[i].agent.name
             let mood = s.desk.book.scene(i).mood
             let ink = eased(mut v, name, light_of(mood).0)
             let (page, rail) = (s.at_page(i), s.at_rail(i))
-            let on = !home && s.desk.host() == i
+            let on = !home && s.is_about(i)
             // Those further to the right set out a little later.
             let t = std.num.clamp(far * (1.0 + 0.12 * i.to_f32()) - if home { 0.0 } else { 0.0 }, 0.0, 1.0)
             let at = rail.towards(page, t)

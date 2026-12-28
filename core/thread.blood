@@ -27,6 +27,8 @@ pub struct Thread {
     /// When the turn started, in seconds since 1970.
     pub since: i64 = 0
     pub questions: Vec<Question> = Vec.new()
+    /// Who is in it, if it is a group.
+    pub circle: Option<Circle> = .None
     pub model: str = ""
     pub provider: str = ""
     /// How long it is to think, in Hermes' words; empty when that is up to the agent.
@@ -44,6 +46,9 @@ pub struct Thread {
     /// Goes up whenever anything changes that [[Thread.rows]] depends on.
     pub rev: u64 = 0
     priv next: u64 = 1
+    /// The pictures that went with messages from here, by the keys these have in the log of a group. It only knows what they
+    /// are called.
+    priv sent: Vec<(u64, str, Vec<str>)> = Vec.new()
     /// The last entry is a reply that still grows.
     priv growing: bool = false
 }
@@ -92,6 +97,58 @@ pub fn Thread.open(mut t: Thread, o: Opening, now: i64) {
     t.doing = if o.running { "Working" } else { "" }
     t.problem = ""
     t.stale = false
+}
+
+/// The keys of what is in the log of a group begin here. Those below are of what was only typed.
+pub const LOGGED: u64 = 1_000_000
+
+/// Takes a group as it is now. What was typed and is on its way stays at the end until it is in the log.
+pub fn Thread.follow(mut t: Thread, f: Following) {
+    let had = std.mem.take(mut t.entries)
+    let changed = false
+    let i: u64 = 0
+    // It has arrived once it is told of. The same may have been said before, but not since.
+    let last: u64 = 0
+    for e in had { if e.key >= LOGGED { last = std.num.max(last, e.key) } }
+    for e in had {
+        let .User { text, pictures, .. } = e.item else { continue }
+        if e.key >= LOGGED || pictures.len() == 0 { continue }
+        for x in f.entries { if x.key > last && x.item is .User { text: said, .. } && said.trim().starts_with(text.trim()) && !t.sent.any(|s| s.0 == x.key) { t.sent.push((x.key, text.clone(), pictures.clone())); break } }
+    }
+    for e_ in f.entries {
+        let e = if t.sent.find_index(|s| s.0 == e_.key) is .Some(n) && e_.item is .User { at, .. } { Entry { key: e_.key, rev: e_.rev, item: .User { text: t.sent[n].1.clone(), at, pictures: t.sent[n].2.clone() } } } else { e_.clone() }
+        while i < had.len() && had[i].key < e.key && had[i].key >= LOGGED { i += 1; changed = true }
+        if i < had.len() && had[i].key == e.key {
+            // One that is the same is drawn as it was.
+            if had[i].item == e.item { t.entries.push(had[i].clone()) } else {
+                t.entries.push(Entry { key: e.key, rev: had[i].rev + 1, item: e.item.clone() })
+                changed = true
+            }
+            i += 1
+        } else {
+            t.entries.push(e.clone())
+            changed = true
+        }
+    }
+    let sending = false
+    for e in had {
+        if e.key >= LOGGED { continue }
+        let there = e.item is .User { text, .. } && t.entries.any(|x| x.key > last && x.item is .User { text: said, .. } && said.trim() == text.trim())
+        if there { changed = true; continue }
+        if e.item is .User { .. } && t.problem.len() == 0 { sending = true }
+        t.entries.push(e.clone())
+    }
+    if changed { t.rev += 1 }
+    t.older = if f.older { .Some("") } else { .None }
+    t.reading = false
+    t.attached = true
+    t.stale = false
+    t.growing = false
+    t.running = f.running || sending
+    if f.running { t.since = f.since }
+    t.doing = if f.running { f.doing.clone() } else if sending { "Sending" } else { "" }
+    if t.questions != f.questions { t.questions = f.questions.clone() }
+    t.circle = .Some(f.circle.clone())
 }
 
 /// What it works with from now on. What is empty stays as it is.

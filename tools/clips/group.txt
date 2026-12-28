@@ -1,0 +1,28 @@
+# Three agents and somebody at one table. All of them hear the question, two have something to say, and one of them is asked
+# to go on. That takes leave, which is given right there. Until then nobody has anything else to do. group/begins:loud
+0 rests default chat-1
+0 rests forge chat-100
+500 type 1000 Good. And what about the piano?
+1900 key Enter
+2200 seat default works Web search
+2200 seat forge next
+2200 seat scribe next
+3700 uses default web_search
+3700 tells default It needs four people, or a lift that carries 400 kg. The one that is booked carries 300.
+3800 seat forge works Web search
+5300 uses forge web_search
+5300 uses forge read_file
+5300 tells forge There is a company in town that moves nothing but pianos, and they are free on the 13th. The day before is better anyway: then the hall is empty.
+5400 seat scribe works
+6300 seat scribe done
+6700 type 300 @fo
+7300 key Tab
+7500 type 600 write to them, please
+8500 key Enter
+8800 seat forge works Terminal
+9700 wants forge send-mail --to office@piano.example letters/piano.pdf
+10400 move 700 ask:0
+11500 click
+12500 uses forge terminal
+12500 tells forge It is on its way. They answer within a day, and I will tell you what they say.
+15000 cut

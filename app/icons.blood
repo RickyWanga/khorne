@@ -2,7 +2,7 @@
 namespace khorne
 
 @derive(std.Copy, std.Eq)
-enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More, Gear, Plus }
+enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More, Gear, Plus, Mic, Talk, Loud, Books, Table }
 
 fn icon(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color) { icon_styled(mut v, key, i, pt, color, ui.StyleId.none()) }
 
@@ -72,6 +72,26 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.line(at(3.8, 7.4, k), at(8.0, 3.2, k), pen)
                 c.line(at(12.2, 7.4, k), at(8.0, 3.2, k), pen)
             }
+            .Mic => {
+                // A capsule on a stand.
+                c.line(at(6.0, 4.6, k), at(6.0, 7.4, k), pen)
+                c.line(at(10.0, 4.6, k), at(10.0, 7.4, k), pen)
+                c.arc(at(8.0, 4.6, k), 2.0 * k, 3.1416, 6.2832, pen)
+                c.arc(at(8.0, 7.4, k), 2.0 * k, 0.0, 3.1416, pen)
+                c.arc(at(8.0, 7.6, k), 4.4 * k, 0.0, 3.1416, pen)
+                c.line(at(8.0, 12.0, k), at(8.0, 14.2, k), pen)
+            }
+            .Talk => for (x, h) in [(2.6f32, 1.6f32), (5.3, 3.8), (8.0, 5.8), (10.7, 3.2), (13.4, 1.6)] { c.line(at(x, 8.0 - h, k), at(x, 8.0 + h, k), pen) }
+            .Loud => {
+                c.line(at(2.6, 6.2, k), at(5.0, 6.2, k), pen)
+                c.line(at(2.6, 9.8, k), at(5.0, 9.8, k), pen)
+                c.line(at(2.6, 6.2, k), at(2.6, 9.8, k), pen)
+                c.line(at(5.0, 6.2, k), at(8.2, 3.4, k), pen)
+                c.line(at(5.0, 9.8, k), at(8.2, 12.6, k), pen)
+                c.line(at(8.2, 3.4, k), at(8.2, 12.6, k), pen)
+                c.arc(at(8.4, 8.0, k), 2.8 * k, -0.8, 0.8, pen)
+                c.arc(at(8.4, 8.0, k), 5.2 * k, -0.8, 0.8, pen)
+            }
             .Stop => for y in 0..8u64 { c.line(at(4.4, 4.5 + y.to_f32(), k), at(11.6, 4.5 + y.to_f32(), k), ui.canvas.StrokeStyle { width: 1.3 * k, ..pen }) }
             .Clock => {
                 c.arc(at(8.0, 8.0, k), 5.4 * k, 0.0, 6.2832, pen)
@@ -122,6 +142,17 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.arc(at(8.0, 13.6, k), 8.0 * k, 3.93, 5.5, pen)
                 c.arc(at(8.0, 2.4, k), 8.0 * k, 0.785, 2.356, pen)
                 c.arc(at(8.0, 8.0, k), 1.7 * k, 0.0, 6.2832, pen)
+            }
+            // A round one, with four who sit at it.
+            .Table => {
+                c.arc(at(8.0, 8.0, k), 3.1 * k, 0.0, 6.2832, pen)
+                for (x, y) in [(8.0f32, 2.2f32), (13.8, 8.0), (8.0, 13.8), (2.2, 8.0)] { c.arc(at(x, y, k), 0.9 * k, 0.0, 6.2832, pen) }
+            }
+            // Two that stand, and one that leans on them.
+            .Books => {
+                box(mut c, 2.4, 3.0, 5.4, 13.2, k, pen)
+                box(mut c, 5.4, 5.0, 8.2, 13.2, k, pen)
+                for (x0, y0, x1, y1) in [(9.6f32, 4.4f32, 12.2f32, 3.6f32), (12.2, 3.6, 14.4, 12.4), (14.4, 12.4, 11.8, 13.2), (11.8, 13.2, 9.6, 4.4)] { c.line(at(x0, y0, k), at(x1, y1, k), pen) }
             }
             // Two things that can be moved.
             .Gear => for (y, x) in [(5.2f32, 10.4f32), (10.8, 5.6)] {

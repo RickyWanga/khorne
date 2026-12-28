@@ -65,6 +65,7 @@ struct Pen { pt: f32, line: f32, pad: f32, width: f32 }
 priv fn State.hint(s: State) -> (u64, str) {
     let host = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
     if s.at_home() { return (host, "What should be done?") }
+    if s.in_group() { return (host, if s.is_convening() { "What is there to talk about?" } else if s.desk.thread is .Some(t) && t.running { "Add something while they talk…" } else { "Say something to all of them, or name one with @…" }) }
     let name = if host < s.desk.book.shelves.len() { hermes.short_name(s.desk.book.shelves[host].agent.title) } else { "Hermes" }
     let running = if s.desk.thread is .Some(t) { t.running } else { false }
     let asked = if s.desk.thread is .Some(t) { t.questions.any(|q| !q.approval) } else { false }
@@ -104,7 +105,7 @@ fn home_writer(mut v: ui.View<Msg>, s: State, k: Ink) {
                 v.spacer("gap", .Fixed { pt: 18.0 }, .Fill)
                 paper(mut v, s, hint, false, Pen { pt: 20.0, line: 28.0, pad: 8.0, width }, k)
             }
-            v.row("tools", ui.Box { h: .Fixed { pt: s.cut().say - above - std.num.max(head_high(size), 44.0) - if k.loud { 0.0 } else { 1.0 } }, align: .Start, gap: 20.0, pad: side(edge, if k.loud { 1.0 } else { 6.0 }, 0.0, 0.0) }) { mut v => tools(mut v, s, host, k) }
+            v.row("tools", ui.Box { h: .Fixed { pt: s.cut().say - above - std.num.max(head_high(size), 44.0) - if k.loud { 0.0 } else { 1.0 } }, align: .Start, gap: 20.0, pad: side(edge, if k.loud { 1.0 } else { 6.0 }, 0.0, 0.0) }) { mut v => if s.is_dictated() { dictating(mut v, s, width + lead + to, k) } else { tools(mut v, s, host, width + lead + to, k) } }
         }
         v.col("end", ui.Box { w: .Fixed { pt: send + if k.loud { 0.0 } else { edge } }, h: .Fill, justify: .Center }) { mut v => send_button(mut v, s, if k.loud { 0.0 } else { send }, if k.loud { 66.0 } else { 20.0 }, k) }
     }
@@ -122,7 +123,7 @@ fn writer(mut v: ui.View<Msg>, s: State, k: Ink) {
     let at = if k.loud { c.gutter } else { s.column_at() }
     let send: f32 = 36.0
     let room = if k.loud { s.talk() - c.gutter - SLAB - 20.0 } else { s.column() }
-    let mark = !k.loud && s.has_aside() && running && s.desk.thread is .Some(t) && t.questions.len() == 0
+    let mark = !k.loud && s.has_aside() && running && s.desk.thread is .Some(t) && t.questions.len() == 0 && t.circle.is_none()
     v.row("box", ui.Box {}) { mut v =>
         v.row("lead", ui.Box { w: .Fixed { pt: at }, h: .Fixed { pt: 50.0 }, justify: .End, align: .Center, pad: side(8.0, 10.0, c.gap, 0.0) }) { mut v =>
             if mark && s.desk.thread is .Some(t) { going_on(mut v, s, t, k) }
@@ -139,7 +140,7 @@ fn writer(mut v: ui.View<Msg>, s: State, k: Ink) {
                 }
                 if !k.loud { send_button(mut v, s, send, 17.0, k) }
             }
-            v.row("tools", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 20.0 }) { mut v => tools(mut v, s, host, k) }
+            v.row("tools", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 20.0 }) { mut v => if s.is_dictated() { dictating(mut v, s, room - if k.loud { 20.0 } else { 0.0 }, k) } else { tools(mut v, s, host, room - if k.loud { 20.0 } else { 0.0 }, k) } }
         }
         if k.loud {
             v.space()
@@ -158,35 +159,89 @@ priv fn send_button(mut v: ui.View<Msg>, s: State, side_pt: f32, pt: f32, k: Ink
     }
 }
 
-/// What the message goes with: pictures, the model, how long it may think, and where it works.
-priv fn tools(mut v: ui.View<Msg>, s: State, host: u64, k: Ink) {
-    let model = if host < s.desk.book.shelves.len() { s.desk.in_use(host).0 } else { "" }
-    let effort = s.effort()
-    tool(mut v, "attach", "+ Attach", "", k)
-    v.on_click(.Attach)
-    // Whom a new chat is with can be changed as long as nothing was said.
-    if !s.at_home() && s.desk.book.shelves.len() > 1 && host < s.desk.book.shelves.len() && !(s.desk.thread is .Some(t) && (t.chat.len() > 0 || t.running)) {
-        tool(mut v, "with", "With", hermes.short_name(s.desk.book.shelves[host].agent.title), k)
-        v.on_input { move e => opens(e, .Agents) }
+/// Something below the message that can be pressed. `value` is how it is set, if it can be set.
+struct Lever { key: str, icon: Option<Icon> = .None, word: str, value: str = "", does: Option<Msg> = .None, opens: Option<About> = .None }
+
+/// What an agent does by itself when nothing else is set.
+const ITS_OWN: str = "its own"
+
+/// What the message goes with: files, words that are spoken, the model, how long it may think, and where it works.
+fn State.levers(s: State, host: u64) -> Vec<Lever> {
+    let out: Vec<Lever> = [Lever { key: "attach", icon: .Some(.Plus), word: "Attach", does: .Some(.Attach) }, Lever { key: "speak", icon: .Some(.Mic), word: "Speak", does: .Some(.Speak { key: false }) }]
+    // One can only talk with one of them at a time.
+    if !s.in_group() { out.push(Lever { key: "talk", icon: .Some(.Talk), word: "Talk", does: .Some(.Talk) }) }
+    if s.group() is .Some(c) {
+        // What it works with is up to each of them.
+        if !s.is_convening() {
+            out.push(Lever { key: "answers", word: "Answers", value: answers_name(c), opens: .Some(.Answers) })
+            out.push(Lever { key: "table", word: "The table", does: .Some(.Table) })
+        }
+        return out
     }
-    tool(mut v, "model", "Model", if model.len() > 0 { model } else { "its own" }, k)
-    v.on_click(.Models)
-    tool(mut v, "effort", "Effort", if effort.len() > 0 { effort_name(effort) } else { "its own" }, k)
-    v.on_input { move e => opens(e, .Effort) }
-    if s.talk() > 620.0 && s.desk.thread is .Some(t) && t.folder.len() > 0 { tool(mut v, "folder", "Folder", short_folder(home_as_tilde(t.folder, s.home)), k) }
+    let there = host < s.desk.book.shelves.len()
+    // Whom a new chat is with can be changed as long as nothing was said.
+    if !s.at_home() && s.desk.book.shelves.len() > 1 && there && !(s.desk.thread is .Some(t) && (t.chat.len() > 0 || t.running)) { out.push(Lever { key: "with", word: "With", value: hermes.short_name(s.desk.book.shelves[host].agent.title), opens: .Some(.Agents) }) }
+    let (model, effort) = (if there { s.desk.in_use(host).0 } else { "" }, s.effort())
+    out.push(Lever { key: "model", word: "Model", value: if model.len() > 0 { model } else { ITS_OWN }, does: .Some(.Models) })
+    out.push(Lever { key: "effort", word: "Effort", value: if effort.len() > 0 { effort_name(effort) } else { ITS_OWN }, opens: .Some(.Effort) })
+    if !s.at_home() && s.desk.thread is .Some(t) && t.folder.len() > 0 { out.push(Lever { key: "folder", word: "Folder", value: short_folder(home_as_tilde(t.folder, s.home)) }) }
+    out
+}
+
+/// How much is said below the message: all of it, only how things are set, or not even what the pictures stand for.
+@derive(std.Copy, std.Eq, std.Show)
+enum Wordy { All, Less, Least }
+
+const LEVER_GAP: f32 = 20.0
+/// How wide one is that is only a picture, so that it can still be hit.
+const BARE: f32 = 22.0
+
+/// What one of them says, and how it is set.
+fn Lever.says(x: Lever, how: Wordy) -> (str, str) {
+    if x.value.len() == 0 { return (if how is .Least && x.icon.is_some() { "" } else { x.word.clone() }, "") }
+    if how is .All { return (x.word.clone(), x.value.clone()) }
+    if x.value == ITS_OWN { (x.word.clone(), "") } else { ("", x.value.clone()) }
+}
+
+/// How wide they are next to each other. `measure` says how wide words are, in bold or not.
+fn levers_wide(all: Vec<Lever>, how: Wordy, measure: |str, bool| -> f32) -> f32 {
+    let w = LEVER_GAP * (std.num.max(all.len(), 1) - 1).to_f32()
+    for x in all {
+        let (word, value) = x.says(how)
+        let parts: Vec<f32> = Vec.new()
+        if x.icon.is_some() { parts.push(if word.len() > 0 { 13.0 } else { BARE }) }
+        if word.len() > 0 { parts.push(measure(word, false)) }
+        if value.len() > 0 { parts.push(measure(value, true)) }
+        for p in parts { w += p }
+        w += 5.0 * (std.num.max(parts.len(), 1) - 1).to_f32()
+    }
+    w
+}
+
+/// Which of them fit into `room`, and how much each may say. The folder is the first to go.
+fn fitted_levers(all: Vec<Lever>, room: f32, measure: |str, bool| -> f32) -> (Vec<Lever>, Wordy) {
+    if levers_wide(all, .All, measure) <= room { return (all.clone(), .All) }
+    let some = [x.clone() for x in all if x.key != "folder"]
+    for how in [Wordy.All, .Less] { if levers_wide(some, how, measure) <= room { return (some, how) } }
+    (some, .Least)
+}
+
+priv fn tools(mut v: ui.View<Msg>, s: State, host: u64, room: f32, k: Ink) {
+    let (all, how) = fitted_levers(s.levers(host), room, |t: str, bold: bool| v.measure_text(t, font(SMALL + 0.2, if bold { STRONG } else { PLAIN })))
+    for x in all {
+        let (word, value) = x.says(how)
+        v.row(x.key, ui.Box { w: if word.len() + value.len() > 0 { .Hug } else { .Fixed { pt: BARE } }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            if x.icon is .Some(i) { icon(mut v, "icon", i, 13.0, k.faint) }
+            if word.len() > 0 { v.text("word", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, PLAIN, k.faint) })) }
+            if value.len() > 0 { v.text("value", value, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, STRONG, k.muted) })) }
+        }
+        if x.does is .Some(m) { v.on_click(m.clone()) } else if x.opens is .Some(about) { v.on_input { move e => opens(e, about) } }
+    }
 }
 
 /// Opens a menu above or below whatever was pressed.
 priv fn opens(e: ui.InputEvent, about: About) -> ui.Reply<Msg> {
     if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: about.clone(), x: e.rect.x, y: e.rect.y + e.rect.h }) }) } else { rolled(e) }
-}
-
-/// Something that is set, and can be set otherwise.
-priv fn tool(mut v: ui.View<Msg>, key: str, word: str, value: str, k: Ink) {
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        v.text("word", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, PLAIN, k.faint) }))
-        if value.len() > 0 { v.text("value", value, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, STRONG, k.muted) })) }
-    }
 }
 
 /// The pictures that go with the message.
@@ -308,7 +363,7 @@ priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Ve
             .Send(if clicks >= 3 { .SelectAll } else if clicks == 2 { .SelectWord { at } } else { .Place { at, select: m.shift } })
         }
         .Key { key, .. } => match key {
-            .Enter => if m.shift || m.opt || many { .Send(.Write { text: "\n" }) } else { .Send(.Submit) }
+            .Enter => if m.shift || m.opt || many { .Send(.Write { text: "\n" }) } else if m.cmd { .Send(.SpeakOut) } else { .Send(.Submit) }
             // It comes as a key only, never as text.
             .Space => .Send(.Write { text: " " })
             .Backspace => .Send(.Erase { back: if m.cmd { .WordLeft } else { .Left } })
@@ -359,6 +414,8 @@ fn State.typed(mut s: State, text: str, now: u64) {
 
 /// Keeps what is being put together as it is. Whoever clicks somewhere else, or sends it, is not to lose what they see.
 fn State.keep_composing(mut s: State) {
+    // What is only being heard is not what was said yet.
+    if s.is_heard() { return }
     let c = std.mem.replace(mut s.composing, Composing {})
     if c.text.len() == 0 { return }
     s.pen { mut d => d.insert(c.text) }

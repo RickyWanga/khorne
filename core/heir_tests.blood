@@ -70,3 +70,8 @@ priv fn crowned(from: str, to: str, own: str, sum: str, version: str) -> str nee
 
 /// How many files there are, those beside khorne ten times.
 priv fn left(root: str) -> u64 needs { std.sys.Fs } { ((try std.sys.Fs.list("$root/apps")).ok() ?? Vec.new()).len() * 10 + ((try std.sys.Fs.list("$root/own")).ok() ?? Vec.new()).len() }
+
+test "what is new may be written over several lines" {
+    let said = r#"{"tag_name": "v9.1", "body": "Before it.\r\n\r\n- One that is\r\n  longer than\r\n  a line.\r\n- Two\r\n\r\n  And this is about both.\nNo item.\n* Three\n    goes on\n"}"#
+    assert std.text.join((heir_of(said) ?? Heir {}).news, " | ") == "One that is longer than a line. | Two | Three goes on"
+}

@@ -47,3 +47,16 @@ test "what was said is found after the best names, each chat once" {
     assert all[3].act == Act.Read { who: Who { agent: "default", chat: "disks" }, row: 7 } && all[3].sort is .Said && all[4].act is .Read { row: 9, .. }
     assert d.homes() == [("default", "/h")]
 }
+
+test "things that were made are found by their name, the newest of the best first" {
+    let d = demo("chat")
+    let made: fn(str) -> Thing = { path => Thing { agent: "scribe", stuff: .Paper, path: path.clone(), title: "Letter to the city" } }
+    let things: Vec<Thing> = [made("/w/a photo.md"), made("/w/photos.md"), made("/w/photo-2.md"), made("/w/none.md"), made("/photo/x.md")]
+    let all = with_made(d.find("photo", false), things, "photo")
+    let these = [f.title.clone() for f in all if f.sort is .Made]
+    assert std.text.join(these, "|") == "photos.md|photo-2.md|a photo.md" && all.any(|f| f.act == Act.Made { agent: "scribe", path: "/w/photos.md" })
+    // Whatever is of one sort stands together.
+    let sorts = [f.sort for f in all]
+    assert [i for i in 1..sorts.len() if sorts[i] is .Made && !(sorts[i - 1] is .Made)].len() <= 1
+    assert with_made(Vec.new(), things, "p").len() == 0 && titles(d, "pictures code")[0] == "The library"
+}

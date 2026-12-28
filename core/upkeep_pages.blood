@@ -42,7 +42,7 @@ fn Armory.upkeep_line(a: Armory, part: Part) -> str {
 }
 
 /// While something is read for the first time, or why it could not be.
-priv fn Armory.not_yet(a: Armory, row: str) -> Vec<Slat> { [if a.trouble(row).len() > 0 { a.dressed(Slat { kind: .Text, key: row.clone() }) } else { waiting(row) }] }
+fn Armory.not_yet(a: Armory, row: str) -> Vec<Slat> { [if a.trouble(row).len() > 0 { a.dressed(Slat { kind: .Text, key: row.clone() }) } else { waiting(row) }] }
 
 // Usage
 

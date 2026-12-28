@@ -28,10 +28,19 @@ pub enum Act {
     Setup { shelf: u64, part: Part }
     /// Makes a new agent.
     Birth
+    /// Listens instead of having somebody write.
+    Speak
+    /// Talks with the agent, for as long as somebody likes.
+    Talk
+    /// Reads the last answer aloud.
+    Aloud
+    /// Shows everything the agents have made, or one thing of it.
+    Library
+    Made { agent: str, path: str }
 }
 
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Sort { Chat, Agent, Action, Said }
+pub enum Sort { Chat, Agent, Action, Said, Made }
 
 @derive(std.Eq, std.Show)
 pub struct Find {
@@ -115,6 +124,27 @@ pub fn Desk.with_said(d: Desk, move finds: Vec<Find>, hits: Vec<Hit>) -> Vec<Fin
     gathered(out)
 }
 
+/// Puts things that were made behind the best of what is called alike. `things` are sorted by time, the newest first.
+pub fn with_made(move finds: Vec<Find>, things: Vec<Thing>, query: str) -> Vec<Find> {
+    let words = [w.clone() for w in folded(query).split(" ") if w.len() > 0]
+    if query.trim().len() < 2 { return finds }
+    let best: Vec<(u64, Find)> = Vec.new()
+    for t in things {
+        let name = t.name()
+        let score = worth(words, name, "")
+        if score > 0 { best.push((score, Find { act: .Made { agent: t.agent.clone(), path: t.path.clone() }, sort: .Made, title: name, about: t.title.clone() })) }
+    }
+    if best.len() == 0 { return finds }
+    best.sort_by { (x: (u64, Find), y: (u64, Find)) -> Ordering => y.0.cmp(x.0) }
+    if best.len() > 6 { best.truncate(6) }
+    let out: Vec<Find> = Vec.new()
+    let first = std.num.min(finds.len(), 5)
+    for i in 0..first { out.push(finds[i].clone()) }
+    for b in best { out.push(b.1.clone()) }
+    for i in first..finds.len() { out.push(finds[i].clone()) }
+    gathered(out)
+}
+
 /// The folders the messages of all agents are in.
 pub fn Desk.homes(d: Desk) -> Vec<(str, str)> { [(x.agent.name.clone(), x.agent.home.clone()) for x in d.book.shelves if x.agent.home.len() > 0] }
 
@@ -150,17 +180,25 @@ priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
     let out: Vec<Find> = Vec.new()
     if d.thread is .Some(t) && t.running { out.push(Find { act: .Stop, sort: .Action, title: "Stop this turn", about: "", keys: "Esc" }) }
     let host = d.host()
-    for i in 0..d.book.shelves.len() { out.push(Find { act: .Begin { shelf: i }, sort: .Action, title: "New chat with ${d.book.shelves[i].agent.title}", about: "", keys: if i == host { "Ctrl N" } else { "" } }) }
-    if d.current() is .Some(at) { out.push(Find { act: .Pin { who: d.book.who(at) }, sort: .Action, title: if d.book.chat(at).pinned { "Unpin this chat" } else { "Pin this chat" }, about: "" }) }
-    for i in 0..d.book.shelves.len() { out.push(Find { act: .Go { spot: .One { shelf: i } }, sort: .Agent, title: d.book.shelves[i].agent.title.clone(), about: "Go there", keys: if i < 9 { "Ctrl ${i + 1}" } else { "" } }) }
-    if d.book.shelves.len() > 1 { out.push(Find { act: .Go { spot: .All }, sort: .Agent, title: "All agents", about: "The first page", keys: "Ctrl 0" }) }
+    for i in 0..d.book.agents() { out.push(Find { act: .Begin { shelf: i }, sort: .Action, title: "New chat with ${d.book.shelves[i].agent.title}", about: "", keys: if i == host { "Ctrl N" } else { "" } }) }
+    let groups = d.book.groups()
+    let here = groups != .Some(host)
+    if groups is .Some(i) { out.push(Find { act: .Begin { shelf: i }, sort: .Action, title: "New group", about: "Several agents talk with you and with each other", keys: if !here { "Ctrl N" } else { "" } }) }
+    if here && d.current() is .Some(at) { out.push(Find { act: .Pin { who: d.book.who(at) }, sort: .Action, title: if d.book.chat(at).pinned { "Unpin this chat" } else { "Pin this chat" }, about: "" }) }
+    for i in 0..d.book.agents() { out.push(Find { act: .Go { spot: .One { shelf: i } }, sort: .Agent, title: d.book.shelves[i].agent.title.clone(), about: "Go there", keys: if i < 9 { "Ctrl ${i + 1}" } else { "" } }) }
+    if groups is .Some(i) { out.push(Find { act: .Go { spot: .One { shelf: i } }, sort: .Agent, title: "Groups", about: "Go there", keys: "Ctrl G" }) }
+    if d.book.agents() > 1 { out.push(Find { act: .Go { spot: .All }, sort: .Agent, title: "All agents", about: "The first page", keys: "Ctrl 0" }) }
+    out.push(Find { act: .Library, sort: .Action, title: "The library", about: "Everything your agents have made: pictures, documents, code and links", keys: "Ctrl L" })
     if d.book.shelves.any(|s| s.chats.any(|c| c.is_scheduled())) { out.push(Find { act: .Scheduled, sort: .Action, title: if d.book.scheduled { "Fold the scheduled runs" } else { "Show the scheduled runs" }, about: "" }) }
-    if host < d.book.shelves.len() { out.push(Find { act: .Models, sort: .Action, title: "Choose another model", about: d.in_use(host).0, keys: "Ctrl M" }) }
+    if here && host < d.book.agents() { out.push(Find { act: .Models, sort: .Action, title: "Choose another model", about: d.in_use(host).0, keys: "Ctrl M" }) }
+    out.push(Find { act: .Speak, sort: .Action, title: "Speak instead of writing", about: "", keys: "Ctrl T" })
+    if here && host < d.book.agents() { out.push(Find { act: .Talk, sort: .Action, title: "Talk with ${short_name(d.book.shelves[host].agent.title)}", about: "", keys: "Ctrl Shift T" }) }
+    if d.thread is .Some(t) && t.entries.any(|e| e.item is .Agent { .. }) { out.push(Find { act: .Aloud, sort: .Action, title: "Read the last answer aloud", about: "" }) }
     for (side, title) in [(Side.Changes, "Show what was changed"), (Side.Files, "Show the files of this folder"), (Side.Terminal, "Open a terminal here")] { out.push(Find { act: .Beside { side }, sort: .Action, title: title.clone(), about: "" }) }
     // Those of the agent one is with first.
     let shelves: Vec<u64> = [host]
-    for i in 0..d.book.shelves.len() { if i != host { shelves.push(i) } }
-    for i in shelves { if i < d.book.shelves.len() { for (part, _, title) in PARTS { if i == host || !part.is_common() { out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who ${short_name(d.book.shelves[i].agent.title)} is" } else if part.is_common() { title.clone() } else { "$title of ${short_name(d.book.shelves[i].agent.title)}" }, about: "Setup", keys: if i == host && part is .Skills { "Ctrl I" } else { "" } }) } } } }
+    for i in 0..d.book.agents() { if i != host { shelves.push(i) } }
+    for i in shelves { if i < d.book.agents() { for (part, _, title) in PARTS { if i == host || !part.is_common() { out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who ${short_name(d.book.shelves[i].agent.title)} is" } else if part.is_common() { title.clone() } else { "$title of ${short_name(d.book.shelves[i].agent.title)}" }, about: "Setup", keys: if i == host && part is .Skills { "Ctrl I" } else { "" } }) } } } }
     out.push(Find { act: .Birth, sort: .Action, title: "New agent", about: "Setup" })
     out.push(Find { act: .Settings, sort: .Action, title: "Settings", about: "", keys: "Ctrl ," })
     out.push(Find { act: .Help, sort: .Action, title: "Show all keys", about: "", keys: "F1" })

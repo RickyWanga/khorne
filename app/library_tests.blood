@@ -1,0 +1,158 @@
+/// What is looked at in the library, tried without a window.
+namespace khorne
+
+const NOW: i64 = 20_000 * hermes.DAY + 50_000
+
+priv fn found(agent: str, name: str, stuff: hermes.Stuff, ago: i64, chat: str) -> hermes.Thing { hermes.Thing { agent: agent.clone(), chat: chat.clone(), row: 4, title: "About $chat", stuff, path: if stuff is .Link { name.clone() } else { "/w/$name" }, at: NOW - ago, changed: 1, w: 300, h: 200 } }
+
+/// A window with two agents, and what they have made.
+priv fn in_the_library() -> State {
+    let s = State {}
+    s.desk.time = NOW
+    s.desk.book.now = NOW
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }, hermes.Agent { name: "forge", title: "Forge", home: "/h/forge" }]), .Chats([hermes.Chat { id: "a", title: "About a", at: 5, local: 5 }])] })
+    s.desk.hear(hermes.Heard { agent: "forge", events: [.Up, .Chats([hermes.Chat { id: "b", title: "About b", at: 5, local: 5 }])] })
+    s.on(.Enter { shelf: 0 })
+    s.on(.Look { who: hermes.Who { agent: "default", chat: "a" } })
+    let _ = s.desk.take_requests()
+    s.on(.Library)
+    s.hear_haul(hermes.Haul { agent: "default", newest: 90, gone: 2, things: [found("default", "a.png", .Picture, 10, "a"), found("default", "b.md", .Paper, 20, "a"), found("default", "https://x.org/", .Link, 90_000, "old")] }, true)
+    s.hear_haul(hermes.Haul { agent: "forge", newest: 7, things: [found("forge", "c.py", .Code, 15, "b"), found("forge", "d.py", .Code, 16, "b"), found("forge", "e.py", .Code, 17, "b")] }, true)
+    s.arrange()
+    s
+}
+
+/// What was asked of the computer that begins like this.
+priv fn State.did(mut s: State, what: str) -> Vec<str> {
+    let all = [match x { .Gather { agent, home, since } => "Gather $agent $home $since", .Read { path } => "Read $path", .Launch { path } => "Launch $path", .Glance { path, .. } => "Glance $path", _ => "" } for x in s.bench.take_errands()]
+    [e.clone() for e in all if e.starts_with(what)]
+}
+
+test "everything hangs there, and each agent is asked once" {
+    let s = in_the_library()
+    assert s.library.open && !s.at_home() && s.is_slim() && !s.is_about(0) && s.library.things.len() == 6
+    assert std.text.join(s.on_the_wall(), " | ") == "Today: | a.png, c.py+2, b.md | Yesterday: | x.org"
+    assert s.did("Gather") == ["Gather default /h 0", "Gather forge /h/forge 0"]
+    // Nothing has happened since, so nobody looks again.
+    s.arrange()
+    assert s.did("Gather").len() == 0 && s.library_line() == "6 things your agents have made since October 2024"
+    s.on(.SortByMaker { agent: "forge" })
+    s.arrange()
+    assert s.is_about(1) && s.library_line() == "3 things Forge has made since October 2024" && s.on_the_wall()[1] == "c.py+2"
+    s.on(.SortOut { stuff: .Some(.Link) })
+    s.arrange()
+    assert s.on_the_wall().len() == 0
+}
+
+test "what is new is added to what is there, and takes the place of what it was" {
+    let s = in_the_library()
+    s.hear_haul(hermes.Haul { agent: "forge", newest: 9, things: [hermes.Thing { title: "Later", ..found("forge", "e.py", .Code, 1, "z") }] }, false)
+    s.arrange()
+    assert s.library.things.len() == 6 && s.on_the_wall()[1] == "e.py, a.png, c.py, d.py, b.md"
+    // One that could not be read takes nothing away.
+    s.hear_haul(hermes.Haul { agent: "forge", why: "locked" }, true)
+    assert s.library.things.len() == 6
+    // And the next time everything is looked at it is as it is then.
+    s.hear_haul(hermes.Haul { agent: "forge", newest: 9 }, true)
+    assert s.library.things.len() == 3
+}
+
+test "one looks closely, walks on, and goes back step by step" {
+    let s = in_the_library()
+    s.on(.Regard { agent: "default", path: "/w/a.png" })
+    assert s.bench.open && s.bench.path() == "/w/a.png" && s.aim is .Wall && s.did("Read") == ["Read /w/a.png"]
+    s.arrange()
+    // Past the pile, of which the first is looked at.
+    s.on(.Walk { dx: 1, dy: 0 })
+    assert s.bench.path() == "/w/c.py" && s.library.pick == .Some(("forge", "/w/c.py"))
+    s.on(.Regard { agent: "forge", path: "/w/c.py" })
+    assert !s.bench.open && s.library.open && s.library.pick.is_some()
+    s.was = .Wall
+    s.on(.StepBack)
+    assert s.library.open && s.library.pick.is_none() && s.aim is .Sieve
+    s.on(.Rummage { text: "nothing like it" })
+    s.on(.StepBack)
+    assert s.library.open && s.library.sight.query == ""
+    s.on(.StepBack)
+    assert !s.library.open && s.desk.current().is_some() && s.aim is .Writer
+}
+
+test "a page of the web goes to the browser, a film to whoever plays films" {
+    let s = in_the_library()
+    s.on(.Regard { agent: "default", path: "https://x.org/" })
+    assert !s.bench.open && s.did("Launch") == ["Launch https://x.org/"]
+}
+
+test "from a thing to where it was made, or to whoever made it" {
+    let s = in_the_library()
+    s.on(.Whence { agent: "forge", path: "/w/d.py" })
+    assert !s.library.open && s.desk.book.spot == hermes.Spot.One { shelf: 1 } && s.desk.thread is .Some(t) && t.chat == "b" && s.goal is .Some(g) && g.row == 4
+    // A chat that is in no list cannot be gone to.
+    s.on(.Library)
+    let menu: fn(State, str, str) -> str = { s, agent, path => std.text.join([c.text.clone() for c in s.choices(.Thing { agent: agent.clone(), path: path.clone() })], "|") }
+    assert menu(s, "default", "https://x.org/") == "Ask Hermes about it|Open in the browser|Copy the address"
+    assert menu(s, "forge", "/w/c.py") == "Go to where it was made|Ask Forge about it|Open with another program|Show it in its folder|Copy its path"
+    s.on(.SpeakOf { agent: "forge", path: "/w/c.py" })
+    assert !s.library.open && s.desk.thread is .Some(t) && t.agent == "forge" && t.chat == "" && s.draft.text == "@file:/w/c.py "
+}
+
+test "a pile is spread out where it lies, and laid together again" {
+    let s = in_the_library()
+    let pile = if s.library.planks[1] is .Row { all } { all[1].pile.clone() } else { "" }
+    s.on(.Spread { pile: pile.clone() })
+    assert s.on_the_wall()[1] == "a.png, c.py, d.py, e.py, b.md"
+    s.on(.Spread { pile })
+    assert s.on_the_wall()[1] == "a.png, c.py+2, b.md"
+}
+
+test "only so many are looked at from afar at once, and only what is in sight" {
+    let s = in_the_library()
+    let many = [found("default", "p$i.png", .Picture, i.to_i64(), "a") for i in 0..200u64]
+    let _ = s.bench.take_errands()
+    s.hear_haul(hermes.Haul { agent: "default", newest: 95, things: many }, true)
+    s.library.list.view = ui.engine.units(500.0)
+    s.arrange()
+    s.arrange()
+    let asked = s.did("Glance")
+    assert asked.len() <= 9 && asked.len() > 3 && asked[0].contains("/w/p0.png")
+    // One that is known makes room for the next.
+    let _ = s.keep_glimpse(hermes.Glance { path: "/w/p0.png", w: 30, h: 20 }, ui.ImageId.none())
+    s.arrange()
+    assert s.did("Glance").len() == 1 && s.library.glimpses.len() >= 1
+    // It is looked at again once it has changed.
+    s.library.things[0].changed = 2
+    s.arrange()
+    let _ = s.keep_glimpse(hermes.Glance { path: "/w/p1.png", w: 30, h: 20 }, ui.ImageId.none())
+    s.arrange()
+    assert s.did("Glance").any(|e| e.contains("/w/p0.png"))
+}
+
+test "what stood beside the chat stands there again" {
+    let s = in_the_library()
+    s.on(.Library)
+    s.on(.Beside)
+    s.on(.Show { path: "/w/z.md", diff: "" })
+    s.on(.Library)
+    assert s.library.open && !s.bench.open
+    s.on(.Regard { agent: "default", path: "/w/b.md" })
+    s.on(.Enter { shelf: 0 })
+    assert !s.library.open && s.bench.open && s.bench.path() == "/w/z.md" && s.desk.thread is .Some(t) && t.chat == "a"
+}
+
+test "things are found by their name from anywhere" {
+    let s = in_the_library()
+    s.on(.Library)
+    s.on(.Palette)
+    s.on(.Finding { text: "b.md" })
+    let i = if s.palette is .Some(p) { p.finds.find_index(|f| f.sort is .Made) ?? 99 } else { 99 }
+    s.on(.Take { n: i })
+    assert s.library.open && s.palette.is_none() && s.bench.path() == "/w/b.md" && s.library.pick == .Some(("default", "/w/b.md"))
+    // From there to an agent, a new chat or its setup it is left.
+    for m in [Msg.Begin, .Setup { part: .Some(.Skills) }, .Home, .Side { to: .Files }] {
+        s.on(m.clone())
+        assert !s.library.open
+        s.on(.Library)
+        assert s.library.open && s.setup.is_none()
+    }
+}

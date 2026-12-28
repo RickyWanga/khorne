@@ -7,7 +7,7 @@ fn home_page(mut v: ui.View<Msg>, s: State, k: Ink) {
     let top = s.cut().bar
     v.stack("home", ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
         // Posters say it all by themselves.
-        for i in 0..if k.loud { 0 } else { s.desk.book.shelves.len() } {
+        for i in 0..if k.loud { 0 } else { s.desk.book.agents() } {
             let (x, y) = ((i % per).to_f32() * w, top + (i / per).to_f32() * h)
             // All of it leads to the agent, but for what lies on it.
             alive(mut v, "cell$i", x, y, w, h, .Enter { shelf: i }) { move e => what_with(e, i) }

@@ -4,6 +4,7 @@
 # Fedora 36 and whatever came after them.
 #
 #     tools/release.sh            makes it
+#     tools/release.sh --draft    makes it of what lies here, committed or not
 #     tools/release.sh --try      starts it on bare systems of several kinds, and has it draw a picture on each
 #     tools/release.sh --news     says what is new in this version, from NEWS.md
 #
@@ -69,11 +70,19 @@ case "${1:-}" in
 --news)
     awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' NEWS.md | sed -e '/./,$!d'
     ;;
-'')
-    git diff --quiet HEAD || echo "what is not committed is left out" >&2
+''|--draft)
+    from=HEAD
+    if [ -n "${1:-}" ]; then
+        # In an index of its own, so that yours stays as it is.
+        index="$(mktemp -d)"
+        trap 'rm -r "$index"' EXIT
+        from="$(export GIT_INDEX_FILE="$index/index" && git read-tree HEAD && git add -A && git write-tree)"
+    else
+        git diff --quiet HEAD || echo "what is not committed is left out" >&2
+    fi
     mkdir -p "$out"
     "$docker" build -q -t khorne-release --build-arg "BLOOD=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)" tools/release >/dev/null
-    git archive HEAD | "$docker" run --rm -i --user "$(id -u):$(id -g)" -e "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" -v "$out:/out" khorne-release sh -c 'mkdir khorne && cd khorne && tar x && exec tools/release.sh --inside'
+    git archive "$from" | "$docker" run --rm -i --user "$(id -u):$(id -g)" -e "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" -v "$out:/out" khorne-release sh -c 'mkdir khorne && cd khorne && tar x && exec tools/release.sh --inside'
     ls -l "$out/$name"
     ;;
 *)

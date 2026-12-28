@@ -1,0 +1,755 @@
+/// Talks with Hermes about groups: several agents and a person in one conversation. There is one connection for all groups,
+/// which may speak for any agent. It takes and gives the same as a [[Link]], so that to everything else a group is a chat of
+/// a place called [[GROUPS]].
+///
+/// Hermes keeps a log of each group. What is in it stays, so only what is new is read. It says when something has changed, but
+/// not what, and who is at work is no part of the log: that is its state.
+namespace hermes
+
+/// How often the list is asked for although nothing was heard: whoever says nothing for long is gone.
+const MOOT_LIST_NS: u64 = 25 * SECOND
+/// How often a group is looked at in which somebody is at work.
+const MOOT_LOOK_NS: u64 = 3 * SECOND
+/// How long it may take until the first of them begins.
+const MOOT_WAKE_NS: u64 = 15 * SECOND
+/// How much of a log is read at once, and how much of it for the list.
+const MOOT_PAGE: u64 = 300
+const MOOT_TAIL: u64 = 14
+
+/// Something in the log of a group.
+@derive(std.Eq)
+struct Logged {
+    seq: u64
+    kind: str
+    id: str = ""
+    at: i64 = 0
+    /// Who it is by, and what they are called.
+    by: str = ""
+    name: str = ""
+    text: str = ""
+    /// Whose turn it is about, which task, and what was said that it answers.
+    member: str = ""
+    task: str = ""
+    asked: str = ""
+    thread: str = ""
+    round: u64 = 0
+    seen: u64 = 0
+    passed: bool = false
+    reason: str = ""
+    tools: Vec<(str, bool, u64)> = Vec.new()
+    files: Vec<str> = Vec.new()
+    /// Those it was given to, and those who were there before.
+    members: Vec<str> = Vec.new()
+    before: Vec<str> = Vec.new()
+}
+
+/// Something a group waits for, and what an answer has to name.
+@derive(std.Eq)
+struct Pending { id: str, kind: str, member: str, task: str, generation: u64, text: str = "", command: str = "", choices: Vec<str> = Vec.new() }
+
+@derive(std.Eq)
+struct Deed_ { member: str, status: str, since: i64, tool: str, round: u64 }
+
+@derive(std.Eq)
+struct Room {
+    id: str
+    name: str = ""
+    /// The agent whose Hermes keeps it.
+    owner: str = ""
+    seats: Vec<Seat> = Vec.new()
+    revision: u64 = 0
+    changed: i64 = 0
+    /// The number of the last thing in its log, and what was read of that: everything from `first` to `read`.
+    latest: u64 = 0
+    first: u64 = 0
+    read: u64 = 0
+    log: Vec<Logged> = Vec.new()
+    circle: Circle = Circle {}
+    deeds: Vec<Deed_> = Vec.new()
+    pending: Vec<Pending> = Vec.new()
+    trouble: str = ""
+    /// Something was said, and until then it is taken for granted that somebody is about to answer. By the clock of the task.
+    waking: u64 = 0
+}
+
+/// What a request that has no answer yet was about.
+@derive(std.Eq)
+priv enum Matter {
+    Able
+    List
+    State { id: str }
+    Log { id: str }
+    Older { id: str }
+    Create { key: u64, text: str, enclosed: Vec<Enclosed> }
+    /// Hands over the first of `left`. Then `text` is said.
+    Upload { id: str, text: str, left: Vec<Enclosed>, done: Vec<Paper_> }
+    Say { id: str }
+    Do { id: str }
+    Reply { id: str }
+}
+
+pub struct Moot {
+    /// Frames to send, oldest first.
+    pub out: Vec<str> = Vec.new()
+    priv nonce: str
+    priv next: u64 = 0
+    priv waiting: Vec<(u64, Matter)> = Vec.new()
+    priv rooms: Vec<Room> = Vec.new()
+    /// The pages of the list read so far.
+    priv pages: Vec<Room> = Vec.new()
+    /// The one somebody looks at.
+    priv held: str = ""
+    /// What was told last of all of them, of what they are doing, and of the one that is looked at.
+    priv told: Vec<Chat> = Vec.new()
+    priv doings: Vec<(str, Doing)> = Vec.new()
+    priv wants: Vec<(str, str)> = Vec.new()
+    priv followed: Option<Following> = .None
+    priv listed: bool = false
+    priv heard_at: u64 = 0
+    priv looked_at: u64 = 0
+    priv listed_at: u64 = 0
+}
+
+pub fn Moot.new(nonce: str) -> Moot { Moot { nonce: nonce.clone() } }
+
+// What is asked for
+
+@derive(std.Json)
+priv struct MootFrame<P> { jsonrpc: str = "2.0", id: u64, method: str, params: P }
+@derive(std.Json)
+priv struct Nought {}
+@derive(std.Json)
+priv struct PageOf { limit: u64, offset: u64 }
+@derive(std.Json)
+priv struct OfRoom { room_id: str, @std.Json(omit_empty) profile: Option<str> }
+@derive(std.Json)
+priv struct LogOf { room_id: str, @std.Json(omit_empty) profile: Option<str>, since_seq: u64, limit: u64 }
+@derive(std.Json)
+priv struct SeatTarget { kind: str = "local", profile: str }
+@derive(std.Json)
+priv struct MemberParams { member_id: str, profile: str, handle: str, target: SeatTarget, display_name: str }
+@derive(std.Json)
+priv struct CreateRoom { room_id: str, name: str, members: Vec<MemberParams> }
+@derive(std.Eq, std.Json)
+priv struct Paper_ { attachment_id: str, kind: str, name: str, size: u64, mime: str }
+@derive(std.Json)
+priv struct UploadParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, upload_id: str, kind: str = "image", name: str, mime: str, data_base64: str }
+@derive(std.Json)
+priv struct SaidParams { text: str, thread_id: str, @std.Json(omit_empty) attachments: Option<Vec<Paper_>> }
+@derive(std.Json)
+priv struct SendParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, event_id: str, payload: SaidParams }
+@derive(std.Json)
+priv struct CancelParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, cancel_id: str }
+@derive(std.Json)
+priv struct GoOnParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, discussion_event_id: str }
+@derive(std.Json)
+priv struct AttemptParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, member_id: str, task_id: str, execution_generation: u64 }
+@derive(std.Json)
+priv struct LeaveParams_ { room_id: str, @std.Json(omit_empty) profile: Option<str>, member_id: str, task_id: str, execution_generation: u64, request_id: str, choice: str }
+@derive(std.Json)
+priv struct RenameParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, event_id: str, name: str }
+@derive(std.Json)
+priv struct MembersParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, event_id: str, expected_revision: u64, members: Vec<MemberParams> }
+@derive(std.Json)
+priv struct ContextParams { room_id: str, @std.Json(omit_empty) profile: Option<str>, event_id: str, purpose: str, notes: str, routing: str, lead_member_id: str }
+
+priv fn Moot.send<P: std.Json>(mut m: Moot, method: str, move params: P, move matter: Matter) {
+    m.next += 1
+    m.out.push(std.json.encode(MootFrame<P> { id: m.next, method: method.clone(), params }))
+    m.waiting.push((m.next, matter))
+}
+
+priv fn Moot.made_up(mut m: Moot) -> str {
+    m.next += 1
+    "$CLIENT-${m.nonce}-${m.next}"
+}
+
+priv fn Moot.waits(m: Moot, matter: Matter) -> bool { m.waiting.any(|w| w.1 == matter) }
+
+priv fn Moot.room(m: Moot, id: str) -> Option<u64> { m.rooms.find_index(|r| r.id == id) }
+
+/// Whose Hermes keeps a group. One that was only just made is with the first agent, like this connection.
+priv fn Moot.owner(m: Moot, id: str) -> Option<str> { if m.room(id) is .Some(i) { filled(m.rooms[i].owner) } else { .None } }
+
+/// What to ask first on a new connection.
+pub fn Moot.greet(mut m: Moot, now: u64) {
+    m.heard_at = now
+    m.send("groups.capabilities", Nought {}, .Able)
+    m.list(now)
+}
+
+priv fn Moot.list(mut m: Moot, now: u64) {
+    m.listed_at = now
+    if m.waits(.List) { return }
+    m.pages.clear()
+    m.send("groups.list_all", PageOf { limit: 100, offset: 0 }, .List)
+}
+
+/// Asks what is going on in a group, and what is new in its log.
+priv fn Moot.look(mut m: Moot, id: str) {
+    let owner = m.owner(id)
+    if !m.waits(.State { id: id.clone() }) { m.send("groups.state", OfRoom { room_id: id.clone(), profile: owner.clone() }, .State { id: id.clone() }) }
+    m.read_on(id)
+}
+
+priv fn Moot.read_on(mut m: Moot, id: str) {
+    let .Some(i) = m.room(id) else { return }
+    if m.waits(.Log { id: id.clone() }) { return }
+    let (read, latest, owner) = (m.rooms[i].read, m.rooms[i].latest, m.owner(id))
+    // Of one nobody looks at only the end is of interest.
+    let from = if read > 0 { read } else { let most = if m.held == id { MOOT_PAGE } else { MOOT_TAIL }; if latest > most { latest - most } else { 0 } }
+    m.send("groups.log", LogOf { room_id: id.clone(), profile: owner, since_seq: from, limit: MOOT_PAGE }, .Log { id: id.clone() })
+}
+
+/// Does what is due at `now`. False when nothing was heard for so long that nobody can be there anymore.
+pub fn Moot.tick(mut m: Moot, now: u64) -> bool {
+    if now >= m.heard_at + SILENCE_NS { return false }
+    if now >= m.listed_at + MOOT_LIST_NS { m.list(now) }
+    if m.is_busy() && now >= m.looked_at + MOOT_LOOK_NS {
+        m.looked_at = now
+        for r in mut m.rooms { if r.waking <= now { r.waking = 0 } }
+        for id in [r.id.clone() for r in m.rooms if r.deeds.len() > 0 || r.pending.len() > 0 || r.waking > 0] { m.look(id) }
+    }
+    true
+}
+
+priv fn Moot.is_busy(m: Moot) -> bool { m.rooms.any(|r| r.deeds.len() > 0 || r.pending.len() > 0 || r.waking > 0) }
+
+pub fn Moot.due(m: Moot) -> u64 {
+    let at = std.num.min(m.heard_at + SILENCE_NS, m.listed_at + MOOT_LIST_NS)
+    if m.is_busy() { std.num.min(at, m.looked_at + MOOT_LOOK_NS) } else { at }
+}
+
+priv fn as_members(seats: Vec<Seat>) -> Vec<MemberParams> { [MemberParams { member_id: s.id.clone(), profile: s.agent.clone(), handle: s.handle.clone(), target: SeatTarget { profile: s.agent.clone() }, display_name: s.title.clone() } for s in seats] }
+
+pub fn Moot.tell(mut m: Moot, o: Order, mut said: Vec<Event>) {
+    match o {
+        .Open { chat, .. } => {
+            m.held = chat.clone()
+            m.followed = .None
+            // What is known of it is shown at once. The end that was read for the list is not enough.
+            if m.room(chat) is .Some(i) && m.rooms[i].first > 0 && m.rooms[i].log.len() < MOOT_PAGE / 2 {
+                m.rooms[i].read = 0
+                m.rooms[i].log.clear()
+            } else { m.report(mut said) }
+            m.look(chat)
+        }
+        .Leave { chat } => if m.held == chat {
+            m.held = ""
+            m.followed = .None
+        }
+        .Earlier { chat, .. } => if m.room(chat) is .Some(i) && m.rooms[i].first > 0 {
+            let (first, owner) = (m.rooms[i].first, m.owner(chat))
+            let from = if first > MOOT_PAGE { first - MOOT_PAGE } else { 0 }
+            m.send("groups.log", LogOf { room_id: chat.clone(), profile: owner, since_seq: from, limit: first - from }, .Older { id: chat.clone() })
+        }
+        .Begin { key, text, enclosed, seats, title, .. } => {
+            let id = m.made_up()
+            m.send("groups.create", CreateRoom { room_id: id, name: title.clone(), members: as_members(seats) }, .Create { key, text: text.clone(), enclosed: enclosed.clone() })
+        }
+        .Say { chat, text, enclosed, .. } => m.hand_over(chat, text, enclosed, Vec.new())
+        .Stop { chat, .. } => {
+            let (id, owner) = (m.made_up(), m.owner(chat))
+            m.send("groups.stop", CancelParams { room_id: chat.clone(), profile: owner, cancel_id: id }, .Do { id: chat.clone() })
+        }
+        .GoOn { chat } => if m.room(chat) is .Some(i) && paused_in(m.rooms[i].log) is .Some(asked) {
+            let owner = m.owner(chat)
+            m.send("groups.continue", GoOnParams { room_id: chat.clone(), profile: owner, discussion_event_id: asked }, .Do { id: chat.clone() })
+        }
+        .Approve { chat, question, choice, .. } | .Settle { chat, question, choice } => m.reply(chat, question, choice, mut said)
+        .Answer { chat, question, text, .. } => m.reply(chat, question, text, mut said)
+        .Change { chat, what } => {
+            let (id, owner) = (m.made_up(), m.owner(chat))
+            match what {
+                .Rename { title } => m.send("groups.rename", RenameParams { room_id: chat.clone(), profile: owner, event_id: id, name: title.clone() }, .Do { id: chat.clone() })
+                .Delete => {
+                    m.send("groups.disband", CancelParams { room_id: chat.clone(), profile: owner, cancel_id: id }, .Do { id: chat.clone() })
+                    m.rooms.retain(|r| r.id != chat)
+                    if m.held == chat { m.held = "" }
+                }
+                _ => {}
+            }
+        }
+        .Arrange { chat, circle } => m.arrange(chat, circle)
+        // A group has none of these.
+        .Knock | .Launch | .Farewell | .Models | .Commands | .Command { .. } | .Pin { .. } | .Portrait { .. } | .Agents => {}
+    }
+}
+
+priv fn Moot.arrange(mut m: Moot, chat: str, c: Circle) {
+    let .Some(i) = m.room(chat) else { return }
+    let r = m.rooms[i].clone()
+    let owner = m.owner(chat)
+    let who: fn(Vec<Seat>) -> Vec<str> = { all => [s.id.clone() for s in all] }
+    // Whoever leads it is somebody who is in it, so the new ones come in first.
+    if who(c.seats) != who(r.circle.seats) {
+        let id = m.made_up()
+        m.send("groups.members.update", MembersParams { room_id: chat.clone(), profile: owner.clone(), event_id: id, expected_revision: r.revision, members: as_members(c.seats) }, .Do { id: chat.clone() })
+    }
+    if c.purpose != r.circle.purpose || c.notes != r.circle.notes || c.answers != r.circle.answers || c.lead != r.circle.lead {
+        let id = m.made_up()
+        let routing: str = match c.answers { .Everyone => "everyone", .Fitting => "auto", .Lead => "lead" }
+        m.send("groups.context", ContextParams { room_id: chat.clone(), profile: owner, event_id: id, purpose: c.purpose.trim(), notes: c.notes.trim(), routing, lead_member_id: if c.answers is .Lead { c.lead.clone() } else { "" } }, .Do { id: chat.clone() })
+    }
+}
+
+/// Hands over the pictures that go with a message, one after the other, and then says it.
+priv fn Moot.hand_over(mut m: Moot, chat: str, text: str, left: Vec<Enclosed>, move done: Vec<Paper_>) {
+    let owner = m.owner(chat)
+    if left.len() > 0 {
+        let id = m.made_up()
+        let name = leaf_name(left[0].path)
+        m.send("groups.attachment.upload", UploadParams { room_id: chat.clone(), profile: owner, upload_id: id, name, mime: mime_of(left[0].data), data_base64: left[0].data.clone() }, .Upload { id: chat.clone(), text: text.clone(), left: left.clone(), done })
+        return
+    }
+    let id = m.made_up()
+    // They only know what was said in the same thread, so it goes on in the one that was talked in last.
+    let thread = id.clone()
+    if m.room(chat) is .Some(i) { for e in m.rooms[i].log { if e.kind == "message.user" && e.thread.len() > 0 { thread = e.thread.clone() } } }
+    m.send("groups.send", SendParams { room_id: chat.clone(), profile: owner, event_id: id, payload: SaidParams { text: text.clone(), thread_id: thread, attachments: if done.len() > 0 { .Some(done) } else { .None } } }, .Say { id: chat.clone() })
+}
+
+/// What kind of picture it is, from how it begins. `data` is Base64.
+fn mime_of(data: str) -> str { if data.starts_with("/9j/") { "image/jpeg" } else if data.starts_with("R0lG") { "image/gif" } else if data.starts_with("UklGR") { "image/webp" } else { "image/png" } }
+
+/// Gives leave or refuses it, has somebody try again, or lets it be.
+priv fn Moot.reply(mut m: Moot, chat: str, question: str, choice: str, mut said: Vec<Event>) {
+    let .Some(i) = m.room(chat) else { return }
+    let .Some(n) = m.rooms[i].pending.find_index(|p| p.id == question) else { return said.push(.Problem { chat: "", text: "This was answered already" }) }
+    let p = m.rooms[i].pending[n].clone()
+    let owner = m.owner(chat)
+    m.rooms[i].pending.retain(|x| x.id != question)
+    if p.kind == "approval" { return m.send("groups.approve", LeaveParams_ { room_id: chat.clone(), profile: owner, member_id: p.member.clone(), task_id: p.task.clone(), execution_generation: p.generation, request_id: p.id.clone(), choice: if choice == "deny" { "deny" } else { "once" } }, .Reply { id: chat.clone() }) }
+    m.send(if choice == TRY_AGAIN { "groups.retry" } else { "groups.discard" }, AttemptParams { room_id: chat.clone(), profile: owner, member_id: p.member.clone(), task_id: p.task.clone(), execution_generation: p.generation }, .Reply { id: chat.clone() })
+}
+
+const TRY_AGAIN: str = "Try again"
+const LET_BE: str = "Leave it"
+
+// What is heard
+
+/// Takes one frame. What it means is added to `said`.
+pub fn Moot.hear(mut m: Moot, text: str, now: u64, mut said: Vec<Event>) {
+    m.heard_at = now
+    let _ = try { m.take(text, now, mut said)? } catch { std.json.Bad { .. } => () }
+}
+
+priv fn Moot.take(mut m: Moot, text: str, now: u64, mut said: Vec<Event>) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(text)
+    if c.opt_str("method")? is .Some(method) {
+        if method != "event" { return }
+        let .Some(p) = c.opt_field("params")? else { return }
+        if p.str_or("type", "")? != "groups.changed" { return }
+        let ids: Vec<str> = Vec.new()
+        if p.opt_field("payload")? is .Some(x) {
+            let rows = list_of(x, "room_ids")?
+            while rows.next_elem()? is .Some(r) { ids.push(r.as_str()?) }
+        }
+        // One that is not known yet, or none that is named, is found in the list.
+        if ids.len() == 0 || ids.any(|id| m.room(id).is_none()) { m.list(now) }
+        for id in ids { if m.room(id).is_some() { m.look(id) } }
+        return
+    }
+    let .Some(id) = c.opt_u64("id")? else { return }
+    let .Some(at) = m.waiting.find_index(|w| w.0 == id) else { return }
+    let matter = match try m.waiting.remove(at) { .Ok(w) => w.1.clone(), .Err(_) => return }
+    if c.opt_field("error")? is .Some(e) { return m.refused(matter, e, now, mut said)? }
+    if c.opt_field("result")? is .Some(r) { m.answer(matter, r, now, mut said)? }
+}
+
+/// Why something was refused, in words.
+priv fn why_not(e: std.json.Cursor) -> str fails { std.json.Bad } {
+    let why = e.str_or("message", "")?
+    if e.opt_field("data")? is .Some(d) {
+        let detail = d.str_or("detail", "")?
+        if detail.len() > 0 { return detail }
+        let reason = d.str_or("reason", "")?
+        if reason.len() > 0 && why == reason { why = reason }
+    }
+    match why {
+        "runtime_coordination_required" => "Hermes cannot run groups right now"
+        "invalid_params" => "Hermes does not take it like that"
+        "room_stop_pending" => "somebody in it is still being stopped"
+        _ => meaning(why)
+    }
+}
+
+priv fn Moot.refused(mut m: Moot, matter: Matter, e: std.json.Cursor, now: u64, mut said: Vec<Event>) fails { std.json.Bad } {
+    let why = why_not(e)?
+    match matter {
+        // An older Hermes knows nothing of groups, or does not let anybody see those of all agents.
+        .Able | .List => if !m.listed { said.push(.NoGroups) }
+        // It is gone, or not for us.
+        .State { id } | .Log { id } => if m.room(id).is_some() { m.list(now) }
+        .Older { id } => said.push(.Problem { chat: id.clone(), text: "Could not read on: $why" })
+        .Create { key, .. } => said.push(.NotBegun { key, why })
+        .Upload { id, .. } | .Say { id } => said.push(.Problem { chat: id.clone(), text: "Not sent: $why" })
+        .Do { id } => {
+            said.push(.Problem { chat: "", text: "That did not work: $why" })
+            m.look(id)
+            m.list(now)
+        }
+        .Reply { id } => {
+            said.push(.Problem { chat: "", text: "Your answer did not arrive: $why" })
+            m.look(id)
+        }
+    }
+}
+
+priv fn Moot.answer(mut m: Moot, matter: Matter, r: std.json.Cursor, now: u64, mut said: Vec<Event>) fails { std.json.Bad } {
+    match matter {
+        .Able => {
+            // Those it can bring together. An agent with a Hermes of its own is not among them.
+            let all = list_of_(r, "seatable_profiles")?
+            let some = r.opt_field("seatable_profiles")?.is_some()
+            if !(r.opt_bool("driver")? ?? false) || some && all.len() < LEAST_SEATS { said.push(.NoGroups) } else { said.push(.Seatable(all)) }
+        }
+        .List => {
+            let rows = list_of(r, "rooms")?
+            while rows.next_elem()? is .Some(x) { m.pages.push(room_of(x)?) }
+            if r.opt_u64("next_offset")? is .Some(next) { return m.send("groups.list_all", PageOf { limit: 100, offset: next }, .List) }
+            m.listed = true
+            let had = std.mem.replace(mut m.rooms, Vec.new())
+            for x in std.mem.take(mut m.pages) {
+                let new = had.find_index(|h| h.id == x.id)
+                let room = if new is .Some(i) { Room { name: x.name.clone(), owner: x.owner.clone(), revision: x.revision, changed: x.changed, latest: x.latest, ..had[i].clone() } } else { x.clone() }
+                let behind = room.read < x.latest || new.is_none()
+                m.rooms.push(room)
+                if behind { m.look(x.id) }
+            }
+            // One that was only just made may not be in the list yet.
+            m.report(mut said)
+        }
+        .State { id } => {
+            let .Some(i) = m.room(id) else { return }
+            if r.opt_field("room")? is .Some(x) {
+                let new = room_of(x)?
+                m.rooms[i].name = new.name
+                m.rooms[i].revision = new.revision
+                m.rooms[i].changed = new.changed
+                m.rooms[i].latest = new.latest
+                m.rooms[i].seats = new.seats
+            }
+            m.rooms[i].take_state(r)?
+            // It may have gone on since its log was read.
+            if m.rooms[i].read < m.rooms[i].latest { m.read_on(id) }
+            m.report(mut said)
+        }
+        .Log { id } | .Older { id } => {
+            let .Some(i) = m.room(id) else { return }
+            let new: Vec<Logged> = Vec.new()
+            let rows = list_of(r, "events")?
+            while rows.next_elem()? is .Some(x) { new.push(logged_from(x)?) }
+            let came = new.len() > 0
+            let more = came && (r.opt_bool("has_more")? ?? false)
+            if new.len() > 0 {
+                let (from, to) = (new[0].seq, new[new.len() - 1].seq)
+                if matter is .Older { .. } {
+                    new.retain(|e| e.seq < m.rooms[i].first || m.rooms[i].log.len() == 0)
+                    for e in std.mem.take(mut m.rooms[i].log) { new.push(e.clone()) }
+                    m.rooms[i].log = new
+                    m.rooms[i].first = if from > 1 { from } else { 0 }
+                } else {
+                    let read = m.rooms[i].read
+                    // Nobody has begun with what was said last.
+                    for e in new { if e.seq > read { match e.kind {
+                        "message.user" | "room.continued" => m.rooms[i].waking = if read > 0 || m.rooms[i].latest <= 1 { now + MOOT_WAKE_NS } else { 0 }
+                        "room.activity" | "room.stop_requested" | "message.member" | "turn.settled" | "turn.failed" | "turn.cancelled" | "turn.deferred" => m.rooms[i].waking = 0
+                        _ => {}
+                    } } }
+                    if m.rooms[i].log.len() == 0 { m.rooms[i].first = if from > 1 { from } else { 0 } }
+                    for e in new { if e.seq > read { m.rooms[i].log.push(e.clone()) } }
+                    m.rooms[i].read = std.num.max(read, to)
+                }
+            }
+            if more || (matter is .Log { .. } && came && m.rooms[i].read < m.rooms[i].latest) { m.read_on(id) }
+            m.report(mut said)
+        }
+        .Create { key, text, enclosed } => {
+            let .Some(x) = r.opt_field("room")? else { return said.push(.NotBegun { key, why: "Hermes did not say what became of it" }) }
+            let room = room_of(x)?
+            let id = room.id.clone()
+            m.rooms.push(room)
+            m.held = id.clone()
+            said.push(.Begun { key, chat: id.clone() })
+            m.hand_over(id, text, enclosed, Vec.new())
+        }
+        .Upload { id, text, left, done } => {
+            let all = done.clone()
+            all.push(Paper_ { attachment_id: r.str_or("attachment_id", "")?, kind: r.str_or("kind", "image")?, name: r.str_or("name", "")?, size: r.u64_or("size", 0)?, mime: r.str_or("mime", "")? })
+            m.hand_over(id, text, [left[n].clone() for n in 1..left.len()], all)
+        }
+        .Say { id } | .Do { id } | .Reply { id } => {
+            m.looked_at = now
+            m.look(id)
+        }
+    }
+}
+
+priv fn list_of_(c: std.json.Cursor, name: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = Vec.new()
+    let rows = list_of(c, name)?
+    while rows.next_elem()? is .Some(x) { out.push(x.as_str()?) }
+    out
+}
+
+priv fn seat_of(x: std.json.Cursor) -> Seat fails { std.json.Bad } {
+    let (id, agent) = (x.str_or("member_id", "")?, x.str_or("profile", "")?)
+    let handle = x.str_or("handle", agent)?
+    let kind = if x.opt_field("target")? is .Some(t) { t.str_or("kind", "local")? } else { "local" }
+    let title = x.str_or("display_name", "")?
+    Seat { id, agent, handle: handle.clone(), title: if title.len() > 0 { title } else { spoken(handle) }, here: kind == "local" }
+}
+
+/// What those in a list are called.
+priv fn titles_in(rows: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = Vec.new()
+    let all = rows.clone()
+    while all.next_elem()? is .Some(s) { let seat = seat_of(s)?; out.push(short_name(seat.title)) }
+    out
+}
+
+priv fn room_of(x: std.json.Cursor) -> Room fails { std.json.Bad } {
+    let r = Room { id: x.str_or("room_id", "")?, name: first_line(printable(x.str_or("name", "")?), 160), owner: x.str_or("profile", "")?, revision: x.u64_or("revision", 0)?, changed: (x.opt_f64("updated_at")? ?? 0.0).to_i64(), latest: x.u64_or("latest_seq", 0)? }
+    let rows = list_of(x, "members")?
+    while rows.next_elem()? is .Some(s) { r.seats.push(seat_of(s)?) }
+    r.circle.seats = r.seats.clone()
+    r
+}
+
+priv fn logged_from(x: std.json.Cursor) -> Logged fails { std.json.Bad } {
+    let e = Logged { seq: x.u64_or("seq", 0)?, kind: x.str_or("kind", "")?, id: x.str_or("event_id", "")?, at: (x.opt_f64("created_at")? ?? 0.0).to_i64() }
+    if x.opt_field("actor")? is .Some(a) {
+        e.by = a.str_or("id", "")?
+        e.name = a.str_or("display_name", "")?
+    }
+    let .Some(p) = x.opt_field("payload")? else { return e }
+    let error = p.str_or("error", "")?
+    e.text = printable(if error.len() > 0 { error } else { p.str_or(if e.kind == "room.renamed" { "name" } else { "text" }, "")? })
+    e.member = p.str_or("member_id", p.str_or("lead_member_id", "")?)?
+    e.task = p.str_or("message_event_id", p.str_or("task_id", "")?)?
+    e.asked = p.str_or("discussion_event_id", "")?
+    e.thread = p.str_or("thread_id", "")?
+    e.round = p.u64_or("round_index", 0)?
+    e.seen = p.u64_or("seen_through_seq", 0)?
+    e.passed = p.opt_bool("passed")? ?? false
+    e.reason = p.str_or(if e.kind == "room.activity" { "status" } else { "reason" }, "")?
+    if e.kind == "turn.tools" {
+        let rows = list_of(p, "tools")?
+        while rows.next_elem()? is .Some(t) { e.tools.push((t.str_or("name", "")?, t.str_or("status", "")? == "error", ((t.opt_f64("duration_s")? ?? 0.0) * 1000.0).to_u64())) }
+    }
+    if e.kind is "room.assignment" | "room.routed" { e.members = list_of_(p, "member_ids")? }
+    if p.opt_field("attachments")?.is_some() {
+        let rows = list_of(p, "attachments")?
+        while rows.next_elem()? is .Some(f) { e.files.push(f.str_or("name", "")?) }
+    }
+    if e.kind == "room.members_changed" {
+        for (name, now) in [("members", true), ("previous_members", false)] {
+            if p.opt_field(name)?.is_none() { continue }
+            // Hermes writes those of before as a text that is a list.
+            let text = (try p.opt_str(name)).ok() ?? .None
+            let all = if text is .Some(t) { titles_in(std.json.Cursor.new(t))? } else { titles_in(list_of(p, name)?)? }
+            if now { e.members = all } else { e.before = all }
+        }
+    }
+    e
+}
+
+/// Takes who is at work and what is waited for.
+priv fn Room.take_state(mut r: Room, x: std.json.Cursor) fails { std.json.Bad } {
+    if x.opt_field("context")? is .Some(c) {
+        r.circle.purpose = c.str_or("purpose", "")?
+        r.circle.notes = c.str_or("notes", "")?
+        r.circle.lead = c.str_or("lead_member_id", "")?
+        r.circle.answers = match c.str_or("routing", "")? { "lead" => .Lead, "auto" => .Fitting, _ => .Everyone }
+    }
+    r.deeds.clear()
+    r.pending.clear()
+    let .Some(d) = x.opt_field("driver_status")? else { return }
+    r.circle.rounds = d.u64_or("max_rounds", 0)?
+    r.trouble = if d.opt_str("last_error")? is .Some(why) { first_line(why, 200) } else { "" }
+    let rows = list_of(d, "member_activity")?
+    while rows.next_elem()? is .Some(a) { r.deeds.push(Deed_ { member: a.str_or("member_id", "")?, status: a.str_or("status", "")?, since: (a.opt_f64("started_at")? ?? 0.0).to_i64(), tool: if a.opt_str("tool")? is .Some(t) { t } else { "" }, round: a.u64_or("round_index", 0)? }) }
+    let rows = list_of(d, "pending_actions")?
+    while rows.next_elem()? is .Some(a) {
+        let kind = a.str_or("kind", "")?
+        let (member, task) = (a.str_or("member_id", "")?, a.str_or("task_id", "")?)
+        let p = Pending { id: a.str_or("request_id", "")?, kind: kind.clone(), member: member.clone(), task: task.clone(), generation: a.u64_or("execution_generation", 1)? }
+        if a.opt_field("approval")? is .Some(q) {
+            if p.id.len() == 0 { p.id = q.str_or("request_id", q.str_or("prompt_id", "")?)? }
+            p.command = printable(q.str_or("command", "")?)
+            p.text = printable(q.str_or("description", "")?)
+            p.choices = list_of_(q, "choices")?
+            if p.choices.len() == 0 { p.choices = ["once", "deny"] }
+        } else {
+            p.id = "again:$task"
+            p.choices = [TRY_AGAIN.clone(), LET_BE.clone()]
+        }
+        if p.id.len() > 0 { r.pending.push(p) }
+    }
+    if r.deeds.len() > 0 { r.waking = 0 }
+}
+
+// What it is to everybody else
+
+/// The discussion that has stopped because it has gone on for long enough, if the last one has.
+priv fn paused_in(log: Vec<Logged>) -> Option<str> {
+    let out: Option<str> = .None
+    for e in log { match e.kind {
+        "room.activity" => out = if e.reason == "bounded" { .Some(e.asked.clone()) } else { .None }
+        "message.user" | "room.continued" | "room.stop_requested" => out = .None
+        _ => {}
+    } }
+    out
+}
+
+priv fn Room.called(r: Room, id: str) -> str { if r.circle.seat(id) is .Some(i) { short_name(r.circle.seats[i].title) } else { spoken(id) } }
+
+/// Those of a list, as one names them: `Forge, Scribe and Hermes`.
+pub fn named_together(all: Vec<str>) -> str {
+    if all.len() == 0 { return "" }
+    if all.len() == 1 { return all[0].clone() }
+    "${std.text.join([all[i].clone() for i in 0..all.len() - 1], ", ")} and ${all[all.len() - 1]}"
+}
+
+/// Everybody in it with how they are doing.
+fn Room.seated(r: Room) -> Circle {
+    let c = Circle { seats: r.seats.clone(), round: 0, paused: paused_in(r.log).is_some() && r.deeds.len() == 0, ..r.circle.clone() }
+    // How each has fared since somebody said something the last time.
+    for e in r.log {
+        if e.kind == "message.user" { for s in mut c.seats { s.stance = .Idle } }
+        let .Some(i) = c.seat(if e.kind == "message.member" { e.by } else { e.member }) else { continue }
+        match e.kind {
+            "message.member" => c.seats[i].stance = .Done
+            "turn.settled" if e.passed && !(c.seats[i].stance is .Done) && !is_handing_out(r.log, e) => c.seats[i].stance = .Passed
+            "turn.failed" => c.seats[i].stance = .Failed
+            "turn.cancelled" => c.seats[i].stance = .Stopped
+            "turn.deferred" => c.seats[i].stance = .Away
+            _ => {}
+        }
+    }
+    for d in r.deeds {
+        c.round = std.num.max(c.round, d.round + 1)
+        let .Some(i) = c.seat(d.member) else { continue }
+        c.seats[i].stance = if d.status == "queued" { .Next } else { .Working }
+        c.seats[i].since = d.since
+        c.seats[i].tool = if d.tool.len() > 0 { spoken(d.tool) } else { "" }
+    }
+    for p in r.pending { if c.seat(p.member) is .Some(i) && p.kind == "approval" { c.seats[i].stance = .Asking } }
+    c
+}
+
+/// Whether somebody who leads a group has only said whom it is for with this.
+priv fn is_handing_out(log: Vec<Logged>, e: Logged) -> bool { log.any(|x| x.kind == "message.user" && x.id == e.asked && e.seen < x.seq) }
+
+fn Room.questions(r: Room) -> Vec<Question> {
+    [Question { id: p.id.clone(), generation: p.generation, approval: p.kind == "approval", text: if p.kind == "approval" { p.text.clone() } else { "It is not certain whether ${r.called(p.member)} has finished. Trying again may do something twice." }, command: p.command.clone(), choices: p.choices.clone(), by: if r.circle.seat(p.member).is_some() { p.member.clone() } else { "" } } for p in r.pending]
+}
+
+/// Where an entry stands: after everything with a smaller number.
+priv fn place_of(seq: u64, part: u64) -> u64 { LOGGED + seq * 64 + part }
+
+/// What was said, for whoever reads it. How a turn went is only told of when it says something.
+fn Room.entries(r: Room) -> Vec<Entry> {
+    let out: Vec<Entry> = Vec.new()
+    let put: fn(mut Vec<Entry>, u64, u64, Item) -> () = { mut out, seq, part, item => { let key = place_of(seq, part); out.push(Entry { key, rev: key, item: item.clone() }) } }
+    // The rounds that have begun, by what they answer.
+    let rounds: Vec<(str, u64)> = Vec.new()
+    let stopped: u64 = 0
+    for e in r.log { if e.kind == "room.stop_requested" { stopped = e.seq } }
+    for e in r.log {
+        let who = r.called(e.member)
+        if e.kind is "message.member" | "turn.failed" && e.round > 0 && !rounds.any(|x| x.0 == e.asked && x.1 == e.round) {
+            rounds.push((e.asked.clone(), e.round))
+            put(mut out, e.seq, 0, .Note { text: match e.round { 1 => "They have heard each other, and go on", _ => "Once more round the table" } })
+        }
+        match e.kind {
+            "message.user" => if e.by.starts_with("cron") {
+                put(mut out, e.seq, 63, .Answer { command: "Routine: ${if e.name.len() > 0 { e.name } else { "without a name" }}", text: e.text.clone() })
+            } else { put(mut out, e.seq, 63, .User { text: with_files(e.text, e.files), at: e.at }) }
+            "message.member" => {
+                for x in r.log { if x.kind == "turn.tools" && x.task == e.id { for n in 0..std.num.min(x.tools.len(), 40) {
+                    let (name, failed, millis) = x.tools[n]
+                    put(mut out, e.seq, n + 1, .Tool { id: "${e.id}/$n", name: name.clone(), about: "", state: if failed { .Failed } else { .Done }, millis, result: "", by: e.by.clone() })
+                } } }
+                put(mut out, e.seq, 63, .Agent { text: e.text.clone(), by: e.by.clone() })
+            }
+            "turn.settled" if e.passed && !is_handing_out(r.log, e) => put(mut out, e.seq, 1, .Note { text: "$who has nothing to add" })
+            "turn.failed" => put(mut out, e.seq, 1, .Trouble { text: e.text.clone(), by: e.member.clone() })
+            "turn.deferred" => put(mut out, e.seq, 1, .Note { text: "$who cannot be reached" })
+            "room.stop_requested" => put(mut out, e.seq, 1, .Note { text: "You have stopped them" })
+            // Whoever was stopped with all the others is not named once more.
+            "turn.cancelled" if stopped == 0 || e.seq < stopped => put(mut out, e.seq, 1, .Note { text: "$who was stopped" })
+            "room.assignment" if e.members.len() > 0 && !(e.members.len() == 1 && e.members[0] == e.member) => put(mut out, e.seq, 1, .Note { text: "$who gives this to ${named_together([r.called(x) for x in e.members])}" })
+            "room.routed" if e.members.len() > 0 && e.members.len() < r.seats.len() => put(mut out, e.seq, 1, .Note { text: "This is for ${named_together([r.called(x) for x in e.members])}" })
+            "room.activity" if e.reason == "bounded" => put(mut out, e.seq, 1, .Note { text: "They have gone on for as long as they may by themselves" })
+            "room.renamed" => put(mut out, e.seq, 1, .Note { text: "From here on it is called “${e.text}”" })
+            "room.members_changed" => {
+                let (new, gone) = ([x.clone() for x in e.members if !e.before.contains(x)], [x.clone() for x in e.before if !e.members.contains(x)])
+                let words: Vec<str> = Vec.new()
+                if new.len() > 0 { words.push("${named_together(new)} ${if new.len() == 1 { "sits" } else { "sit" }} down at the table") }
+                if gone.len() > 0 { words.push("${named_together(gone)} ${if gone.len() == 1 { "leaves" } else { "leave" }} it") }
+                if words.len() > 0 { put(mut out, e.seq, 1, .Note { text: std.text.join(words, ", and ") }) }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A message with the names of what went with it, as these are not on this computer.
+priv fn with_files(text: str, files: Vec<str>) -> str { if files.len() == 0 { text.clone() } else { "$text${if text.len() > 0 { "\n\n" } else { "" }}${std.text.join(["*$f*" for f in files], ", ")}" } }
+
+fn Room.doing(r: Room) -> Doing {
+    if r.pending.len() > 0 { return .Waiting { since: r.changed } }
+    if r.deeds.len() == 0 { return if r.waking > 0 { .Working { since: r.changed } } else { .Idle } }
+    let since: i64 = 0
+    for d in r.deeds { if d.since > 0 && (since == 0 || d.since < since) { since = d.since } }
+    .Working { since }
+}
+
+/// Tells of everything that is not as it was told of last.
+priv fn Moot.report(mut m: Moot, mut said: Vec<Event>) {
+    if !m.listed && m.held.len() == 0 { return }
+    let all: Vec<Chat> = Vec.new()
+    let doings: Vec<(str, Doing)> = Vec.new()
+    let wants: Vec<(str, str)> = Vec.new()
+    let news: Vec<(str, Option<Question>)> = Vec.new()
+    // That somebody is waited for is told with what all of them are doing, which is when whoever is not here is called.
+    for r in m.rooms {
+        let (ask, reply, n) = ("", "", 0u64)
+        for e in r.log { match e.kind {
+            "message.user" => { ask = e.text.clone(); n += 1 }
+            "message.member" => { reply = "${r.called(e.by)}: ${e.text}"; n += 1 }
+            _ => {}
+        } }
+        let doing = r.doing()
+        all.push(Chat { id: r.id.clone(), title: if r.name.len() > 0 { r.name.clone() } else { UNNAMED.clone() }, source: "group", at: r.changed, live: true, doing: if doing is .Waiting { since } { .Working { since } } else { doing }, ask: first_line(bare(ask), 300), reply: first_line(bare(reply), 300), count: if r.first == 0 { n } else { 0 }, seats: r.seated().seats })
+        doings.push((r.id.clone(), doing))
+        let qs = r.questions()
+        let q = if qs.len() > 0 { qs[0].id.clone() } else { "" }
+        wants.push((r.id.clone(), q.clone()))
+        if !m.wants.any(|w| w.0 == r.id && w.1 == q) { news.push((r.id.clone(), if qs.len() > 0 { .Some(qs[0].clone()) } else { .None })) }
+    }
+    if m.listed && all != m.told {
+        said.push(.Chats(all.clone()))
+        m.told = all
+    }
+    if m.listed && doings != m.doings {
+        said.push(.Doings(doings.clone()))
+        m.doings = doings
+    }
+    for (chat, question) in news { said.push(.Wants { chat: chat.clone(), question: question.clone() }) }
+    m.wants = wants
+    let .Some(i) = m.room(m.held) else { return }
+    let r = m.rooms[i]
+    let c = r.seated()
+    let at_it = [short_name(s.title) for s in c.seats if s.stance is .Working | .Asking]
+    let f = Following {
+        chat: r.id.clone(), entries: r.entries(), older: r.first > 0, running: r.deeds.len() > 0 || r.waking > 0, since: if r.doing() is .Working { since } | .Waiting { since } { since } else { 0 }
+        doing: if at_it.len() > 0 { named_together(at_it) } else if r.deeds.len() > 0 { "Working" } else if r.waking > 0 { "Listening" } else { "" }, questions: r.questions(), circle: c
+    }
+    if m.followed == .Some(f.clone()) { return }
+    said.push(.Followed(f.clone()))
+    m.followed = .Some(f)
+}

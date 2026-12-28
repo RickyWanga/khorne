@@ -42,6 +42,7 @@ fn over_text(move e: ui.InputEvent, s: State, beside: bool) -> ui.Reply<Msg> {
 /// What the chat is about, and what it works with.
 priv fn header(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(x) = s.desk.thread else { return }
+    if s.in_group() { return table_header(mut v, s, x, k) }
     let edge = s.cut().gutter
     let size: f32 = if k.loud { 62.0 } else { 46.0 }
     let room = s.talk() - 2.0 * edge - 70.0
@@ -112,6 +113,7 @@ fn flowing(mut v: ui.View<Msg>, key: str, wide: Vec<f32>, room: f32, high: f32, 
 
 /// Nothing was said yet: the agent waits, large.
 priv fn welcome(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if s.is_convening() { return gathering(mut v, s, k) }
     let host = s.desk.host()
     if host >= s.desk.book.shelves.len() { return }
     let h = s.high() - s.cut().foot
@@ -184,8 +186,9 @@ priv fn timeline(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
             let open = s.unfolded.contains(r.key)
             let last = n + 1 == rows.len()
             let more = n == 0 && t.older.is_some()
-            let begins = n == 0 || !is_agents(t, rows[n - 1])
-            let ends = last || !is_agents(t, rows[n + 1])
+            // In a group it is not always the same one who goes on.
+            let begins = n == 0 || !is_agents(t, rows[n - 1]) || speaker(t, rows[n - 1]) != speaker(t, r)
+            let ends = last || !is_agents(t, rows[n + 1]) || speaker(t, rows[n + 1]) != speaker(t, r)
             let text = r.says() ?? r.last
             // Everything a row looks like depends on.
             let stamp = (s.epoch << 44) | (r.rev << 17) | (width.to_u64() << 5) | (if more { if t.reading { 2 } else { 1 } } else { 0 }) | (if open { 4 } else { 0 }) | (if begins { 8 } else { 0 }) | (if ends { 16 } else { 0 })
@@ -220,6 +223,9 @@ priv fn timeline(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
 /// Whether a row is the agent's rather than the person's.
 priv fn is_agents(t: hermes.Thread, r: hermes.Row) -> bool { r.did > 0 || t.entries[r.last].item is .Agent { .. } }
 
+/// Who of a group has said it, or has failed to; empty in a chat with one agent.
+priv fn speaker(t: hermes.Thread, r: hermes.Row) -> str { match t.entries[r.last].item { .Agent { by, .. } | .Tool { by, .. } | .Trouble { by, .. } => by.clone(), _ => "" } }
+
 fn quiet(mut v: ui.View<Msg>, k: Ink) -> ui.StyleId {
     v.style(ui.Style { hover_bg: .Some(k.hover), bg: .Some(ui.Color.clear()), border: .Some(k.line), border_w: 1.0, pad: ui.Insets.xy(13.0, 6.0), ..words(SMALL, MEDIUM, k.muted) })
 }
@@ -235,14 +241,25 @@ priv fn margin(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, b
         if s.near == .Some(r.key) { reachable(mut v, s, t, r, true, k) } else if at > 0 { label(mut v, "time", hermes.clock(at + s.desk.book.now - s.desk.time), ui.Style { text_align: .Some(.Right), ..words(TINY + 0.4, PLAIN, k.faint) }) }
         return
     }
-    if begins && is_agents(t, r) {
+    if t.circle is .Some(c) && begins && c.seat(speaker(t, r)) is .Some(i) {
+        // Who it is is seen before it is read.
+        v.col("top", ui.Box { align: .End, gap: 3.0, pad: side(0.0, 1.0, 0.0, 1.0) }) { mut v =>
+            face(mut v, "face", s, c.seats[i], 34.0, 40.0, if t.entries[r.last].item is .Trouble { .. } { .Away } else { .Done }, k)
+            if r.says() is .Some(n) && s.is_read("e${t.entries[n].key}") { reading_mark(mut v, s, w, k) } else if s.near == .Some(r.key) && r.says().is_some() { reachable(mut v, s, t, r, false, k) } else { label(mut v, "who", hermes.short_name(c.seats[i].title), ui.Style { text_align: .Some(.Right), ..words(SMALL, STRONG, k.muted) }) }
+        }
+    } else if begins && is_agents(t, r) {
         let name = if s.desk.book.shelf(t.agent) is .Some(i) { hermes.short_name(s.desk.book.shelves[i].agent.title) } else { "Hermes" }
         v.row("top", ui.Box { h: .Fixed { pt: SMALL * 1.45 }, align: .Center, gap: 12.0 }) { mut v =>
-            if s.near == .Some(r.key) && r.says().is_some() { reachable(mut v, s, t, r, false, k) } else { label(mut v, "who", name, ui.Style { text_align: .Some(.Right), ..words(SMALL, STRONG, k.muted) }) }
+            if r.says() is .Some(i) && s.is_read("e${t.entries[i].key}") { reading_mark(mut v, s, w, k) } else if s.near == .Some(r.key) && r.says().is_some() { reachable(mut v, s, t, r, false, k) } else { label(mut v, "who", name, ui.Style { text_align: .Some(.Right), ..words(SMALL, STRONG, k.muted) }) }
         }
     }
     if r.did == 0 { return }
     let tools = [i for i in r.first..r.first + r.did if t.entries[i].item is .Tool { .. }]
+    // Of what somebody in a group has done only the names are known, so their number is enough.
+    if t.circle.is_some() { return v.row("steps", ui.Box {}) { mut v =>
+        v.on_click(.Fold { key: r.key })
+        label(mut v, "how-many", if open { "hide the steps" } else if tools.len() == 1 { "after one step" } else { "after ${tools.len()} steps" }, ui.Style { text_align: .Some(.Right), hover_color: .Some(k.bright), inherit_hover: true, ..words(15.0, FELL, k.faint) })
+    } }
     v.col("steps", ui.Box { pad: side(0.0, if begins { 1.0 } else { 0.0 }, 0.0, 0.0) }) { mut v =>
         v.on_click(.Fold { key: r.key })
         let skipped = if tools.len() > MOST_STEPS && !open { tools.len() - MOST_STEPS + 1 } else { 0 }
@@ -272,14 +289,15 @@ priv fn entry(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, wi
     }
     if open && r.did > 0 { steps(mut v, s, t, r, width, k) }
     let .Some(at) = r.says() else {
-        if last && t.running { v.row("doing", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }) { mut v => label(mut v, "text", "${if t.doing.len() > 0 { t.doing.lower() } else { "writing" }}…", words(18.0, FELL, k.faint)) } }
+        // In a group that stands above the message being written.
+        if last && t.running && t.circle.is_none() { v.row("doing", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }) { mut v => label(mut v, "text", "${if t.doing.len() > 0 { t.doing.lower() } else { "writing" }}…", words(18.0, FELL, k.faint)) } }
         return
     }
     let e = t.entries[at]
     let name = "e${e.key}"
     match e.item {
         .User { text: said, row, pictures, .. } => {
-            let text = hermes.typed(said)
+            let text = if t.circle is .Some(c) { with_names(hermes.typed(said), c) } else { hermes.typed(said) }
             let w = prose_width(mut v, text, width - 32.0)
             v.col("user", ui.Box { gap: 6.0 }) { mut v =>
                 if said.len() > 0 { v.stack("bubble", ui.Box { w: .Fixed { pt: if s.has_aside() && width < 460.0 { width } else { w + 32.0 } }, style: v.style(ui.Style { bg: .Some(k.picked) }) }) { mut v =>
@@ -293,13 +311,19 @@ priv fn entry(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, wi
             }
         }
         .Agent { text } => v.col("agent", ui.Box {}) { mut v =>
-            prose(mut v, s, "text", name, hermes.with_formulas(hermes.with_media(text)), width, k.text, k, .Some(Where { beside: false, block: at }))
+            // Where there is no margin a group needs to say who speaks.
+            if !s.has_aside() && begins && t.circle is .Some(c) && c.seat(speaker(t, r)) is .Some(i) { v.row("who", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 9.0 }) { mut v =>
+                face(mut v, "face", s, c.seats[i], 26.0, 30.0, .Done, k)
+                v.text("name", hermes.short_name(c.seats[i].title), v.style(words(PLAINLY, STRONG, k.muted)))
+            } }
+            prose(mut v, s, "text", name, hermes.with_formulas(hermes.with_media(if t.circle is .Some(c) { with_names(text, c) } else { text })), width, k.text, k, .Some(Where { beside: false, block: at }))
             // Between two steps there is seldom something worth a copy.
             if ends && !s.has_aside() { under(mut v, s, name, text, .None, k) }
         }
         .Note { text } => label(mut v, "note", text, words(17.0, FELL, k.faint))
         .Trouble { text } => v.col("trouble", ui.Box { gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.bg, k.trouble, 0.08)), pad: ui.Insets.xy(16.0, 11.0) }) }) { mut v =>
-            v.text("title", "This turn failed", v.style(words(PLAINLY, STRONG, k.trouble)))
+            let who = if t.circle is .Some(c) && c.seat(speaker(t, r)) is .Some(i) { hermes.short_name(c.seats[i].title) } else { "" }
+            v.text("title", if who.len() > 0 { "$who could not answer" } else { "This turn failed" }, v.style(words(PLAINLY, STRONG, k.trouble)))
             prose(mut v, s, "text", "", text, width - 32.0, k.muted, k)
         }
         .Answer { command, text } => v.col("answer", ui.Box { gap: 8.0, style: v.style(ui.Style { bg: .Some(k.well), pad: ui.Insets.xy(16.0, 12.0) }) }) { mut v =>
@@ -316,8 +340,8 @@ priv fn reachable(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row
     let (text, row): (str, u64) = match e.item { .User { text, row, .. } => (text.clone(), row), .Agent { text, .. } => (text.clone(), 0), _ => ("", 0) }
     let name = "e${e.key}"
     v.row("do", ui.Box { h: .Fixed { pt: 17.0 }, justify: .End, align: .Center, gap: 12.0 }) { mut v =>
-        for (key, word, m) in [("edit", "Edit", Msg.Edit { key: .Some(e.key) }), ("copy", if s.copied == name { "Copied" } else { "Copy" }, Msg.CopyText { key: name.clone(), text: text.clone() })] {
-            if key == "edit" && !(mine && row > 0 && !t.running) || text.len() == 0 { continue }
+        for (key, word, m) in [("edit", "Edit", Msg.Edit { key: .Some(e.key) }), ("listen", "Listen", Msg.Aloud { key: name.clone(), text: text.clone() }), ("copy", if s.copied == name { "Copied" } else { "Copy" }, Msg.CopyText { key: name.clone(), text: text.clone() })] {
+            if key == "edit" && !(mine && row > 0 && !t.running) || key == "listen" && mine || text.len() == 0 { continue }
             v.row(key, ui.Box { w: .Hug }) { mut v =>
                 v.on_click(m.clone())
                 v.text("word", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY + 0.4, MEDIUM, if s.copied == name && key == "copy" { k.bone } else { k.faint }) }))
@@ -331,6 +355,7 @@ priv fn under(mut v: ui.View<Msg>, s: State, name: str, text: str, edit: Option<
     v.row("under", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 14.0 }) { mut v =>
         v.on_click(.Nothing)
         if text.len() > 0 { soft_button(mut v, "copy", if s.copied == name { "Copied" } else { "Copy" }, s.copied == name, .CopyText { key: name.clone(), text: text.clone() }, k) }
+        if text.len() > 0 && edit.is_none() { soft_button(mut v, "listen", if s.is_read(name) { "Hush" } else { "Listen" }, s.is_read(name), .Aloud { key: name.clone(), text: text.clone() }, k) }
         if edit is .Some(key) { soft_button(mut v, "edit", "Edit", false, .Edit { key: .Some(key) }, k) }
     }
 }
@@ -414,6 +439,7 @@ priv fn foot(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.col("above", ui.Box { gap: 10.0, pad: side(at, 0.0, 0.0, 0.0) }) { mut v =>
             v.col("in", ui.Box { w: .Fixed { pt: width }, gap: 10.0 }) { mut v =>
                 if s.desk.thread is .Some(t) { for q in t.questions { question(mut v, s, t, q, k) } }
+                above_message(mut v, s, k)
                 if s.editing.is_some() {
                     v.row("editing", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0 }) { mut v =>
                         label(mut v, "text", "You change an earlier message. What came after it is forgotten.", words(17.0, FELL, k.bone))
@@ -424,7 +450,7 @@ priv fn foot(mut v: ui.View<Msg>, s: State, k: Ink) {
             }
         }
         hair(mut v, "line", k.line)
-        writer(mut v, s, k)
+        if s.voice.talk.is_some() { stage(mut v, s, k) } else { writer(mut v, s, k) }
     }
 }
 
@@ -448,14 +474,28 @@ priv fn choice_name(c: str) -> str {
     }
 }
 
+/// What Hermes has to say of a command, which is often no more than two words: `recursive delete`.
+fn as_sentence(text: str) -> str {
+    let t = text.trim()
+    if t.len() == 0 { return t }
+    let i: u64 = 1
+    while i < t.len() && !t.is_char_boundary(i) { i += 1 }
+    "${t[0..i].clone().upper()}${t[i..t.len()]}${if t.ends_with(".") || t.ends_with("!") || t.ends_with("?") { "" } else { "." }}"
+}
+
 /// Nothing else on the page is as bright as this.
 priv fn question(mut v: ui.View<Msg>, s: State, t: hermes.Thread, q: hermes.Question, k: Ink) {
     let width = s.column() - 40.0
     // On a slab of bone its text is black.
     let i = if k.loud { Ink { text: rgb(0x1a0f10), bright: k.black, muted: rgb(0x54433d), faint: rgb(0x7b675e), bone: k.black, black: k.bone, well: rgb(0xddcfb9), bg: k.bone, paper: true, ..k } } else { Ink { ..k } }
     v.stack("q${q.id}", ui.Box { style: v.style(ui.Style { bg: .Some(if k.loud { k.bone } else { rgb(0x120a0a) }), border: .Some(k.bone), border_w: if k.loud { 0.0 } else { 1.5 }, fade_enter: true, enter_dy: 10.0 }) }) { mut v => v.col("in", ui.Box { gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
-        headline(mut v, "title", if q.approval { "May I run this?" } else { "Your turn" }, if k.loud { 47.0 } else { 35.0 }, .Fill, if k.loud { k.black } else { k.bone })
-        if q.text.len() > 0 { prose(mut v, s, "text", "", if q.approval { "It ${q.text}." } else { q.text }, width, i.muted, i) }
+        let title: str = if q.approval { "May I run this?" } else { "Your turn" }
+        v.row("top", ui.Box { align: .Center, gap: 13.0 }) { mut v =>
+            if t.circle is .Some(c) && c.seat(q.by) is .Some(n) { face(mut v, "face", s, c.seats[n], 38.0, 45.0, .Asking, k) }
+            headline(mut v, "title", title, if k.loud { 47.0 } else { 35.0 }, .Fill, if k.loud { k.black } else { k.bone })
+            if t.circle is .Some(c) && c.seat(q.by) is .Some(n) { v.text("who", "${hermes.short_name(c.seats[n].title)} asks", v.style(words(18.0, FELL, i.muted))) }
+        }
+        if q.text.len() > 0 { prose(mut v, s, "text", "", if q.approval { as_sentence(q.text) } else { q.text }, width, i.muted, i) }
         if q.command.len() > 0 { code_block(mut v, s, "command", "", q.command, "sh", width, 12, i) }
         v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
         let names = [choice_name(c) for c in q.choices]
@@ -464,7 +504,7 @@ priv fn question(mut v: ui.View<Msg>, s: State, t: hermes.Thread, q: hermes.Ques
             let m: Msg = .Choose { question: q.id.clone(), choice: q.choices[n].clone() }
             if k.loud { slab(mut v, "c$n", names[n], n == 0, m, k.black, k.bone) } else { act(mut v, "c$n", names[n], n == 0, m, i) }
         }
-        if !q.approval { v.text("words", "Or answer in your own words below", v.style(words(17.0, FELL, i.faint))) }
+        if !q.approval && t.circle.is_none() { v.text("words", "Or answer in your own words below", v.style(words(17.0, FELL, i.faint))) }
     }
         if k.loud { corner(mut v, 16.0, false, k.bg) }
     }

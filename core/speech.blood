@@ -1,0 +1,212 @@
+/// What is said to khorne, and what it reads aloud, as far as that can be told without a microphone: how loud something is,
+/// when somebody is done speaking, and which words of an answer are worth hearing. The rest is in herald.blood.
+namespace hermes
+
+/// How many samples a second khorne hears with, of one channel and 16 bit each. More than that nobody needs who writes it down.
+pub const EAR_RATE: u64 = 16_000
+/// How many levels a second there are, for hearing and for speaking.
+pub const LEVELS: u64 = 25
+
+/// Two bytes as a sample.
+priv fn sample(b: [u8], i: u64) -> i64 {
+    let n = b[i].to_i64() | (b[i + 1].to_i64() << 8)
+    if n >= 32768 { n - 65536 } else { n }
+}
+
+/// How loud a piece of sound is, in decibels below the loudest there is; -96 for nothing at all.
+fn loudness(b: [u8]) -> f32 {
+    let n = b.len() / 2
+    if n == 0 { return -96.0 }
+    let sum: f64 = 0.0
+    for i in 0..n {
+        let s = sample(b, i * 2).to_f64() / 32768.0
+        sum += s * s
+    }
+    let mean = std.f64.sqrt(sum / n.to_f64())
+    if mean < 0.000_016 { -96.0 } else { (20.0 * std.f64.log10(mean)).to_f32() }
+}
+
+/// The same as something to draw: 0 for silence, 1 for as loud as speech gets.
+pub fn level(db: f32) -> f32 { std.num.clamp((db + 56.0) / 44.0, 0.0, 1.0) }
+
+/// The levels of a sound, one after the other, and how many of its bytes they are for. What is left over is too short for one.
+fn levels_of(b: [u8], rate: u64) -> (Vec<f32>, u64) {
+    let step = rate / LEVELS * 2
+    let out: Vec<f32> = Vec.new()
+    let i: u64 = 0
+    while i + step <= b.len() {
+        out.push(loudness(b[i..i + step]))
+        i += step
+    }
+    (out, i)
+}
+
+// When somebody is done
+
+/// Follows what is said, and knows when that was all. Time is what was heard, not what the clock says.
+pub struct Ear {
+    /// How loud it was in the last ten seconds.
+    priv past: Vec<f32> = Vec.new()
+    /// How long it was louder than that in a row, and how long quieter, in levels.
+    priv loud: u64 = 0
+    priv quiet: u64 = 0
+    /// How long it has listened, and whether somebody has begun to speak.
+    pub heard: u64 = 0
+    pub spoken: bool = false
+    /// Nothing at all came from the microphone, not even the noise of a room.
+    pub dead: bool = true
+}
+
+/// How much louder than the room speech is, and how long it has to be.
+const LOUDER: f32 = 9.0
+const ONSET: u64 = 3
+
+pub fn Ear.hear(mut e: Ear, db: f32) {
+    e.heard += 1
+    if db > -95.0 { e.dead = false }
+    e.past.push(db)
+    if e.past.len() > 10 * LEVELS { e.past.drop_front(1) }
+    if db > std.num.max(e.room() + LOUDER, -52.0) {
+        e.loud += 1
+        e.quiet = 0
+        if e.loud >= ONSET { e.spoken = true }
+    } else {
+        e.quiet += 1
+        // A word has gaps in it.
+        if e.quiet > 4 { e.loud = 0 }
+    }
+}
+
+/// How loud the room is by itself: as its quieter moments, of which there are some between any two words. At first it is
+/// taken for a quiet one.
+priv fn Ear.room(e: Ear) -> f32 {
+    let all = e.past.clone()
+    all.sort_by { (a: f32, b: f32) -> Ordering => (a * 100.0).to_i64().cmp((b * 100.0).to_i64()) }
+    let quiet = std.num.clamp(all[all.len() * 15 / 100], -80.0, -34.0)
+    if all.len() < 8 { std.num.min(quiet, -50.0) } else { quiet }
+}
+
+/// How long nobody has said anything, in milliseconds.
+pub fn Ear.silence(e: Ear) -> u64 { e.quiet * 1000 / LEVELS }
+
+/// Whether that was all: somebody has spoken, and is silent for longer than one is in the middle of a thought. `words` is what
+/// was understood so far, empty when that is not known yet.
+pub fn Ear.is_done(e: Ear, words: str) -> bool { e.spoken && e.silence() >= pause_after(words) }
+
+/// How long one may pause after these words, in milliseconds, before they are taken for all of it.
+fn pause_after(words: str) -> u64 {
+    let t = words.trim()
+    if t.len() == 0 { return 1500 }
+    let last = t.byte(t.len() - 1)
+    if last is '.' | '!' | '?' || t.ends_with("。") || t.ends_with("！") || t.ends_with("？") { return 900 }
+    let parts = [w.clone() for w in t.lower().split(" ") if w.len() > 0]
+    // Whoever says “and” has not finished.
+    if last is ',' | ':' | ';' | '-' || t.ends_with("…") || is_unfinished(parts[parts.len() - 1]) { 2400 } else { 1300 }
+}
+
+priv fn is_unfinished(word: str) -> bool {
+    for w in UNFINISHED { if w == word { return true } }
+    false
+}
+
+const UNFINISHED: [str; 44] = [
+    "a", "an", "and", "as", "at", "because", "but", "by", "for", "from", "if", "in", "into", "is", "like", "my", "of", "on", "or", "so", "than", "that", "the", "then", "to", "uh", "um", "with", "your"
+    "e", "ma", "perché", "che", "di", "con", "il", "la", "un", "una", "und", "aber", "der", "die", "das"
+]
+
+/// Whether somebody wants it to end, and says nothing else.
+pub fn is_farewell(words: str) -> bool {
+    let bare_ = std.text.join([w.clone() for w in words.lower().replace(".", " ").replace("!", " ").replace(",", " ").split(" ") if w.len() > 0], " ")
+    bare_ is "stop" | "stop it" | "that's all" | "that is all" | "goodbye" | "bye" | "basta" | "ferma" | "fermati" | "stopp" | "halt"
+}
+
+// What is written down
+
+/// A number as `size` bytes, the smallest first, and back.
+priv fn put_number(mut b: std.bytes.Bytes, n: u64, size: u64) { for i in 0..size { b.push_bytes([((n >> (8 * i)) & 0xff).to_u8()]) } }
+priv fn number_in(b: [u8], i: u64, size: u64) -> u64 {
+    let n: u64 = 0
+    for k in 0..size { n |= b[i + k].to_u64() << (8 * k) }
+    n
+}
+
+/// A sound as a file.
+fn as_wav(pcm: [u8], rate: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(std.bytes.of_str("RIFF").view_of())
+    put_number(mut out, 36 + pcm.len(), 4)
+    out.push_bytes(std.bytes.of_str("WAVEfmt ").view_of())
+    for (n, size) in [(16u64, 4u64), (1, 2), (1, 2), (rate, 4), (rate * 2, 4), (2, 2), (16, 2)] { put_number(mut out, n, size) }
+    out.push_bytes(std.bytes.of_str("data").view_of())
+    put_number(mut out, pcm.len(), 4)
+    out.push_bytes(pcm)
+    out
+}
+
+/// The samples of a file, and how many of them a second there are. None when it is of another kind.
+fn from_wav(b: [u8]) -> Option<(u64, u64, u64)> {
+    if b.len() < 44 || std.text.from_utf8_lossy(b[0..4]) != "RIFF" || std.text.from_utf8_lossy(b[8..12]) != "WAVE" { return .None }
+    let i: u64 = 12
+    let rate: u64 = 0
+    while i + 8 <= b.len() {
+        let name = std.text.from_utf8_lossy(b[i..i + 4])
+        let size = number_in(b, i + 4, 4)
+        if name == "fmt " && i + 24 <= b.len() {
+            if number_in(b, i + 8, 2) != 1 || number_in(b, i + 10, 2) != 1 || number_in(b, i + 22, 2) != 16 { return .None }
+            rate = number_in(b, i + 12, 4)
+        }
+        // How long it is is not always known when a file is begun.
+        if name == "data" { return if rate > 0 { .Some((rate, i + 8, std.num.min(i + 8 + size, b.len()))) } else { .None } }
+        i += 8 + size + size % 2
+    }
+    .None
+}
+
+/// `text` where the caret is in what is being written: with a blank to what is before it, and to what comes after.
+pub fn fitted_in(before: str, text: str, after: str) -> str {
+    let t = text.trim()
+    if t.len() == 0 { return "" }
+    let last = if before.len() > 0 { before.byte(before.len() - 1) } else { ' ' }
+    let next = if after.len() > 0 { after.byte(0) } else { ' ' }
+    "${if last is ' ' | '\n' | '\t' | '(' | '[' | '"' | '/' { "" } else { " " }}$t${if next is ' ' | '\n' | '\t' | '.' | ',' | '!' | '?' | ')' | ']' | '"' | ';' | ':' { "" } else { " " }}"
+}
+
+// What is read aloud
+
+/// An answer as one would tell it to somebody: without code, tables and addresses, which are for the eye. The marks of Markdown
+/// are taken out by Hermes.
+pub fn aloud(text: str) -> str {
+    let out: Vec<str> = Vec.new()
+    for p in paragraphs(text) {
+        let words = std.text.join([if w.look.code && w.text.len() > 40 { "" } else if w.text.starts_with("https://") || w.text.starts_with("http://") { "a link" } else { w.text.clone() } for w in p.words], "")
+        let said = match p.kind {
+            .Code => if p.code.trim_view().len() == 0 { "" } else { "Here is some code." }
+            .Table => if p.rows.len() == 0 { "" } else { "Here is a table." }
+            .Picture => "Here is a picture."
+            _ => without_emoji(words).replace("\n", " ").trim()
+        }
+        // What is said twice in a row is said once.
+        if said.len() == 0 || (out.len() > 0 && out[out.len() - 1] == said) { continue }
+        let last = said.byte(said.len() - 1)
+        // A heading or an entry of a list has no full stop, and would run into what comes next.
+        out.push(if last is '.' | '!' | '?' | ':' | ',' | ';' || last >= 128 { said } else { "$said." })
+    }
+    std.text.join(out, "\n")
+}
+
+/// The sentences of `text` that are whole, and what is left. For reading aloud what is still being written.
+pub fn whole_sentences(text: str) -> (str, str) {
+    let cut: u64 = 0
+    let code = false
+    let b = std.bytes.of_str(text)
+    let n = b.len()
+    for i in 0..n {
+        let (c, before) = (b[i], if i > 0 { b[i - 1] } else { '\n' })
+        // Inside a block of code nothing ends.
+        if c == '`' && before == '\n' && i + 2 < n && b[i + 1] == '`' && b[i + 2] == '`' { code = !code }
+        if code { continue }
+        // `3. ` and `2.5` are no ends of sentences.
+        if c == '\n' && before == '\n' && i > 0 || c is '.' | '!' | '?' && i + 1 < n && b[i + 1] is ' ' | '\n' && !(before >= '0' && before <= '9') { cut = i + 1 }
+    }
+    (text[0..cut].clone(), text[cut..text.len()].clone())
+}

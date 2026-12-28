@@ -22,7 +22,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         v.row("cols", ui.Box { h: .Fill }) { mut v =>
                             rail(mut v, s, k)
                             if !s.is_slim() { shelf(mut v, s, k) }
-                            if s.talk() > 0.0 { if s.setup is .Some(x) && x.agent.len() > 0 { setup(mut v, s, x, k) } else { chat(mut v, s, k) } }
+                            if s.talk() > 0.0 { if s.library.open { library(mut v, s, k) } else if s.setup is .Some(x) && x.agent.len() > 0 { setup(mut v, s, x, k) } else { chat(mut v, s, k) } }
                             if s.bench.open { bench(mut v, s, s.look.sheet()) }
                         }
                     }
@@ -39,6 +39,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 doubt(mut v, s, k)
                 help(mut v, s, k)
                 settings(mut v, s, k)
+                table_page(mut v, s, k)
                 carried(mut v, s, k)
                 toast(mut v, s, k)
                 // The frame belongs above whatever reaches the edge.
@@ -62,17 +63,19 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         }
         // What needs somebody always stands there. The rest does as long as there is room for it, what is of most use first.
         let all = b.badge()
-        let n = b.shelves.len()
+        let n = b.agents()
         let room = s.inner() - (if k.loud { c.rail + 20.0 } else { 94.0 }) - 104.0 - if s.frame.own { 134.0 } else { 0.0 }
         if all.news > 0 { room -= counted(mut v, all.news, "new") }
         if all.waiting > 0 { room -= counted(mut v, all.waiting, "need you ") }
         let next = s.next_in_words()
         let told = next.len() > 0 && room > v.measure_text(next, font(SMALL, STRONG)) + 30.0
         if told { room -= v.measure_text(next, font(SMALL, STRONG)) + 30.0 }
-        let fits = [false, false, false, false]
-        let spare = [v.measure_text("New agent", font(SMALL, PLAIN)) + 42.0, v.measure_text("Find anything", font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, "at work"), counted(mut v, n, "champions")]
-        for i in 0..4 {
-            fits[i] = room >= spare[i] && match i { 0 => s.at_home(), 2 => all.working > 0, 3 => n > 1, _ => true }
+        let light = s.light_of_groups(false, k)
+        let fits = [false, false, false, false, false, false]
+        let spare = [v.measure_text("New agent", font(SMALL, PLAIN)) + 42.0, v.measure_text("Find anything", font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, "at work"), counted(mut v, n, "champions"), v.measure_text("Library", font(SMALL, PLAIN)) + 43.0, v.measure_text("Groups", font(SMALL, PLAIN)) + if light.is_some() { 57.0 } else { 43.0 }]
+        for i in [5u64, 4, 0, 1, 2, 3] {
+            // Beside a chat these are somewhere else.
+            fits[i] = room >= spare[i] && match i { 0 | 4 => s.at_home(), 5 => s.at_home() && b.groups().is_some(), 2 => all.working > 0, 3 => n > 1, _ => true }
             if fits[i] { room -= spare[i] }
         }
         v.row("sum", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 17.0, pad: side(if k.loud { 20.0 } else { 14.0 }, 0.0, 0.0, 0.0) }) { mut v =>
@@ -82,10 +85,27 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
             if all.waiting > 0 { count(mut v, "ask", all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }, k.bone, k) }
         }
         v.space()
+        let reads = read_in_words(s)
+        if reads.len() > 0 { v.row("reads", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 9.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.Silence)
+            wave(mut v, "wave", s, 34.0, 16.0, k.red, k.red.with_alpha(0.5))
+            v.text("text", "$reads. Hush", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
+        } }
         if told { v.row("heir", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Settings)
             v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(6.0) })
             v.text("text", next, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
+        } }
+        if fits[5] { v.row("groups", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.Groups)
+            icon(mut v, "icon", .Table, 13.0, k.faint)
+            v.text("text", "Groups", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
+            if light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
+        } }
+        if fits[4] { v.row("library", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.Library)
+            icon(mut v, "icon", .Books, 13.0, k.faint)
+            v.text("text", "Library", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
         } }
         if fits[0] { v.row("birth", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Birth)
@@ -130,7 +150,11 @@ priv fn keys(mut v: ui.View<Msg>, s: State) {
         v.key(.Char { ch: '/' }, ui.Mods { cmd: true, shift }, .Help)
     }
     v.key(.Char { ch: 'n' }, ctrl, .Begin)
+    v.key(.Char { ch: 't' }, ctrl, .Speak { key: true })
+    v.key(.Char { ch: 't' }, ui.Mods { cmd: true, shift: true }, .Talk)
     v.key(.Char { ch: 'k' }, ctrl, .Palette)
+    v.key(.Char { ch: 'l' }, ctrl, .Library)
+    v.key(.Char { ch: 'g' }, ctrl, .Groups)
     v.key(.Char { ch: 'm' }, ctrl, .Models)
     v.key(.Char { ch: 'c' }, ctrl, .Copy { cut: false })
     v.key(.Char { ch: 'f' }, ctrl, .Seek)
@@ -142,10 +166,10 @@ priv fn keys(mut v: ui.View<Msg>, s: State) {
     v.key(.Down, ctrl, .Turn { by: 1 })
     v.key(.Up, ctrl, .Turn { by: -1 })
     v.key(.Char { ch: '0' }, ctrl, .Home)
-    for i in 0..std.num.min(s.desk.book.shelves.len(), 9) { v.key(.Char { ch: '1' + i.to_u32() }, ctrl, .Enter { shelf: i }) }
+    for i in 0..std.num.min(s.desk.book.agents(), 9) { v.key(.Char { ch: '1' + i.to_u32() }, ctrl, .Enter { shelf: i }) }
     v.key(.PageUp, ui.Mods {}, s.leafed(-0.7))
     v.key(.PageDown, ui.Mods {}, s.leafed(0.7))
 }
 
 /// Moves what is on the screen by a part of its height: a page of the setup, or else the chat.
-priv fn State.leafed(s: State, part: f32) -> Msg { if s.setup.is_some() { .Comb { by: s.h * part, ease: true } } else { .Scroll { by: s.h * part, ease: true } } }
+priv fn State.leafed(s: State, part: f32) -> Msg { if s.library.open { .Stroll { by: s.h * part, ease: true } } else if s.setup.is_some() { .Comb { by: s.h * part, ease: true } } else { .Scroll { by: s.h * part, ease: true } } }

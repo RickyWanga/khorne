@@ -65,7 +65,7 @@ priv fn weight(mood: hermes.Mood) -> f32 { match mood { .Asking => 1.42, .Workin
 
 /// All posters as they are to stand.
 fn State.boards(s: State) -> Vec<Board> {
-    let n = s.desk.book.shelves.len()
+    let n = s.desk.book.agents()
     let per = std.num.clamp((s.inner() / 210.0).to_u64(), 1, std.num.max(n, 1))
     let rows = (n + per - 1) / per
     if rows > 1 { per = (n + rows - 1) / rows }
@@ -105,7 +105,7 @@ fn State.on_board(s: State, i: u64, b: Board) -> Stand {
 fn State.want_posters(mut s: State) {
     s.want_print(Want { name: "grain", figure: "", layer: .Grain, w: GRAIN_W.to_u64(), h: GRAIN_H.to_u64() })
     let boards = s.boards()
-    for i in 0..s.desk.book.shelves.len() {
+    for i in 0..s.desk.book.agents() {
         let f = s.figure(i)
         let key = s.print_of(i, "loud")
         if s.at_home() {
@@ -136,8 +136,8 @@ fn State.want_posters(mut s: State) {
 /// Where agent `i` stands beside a chat in this look: a plate of the rail, as high as its share.
 fn State.at_plate(s: State, i: u64) -> Stand {
     let (fx, fy) = face_at(s.figure(i))
-    let n = std.num.max(s.desk.book.shelves.len(), 1).to_f32()
-    let h = std.num.min(s.high() / n, 420.0)
+    let n = std.num.max(s.desk.book.agents(), 1).to_f32()
+    let h = std.num.min((s.high() - PLATES_END) / n, 420.0)
     let (w, scale) = (s.cut().rail, 0.6f32)
     Stand { x: 0.0, y: s.cut().bar + i.to_f32() * h, w, h, scale, left: w / 2.0 - fx * scale, top: std.num.min(h * 0.4, 130.0) - fy * scale }
 }
@@ -362,11 +362,10 @@ fn slab(mut v: ui.View<Msg>, key: str, text: str, first: bool, move m: Msg, dark
 /// Beside a chat the posters are plates, one below the other.
 priv fn plates(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.stack("plates", ui.Box { h: .Fill }) { mut v =>
-        let n = s.desk.book.shelves.len()
-        let host = s.desk.host()
+        let n = s.desk.book.agents()
         // The one that is looked at lies over the others and over the list.
-        for i in [i for i in 0..n if i != host] { plate(mut v, s, i, false, k) }
-        if host < n { plate(mut v, s, host, true, k) }
+        for i in 0..n { if !s.is_about(i) { plate(mut v, s, i, false, k) } }
+        for i in 0..n { if s.is_about(i) { plate(mut v, s, i, true, k) } }
         placed(mut v, "print", 0.0, s.cut().bar) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: s.cut().rail }, h: .Fixed { pt: s.high() } }) { mut v => grain(mut v, s, s.cut().rail, if n > 0 { std.num.min(s.at_plate(0).h * n.to_f32(), s.high()) } else { 0.0 }, 0.9) } }
     }
 }

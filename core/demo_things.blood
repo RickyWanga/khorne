@@ -1,0 +1,198 @@
+/// What the made-up agents have made, for pictures of the library. The pictures among it are drawn right here.
+namespace hermes
+
+/// `agent/chat`, hours ago, name or address, what it was called, how wide and high it is.
+const MADE_UP_THINGS: [(str, i64, str, str, u64, u64); 47] = [
+    ("default/1", 0, "nights.png", "", 1200, 780), ("default/1", 0, "why-so-long.md", "", 0, 0), ("forge/100", 0, "incremental.rs", "", 0, 0), ("forge/100", 0, "graph.rs", "", 0, 0), ("forge/100", 0, "cache.rs", "", 0, 0), ("forge/100", 0, "timings.csv", "", 0, 0)
+    ("scribe/200", 3, "cover.png", "The cover", 800, 1100), ("scribe/200", 4, "chapter-two.md", "", 0, 0), ("scribe/200", 4, "chapter-two.mp3", "", 0, 0), ("default/2", 5, "contact-sheet.jpg", "", 1400, 900)
+    ("default/3", 8, "reply-to-the-landlord.docx", "", 0, 0), ("default/3", 8, "https://www.tenants.example/raising-the-rent", "What a landlord has to show", 0, 0), ("default/3", 8, "https://www.law.example/code/section-558", "", 0, 0)
+    ("default/4", 27, "running-costs.png", "", 1280, 720), ("default/4", 27, "heat-pumps.xlsx", "", 0, 0), ("default/4", 28, "https://www.testing.example/heat-pumps", "Eleven heat pumps, one winter", 0, 0), ("default/4", 28, "https://www.energy.example/grants", "", 0, 0), ("default/4", 28, "https://quiet.example/noise-at-night", "", 0, 0), ("default/4", 28, "https://www.maker.example/a7", "", 0, 0)
+    ("scribe/201", 31, "minutes.pdf", "", 0, 0), ("scribe/201", 31, "meeting.opus", "", 0, 0), ("forge/104", 33, "before-and-after.png", "", 1500, 700), ("forge/104", 34, "gallery.tsx", "", 0, 0)
+    ("default/7", 60, "attic.png", "", 1000, 1000), ("default/7", 61, "attic-plan.md", "", 0, 0), ("default/7", 61, "shopping.csv", "", 0, 0), ("default/2", 76, "alfama.png", "", 1500, 1000), ("default/2", 77, "rename.py", "", 0, 0)
+    ("default/8", 85, "contratto.docx", "", 0, 0), ("forge/106", 120, "hash-maps.png", "", 1280, 760), ("forge/106", 121, "bench.rs", "", 0, 0), ("forge/106", 121, "flood.sh", "", 0, 0)
+    ("scribe/203", 200, "letter-to-the-city.pdf", "", 0, 0), ("scribe/203", 201, "the-lamp.png", "Where the lamp is out", 900, 1200), ("default/10", 300, "parser_test.py", "", 0, 0), ("default/11", 420, "a-year-of-power.png", "", 1600, 800)
+    ("default/15", 1500, "along-the-river.png", "", 1400, 900), ("default/15", 1500, "along-the-river.gpx", "", 0, 0), ("default/15", 1501, "https://www.river.example/bike-path", "The path along the river", 0, 0), ("default/15", 1501, "https://www.railway.example/bikes-on-trains", "", 0, 0)
+    ("scribe/204", 1200, "exhibition.png", "", 800, 1100), ("scribe/205", 1300, "speech-for-marta.md", "", 0, 0), ("scribe/205", 1300, "speech-for-marta.mp3", "", 0, 0), ("default/16", 7000, "beds.png", "", 1300, 900), ("default/16", 7001, "what-goes-where.md", "", 0, 0), ("default/16", 7001, "seeds.csv", "", 0, 0), ("default/16", 7002, "https://www.seeds.example/peas", "Peas that climb", 0, 0)
+]
+
+pub fn demo_things(d: Desk) -> Vec<Thing> {
+    let out: Vec<Thing> = Vec.new()
+    let ends: [(str, Stuff); 12] = [("png", .Picture), ("jpg", .Picture), ("md", .Paper), ("pdf", .Paper), ("docx", .Paper), ("xlsx", .Paper), ("csv", .Paper), ("mp3", .Sound), ("opus", .Sound), ("gpx", .Other), ("zip", .Other), ("mp4", .Film)]
+    for i in 0..MADE_UP_THINGS.len() {
+        let (who, hours, name, label, w, h) = MADE_UP_THINGS[i]
+        let parts = who.split("/")
+        let chat = "chat-${parts[1]}"
+        let link = name.starts_with("http")
+        let stuff: Stuff = if link { .Link } else { .Code }
+        for (end, x) in ends { if !link && ending(name) == end { stuff = x } }
+        let title = if d.book.find(parts[0], chat) is .Some(at) { d.book.chat(at).title.clone() } else { "" }
+        out.push(Thing { agent: parts[0].clone(), chat, row: 7, title, stuff, path: if link { name.clone() } else { "/home/me/work/$name" }, label: label.clone(), at: DEMO_NOW - hours * 3600 - 60 * i.to_i64(), size: 4_200 + 1_917 * i, changed: 1, w, h })
+    }
+    out.sort_by { (a: Thing, b: Thing) -> Ordering => b.at.cmp(a.at) }
+    out
+}
+
+const WORDS: str = "# Why it took so long\n\nThe photo server began to write thumbnails on Thursday, one for each picture and size: 1.3 million files, all of them in a folder the backup reads.\n\n## What to do\n\n- Leave the folder out. It can be made again at any time.\n- Give the backup a limit, so that it says something when it takes longer than an hour.\n\n## What it costs\n\nNothing. The disk gets 88 GB back tonight."
+const STORY_: str = "# Chapter two\n\nIn the morning the garden was somebody else's. The beans had climbed the fence and were looking down the road, and the old pear tree stood there like a guest who has come too early.\n\nMarta put the kettle on the step. \"You could have said something,\" she told the tree.\n\nIt had said something, all winter, in its own slow way: a branch a week."
+const LETTER: str = "Dear Mr. Keller,\n\nthank you for your letter of 2 March. Before we can agree to a higher rent, we would like to see the numbers it is based on: the statement of costs for the last two years, and the flats it was compared with.\n\nThe law gives us until the end of the second month to answer. We will do so as soon as we have them.\n\nKind regards"
+const TABLE: str = "night,files,minutes,size\nMon,48210,20,1.2 TB\nTue,48214,21,1.2 TB\nWed,48216,20,1.2 TB\nThu,611904,98,1.2 TB\nFri,1349656,231,1.3 TB\nSat,48212,21,1.2 TB\nSun,48212,20,1.2 TB"
+const RUST: str = "/// What has to be built again.\npub fn stale(g: &Graph, seen: &Cache) -> Vec<Unit> {\n    let mut out = Vec::new();\n    for unit in g.units() {\n        // A hash is cheaper than a clock.\n        if seen.hash(unit) != hash_of(unit) {\n            out.extend(g.users_of(unit));\n        }\n    }\n    out.sort();\n    out.dedup();\n    out\n}\n\n#[test]\nfn nothing_changed() {\n    assert!(stale(&small(), &full()).is_empty());\n}"
+const PYTHON: str = "import re\nfrom pathlib import Path\n\n\ndef taken_on(photo: Path) -> str:\n    \"\"\"The day it was taken, or \"\" if nobody knows.\"\"\"\n    text = photo.read_bytes()[:4096]\n    day = re.search(rb\"(\\d{4}):(\\d\\d):(\\d\\d)\", text)\n    return \"-\".join(p.decode() for p in day.groups()) if day else \"\"\n\n\nfor photo in sorted(Path(\"Lisbon\").glob(\"*.jpg\")):\n    if day := taken_on(photo):\n        photo.rename(photo.with_name(f\"{day}-{photo.name}\"))"
+const PLAN: str = "# The attic\n\n1. Clear the north side, and lift the boards there.\n2. A sheet against the damp, taped at every joint.\n3. Two layers of wood fibre, the second one across.\n4. Boards again, but only along the middle.\n\n## Before you begin\n\nLook for wet spots after the next rain. If there is one, the roof comes first."
+
+/// What is written in one of them.
+pub fn demo_text(t: Thing) -> str {
+    let name = t.name()
+    match ending(name) {
+        "csv" | "xlsx" => TABLE, "docx" | "pdf" => LETTER, "py" => PYTHON
+        _ => if t.stuff is .Code { RUST } else if name.starts_with("chapter") || name.starts_with("speech") { STORY_ } else if name.starts_with("attic") || name.starts_with("what") { PLAN } else { WORDS }
+    }
+}
+
+/// How the made-up things look from afar.
+pub fn demo_glance(t: Thing, high: u64) -> Glance {
+    let g = Glance { path: t.path.clone() }
+    let name = t.name()
+    match t.stuff {
+        .Picture => {
+            g.h = high.to_u32()
+            g.w = std.num.max(high * t.w / std.num.max(t.h, 1), 1).to_u32()
+            g.pixels = drawn_up(name, g.w.to_u64(), g.h.to_u64())
+        }
+        .Sound => {
+            g.long = 61 + name.len() * 17
+            for i in 0..BARS { let x = i.to_f32() * 0.7 + name.len().to_f32(); g.wave.push(std.num.clamp(0.2 + 0.8 * std.f32.abs(std.f32.sin(x) * std.f32.cos(x * 0.37 + 1.0)), 0.06, 1.0)) }
+        }
+        .Paper | .Code => g.lines = first_lines(demo_text(t), 30)
+        _ => {}
+    }
+    g
+}
+
+priv struct Rgb { r: f32, g: f32, b: f32 }
+
+priv fn shade(c: u32) -> Rgb { Rgb { r: (c >> 16).to_f32() / 255.0, g: ((c >> 8) & 255).to_f32() / 255.0, b: (c & 255).to_f32() / 255.0 } }
+
+/// From one color to the other. `t` is taken as nothing below 0, and as all above 1.
+priv fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb { let t = std.num.clamp(t, 0.0, 1.0); Rgb { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t } }
+
+/// How much of a pixel lies within, when its middle is `d` pixels inside the edge.
+priv fn within(d: f32) -> f32 { std.num.clamp(d + 0.5, 0.0, 1.0) }
+
+/// One of a few pictures, by what it is called.
+priv fn drawn_up(name: str, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let (fw, fh) = (w.to_f32(), h.to_f32())
+    for y in 0..h { for x in 0..w {
+        let c = pixel_of(name, x.to_f32(), y.to_f32(), fw, fh)
+        for v in [c.r, c.g, c.b] { out.push((std.num.clamp(v, 0.0, 1.0) * 255.0).round().to_u64().to_u8()) }
+        out.push(255)
+    } }
+    out
+}
+
+/// A line of hills at `x`, from 0 to 1.
+priv fn ridge(x: f32, k: f32) -> f32 { 0.5 + 0.28 * std.f32.sin(x * 3.1 + k * 2.3) + 0.14 * std.f32.sin(x * 7.7 + k * 5.1) + 0.06 * std.f32.sin(x * 17.0 + k) }
+
+priv fn pixel_of(name: str, x: f32, y: f32, w: f32, h: f32) -> Rgb {
+    let (u, v) = (x / w, y / h)
+    let (red, bone, black) = (shade(0xda1530), shade(0xefe4d2), shade(0x150a0d))
+    match name {
+        // Seven nights as bars; one of them is far too high.
+        "nights.png" | "a-year-of-power.png" => {
+            let all: Vec<f32> = if name == "nights.png" { [0.12, 0.13, 0.12, 0.46, 0.88, 0.13, 0.12] } else { [0.86, 0.8, 0.62, 0.44, 0.3, 0.24, 0.22, 0.25, 0.36, 0.52, 0.7, 0.84] }
+            let c = black
+            for k in 1..5u64 { c = blend(c, bone, 0.09 * within(0.6 - std.f32.abs(v - 0.12 - 0.19 * k.to_f32()) * h)) }
+            let i = std.num.clamp(((u - 0.07) / 0.86 * all.len().to_f32()).floor(), 0.0, all.len().to_f32() - 1.0)
+            let mid = 0.07 + 0.86 * (i + 0.5) / all.len().to_f32()
+            let tall = all[i.to_u64()]
+            let side_ = 0.31 / all.len().to_f32() - std.f32.abs(u - mid)
+            blend(c, if tall > 0.8 && name == "nights.png" { bone } else { blend(red, black, if name == "nights.png" { 0.0 } else { 0.5 * v }) }, within(side_ * w) * within((v - 0.9 + tall * 0.8) * h) * within((0.9 - v) * h))
+        }
+        // Two lines that cross.
+        "running-costs.png" | "hash-maps.png" => {
+            let c = shade(0xf3ece0)
+            for k in 1..7u64 { c = blend(c, shade(0xcbbba4), 0.55 * within(0.6 - std.f32.abs(v - 0.1 - 0.13 * k.to_f32()) * h)) }
+            let one = 0.82 - 0.62 * u + 0.03 * std.f32.sin(u * 19.0)
+            let two = 0.64 - 0.2 * u + 0.05 * std.f32.sin(u * 11.0 + 1.0)
+            let wide = h * 0.011
+            c = blend(c, shade(0xdccbb0), if v > two { 0.3 } else { 0.0 })
+            c = blend(c, black, within(wide - std.f32.abs(v - two) * h * 0.92))
+            blend(c, red, within(wide - std.f32.abs(v - one) * h * 0.8))
+        }
+        // A town between a river and its hills, with a way through it.
+        "alfama.png" | "along-the-river.png" | "the-lamp.png" => {
+            let (a, b) = (u * 11.0 + v * 2.2 + 0.5 * std.f32.sin(v * 5.0), v * 9.0 - u * 1.7 + 0.5 * std.f32.sin(u * 6.0))
+            let road = std.num.min(std.f32.abs(a - a.round()), std.f32.abs(b - b.round()))
+            let green = std.f32.sin(a.floor() * 12.9 + b.floor() * 78.2) > 0.72
+            let c = if green { shade(0xc6cfae) } else { shade(0xe6dac4) }
+            c = blend(c, shade(0xfaf5ec), within((0.075 - road) * h * 0.1))
+            let bank = 0.76 + 0.09 * std.f32.sin(u * 4.0 + 0.6)
+            c = blend(c, shade(0x9fb4bd), within((v - bank) * h))
+            let way = if name == "along-the-river.png" { bank - 0.045 } else { 0.62 - 0.36 * u + 0.09 * std.f32.sin(u * 8.0) }
+            c = blend(c, red, within(h * 0.012 - std.f32.abs(v - way) * h * 0.85) * within((u - 0.12) * w) * within((0.88 - u) * w))
+            for (px, big) in [(0.12f32, 0.02f32), (0.88, 0.034)] {
+                let py = if name == "along-the-river.png" { 0.76 + 0.09 * std.f32.sin(px * 4.0 + 0.6) - 0.045 } else { 0.62 - 0.36 * px + 0.09 * std.f32.sin(px * 8.0) }
+                let d = std.f32.sqrt((u - px) * (u - px) * w * w + (v - py) * (v - py) * h * h)
+                c = blend(blend(c, shade(0xffffff), within(big * h * 1.45 - d)), red, within(big * h - d))
+            }
+            c
+        }
+        // A moon over hills, one behind the other.
+        "cover.png" | "exhibition.png" => {
+            let night = name == "cover.png"
+            let c = if night { blend(shade(0x12201c), shade(0x47604a), v * 1.3) } else { blend(shade(0xda1530), shade(0xf08a4b), v * 1.2) }
+            let d = std.f32.sqrt((u - 0.62) * (u - 0.62) * w * w + (v - 0.3) * (v - 0.3) * h * h)
+            c = blend(c, if night { shade(0xf3e7c4) } else { bone }, within(w * 0.17 - d))
+            for k in 0..4u64 {
+                let top = 0.36 + 0.13 * k.to_f32() + 0.16 * ridge(u * 1.2, k.to_f32())
+                c = blend(c, if night { blend(shade(0x3a5a44), shade(0x0a1310), (k.to_f32() + 0.4) / 3.4) } else { blend(shade(0x8c0f22), shade(0x150a0d), k.to_f32() / 3.0) }, within((v - top) * h))
+            }
+            c
+        }
+        // Many small pictures on one sheet.
+        "contact-sheet.jpg" => {
+            let (i, j) = ((u * 5.0).floor(), (v * 4.0).floor())
+            let (a, b) = (u * 5.0 - i, v * 4.0 - j)
+            let edge = std.num.min(std.num.min(a, 1.0 - a) * w / 5.0, std.num.min(b, 1.0 - b) * h / 4.0)
+            let seed = std.f32.sin(i * 12.9 + j * 78.2) * 43.7
+            let n = seed - seed.floor()
+            let sky = blend(shade(0xf0c08a), shade(0x7ea4b8), n)
+            let c = blend(sky, shade(0xf7ead2), b * 0.9)
+            let sun = std.f32.sqrt((a - 0.3 - n * 0.4) * (a - 0.3 - n * 0.4) * 1.6 + (b - 0.34) * (b - 0.34))
+            c = blend(c, shade(0xfff6df), within((0.09 - sun) * h / 4.0))
+            c = blend(c, blend(shade(0xb5563c), shade(0x4b5a50), n), within((b - 0.42 - 0.3 * ridge(a * 1.6, n * 9.0)) * h / 4.0))
+            c = blend(c, shade(0x23292b), within((b - 0.64 - 0.3 * ridge(a * 2.3 + 2.0, n * 5.0)) * h / 4.0))
+            blend(shade(0x100c0c), c, within(edge - h * 0.012))
+        }
+        // The same twice, slow and fast.
+        "before-and-after.png" => {
+            let half = if u < 0.5 { 0.0 } else { 0.5f32 }
+            let (a, i) = ((u - half) * 2.0, (v * 9.0).floor())
+            let b = v * 9.0 - i
+            let long = (0.24 + 0.6 * std.f32.abs(std.f32.sin(i * 2.1 + 0.4))) * if half > 0.0 { 0.3 } else { 1.0 }
+            let from = 0.08 + if half > 0.0 { 0.02 * i } else { 0.04 * i }
+            let c = blend(black, shade(0x2a171b), if half > 0.0 { 1.0 } else { 0.35 })
+            blend(c, if half > 0.0 { bone } else { red }, within((a - from) * w / 2.0) * within((std.num.min(from + long, 0.95) - a) * w / 2.0) * within((0.3 - std.f32.abs(b - 0.5)) * h / 9.0))
+        }
+        // A roof, cut through.
+        "attic.png" => {
+            let c = shade(0xeee3d0)
+            let roof = 0.16 + std.f32.abs(u - 0.5) * 1.15
+            let in_ = (v - roof) * h
+            for (deep, color) in [(0.0f32, 0x5b2f27u32), (0.03, 0xe9b44c), (0.085, 0xf4d58d), (0.14, 0x8a6b52), (0.16, 0xd9c7ab)] { c = blend(c, shade(color), within(in_ - deep * h)) }
+            c = blend(c, shade(0x8a6b52), within((v - 0.77) * h) * within((0.8 - v) * h) * within((0.42 - std.f32.abs(u - 0.5)) * w))
+            c = blend(c, shade(0xeee3d0), within((v - 0.8) * h))
+            blend(c, shade(0xda1530), within(h * 0.006 - std.f32.abs(v - 0.88) * h) * within((0.4 - std.f32.abs(u - 0.5)) * w))
+        }
+        // Beds from above.
+        _ => {
+            let c = shade(0xd9cdb4)
+            for (cx, cy, rx, ry, green) in [(0.2f32, 0.3f32, 0.12f32, 0.19f32, 0x6d8b4eu32), (0.5, 0.26, 0.11, 0.13, 0x93a866), (0.79, 0.34, 0.12, 0.22, 0x54733f), (0.24, 0.74, 0.15, 0.13, 0xb5563c), (0.6, 0.7, 0.13, 0.2, 0x7c9a5c), (0.88, 0.78, 0.07, 0.12, 0xa9b87c)] {
+                let inside_ = std.num.min((rx - std.f32.abs(u - cx)) * w, (ry - std.f32.abs(v - cy)) * h)
+                c = blend(blend(c, shade(0x8a6b52), within(inside_ + h * 0.018)), blend(shade(green), shade(0x3e5630), 0.35 + 0.35 * std.f32.sin(x * 0.5) * std.f32.sin(y * 0.5)), within(inside_))
+            }
+            c
+        }
+    }
+}

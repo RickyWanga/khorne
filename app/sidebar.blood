@@ -14,9 +14,9 @@ fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
     let c = s.cut()
     let step = s.rail_step()
     v.stack("rail", ui.Box { w: .Fixed { pt: c.rail }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
-        for i in 0..b.shelves.len() {
+        for i in 0..b.agents() {
             let x = b.shelves[i]
-            let on = s.desk.host() == i
+            let on = s.is_about(i)
             let scene = b.scene(i)
             let at = if k.loud { s.at_plate(i) } else { s.at_rail(i) }
             let tone = light_of(scene.mood).1
@@ -34,10 +34,52 @@ fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
                 v.on_input { move e => what_with(e, i) }
             }
         }
-        v.col("end", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 0.0, 10.0) }) { mut v => plain_button(mut v, "panel", .Panel, 16.0, k.faint, .Panel, k) }
+        v.col("end", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 0.0, if k.loud { 0.0 } else { 10.0 }), gap: if k.loud { 0.0 } else { 4.0 } }) { mut v =>
+            if s.desk.book.groups().is_some() { to_groups(mut v, s, k) }
+            to_library(mut v, s, k)
+            if !k.loud { plain_button(mut v, "panel", .Panel, 16.0, k.faint, .Panel, k) }
+        }
         if !k.loud { v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) } }
     }
     handle(mut v, s)
+}
+
+/// The way to everything the agents have made.
+priv fn to_library(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let on = s.library.open
+    way(mut v, "library", "Library", .Books, on, .Library, .None, k)
+}
+
+/// A light for the groups, when one of them needs somebody, is at it, or has something new.
+fn State.light_of_groups(s: State, on: bool, k: Ink) -> Option<ui.Color> {
+    let n = s.desk.book.shelves[s.desk.book.groups() ?? return .None].badge()
+    if n.waiting > 0 { .Some(k.bone) } else if n.working > 0 || n.news > 0 { .Some(if k.loud && on { k.black } else { k.red }) } else { .None }
+}
+
+/// The way to the groups.
+priv fn to_groups(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let on = s.desk.book.at_groups() && !s.library.open
+    way(mut v, "groups", "Groups", .Table, on, .Groups, s.light_of_groups(on, k), k)
+}
+
+/// A place that is no agent.
+priv fn way(mut v: ui.View<Msg>, key: str, word: str, i: Icon, on: bool, move m: Msg, light: Option<ui.Color>, k: Ink) {
+    if k.loud {
+        return v.row(key, ui.Box { h: .Fixed { pt: 45.0 }, align: .Center, justify: .Center, gap: 7.0, style: v.style(ui.Style { bg: .Some(if on { k.red } else { k.raised }), hover_bg: .Some(k.bone) }) }) { mut v =>
+            v.on_click(move m)
+            if light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
+            v.text("word", word.upper(), v.style(ui.Style { hover_color: .Some(k.black), inherit_hover: true, ..words(27.0, HEAD, if on { k.black } else { k.bone }) }))
+        }
+    }
+    v.stack(key, ui.Box { h: .Fixed { pt: 50.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(move m)
+        if on { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bone) }) }) }
+        v.col("in", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
+            icon(mut v, "icon", i, 18.0, if on { k.bone } else { k.muted })
+            v.text("word", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, if on { k.bone } else { k.muted }) }))
+        }
+        if light is .Some(c) { placed(mut v, "light", 58.0, 7.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) } }
+    }
 }
 
 /// The other button of the mouse on an agent: what can be done with it.
@@ -49,7 +91,7 @@ fn shortly(x: hermes.Scene) -> str { if x.word.ends_with("…") { "…" } else {
 /// Whoever holds Ctrl sees which number goes where.
 fn numbers(mut v: ui.View<Msg>, s: State, k: Ink) {
     if !s.ctrl { return }
-    for i in 0..std.num.min(s.desk.book.shelves.len(), 9) {
+    for i in 0..std.num.min(s.desk.book.agents(), 9) {
         let at = if k.loud { s.at_plate(i) } else { s.at_rail(i) }
         sized(mut v, "number$i", at.x, at.y, at.w, at.h) { mut v =>
             v.row("n", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.bg.with_alpha(0.78)), fade_enter: true }) }) { mut v => v.text("n", "${i + 1}", v.style(words(34.0, HEAD, k.bone))) }
@@ -127,7 +169,8 @@ priv fn top(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.row("name", ui.Box { h: .Fixed { pt: head_high(if k.loud { 104.0 } else { 58.0 }) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 16.0, 0.0) }) { mut v => headline(mut v, "name", name, fitting(mut v, name, if k.loud { 104.0 } else { 58.0 }, room), .Fill, k.bone) }
     v.row("about", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 7.0, pad: side(20.0, 0.0, 16.0, 7.0) }) { mut v =>
         if away { spinner(mut v, "away", 10.0, if renewal.len() > 0 { k.glow } else { k.trouble }) }
-        label(mut v, "text", if away { if renewal.len() > 0 { renewal } else { "Not connected, trying again" } } else if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.count()} chats · ${x.agent.model}" } else { "${x.count()} chats" } } else { "" }, words(SMALL, PLAIN, if away && renewal.len() == 0 { k.trouble } else { k.faint }))
+        let groups = x.is_groups()
+        label(mut v, "text", if away { if renewal.len() > 0 { renewal } else { "Not connected, trying again" } } else if groups { "where agents talk with each other" } else if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.count()} chats · ${x.agent.model}" } else { "${x.count()} chats" } } else { "" }, words(SMALL, PLAIN, if away && renewal.len() == 0 { k.trouble } else { k.faint }))
     }
     begin(mut v, s, host, k)
 }
@@ -137,7 +180,9 @@ priv fn begin(mut v: ui.View<Msg>, s: State, host: u64, k: Ink) {
     let lost = s.desk.book.shelves[host].is_lost(s.desk.time) && s.renewal().len() == 0
     // From where it is set up this leads back to its chats.
     let arms = s.setup is .Some(x) && x.agent.len() > 0
-    let (text, m, keys): (str, Msg, str) = if lost { ("Start Hermes", .Reach { shelf: host }, "") } else if arms { ("Chats", .Setup { part: .None }, "") } else { ("New chat", .Begin, "Ctrl N") }
+    // A group is set up on a page of its own.
+    let groups = s.desk.book.groups() == .Some(host)
+    let (text, m, keys): (str, Msg, str) = if lost { ("Start Hermes", .Reach { shelf: host }, "") } else if arms { ("Chats", .Setup { part: .None }, "") } else { (if groups { "New group" } else { "New chat" }, .Begin, "Ctrl N") }
     if k.loud {
         v.row("begin", ui.Box { h: .Fixed { pt: 46.0 } }) { mut v =>
             v.row("new", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: side(21.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(if arms { k.side } else { k.red }), hover_bg: .Some(k.bone) }) }) { mut v =>
@@ -148,10 +193,10 @@ priv fn begin(mut v: ui.View<Msg>, s: State, host: u64, k: Ink) {
                 v.space()
                 if keys.len() > 0 { v.row("key", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: v.style(ui.Style { border: .Some(k.black.with_alpha(0.5)), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v => v.text("text", keys, v.style(words(10.4, MONO, k.black))) } }
             }
-            v.row("arms", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if arms { k.red } else { k.raised }), hover_bg: .Some(k.bone) }) }) { mut v =>
+            if !groups { v.row("arms", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if arms { k.red } else { k.raised }), hover_bg: .Some(k.bone) }) }) { mut v =>
                 v.on_click(.Setup { part: if arms { .Some(.Skills) } else { .None } })
                 v.text("text", "SETUP", v.style(ui.Style { hover_color: .Some(k.black), inherit_hover: true, ..words(29.0, HEAD, if arms { k.black } else { k.bone }) }))
-            }
+            } }
         }
         return
     }
@@ -164,6 +209,7 @@ priv fn begin(mut v: ui.View<Msg>, s: State, host: u64, k: Ink) {
             v.space()
             if keys.len() > 0 { keycap(mut v, "keys", keys, k) }
         }
+        if groups { return }
         v.rect("between", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) })
         v.row("arms", ui.Box { w: .Fixed { pt: 78.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if arms { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked) }) }) { mut v =>
             v.on_click(.Setup { part: if arms { .Some(.Skills) } else { .None } })
@@ -191,7 +237,7 @@ priv fn body(mut v: ui.View<Msg>, s: State, k: Ink) {
     let host = s.desk.host()
     if host >= b.shelves.len() { return }
     if !(b.shelves[host].reach is .Up) && !b.shelves[host].read { return away(mut v, b.shelves[host], host, k) }
-    if s.lines.len() == 0 { return v.text("none", "No chats yet", v.style(ui.Style { pad: side(20.0, 14.0, 20.0, 0.0), ..words(PLAINLY, PLAIN, k.faint) })) }
+    if s.lines.len() == 0 { return v.text("none", if b.at_groups() { "No groups yet" } else { "No chats yet" }, v.style(ui.Style { pad: side(20.0, 14.0, 20.0, 0.0), ..words(PLAINLY, PLAIN, k.faint) })) }
     let at = gliding(s.shelf, s.eased_shelf, v.spring("glide", s.eased_shelf, ui.motion.LEAD))
     v.list("list", ui.Box { h: .Fill }, at) { mut v =>
         for n in at.first..std.num.min(at.end, s.lines.len()) {
@@ -249,7 +295,7 @@ priv fn heading(mut v: ui.View<Msg>, n: u64, kind: hermes.Heading, text: str, co
 fn line_height(l: hermes.Line) -> f32 {
     match l {
         .Head { .. } => HEADING
-        .Row { shape, .. } => match shape { .Plain | .Busy => ROW, .Card => 112.0 }
+        .Row { shape, .. } => match shape { .Plain | .Busy => ROW, .Party => 47.0, .Card => 112.0 }
     }
 }
 
@@ -265,6 +311,7 @@ priv fn row(mut v: ui.View<Msg>, s: State, at: hermes.At, note: str, shape: herm
         v.on_click(.Look { who: s.desk.book.who(at) })
         if shape is .Card { return wish(mut v, s, at, c, note, on, k) }
         if on && !k.loud { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(if waits { k.bone } else { k.red }) }) }) }
+        if shape is .Party { return party(mut v, s, at, c, note, on, news, ink, soft, k) }
         if news && !on { placed(mut v, "news", 8.0, ROW / 2.0 - 2.5) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: side(20.0, 0.0, if on && k.loud { 24.0 } else { 16.0 }, 0.0) }) { mut v => title(mut v, s, at, c, a, note, on, news, ink, soft, k) }
         if on && k.loud { slanted_end(mut v, 14.0, ROW, k.side) }
@@ -288,6 +335,24 @@ priv fn title(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: h
             }
         }
     }
+}
+
+/// A group: what it is called, and who is in it. Whoever is at it is lit.
+priv fn party(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, note: str, on: bool, news: bool, ink: ui.Color, soft: ui.Color, k: Ink) {
+    let high = line_height(.Row { at, note: "", shape: .Party })
+    if news && !on { placed(mut v, "news", 8.0, 14.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }
+    v.col("inside", ui.Box { h: .Fill, justify: .Center, gap: 1.0, pad: side(20.0, 0.0, if on && k.loud { 24.0 } else { 16.0 }, 0.0) }) { mut v =>
+        v.row("line", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
+            label(mut v, "title", c.title, ui.Style { hover_color: .Some(if on && k.loud { ink } else { k.bright }), inherit_hover: true, ..words(PLAINLY, if on || news { STRONG } else { PLAIN }, ink) })
+            if s.has_draft(hermes.GROUPS, c.id) { v.text("draft", "Draft", v.style(words(TINY, MEDIUM, k.bone))) }
+            if c.doing is .Working { .. } { beat(mut v, "beat", if on && k.loud { ink } else { k.red }) }
+            v.text("note", note, v.style(words(SMALL, PLAIN, soft)))
+        }
+        v.row("who", ui.Box { h: .Fixed { pt: 17.0 }, align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            for x in c.seats { v.text("s-${x.id}", hermes.short_name(x.title), v.style(words(TINY, if x.stance is .Working | .Asking { STRONG } else { PLAIN }, if on && k.loud { ink } else { match x.stance { .Working => k.glow, .Asking => k.bone, _ => k.faint } }))) }
+        }
+    }
+    if on && k.loud { slanted_end(mut v, 20.0, high, k.side) }
 }
 
 /// A chat that wants leave for something, which can be given right here.
@@ -344,7 +409,9 @@ fn peek(mut v: ui.View<Msg>, s: State, k: Ink) {
         }) }) { mut v =>
             v.text_box("title", hermes.without_emoji(c.title), .Fill, .Hug, v.style(words(15.0, STRONG, k.bright)))
             if c.ask.len() > 0 && c.ask != c.title { said(mut v, "ask", "You", hermes.bare(c.ask), k.muted, k) }
-            if c.reply.len() > 0 { said(mut v, "reply", hermes.short_name(a.title), hermes.bare(c.reply), k.text, k) }
+            // In a group it is not always the same one.
+            let (who, reply): (str, str) = if a.name == hermes.GROUPS && (try c.reply.find(": ")).ok() is .Some(i) { (c.reply[0..i].clone(), c.reply[i + 2..c.reply.len()].clone()) } else { (hermes.short_name(a.title), c.reply.clone()) }
+            if reply.len() > 0 { said(mut v, "reply", who, hermes.bare(reply), k.text, k) }
             let facts: Vec<str> = Vec.new()
             if c.count > 0 { facts.push("${c.count} messages") }
             if c.model.len() > 0 { facts.push(c.model.clone()) }

@@ -27,7 +27,7 @@ priv struct Inquiry<P> { protocol: u64 = 1, id: u64 = 1, verb: str, params: P }
 priv struct Resolve { home: str }
 
 @derive(std.Json)
-priv struct Admit { profile_id: str, instance_id: str, purpose: str }
+priv struct Admit { profile_id: str, instance_id: str, purpose: str, @std.Json(omit_empty) scope: Option<str> }
 
 @derive(std.Json)
 priv struct Answer {
@@ -59,14 +59,21 @@ pub struct Pass { pub port: u16, pub ticket: str }
 pub fn knock(home: str, root: str) -> Door needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Shut } {
     let (place, e) = gateway_of(home, root)?
     let (host, port, path) = address(e.ws_url) ?? fail .Odd { why: "the gateway's address is not on this machine" }
-    Door { host, port, path, protocol: e.ws_protocol.clone(), ticket: "${e.ticket_protocol_prefix}${admitted(place, e, "interactive")?}" }
+    Door { host, port, path, protocol: e.ws_protocol.clone(), ticket: "${e.ticket_protocol_prefix}${admitted(place, e, "interactive", .None)?}" }
+}
+
+/// The same for a connection that may speak for every agent of the gateway in `root`.
+pub fn knock_for_all(root: str) -> Door needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Shut } {
+    let (place, e) = gateway_of(root, root)?
+    let (host, port, path) = address(e.ws_url) ?? fail .Odd { why: "the gateway's address is not on this machine" }
+    Door { host, port, path, protocol: e.ws_protocol.clone(), ticket: "${e.ticket_protocol_prefix}${admitted(place, e, "interactive", .Some("host"))?}" }
 }
 
 /// The same for a single request; `purpose` says what it is good for.
 pub fn pass_for(home: str, root: str, purpose: str) -> Pass needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Shut } {
     let (place, e) = gateway_of(home, root)?
     let (_, port, _) = address(e.ws_url) ?? fail .Odd { why: "the gateway's address is not on this machine" }
-    Pass { port, ticket: admitted(place, e, purpose)? }
+    Pass { port, ticket: admitted(place, e, purpose, .None)? }
 }
 
 /// The socket of the gateway that serves the agent in `home`, and what it says of itself.
@@ -86,8 +93,8 @@ priv fn gateway_of(home: str, root: str) -> (str, Endpoint) needs { std.sys.Fs, 
     fail .Absent
 }
 
-priv fn admitted(place: str, e: Endpoint, purpose: str) -> str needs { std.sys.Net, std.sys.Unix } fails { Shut } {
-    let t: Ticket = ask(place, "session-ticket", Admit { profile_id: e.profile_id.clone(), instance_id: e.instance_id.clone(), purpose: purpose.clone() })?
+priv fn admitted(place: str, e: Endpoint, purpose: str, scope: Option<str>) -> str needs { std.sys.Net, std.sys.Unix } fails { Shut } {
+    let t: Ticket = ask(place, "session-ticket", Admit { profile_id: e.profile_id.clone(), instance_id: e.instance_id.clone(), purpose: purpose.clone(), scope: scope.clone() })?
     if t.profile_id != e.profile_id || t.instance_id != e.instance_id { fail .Odd { why: "the ticket is for another agent" } }
     t.ticket
 }

@@ -493,6 +493,200 @@ test "an AppImage asks once whether it is to be among the programs" {
     assert s.file == "/home/me/.local/bin/khorne" && s.seated == .Some(true)
 }
 
+priv fn bids(mut s: State) -> Vec<hermes.Bid> { std.mem.take(mut s.bids) }
+
+test "what is said stands where the caret is, once it is understood" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.on(.Write { text: "Dear ,\nbye" })
+    s.on(.Place { at: 5, select: false })
+    s.on(.Speak { key: false })
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: false }] && s.is_dictated()
+    s.hear_herald(.Hearing { levels: [0.1, 0.8] })
+    s.hear_herald(.Words { text: "Ada" })
+    assert s.draft.text == "Dear ,\nbye" && s.composing.text == "Ada" && s.voice.levels.len() == 2
+    // Whoever clicks somewhere does not lose it, nor is it there twice.
+    s.on(.Focus { on: false })
+    s.on(.Speak { key: false })
+    assert bids(mut s) == [hermes.Bid.Enough] && s.composing.text == "Ada"
+    let _ = s.desk.take_requests()
+    s.hear_herald(.Writing)
+    s.on(.Speak { key: false })
+    s.on(.Submit)
+    assert bids(mut s).len() == 0 && s.desk.take_requests().len() == 0
+    s.hear_herald(.Heard { text: "Ada" })
+    assert s.draft.text == "Dear Ada,\nbye" && s.composing.text == "" && s.voice.now is .Idle
+}
+
+test "what is said belongs to the chat it was said in" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.on(.Write { text: "One" })
+    s.on(.Speak { key: false })
+    s.hear_herald(.Words { text: "two" })
+    s.on(.Look { who: of("b") })
+    assert !s.is_dictated() && s.is_heard() && s.draft.text == ""
+    s.hear_herald(.Words { text: "two three" })
+    s.hear_herald(.Heard { text: "Two three." })
+    assert s.draft.text == "" && s.has_draft("default", "a")
+    s.on(.Look { who: of("a") })
+    assert s.draft.text == "One Two three."
+}
+
+test "Escape takes back what is being said, and lets the agent go on" {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Look { who: of("a") })
+    s.on(.Speak { key: false })
+    s.hear_herald(.Words { text: "never mind" })
+    let _ = bids(mut s)
+    s.on(.Stop)
+    assert bids(mut s) == [hermes.Bid.Hush] && s.composing.text == "" && s.draft.text == ""
+    // What still comes is of no use anymore.
+    s.hear_herald(.Heard { text: "Never mind." })
+    s.hear_herald(.Broken { why: "Nothing" })
+    assert s.draft.text == "" && s.desk.notice == ""
+    s.on(.Speak { key: false })
+    s.hear_herald(.Broken { why: "The microphone cannot be used" })
+    assert s.voice.now is .Idle && s.desk.notice == "The microphone cannot be used"
+}
+
+test "a message is read, and silenced by the same button" {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Look { who: of("a") })
+    s.on(.Aloud { key: "e1", text: "It is **done**.\n\n```\nls\n```" })
+    assert bids(mut s) == [hermes.Bid.Read { home: "/h", text: "It is done.\nHere is some code." }, hermes.Bid.End] && s.is_read("e1") && !s.is_read("e2")
+    s.on(.Aloud { key: "e1", text: "It is done." })
+    assert bids(mut s) == [hermes.Bid.Hush] && !s.is_read("e1")
+    s.on(.Aloud { key: "e2", text: "One" })
+    let _ = bids(mut s)
+    s.on(.Aloud { key: "e3", text: "Two" })
+    assert bids(mut s) == [hermes.Bid.Hush, hermes.Bid.Read { home: "/h", text: "Two." }, hermes.Bid.End] && s.is_read("e3")
+    s.hear_herald(.Silent)
+    assert s.voice.now is .Idle
+    s.on(.Aloud { key: "e4", text: "  " })
+    assert bids(mut s).len() == 0 && s.toast.len() > 0
+}
+
+/// Something that happens in the open chat.
+priv fn State.step(mut s: State, x: hermes.Step) {
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Turn { chat: "a", generation: 1, step: x.clone() }] })
+    s.arrange()
+}
+
+test "whoever talks hears the answer while it is written, and is listened to again" {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Look { who: of("a") })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items: [.User { text: "Before", at: 1 }, .Agent { text: "Something from before." }], attached: true })] })
+    s.arrange()
+    s.on(.Talk)
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }] && s.voice.talk.is_some()
+    // Nothing was said: it goes on listening.
+    s.hear_herald(.Writing)
+    s.hear_herald(.Heard { text: "" })
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }]
+    s.hear_herald(.Heard { text: "What is new?" })
+    let sent = [r.clone() for r in s.desk.take_requests()]
+    assert sent.any(|r| r is .Tell { order: .Say { text, spoken, .. }, .. } && text == "What is new?" && spoken)
+    s.step(.Started)
+    s.step(.More { text: "I look at it. The log" })
+    assert bids(mut s) == [hermes.Bid.Read { home: "/h", text: "I look at it.\n" }] && s.voice.now is .Reading
+    s.step(.More { text: " has grown.\n\nNothing" })
+    assert bids(mut s) == [hermes.Bid.More { text: "The log has grown.\n" }]
+    // All of it was read before the rest comes.
+    s.hear_herald(.Silent)
+    assert bids(mut s).len() == 0 && s.voice.talk.is_some()
+    s.step(.More { text: " else." })
+    s.step(.Said { text: "I look at it. The log has grown.\n\nNothing else." })
+    s.step(.Ended { text: "", trouble: .None })
+    assert bids(mut s) == [hermes.Bid.Read { home: "/h", text: "Nothing else.\n" }, hermes.Bid.End]
+    s.hear_herald(.Silent)
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }] && s.voice.now is .Listening
+    s.hear_herald(.Heard { text: "Stop." })
+    assert s.voice.talk.is_none() && bids(mut s) == [hermes.Bid.Hush] && s.desk.take_requests().len() == 0
+}
+
+/// A conversation in which something was said just now. `items` are those of the chat before that.
+priv fn asked_aloud() -> State {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Look { who: of("a") })
+    s.read_anew([], false)
+    s.on(.Talk)
+    s.hear_herald(.Heard { text: "What is new?" })
+    s.arrange()
+    let _ = bids(mut s)
+    s
+}
+
+/// The open chat is read again, as after a connection was lost: what was there before, and then `more`.
+priv fn State.read_anew(mut s: State, more: [hermes.Item], running: bool) {
+    let items: Vec<hermes.Item> = [.User { text: "Before", at: 1 }, .Agent { text: "Something from before." }]
+    for i in more { items.push(i.clone()) }
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items, attached: true, running })] })
+    s.arrange()
+}
+
+test "an answer is read although the chat was read anew before it had begun" {
+    let s = asked_aloud()
+    s.read_anew([.User { text: "What is new?", at: 2 }], false)
+    assert bids(mut s).len() == 0 && s.voice.now is .Idle && s.voice.talk.is_some()
+    s.step(.Started)
+    s.step(.More { text: "All is well. And" })
+    // Only that, and nothing from before.
+    assert bids(mut s) == [hermes.Bid.Read { home: "/h", text: "All is well.\n" }]
+    // And again in the middle of it: what was read is not read once more.
+    s.read_anew([.User { text: "What is new?", at: 2 }, .Agent { text: "All is well.\nAnd warm. It" }], true)
+    assert bids(mut s) == [hermes.Bid.More { text: "And warm.\n" }]
+    s.read_anew([.User { text: "What is new?", at: 2 }, .Agent { text: "All is well. And warm. It rains." }], false)
+    assert bids(mut s) == [hermes.Bid.More { text: "It rains.\n" }, hermes.Bid.End]
+    s.hear_herald(.Silent)
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }]
+}
+
+test "an answer that came as a whole is read as a whole" {
+    let s = asked_aloud()
+    s.read_anew([.User { text: "What is new?", at: 2 }, .Agent { text: "Nothing at all." }], false)
+    assert bids(mut s) == [hermes.Bid.Read { home: "/h", text: "Nothing at all.\n" }, hermes.Bid.End]
+}
+
+test "whoever gets no answer is listened to again" {
+    // It could not be sent.
+    let s = asked_aloud()
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Problem { chat: "a", text: "Not sent: it is busy" }] })
+    s.arrange()
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }]
+    // It has done something, and has nothing to say about it.
+    let s = asked_aloud()
+    s.step(.Started)
+    s.step(.Ended { text: "", trouble: .None })
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }]
+    // Nothing comes of it at all.
+    let s = asked_aloud()
+    s.read_anew([.User { text: "What is new?", at: 2 }], false)
+    s.desk.time += 10
+    s.arrange()
+    assert bids(mut s).len() == 0
+    s.desk.time += 30
+    s.arrange()
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }]
+}
+
+test "whoever goes away does not talk anymore, and nothing is read twice" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.on(.Talk)
+    s.hear_herald(.Heard { text: "Go on" })
+    s.step(.Started)
+    s.step(.More { text: "One. Two" })
+    let _ = bids(mut s)
+    s.on(.BreakIn)
+    assert bids(mut s) == [hermes.Bid.Hush, hermes.Bid.Listen { home: "/h", free: true }]
+    s.step(.More { text: " three. Four" })
+    assert bids(mut s).len() == 0
+    s.on(.Look { who: of("b") })
+    s.arrange()
+    assert s.voice.talk.is_none() && bids(mut s) == [hermes.Bid.Hush]
+}
+
 test "what an input method puts together is no part of the text before it is done" {
     let s = state_with([some_chat("a", 200), some_chat("b", 100)])
     s.on(.Look { who: of("a") })
@@ -578,7 +772,7 @@ test "what one agent has used is asked of all, and the same is looked at when so
     s.on(.Setup { part: .Some(.Usage) })
     s.arrange()
     let names = [q.0.clone() for q in quests(mut s) if q.1 == .Usage { days: 30 }]
-    assert names == [x.agent.name.clone() for x in s.desk.book.shelves] && names.len() == 3
+    assert names == ["default", "forge", "scribe"]
     s.on(.Deed { deed: .Period { days: 7 } })
     s.on(.Deed { deed: .Count { what: .Cost } })
     s.arrange()
@@ -683,4 +877,42 @@ test "what is about Hermes itself is asked of its first agent" {
     s.on(.Setup { part: .Some(.Updates) })
     s.hear_squire(broke)
     assert s.desk.notice == ""
+}
+
+priv fn widely(t: str, bold: bool) -> f32 { t.len().to_f32() * if bold { 8.0 } else { 7.0 } }
+
+/// What stands below a message when there is that much room for it.
+priv fn below(all: Vec<Lever>, room: f32) -> str {
+    let (some, how) = fitted_levers(all, room, |t, bold| widely(t, bold))
+    "$how: ${std.text.join([x.key.clone() for x in some], " ")}".replace("Wordy.", "")
+}
+
+priv fn long(all: Vec<Lever>, how: Wordy) -> f32 { levers_wide(all, how, |t, bold| widely(t, bold)) }
+
+test "what is said below a message is said whole, or not at all" {
+    let s = State { desk: hermes.demo("chat"), w: 1200.0, h: 800.0, seated: .Some(true) }
+    let all = s.levers(0)
+    let some = [x.clone() for x in all if x.key != "folder"]
+    assert below(all, 2000.0) == "All: attach speak talk model effort folder"
+    // Where it works is said above the chat as well.
+    assert below(all, long(all, .All) - 1.0) == "All: attach speak talk model effort"
+    assert below(all, long(some, .All) - 1.0) == "Less: attach speak talk model effort"
+    assert below(all, long(some, .Less) - 1.0) == "Least: attach speak talk model effort"
+    for how in [Wordy.All, .Less, .Least] { for x in some {
+        let (word, value) = x.says(how)
+        assert word.len() + value.len() > 0 || x.icon.is_some()
+    } }
+    assert long(some, .All) > long(some, .Less) && long(some, .Less) > long(some, .Least)
+}
+
+test "whatever covers the whole window takes the keys" {
+    let s = State { desk: hermes.demo("chat"), w: 560.0, h: 700.0, seated: .Some(true) }
+    s.arrange()
+    assert !s.is_covered() && s.field_id(.Writer) == s.writer_id()
+    s.on(.Show { path: "/home/me/report.md", diff: "" })
+    s.arrange()
+    assert s.is_covered() && s.field_id(.Writer) == body_id() && s.field_at(body_id()) == .Some(.Writer)
+    s.w = 1400.0
+    s.arrange()
+    assert !s.is_covered() && s.field_id(.Writer) == s.writer_id() && s.field_at(body_id()).is_none()
 }

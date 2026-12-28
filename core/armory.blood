@@ -173,6 +173,12 @@ pub struct Rules {
     pub asks_to_remember: bool = false
     /// What Hermes keeps before it is updated: `off`, `quick` or `full`. It is the same for all agents.
     pub saves: str = "quick"
+    /// Who writes down what is said to it, empty for whoever there is; in which language, empty for any; whether that is done
+    /// while somebody speaks; and who speaks for it.
+    pub hears: str = ""
+    pub tongue: str = "en"
+    pub streams: bool = false
+    pub speaks: str = ""
 }
 
 /// Something the agent would like to remember, and is not sure whether it may.
@@ -761,11 +767,13 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
 
         .Rules => {
             let (a, s, k, m) = (part_of(j, "approvals")?, part_of(j, "security")?, part_of(j, "checkpoints")?, part_of(j, "memory")?)
+            let (ears, mouth) = (part_of(j, "stt")?, part_of(j, "tts")?)
             // It was once a switch.
             let saves = if part_of(j, "updates")?.opt_field("pre_update_backup")? is .Some(v) { match v.kind()? { .Str => v.as_str()?.lower(), .Bool => if v.as_bool()? { "full" } else { "off" }, _ => "quick" } } else { "quick" }
             .Rules(Rules {
                 asks: a.str_or("mode", "manual")?, patience: a.u64_or("timeout", 300)?, allowed: strings_of(j, "command_allowlist")?, hides_secrets: s.bool_or("redact_secrets", true)?, goes_home: s.bool_or("allow_private_urls", false)?
                 keeps_copies: k.bool_or("enabled", false)?, remembers: m.bool_or("memory_enabled", true)?, knows_you: m.bool_or("user_profile_enabled", true)?, asks_to_remember: m.bool_or("write_approval", false)?, saves
+                hears: ears.str_or("provider", "")?, tongue: ears.str_or("language", "en")?, streams: ears.bool_or("streaming", false)?, speaks: mouth.str_or("provider", "")?
             })
         }
         .Memory => .Memory { work: Vec.new(), you: Vec.new(), wishes: all_of<Wishful>(j, "items") { x => {

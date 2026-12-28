@@ -17,6 +17,11 @@
 ///     3500 says 1200 The photos …    is said within 1200 ms; \n begins a new line
 ///     4800 ended
 ///     5000 works forge chat-102 3    for 3 seconds already; also waits and rests
+///     5200 seat forge works Terminal how somebody in the open group is, and with what; also next, done and idle
+///     5400 tells forge The letter …  somebody in it has said that; also uses, with a tool, and wants, with a command
+///     5600 hears 1800 And how long … somebody says that within 1800 ms, and it is written along
+///     7500 heard And how long …      and this is what was understood
+///     7800 reads 4000                what an agent has said can be heard for that long
 ///     9000 cut                       the end
 ///
 /// Whatever an agent is set up with goes well, at once; a new agent is there within a second.
@@ -28,6 +33,9 @@ struct Cue { at: u64, what: str, with: str }
 
 /// A text that comes bit by bit.
 struct Flow { from: u64, over: u64, text: str, done: u64 = 0, typed: bool, agent: str = "", chat: str = "", generation: u64 = 0 }
+
+/// Something that can be heard for a while: somebody who says `text`, or an agent.
+struct Sounding { from: u64, over: u64, text: str, levels: u64 = 0 }
 
 /// Where the pointer is on its way.
 @derive(std.Copy)
@@ -75,6 +83,9 @@ priv fn key_of(name: str) -> Option<(ui.KeyIn, ui.Mods)> {
         "Tab" => .Tab
         "Up" => .Up
         "Down" => .Down
+        "Left" => .Left
+        "Right" => .Right
+        "Space" => .Space
         "Backspace" => .Backspace
         _ => { if last.len() != 1 { return .None }; .Char { ch: last.lower().byte(0).to_u32() } }
     }
@@ -126,6 +137,8 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
     let hand = (w / 2.0, h + 40.0)
     let path: Option<Path> = .None
     let key: u64 = 0
+    let sound: Option<Sounding> = .None
+    let tongue = (s.voice.now, 0u64)
     let size = sh.pixel_size()
     let n = size.w.to_u64() * size.h.to_u64() * 4
     let pixels = std.buf.filled<u8>(n, 0u8)
@@ -181,6 +194,17 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
                     let doing: hermes.Doing = if c.what == "works" { .Working { since } } else if c.what == "waits" { .Waiting { since } } else { .Idle }
                     if s.desk.book.shelf(a) is .Some(i) { s.desk.hear(hermes.Heard { agent: a, events: [.Doings([(x.id.clone(), if x.id == chat { doing } else { x.doing }) for x in s.desk.book.shelves[i].chats])] }) }
                 }
+                "seat" => {
+                    let (how, tool) = split(rest)
+                    s.desk.demo_table(how, a, tool)
+                }
+                "tells" | "uses" | "wants" => s.desk.demo_table(c.what, a, rest)
+                "hears" => sound = .Some(Sounding { from: t, over: number(a), text: rest })
+                "reads" => sound = .Some(Sounding { from: t, over: number(a), text: "" })
+                "heard" => {
+                    s.hear_herald(.Writing)
+                    s.hear_herald(.Heard { text: c.with.clone() })
+                }
                 "look" => s.look = if a == "loud" { .Loud } else { .Quiet }
                 "settings" => s.settings = !s.settings
                 _ => {}
@@ -204,6 +228,22 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
             }
         }
         flows.retain(|f| f.done < f.text.len())
+        if std.mem.take(mut sound) is .Some(x) {
+            let due = (t - x.from) * hermes.LEVELS / 1000
+            let levels = [loudness(i) for i in x.levels..due]
+            if x.text.len() > 0 {
+                s.hear_herald(.Hearing { levels })
+                // It is understood word by word.
+                let words = [w.clone() for w in x.text.split(" ")]
+                let n = std.num.min(words.len() * (t - x.from) / std.num.max(x.over, 1), words.len())
+                s.hear_herald(.Words { text: std.text.join([w.clone() for w in words[0..n]], " ") })
+            } else { s.hear_herald(.Reading { levels }) }
+            if t < x.from + x.over { sound = .Some(Sounding { levels: due, ..x }) } else if x.text.len() == 0 { s.hear_herald(.Silent) }
+        }
+        // There is nobody who listens or speaks, and the time that is shown is that of the film.
+        s.bids.clear()
+        if s.voice.now != tongue.0 { tongue = (s.voice.now, t) }
+        s.voice.since = std.sync.wait_clock_ns() - (t - tongue.1) * 1_000_000
         if path is .Some(p) {
             let part = if p.over == 0 { 1.0 } else { std.num.min((t - p.at).to_f32() / p.over.to_f32(), 1.0) }
             // It sets out quickly and comes to rest slowly, as a hand does.
@@ -214,14 +254,21 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
             feed(mut s, mut view, .Move { x: hand.0, y: hand.1 })
         }
         feed(mut s, mut view, .Tick { now_ns: (frame + 1) * 1_000_000_000 / RATE })
-        for x in move s.desk.take_requests() { if x is .Tell { order: .Begin { key: k, .. }, .. } { key = k } }
+        for x in move s.desk.take_requests() { if x is .Tell { order, .. } { match order {
+            .Begin { key: k, .. } => key = k
+            // In a group that is all it takes; elsewhere the script says what comes of it.
+            .Say { text, .. } if s.in_group() => s.desk.demo_table("you", "", text)
+            .Settle { .. } | .Approve { .. } if s.in_group() => if s.desk.thread is .Some(y) && y.circle is .Some(c) && c.seats.find_index(|z| z.stance is .Asking) is .Some(i) { let who = c.seats[i].id.clone(); s.desk.demo_table("allowed", who, "") }
+            _ => {}
+        } } }
         for q in std.mem.take(mut s.quests) { asked.push((t + patience(q.chore), q.clone())) }
         let due = [q.1.clone() for q in asked if q.0 <= t]
         asked.retain(|q| q.0 > t)
         for q in due { s.granted(q) }
         // There is one file, and a few things that were said.
         for e in move s.bench.take_errands() { match e {
-            .Read { path } => s.bench.hear(.Read(hermes.Doc { path: path.clone(), kind: .Markdown, lang: "", text: REPORT, size: 700, modified: 1 }))
+            .Read { path } => if s.library.open { show_made(mut s, mut sh, path) } else { s.bench.hear(.Read(hermes.Doc { path: path.clone(), kind: .Markdown, lang: "", text: REPORT, size: 700, modified: 1 })) }
+            .Glance { path, high, .. } => glance_made(mut s, mut sh, path, high)
             .Sift { query, .. } => s.hear_hits(query, hermes.demo_said(query))
             _ => {}
         } }

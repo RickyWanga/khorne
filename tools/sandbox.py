@@ -9,11 +9,14 @@
 
 It shares nothing with your own Hermes: it has its own HOME and HERMES_HOME, an empty environment
 and a model on this machine that answers from a script (see `reply`). Nothing leaves the computer.
-Only its code is yours, so an update that is asked for in here is made up as well (see `GUARD`). It has a `hermes`
+It hears and speaks as robots do (see `robot_voice.py`): Scribe understands while one speaks, Hermes only for show, and Forge
+once one is done. Only its code is yours, so an update that is asked for in here is made up as well (see `GUARD`). It has a `hermes`
 command of its own, build/sandbox/.local/bin/hermes, which reaches nothing but the sandbox (see `COMMAND`).
 """
+import base64
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -23,12 +26,16 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import robot_voice
+
 ROOT = Path(__file__).resolve().parent.parent
-BOX = ROOT / "build" / "sandbox"
+# With KHORNE_BOX=sandbox-2 there is another one beside the first.
+BOX = ROOT / "build" / os.environ.get("KHORNE_BOX", "sandbox")
 HOME = BOX / ".hermes"
 REAL = Path(os.environ.get("HERMES_REAL_HOME", Path.home() / ".hermes"))
 AGENTS = {"": (0xB0, 0x12, 0x2A), "scribe": (0xC9, 0x9A, 0x3C), "forge": (0x4A, 0x6C, 0x8C)}
@@ -148,12 +155,32 @@ def make(name, done):
     return ["I'll measure first.", "Now the report.", "One more disk to check."][min(done, 2)] if done != 2 else "", steps[{0: 0, 1: 1, 3: 2}.get(done, 1)]
 
 
+# What each says in a group when nothing else is asked for. Forge has a question for Hermes, who has spoken before, so they go
+# round once more.
+SAYS = {"hermes": "The cellar: it is dry, and the boxes are down there already.",
+        "scribe": "I would number the boxes, and keep the list in **one place**.\n\n1. What is in it\n2. Where it stands", "forge": "I can print labels with the numbers on them, ten on a page. @hermes, which of them go first?"}
+
+
+def in_a_group(asked):
+    """What somebody in a group is asked: (words, or None when only the others have spoken; whether one of them has asked them; who it is)."""
+    who = re.search(r"You are @([\w-]+)", asked)[1]
+    lines = [line.strip() for line in asked.split("Rules for this Discussion:")[0].split("\n") if line.startswith("  ")]
+    mine = [line.partition("User (user): ")[2] for line in lines if line.startswith("User (user): ")]
+    return mine[-1] if mine else None, any(f"@{who}" in line for line in lines if not line.startswith("User (user): ")), who
+
+
 def reply(messages):
     """What the model says to the last thing it was told: (text, tool calls)."""
     last = messages[-1] if messages else {}
     asked = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "") or ""
     if isinstance(asked, list):
         asked = " ".join(p.get("text", "") for p in asked if isinstance(p, dict))
+    says = ANSWER
+    if asked.startswith("[Discussion: "):
+        asked, called, who = in_a_group(asked)
+        if asked is None:
+            return "Those with the photos. They must not get damp." if called else "(pass)", []
+        says = SAYS.get(who, ANSWER)
     if "show" in asked:
         if last.get("role") == "tool":
             return "There it is, on the right.", []
@@ -175,7 +202,7 @@ def reply(messages):
         return "Let me look.", [("terminal", {"command": "echo one"}), ("terminal", {"command": "echo two"})]
     if "fail" in asked:
         return None, []
-    return ANSWER, []
+    return says, []
 
 
 class Model(BaseHTTPRequestHandler):
@@ -227,18 +254,30 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def picture(path, color):
-    """A 160 by 160 PNG: a disc in `color` on black."""
+def listen(ws):
+    """A service that understands while somebody speaks, as ElevenLabs offers one."""
+    heard, told = bytearray(), 0.0
+    for m in ws:
+        m = json.loads(m)
+        heard += base64.b64decode(m["audio_base_64"])
+        if m["commit"] or time.time() - told > 0.25:
+            told = time.time()
+            text = robot_voice.written(robot_voice.letters(bytes(heard)))
+            ws.send(json.dumps({"message_type": "committed_transcript" if m["commit"] else "partial_transcript", "text": text}))
+
+
+def picture(path, color, w=160, h=160):
+    """A PNG: a disc in `color` on black."""
     rows = b""
-    for y in range(160):
+    for y in range(h):
         rows += b"\0"
-        for x in range(160):
-            d = ((x - 79.5) ** 2 + (y - 79.5) ** 2) ** 0.5
-            k = max(0.25, 1.0 - d / 110)
+        for x in range(w):
+            d = ((x - w / 2) ** 2 + (y - h / 2) ** 2) ** 0.5
+            k = max(0.25, 1.0 - d / (min(w, h) * 0.7))
             rows += bytes([*(int(c * k) for c in color), 255])
     chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 160, 160, 8, 6, 0, 0, 0))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
@@ -326,7 +365,7 @@ os.kill(int((HERE.parent / "pid").read_text()), signal.SIGHUP)
 # What khorne runs when it wants something that is no request, such as a backup. A gateway is only ever started by this script:
 # one that Hermes starts itself may do without what is in its environment here, and so without the guard.
 COMMAND = """#!/bin/sh
-if [ "$1 $2" = "gateway ensure" ]; then exec {python} {script} ensure; fi
+if [ "$1 $2" = "gateway ensure" ]; then exec env KHORNE_BOX={box} {python} {script} ensure; fi
 exec env -i {env} {hermes} -m hermes_cli.main "$@"
 """
 
@@ -365,6 +404,49 @@ def remember():
         db.close()
 
 
+PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>endobj\n" \
+      b"4 0 obj<</Length 88>>stream\nBT /F 42 Tf 60 740 Td (An offer) Tj 0 -60 Td /F 20 Tf (for a heat pump, and its costs) Tj ET\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
+
+# What the agents have made so far: agent, how many hours ago, in which chat, and what: files, pages of the web, and one that is gone.
+MADE = [
+    ("", 52, "An offer for the cellar", ["offer.pdf", "letter.docx", "was-here.png", ("https://pumps.example/quiet-ones", "Quiet ones"), ("https://pumps.example/loud-ones", ""), ("https://www.council.example/what-one-may", "What one may")]),
+    ("scribe", 53, "A cover, and something to hear", ["cover.png", "banner.png", "chapter.md", "chapter.wav"]),
+    ("forge", 54, "Sort the old scripts", ["sort.py", "count.py", "clean.sh", "rename.py", "found.csv"]),
+]
+
+
+def fill_library():
+    """Makes these things, and has their chats tell of them."""
+    made = BOX / "made"
+    made.mkdir()
+    picture(made / "cover.png", (0xC9, 0x9A, 0x3C), 240, 340)
+    picture(made / "banner.png", (0x3C, 0x8A, 0xA9), 420, 160)
+    (made / "chapter.md").write_text("# The gate\n\nIt had been painted green once, by somebody who then went to sea.\n\n## In the morning\n\n- the gate was open\n- the hens knew\n")
+    robot_voice.save(made / "chapter.wav", "the gate was open")
+    for name in ("sort.py", "count.py", "rename.py"):
+        (made / name).write_text(CHECK)
+    (made / "clean.sh").write_text("#!/bin/sh\n# Takes away what nobody needs.\nfind . -name '*.bak' -delete\n")
+    (made / "found.csv").write_text("name,lines,used\nsort.py,40,yes\ncount.py,12,no\nrename.py,33,yes\n")
+    (made / "offer.pdf").write_bytes(PDF)
+    with zipfile.ZipFile(made / "letter.docx", "w") as z:
+        z.writestr("word/document.xml", "<w:document><w:p><w:t>Dear neighbours,</w:t></w:p><w:p><w:t>from Monday on there will be a hole in the street.</w:t></w:p></w:document>")
+    for name, hours, title, things in MADE:
+        db = sqlite3.connect((HOME / "profiles" / name if name else HOME) / "state.db", timeout=20)
+        at, ident = time.time() - hours * 3600, f"made-{name or 'default'}"
+        db.execute("insert into sessions (id, source, model, started_at, last_activity_at, message_count, title, cwd, profile_name) values (?,?,?,?,?,?,?,?,?)", (ident, "cli", "made-up-1", at - 600, at, len(things) + 1, title, str(made), name or "default"))
+        say = lambda role, text, calls=None: db.execute("insert into messages (session_id, role, content, tool_calls, timestamp) values (?,?,?,?,?)", (ident, role, text, calls and json.dumps(calls), at))
+        say("user", title + ", please")
+        for i, x in enumerate(things):
+            if isinstance(x, tuple):
+                say("assistant", f"There is [{x[1]}]({x[0]})." if x[1] else f"And {x[0]} as well.")
+            elif x.endswith((".png", ".wav")):
+                say("assistant", f"Here it is.\n\nMEDIA:{made}/{x}")
+            else:
+                say("assistant", "", [{"id": f"c{i}", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": x, "content": "…"})}}])
+        db.commit()
+        db.close()
+
+
 def python():
     """The interpreter Hermes installed for itself. Its `hermes` command refuses a home it does not know."""
     found = sorted(REAL.glob("installs/*/environments/*/venv/bin/python"), key=lambda p: p.parent.parent.stat().st_mtime)
@@ -383,9 +465,12 @@ def lend_libraries():
         facts.write_text(facts.read_text().replace(str(was), str(to)))
 
 
+VOICE = f"{shlex.quote(sys.executable)} {shlex.quote(str(ROOT / 'tools' / 'robot_voice.py'))}"
+
+
 def environment():
     return {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TZ": os.environ.get("TZ", "Europe/Rome"), "HOME": str(BOX),
-            "HERMES_HOME": str(HOME), "HERMES_DISABLE_LAZY_INSTALLS": "1", "OPENAI_API_KEY": "made-up", "TERMINAL_ENV": "local",
+            "HERMES_HOME": str(HOME), "HERMES_DISABLE_LAZY_INSTALLS": "1", "HERMES_LOCAL_STT_COMMAND": f"{VOICE} ear {{input_path}} {{output_dir}}/said.txt", "OPENAI_API_KEY": "made-up", "TERMINAL_ENV": "local",
             "PYTHONPATH": f"{BOX / 'guard'}:{REAL / 'hermes-agent'}", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
@@ -393,6 +478,12 @@ def serve():
     model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{model.server_port}/v1"
+    from websockets.sync.server import serve as serve_ws
+    ears = serve_ws(listen, "127.0.0.1", 0)
+    threading.Thread(target=ears.serve_forever, daemon=True).start()
+    hears = {"": {"provider": "local_command"}, "scribe": {"provider": "elevenlabs", "streaming": True, "elevenlabs": {"base_url": f"http://127.0.0.1:{ears.socket.getsockname()[1]}/v1"}},
+             "forge": {"provider": "robot", "providers": {"robot": {"type": "command", "command": f"{VOICE} ear {{input_path}} {{output_path}}"}}}}
+    speaks = {"provider": "robot", "providers": {"robot": {"type": "command", "format": "wav", "command": f"{VOICE} mouth {{input_path}} {{output_path}}"}}}
     (BOX / "junk").mkdir(parents=True, exist_ok=True)
     (BOX / "work").mkdir(parents=True, exist_ok=True)
     for name, color in AGENTS.items():
@@ -401,7 +492,10 @@ def serve():
         (home / "config.yaml").write_text(
             f"model:\n  default: made-up-1\n  provider: custom\n  base_url: {url}\n"
             "approvals:\n  mode: manual\n  timeout: 120\nstreaming:\n  enabled: true\n"
-            "auxiliary:\n  title_generation:\n    enabled: false\n")
+            "auxiliary:\n  title_generation:\n    enabled: false\n"
+            # What is written in JSON is YAML as well.
+            f"stt: {json.dumps(hears[name])}\ntts: {json.dumps(speaks)}\n")
+        (home / ".env").write_text("ELEVENLABS_API_KEY=made-up\n")
         picture(home / "assets" / "avatar.png", color)
         (home / "memories").mkdir(exist_ok=True)
         (home / "memories" / "MEMORY.md").write_text("The attic is cold in winter.\n§\nThe build needs --jobs 2 here.")
@@ -419,7 +513,7 @@ def serve():
     lend_libraries()
     command = BOX / ".local" / "bin" / "hermes"
     command.parent.mkdir(parents=True, exist_ok=True)
-    command.write_text(COMMAND.format(python=shlex.quote(sys.executable), script=shlex.quote(str(Path(__file__).resolve())), hermes=shlex.quote(python()), env=" ".join(shlex.quote(f"{k}={v}") for k, v in environment().items())))
+    command.write_text(COMMAND.format(box=shlex.quote(BOX.name), python=shlex.quote(sys.executable), script=shlex.quote(str(Path(__file__).resolve())), hermes=shlex.quote(python()), env=" ".join(shlex.quote(f"{k}={v}") for k, v in environment().items())))
     command.chmod(0o755)
     launch = lambda: subprocess.Popen([python(), "-m", "hermes_cli.main", "gateway", "run", "--quiet"], env=environment(), cwd=BOX, start_new_session=True,
                                       stdin=subprocess.DEVNULL, stdout=open(BOX / "gateway.log", "ab"), stderr=subprocess.STDOUT)
@@ -452,7 +546,7 @@ def end(gateway):
 
 def bounce():
     was = (HOME / "gateway.pid").read_text() if (HOME / "gateway.pid").exists() else ""
-    os.kill(int((BOX / "pid").read_text()), signal.SIGHUP)
+    os.kill(keeper(), signal.SIGHUP)
     for _ in range(300):
         time.sleep(0.2)
         if (HOME / "gateway.pid").exists() and (HOME / "gateway.pid").read_text() != was and (HOME / "gateway.sock").exists():
@@ -467,9 +561,17 @@ def ensure():
         bounce()
 
 
+def keeper():
+    """The process that runs the sandbox. After the computer was restarted its number may be somebody else's."""
+    pid = int((BOX / "pid").read_text())
+    if b"sandbox.py" not in (command := Path(f"/proc/{pid}/cmdline").read_bytes()) or b"serve" not in command.split(b"\0"):
+        raise ProcessLookupError(f"{pid} is not the sandbox")
+    return pid
+
+
 def stop():
     try:
-        pid = int((BOX / "pid").read_text())
+        pid = keeper()
         os.kill(pid, signal.SIGTERM)
         # Until it is gone it goes on writing.
         for _ in range(100):
@@ -489,7 +591,7 @@ def stop():
         pass
     # Only what this script made: never follow the variable anywhere else.
     for _ in range(20):
-        if BOX.exists() and BOX.parent == ROOT / "build":
+        if BOX.exists() and BOX.parent == ROOT / "build" and BOX.name.startswith("sandbox"):
             shutil.rmtree(BOX, ignore_errors=True)
             time.sleep(0.1)
 
@@ -505,6 +607,7 @@ def start():
         if all((HOME / place / "state.db").exists() for place in (".", *(f"profiles/{a}" for a in AGENTS if a))) and ((HOME / "gateway.sock").exists() or (HOME / "gateway.sock.path").exists()):
             time.sleep(1)
             remember()
+            fill_library()
             print(f"ready after {time.time() - began:.1f} s: HERMES_HOME={HOME}")
             return
         if child.poll() is not None:

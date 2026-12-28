@@ -1,0 +1,460 @@
+/// Listens to whoever uses khorne, and reads aloud what agents say. Hermes does the understanding and the speaking, with what
+/// each agent has for that: a stream takes what the microphone hears and says what it understood so far, another one takes an
+/// answer and gives back sound. Where there is no stream it is done with one request in the end.
+///
+/// It is one task, which does one thing at a time: whoever speaks does not listen.
+namespace hermes
+
+/// The microphone and the loudspeaker, as the window's toolkit has them. Nothing of it waits.
+pub shareable service Sound {
+    /// `ear` says which of the two. It takes a moment; see `state`.
+    fn open(ear: bool, rate: u64)
+    /// 0 when it is not in use, 1 while it opens, 2 when it works, and 3 when it is broken.
+    fn state(ear: bool) -> u64
+    fn why(ear: bool) -> str
+    /// Adds what was heard since the last time.
+    fn take(mut into: std.bytes.Bytes)
+    /// Has something played after what is played already; with `last` nothing follows. Says how much is still to be heard, in bytes.
+    fn give(pcm: [u8], last: bool) -> u64
+    fn close(ear: bool)
+}
+
+/// What it is asked to do.
+@derive(std.Eq)
+pub enum Bid {
+    /// Listens for the agent in `home`. When it is `free`, it knows by itself when somebody is done.
+    Listen { home: str, free: bool }
+    /// That was all.
+    Enough
+    /// Reads for the agent in `home`; more of it may follow until `End`.
+    Read { home: str, text: str }
+    More { text: str }
+    End
+    /// Listens no longer, reads no further, and forgets it.
+    Hush
+}
+
+/// What it tells.
+@derive(std.Eq)
+pub enum Told {
+    /// It hears something: how loud, for each part of a second since the last time.
+    Hearing { levels: Vec<f32> }
+    /// Nothing at all comes from the microphone.
+    Deaf
+    /// What was understood so far.
+    Words { text: str }
+    /// It hears no more, and has it written down.
+    Writing
+    /// What was understood; empty when nothing was said.
+    Heard { text: str }
+    /// It can be heard now, and how loud.
+    Reading { levels: Vec<f32> }
+    /// All was read.
+    Silent
+    Broken { why: str }
+}
+
+/// How long it waits between two looks at the microphone, and how much is heard at most: ten minutes.
+const BLINK: u64 = SECOND / 50
+const MOST_HEARD: u64 = 600 * EAR_RATE * 2
+/// How long one may think before anything is said, when nobody presses a button.
+const MOST_WAITED: u64 = 90 * LEVELS
+
+/// Does what `bids` ask for until they are closed.
+pub fn herald(bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, place: Place) needs { Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix } {
+    let slot = std.sync.IoSlot.new()
+    let next: Option<Bid> = .None
+    loop {
+        let bid = if std.mem.take(mut next) is .Some(b) { b } else if (try bids.recv()) is .Ok(b) { b } else { break }
+        next = match bid {
+            .Listen { home, free } => listen(home, free, bids, out, mut slot, place)
+            .Read { home, text } => read_aloud(home, text, bids, out, mut slot, place)
+            _ => .None
+        }
+    }
+    Sound.close(true)
+    Sound.close(false)
+    let _ = (try std.sync.IoSlot.close(move slot)).ok()
+}
+
+// A stream
+
+/// A stream that was opened. `ws` knows what is to be sent, and understands what comes.
+priv linear struct Horn { fd: std.os.Fd, ws: http.WsClient }
+
+/// What came through it.
+priv enum Came { Text(str), Pcm(Vec<u8>), Over { why: str } }
+
+/// Opens the stream `path` of the agent in `home`.
+priv fn dialed(home: str, path: str, root: str) -> Horn needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Unix } fails { Unheard } {
+    let d = match try knock(home, root) {
+        .Ok(x) => move x
+        .Err(.Absent) => fail Unheard { why: "Hermes is not running" }
+        .Err(.Refused { why }) | .Err(.Odd { why }) => fail Unheard { why: why.clone() }
+    }
+    let door = Door { path: path.clone(), ..d }
+    let random = (try std.sys.Random.bytes(16)).ok() ?? fail Unheard { why: "This computer has no random numbers" }
+    let nonce: [u8; 16] = [0u8; 16]
+    for i in 0..16u64 { nonce[i] = random[i] }
+    let request = std.bytes.Bytes.new()
+    let limits = http.WsClientConfig { max_frame_bytes: MOST_MESSAGE, max_message_bytes: MOST_MESSAGE }
+    let ws = match try http.WsClient.connect_into("${door.host}:${door.port}", door.path, nonce, [], .Some(door.protocol.clone()), limits, mut request) {
+        .Ok(w) => move w
+        .Err(_) => fail Unheard { why: "The gateway's address is odd" }
+    }
+    let fd = (try std.sys.Net.connect(std.sys.SocketAddr.localhost(door.port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))).ok() ?? fail Unheard { why: "Hermes does not answer" }
+    if (try std.sys.Net.send(fd, greeting(request.to_str() ?? "", door))).is_err() {
+        std.sys.Net.close_quiet(move fd)
+        fail Unheard { why: "The connection to Hermes broke" }
+    }
+    Horn { fd: move fd, ws: move ws }
+}
+
+/// Sends what is to be sent, waits for something to come, but no longer than `wait`, and says what that was.
+priv fn passed(fd: std.os.Fd, mut ws: http.WsClient, mut slot: std.sync.IoSlot, socket: std.sync.WaitSource, wait: u64) -> Vec<Came> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let out: Vec<Came> = Vec.new()
+    while ws.has_pending_reply() { let _ = ws.encode_next_reply(mask()) }
+    while ws.has_tx() {
+        let n = ws.tx_view().len()
+        if (try std.sys.Net.send(fd, ws.tx_view())).is_err() { return [.Over { why: "The connection to Hermes broke" }] }
+        ws.consume_tx(n)
+    }
+    let woken = try { std.sync.wait_any(mut slot, [socket], .Some(std.sync.wait_clock_ns() + wait))? } catch {
+        std.tasks.Cancelled { .. } => return [.Over { why: "" }]
+        std.sys.IoError { .. } => return [.Over { why: "The connection to Hermes broke" }]
+    }
+    if woken.is_none() { return out }
+    let buf = std.bytes.Bytes.new()
+    let events: Vec<http.WsEvent> = Vec.new()
+    let got = (try std.sys.Net.recv_upto(fd, mut buf, READ)).ok() ?? 0
+    if got == 0 { ws.on_eof(mut events) } else if (try ws.receive(buf.view_of(), mut events)) is .Err(e) {
+        return [.Over { why: if e is .BadUpgrade { status, .. } { "Hermes does not let khorne in ($status)" } else { "Hermes says something that is not understood" } }]
+    }
+    for e in move events {
+        match move e {
+            .Message(.Text(text)) => out.push(.Text(move text))
+            .Message(.Binary(b)) => out.push(.Pcm(move b))
+            .Closed(_) => out.push(.Over { why: "" })
+            _ => {}
+        }
+    }
+    if got == 0 { out.push(.Over { why: "" }) }
+    out
+}
+
+/// Something of a message of theirs.
+priv fn part_in(text: str, key: str) -> str { (try std.json.Cursor.new(text).str_or(key, "")).ok() ?? "" }
+
+// Listening
+
+/// How it is written down: while somebody speaks; only for show, and in truth when they are done; or all of it when they are done.
+@derive(std.Copy, std.Eq)
+priv enum Pen { Live, Preview, After }
+
+/// What is being said, from the first word to the last.
+priv struct Take {
+    free: bool
+    heard: std.bytes.Bytes = std.bytes.Bytes.new()
+    ear: Ear = Ear {}
+    /// What was understood so far.
+    words: str = ""
+    /// For how much of it is known how loud it was.
+    told: u64 = 0
+    /// Nothing more is heard.
+    over: bool = false
+    deaf: bool = false
+}
+
+/// What came of listening.
+priv enum Listened { Done { text: str }, Next, Dropped { bid: Option<Bid> }, Failed { why: str } }
+
+/// Looks at what is asked for, and at what the microphone has heard. None as long as that goes on.
+priv fn Take.look(mut t: Take, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>) -> Option<Listened> needs { Sound } {
+    while bids.try_recv() is .Ok(b) {
+        if b is .Enough { t.end(out) } else { return .Some(.Dropped { bid: if b is .Hush { .None } else { .Some(b.clone()) } }) }
+    }
+    if t.over { return .None }
+    if Sound.state(true) == 3 { return .Some(.Failed { why: "The microphone cannot be used: ${Sound.why(true)}" }) }
+    Sound.take(mut t.heard)
+    let (all, used) = levels_of(t.heard.view_of()[t.told..t.heard.len()], EAR_RATE)
+    t.told += used
+    if all.len() > 0 {
+        for db in all { t.ear.hear(db) }
+        let _ = out.send(.Hearing { levels: [level(db) for db in all] })
+        if t.ear.dead && !t.deaf && t.ear.heard > 2 * LEVELS {
+            t.deaf = true
+            let _ = out.send(.Deaf)
+        }
+    }
+    if t.heard.len() >= MOST_HEARD || t.free && (t.ear.is_done(t.words) || !t.ear.spoken && t.ear.heard > MOST_WAITED) { t.end(out) }
+    .None
+}
+
+priv fn Take.end(mut t: Take, out: std.sync.Sink<Told>) needs { Sound } {
+    if t.over { return }
+    t.over = true
+    Sound.close(true)
+    let _ = out.send(.Writing)
+}
+
+/// Listens until somebody is done, and has it written down. Gives back what it is asked for meanwhile that is about something else.
+priv fn listen(home: str, free: bool, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, mut slot: std.sync.IoSlot, place: Place) -> Option<Bid> needs { Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Unix } {
+    Sound.open(true, EAR_RATE)
+    defer Sound.close(true)
+    let t = Take { free }
+    // Whoever cannot do it says so at once, and the next one gets all of it from the beginning.
+    for pen in [Pen.Live, .Preview, .After] {
+        let end: Listened = if pen is .After { alone(mut t, bids, out) } else { match try through(home, pen, mut t, bids, out, mut slot, place) { .Ok(x) => move x, .Err(_) => .Next } }
+        match end {
+            .Next => continue
+            .Dropped { bid } => return bid.clone()
+            .Failed { why } => { let _ = out.send(.Broken { why: why.clone() }) }
+            .Done { text } => {
+                if text.len() > 0 || !t.ear.spoken { let _ = out.send(.Heard { text: text.clone() }) } else {
+                    let _ = match try written_down(home, t.heard.view_of(), mut slot, place) { .Ok(x) => out.send(.Heard { text: x }), .Err(e) => out.send(.Broken { why: e.why.clone() }) }
+                }
+            }
+        }
+        break
+    }
+    .None
+}
+
+/// Listens, without anybody understanding it yet.
+priv fn alone(mut t: Take, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>) -> Listened needs { Sound, std.sys.Clock } {
+    loop {
+        if t.look(bids, out) is .Some(end) { return end }
+        if t.over { return .Done { text: "" } }
+        rest(BLINK)
+    }
+}
+
+/// Listens, and has it understood by one of Hermes' streams.
+priv fn through(home: str, pen: Pen, mut t: Take, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, mut slot: std.sync.IoSlot, place: Place) -> Listened needs { Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Unix } fails { Unheard } {
+    let Horn { fd, ws } = dialed(home, "/api/audio/transcribe-stream?purpose=${if t.free { "conversation" } else { "dictation" }}${if pen is .Preview { "&mode=preview" } else { "" }}", place.root)?
+    defer std.sys.Net.close_quiet(move fd)
+    let socket = (try slot.io(fd.borrow(), std.sys.Interest.of(.Readable))).ok() ?? fail Unheard { why: "" }
+    let end = understood(fd, mut ws, socket, pen, mut t, bids, out, mut slot)
+    let _ = (try slot.remove(socket)).ok()
+    end
+}
+
+priv fn understood(fd: std.os.Fd, mut ws: http.WsClient, socket: std.sync.WaitSource, pen: Pen, mut t: Take, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, mut slot: std.sync.IoSlot) -> Listened needs { Sound, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let (given, greeted, asked): (u64, bool, u64) = (0, false, 0)
+    loop {
+        if t.look(bids, out) is .Some(end) { return end }
+        let open = ws.phase() is .Open
+        if open && !greeted {
+            greeted = true
+            let _ = try ws.send_text("{\"sample_rate\":$EAR_RATE}", mask())
+        }
+        if open && t.heard.len() > given {
+            let _ = try ws.send_binary(t.heard.view_of()[given..t.heard.len()], mask())
+            given = t.heard.len()
+        }
+        if t.over {
+            // What is only for show ends here, and is written down as a whole.
+            if pen is .Preview { return .Done { text: "" } }
+            if open && asked == 0 {
+                asked = std.sync.wait_clock_ns()
+                let _ = try ws.send_text("{\"eos\":true}", mask())
+            }
+            if asked > 0 && std.sync.wait_clock_ns() - asked > 30 * SECOND { return .Done { text: "" } }
+        }
+        for f in passed(fd, mut ws, mut slot, socket, BLINK) {
+            match f {
+                .Text(text) => match part_in(text, "type") {
+                    "partial" => {
+                        let words = part_in(text, "text")
+                        if words != t.words && words.len() > 0 {
+                            t.words = words.clone()
+                            let _ = out.send(.Words { text: words })
+                        }
+                    }
+                    "final" => return .Done { text: part_in(text, "transcript").trim() }
+                    _ => return .Next
+                }
+                .Pcm(_) => {}
+                .Over { .. } => return .Next
+            }
+        }
+    }
+}
+
+/// Has a whole recording written down with one request.
+priv fn written_down(home: str, pcm: [u8], mut slot: std.sync.IoSlot, place: Place) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Unheard } {
+    let body = "{\"mime_type\":\"audio/wav\",\"data_url\":\"data:audio/wav;base64,${std.enc.base64_str(as_wav(pcm, EAR_RATE).view_of(), .Standard)}\"}"
+    let r = plead(Plea { verb: "POST", path: "/api/audio/transcribe", body, patience: 180 }, home, place.root, mut slot)?
+    if r.status != 200 { fail Unheard { why: "It could not be written down: ${refusal(r.status, r.text)}" } }
+    part_in(r.text, "transcript").trim()
+}
+
+// Reading aloud
+
+/// How long nothing may come before it is given up.
+const MOST_SPEECHLESS: u64 = 90 * SECOND
+
+/// What is being read: its samples as far as they are here, and how loud each part of them is.
+priv struct Speech {
+    rate: u64 = 0
+    /// What was given to the loudspeaker so far, and what is too short to be a level.
+    given: u64 = 0
+    levels: Vec<f32> = Vec.new()
+    rest: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How many levels were told already.
+    told: u64 = 0
+}
+
+priv fn Speech.begin(mut s: Speech, rate: u64) needs { Sound } {
+    if s.rate > 0 { return }
+    s.rate = std.num.clamp(rate, 8000, 96_000)
+    Sound.open(false, s.rate)
+}
+
+priv fn Speech.add(mut s: Speech, pcm: [u8]) needs { Sound } {
+    let _ = Sound.give(pcm, false)
+    s.given += pcm.len()
+    s.rest.push_bytes(pcm)
+    let (all, used) = levels_of(s.rest.view_of(), s.rate)
+    for db in all { s.levels.push(level(db)) }
+    let left = std.bytes.Bytes.new()
+    left.push_bytes(s.rest.view_of()[used..s.rest.len()])
+    s.rest = move left
+}
+
+/// Tells how loud it was since the last time, as far as it could be heard. Says whether something is still to come.
+priv fn Speech.tell(mut s: Speech, left: u64, out: std.sync.Sink<Told>) -> bool {
+    if s.rate == 0 { return false }
+    let heard = std.num.min((s.given - std.num.min(left, s.given)) / (s.rate / LEVELS * 2), s.levels.len())
+    if heard > s.told {
+        let _ = out.send(.Reading { levels: [s.levels[i] for i in s.told..heard] })
+        s.told = heard
+    }
+    left > 0
+}
+
+/// Reads something aloud, and what comes after it. Gives back what it is asked for meanwhile that is about something else.
+priv fn read_aloud(home: str, text: str, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, mut slot: std.sync.IoSlot, place: Place) -> Option<Bid> needs { Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix } {
+    let all = text.clone()
+    let end = match try spoken_through(home, mut all, bids, out, mut slot, place) { .Ok(x) => move x, .Err(e) => Listened.Failed { why: e.why } }
+    Sound.close(false)
+    match end {
+        .Dropped { bid } => return bid.clone()
+        .Failed { why } => { let _ = out.send(.Broken { why: why.clone() }) }
+        // Not a word came, so it is asked for as a whole.
+        .Next => return spoken_at_once(home, all, bids, out, mut slot, place)
+        .Done { .. } => { let _ = out.send(.Silent) }
+    }
+    .None
+}
+
+priv fn spoken_through(home: str, mut all: str, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, mut slot: std.sync.IoSlot, place: Place) -> Listened needs { Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Unix } fails { Unheard } {
+    let Horn { fd, ws } = dialed(home, "/api/audio/speak-stream", place.root)?
+    defer std.sys.Net.close_quiet(move fd)
+    let socket = (try slot.io(fd.borrow(), std.sys.Interest.of(.Readable))).ok() ?? fail Unheard { why: "" }
+    let end = pronounced(fd, mut ws, socket, mut all, bids, out, mut slot)
+    let _ = (try slot.remove(socket)).ok()
+    end
+}
+
+priv fn pronounced(fd: std.os.Fd, mut ws: http.WsClient, socket: std.sync.WaitSource, mut all: str, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, mut slot: std.sync.IoSlot) -> Listened needs { Sound, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let s = Speech {}
+    // What was sent of the text, whether that is all of it, and whether all of it came back as sound.
+    let (sent, last, over): (u64, bool, bool) = (0, false, false)
+    let finished = false
+    let since = std.sync.wait_clock_ns()
+    loop {
+        while bids.try_recv() is .Ok(b) {
+            match b {
+                .More { text } => all.push(text)
+                .End => last = true
+                _ => return .Dropped { bid: if b is .Hush { .None } else { .Some(b.clone()) } }
+            }
+        }
+        if ws.phase() is .Open && !finished && (sent < all.len() || last) {
+            let _ = try ws.send_text("{\"text\":${std.json.encode(all[sent..all.len()].clone())}${if last { ",\"done\":true" } else { "" }}}", mask())
+            sent = all.len()
+            finished = last
+            since = std.sync.wait_clock_ns()
+        }
+        if over { rest(BLINK) }
+        let came: Vec<Came> = if over { Vec.new() } else { passed(fd, mut ws, mut slot, socket, BLINK) }
+        for f in came {
+            match f {
+                .Pcm(b) => {
+                    since = std.sync.wait_clock_ns()
+                    s.begin(24_000)
+                    s.add(b.view_of())
+                }
+                .Text(text) => match part_in(text, "type") {
+                    "start" => s.begin((try std.json.Cursor.new(text).u64_or("sample_rate", 24_000)).ok() ?? 24_000)
+                    "end" => over = true
+                    "fallback" => return .Next
+                    "error" => return if s.given > 0 { .Done { text: "" } } else { .Failed { why: part_in(text, "message") } }
+                    _ => {}
+                }
+                .Over { why } => if s.given == 0 && !over { return if why.len() > 0 { .Failed { why: why.clone() } } else { .Next } } else { over = true }
+            }
+        }
+        if s.rate > 0 && Sound.state(false) == 3 { return .Failed { why: "Nothing can be played here: ${Sound.why(false)}" } }
+        let left = if s.rate > 0 { Sound.give([], over) } else { 0 }
+        if !s.tell(left, out) && over { return .Done { text: "" } }
+        if finished && !over && s.given == 0 && std.sync.wait_clock_ns() - since > MOST_SPEECHLESS { return .Failed { why: "Nothing comes that could be heard" } }
+    }
+}
+
+/// The same with one request for all of it. What comes back may be of a kind that khorne cannot play itself.
+priv fn spoken_at_once(home: str, text: str, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, mut slot: std.sync.IoSlot, place: Place) -> Option<Bid> needs { Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
+    let r = match try plead(Plea { verb: "POST", path: "/api/audio/speak", body: "{\"text\":${std.json.encode(text.clone())}}", patience: 180 }, home, place.root, mut slot) {
+        .Ok(x) => move x
+        .Err(e) => {
+            let _ = out.send(.Broken { why: e.why })
+            return .None
+        }
+    }
+    let url = part_in(r.text, "data_url")
+    let at = (try url.find(";base64,")).ok()
+    let file: Option<Vec<u8>> = if at is .Some(i) { (try std.enc.base64_decode_vec(url[i + 8..url.len()], .Standard)).ok() } else { .None }
+    let .Some(bytes) = file else {
+        let _ = out.send(.Broken { why: "It could not be read aloud: ${refusal(r.status, r.text)}" })
+        return .None
+    }
+    let .Some((rate, from, to)) = from_wav(bytes.view_of()) else { return played_elsewhere(bytes, bids, out, place) }
+    let s = Speech {}
+    s.begin(rate)
+    s.add(bytes.view_of()[from..to])
+    defer Sound.close(false)
+    loop {
+        while bids.try_recv() is .Ok(b) { if !(b is .More { .. } | .End | .Enough) { return if b is .Hush { .None } else { .Some(b.clone()) } } }
+        if Sound.state(false) == 3 {
+            let _ = out.send(.Broken { why: "Nothing can be played here: ${Sound.why(false)}" })
+            return .None
+        }
+        if !s.tell(Sound.give([], true), out) { break }
+        rest(BLINK)
+    }
+    let _ = out.send(.Silent)
+    .None
+}
+
+/// Has a program of this computer play it.
+priv fn played_elsewhere(bytes: Vec<u8>, bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, place: Place) -> Option<Bid> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let _ = try std.sys.Fs.create_dir_mode(place.scratch, 448)
+    let (file, note) = ("${place.scratch}/aloud", "${place.scratch}/aloud.pid")
+    let _ = try std.sys.Fs.remove(note)
+    if (try std.sys.Fs.write(file, bytes.clone())).is_err() { return .None }
+    let _ = ran("setsid", ["--fork", "/bin/sh", "-c", "echo $$$$ > \"$$1\"; for p in pw-play paplay 'mpv --no-video --really-quiet' 'ffplay -nodisp -autoexit -loglevel quiet'; do command -v $${p%% *} >/dev/null && $$p \"$$0\" && break; done; rm -f \"$$1\"", file, note.clone()], 10)
+    let _ = out.send(.Reading { levels: [0.5] })
+    let next: Option<Bid> = .None
+    let hush = false
+    rest(SECOND / 4)
+    while !hush && ((try std.sys.Fs.exists(note)).ok() ?? false) {
+        while bids.try_recv() is .Ok(b) { if !(b is .More { .. } | .End | .Enough) {
+            hush = true
+            next = if b is .Hush { .None } else { .Some(b.clone()) }
+        } }
+        rest(BLINK * 2)
+    }
+    if hush { let _ = ran("/bin/sh", ["-c", "p=$$(cat \"$$0\") && kill -- -\"$$p\"; rm -f \"$$0\"", note], 5) } else { let _ = out.send(.Silent) }
+    next
+}

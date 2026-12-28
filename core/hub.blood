@@ -81,6 +81,16 @@ pub fn hub(requests: std.sync.Channel<Request>, out: std.sync.Sink<Heard>, place
     }
 }
 
+/// Who talks over a connection: about one agent, or about the groups of all of them.
+priv struct Party { groups: bool, link: Link, moot: Moot }
+
+priv fn Party.take_out(mut p: Party) -> Vec<str> { if p.groups { std.mem.take(mut p.moot.out) } else { std.mem.take(mut p.link.out) } }
+priv fn Party.greet(mut p: Party, now: u64) { if p.groups { p.moot.greet(now) } else { p.link.greet(now) } }
+priv fn Party.tell(mut p: Party, o: Order, mut said: Vec<Event>) { if p.groups { p.moot.tell(o, mut said) } else { p.link.tell(o) } }
+priv fn Party.hear(mut p: Party, text: str, now: u64, mut said: Vec<Event>) { if p.groups { p.moot.hear(text, now, mut said) } else { p.link.hear(text, now, mut said) } }
+priv fn Party.tick(mut p: Party, now: u64) -> bool { if p.groups { p.moot.tick(now) } else { p.link.tick(now) } }
+priv fn Party.due(p: Party) -> u64 { if p.groups { p.moot.due() } else { p.link.due() } }
+
 /// Why a connection ended.
 priv enum End {
     /// The window is gone.
@@ -100,14 +110,19 @@ priv fn work(move j: Duty, out: std.sync.Sink<Heard>, place: Place)
     // Orders that came while there was no connection.
     let later: Vec<Order> = Vec.new()
     let launch = false
+    let groups = agent == GROUPS
+    let visits: u64 = 0
     loop {
         if launch {
             launch = false
             while is_going_back(place) { std.sys.Clock.sleep(std.time.millis(500)) }
-            if start_gateway(agent, main, place) is .Some(why) { let _ = out.send(Heard { agent: agent.clone(), events: [.Down { why, absent: true }] }) }
+            if start_gateway(agent, main || groups, place) is .Some(why) { let _ = out.send(Heard { agent: agent.clone(), events: [.Down { why, absent: true }] }) }
         }
-        let (why, absent): (str, bool) = match try knock(home, place.root) {
-            .Ok(door) => match try follow(door, Link.new(place.nonce, main), mut slot, orders, mut later, agent, out) {
+        // What is made up on this visit is called otherwise than on the one before.
+        visits += 1
+        let nonce = "${place.nonce}v$visits"
+        let (why, absent): (str, bool) = match if groups { try knock_for_all(home) } else { try knock(home, place.root) } {
+            .Ok(door) => match try follow(door, Party { groups, link: Link.new(nonce, main), moot: Moot.new(nonce) }, mut slot, orders, mut later, agent, out) {
                 .Ok(.Quit) => break
                 .Ok(.Lost { why }) => {
                     // It was there, so it may be back soon.
@@ -117,7 +132,11 @@ priv fn work(move j: Duty, out: std.sync.Sink<Heard>, place: Place)
                 .Err(e) => ("${e.kind.message()}", false)
             }
             .Err(.Absent) => ("Hermes is not running", true)
-            .Err(.Refused { why }) => (why.clone(), false)
+            .Err(.Refused { why }) => {
+                // It lets nobody speak for all agents, so it is an older one.
+                if groups { let _ = out.send(Heard { agent: agent.clone(), events: [.NoGroups] }) }
+                (why.clone(), false)
+            }
             .Err(.Odd { why }) => (why.clone(), false)
         }
         if out.send(Heard { agent: agent.clone(), events: [.Down { why, absent }] }) is .Err(_) { break }
@@ -177,7 +196,7 @@ fn greeting(request: str, door: Door) -> str {
 }
 
 /// Talks to the gateway behind `door` until one side ends it.
-priv fn follow(door: Door, move l: Link, mut slot: std.sync.IoSlot, orders: std.sync.ChanSource<Order>, mut later: Vec<Order>, agent: str, out: std.sync.Sink<Heard>) -> End
+priv fn follow(door: Door, move l: Party, mut slot: std.sync.IoSlot, orders: std.sync.ChanSource<Order>, mut later: Vec<Order>, agent: str, out: std.sync.Sink<Heard>) -> End
     needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random }
     fails { std.sys.IoError }
 {
@@ -199,7 +218,7 @@ priv fn follow(door: Door, move l: Link, mut slot: std.sync.IoSlot, orders: std.
     end?
 }
 
-priv fn talk(fd: std.os.Fd, mut ws: http.WsClient, move l: Link, mut slot: std.sync.IoSlot, socket: std.sync.WaitSource, orders: std.sync.ChanSource<Order>, mut later: Vec<Order>, agent: str, out: std.sync.Sink<Heard>) -> End
+priv fn talk(fd: std.os.Fd, mut ws: http.WsClient, move l: Party, mut slot: std.sync.IoSlot, socket: std.sync.WaitSource, orders: std.sync.ChanSource<Order>, mut later: Vec<Order>, agent: str, out: std.sync.Sink<Heard>) -> End
     needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random }
     fails { std.sys.IoError }
 {
@@ -209,7 +228,7 @@ priv fn talk(fd: std.os.Fd, mut ws: http.WsClient, move l: Link, mut slot: std.s
     loop {
         // What is there to be sent goes first.
         if open {
-            for text in std.mem.take(mut l.out) { if (try ws.send_text(text, mask())).is_err() { return .Lost { why: "the connection is broken" } } }
+            for text in l.take_out() { if (try ws.send_text(text, mask())).is_err() { return .Lost { why: "the connection is broken" } } }
         }
         while ws.has_pending_reply() { let _ = ws.encode_next_reply(mask()) }
         while ws.has_tx() {
@@ -235,8 +254,8 @@ priv fn talk(fd: std.os.Fd, mut ws: http.WsClient, move l: Link, mut slot: std.s
                         .Opened { .. } => {
                             open = true
                             l.greet(std.sync.wait_clock_ns())
-                            for o in std.mem.take(mut later) { l.tell(o) }
                             said.push(.Up)
+                            for o in std.mem.take(mut later) { l.tell(o, mut said) }
                         }
                         .Message(.Text(text)) => l.hear(text, std.sync.wait_clock_ns(), mut said)
                         .Closed(_) => {
@@ -252,7 +271,7 @@ priv fn talk(fd: std.os.Fd, mut ws: http.WsClient, move l: Link, mut slot: std.s
                 if next is .Err(.Closed) { return .Quit }
                 let .Ok(o) = move next else { break }
                 if o is .Farewell { return .Quit }
-                if open { l.tell(o) } else { later.push(move o) }
+                if open { l.tell(o, mut said) } else { later.push(move o) }
             }
         }
         if open && !l.tick(std.sync.wait_clock_ns()) { return .Lost { why: "Hermes does not answer anymore" } }

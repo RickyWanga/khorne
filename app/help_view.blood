@@ -1,7 +1,7 @@
 /// All keys on one sheet.
 namespace khorne
 
-const KEYS: [(str, [(str, str); 9]); 3] = [
+const KEYS: [(str, [(str, str); 11]); 3] = [
     ("Go somewhere", [
         ("Ctrl K", "Find a chat, a message, a command")
         ("Ctrl F", "Find in the list of chats")
@@ -9,31 +9,37 @@ const KEYS: [(str, [(str, str); 9]); 3] = [
         ("Ctrl ↑ ↓", "The agent above or below")
         ("Alt ↑ ↓", "The chat above or below")
         ("PgUp PgDn", "Move through the chat")
+        ("Ctrl G", "Groups, where several agents talk")
+        ("Ctrl L", "The library of what they made")
         ("Ctrl B", "Hide or show the list of chats")
         ("Ctrl E", "Changes, files and a terminal")
         ("Ctrl I", "Skills and setup of the agent")
     ])
-    ("Write", [
+    ("Write or speak", [
         ("Ctrl N", "New chat")
         ("Enter", "Send, Shift Enter begins a new line")
         ("/", "Commands and skills")
-        ("@", "Name a file")
+        ("@", "Name a file, or somebody in a group")
         ("Ctrl V", "Paste text or a picture")
+        ("Ctrl T", "Speak, or hold it while you do")
+        ("Ctrl Shift T", "Talk, and nobody has to type")
         ("Ctrl M", "Choose another model")
         ("Ctrl Z", "Undo, Ctrl Shift Z does it again")
-        ("Esc", "Stop the agent, or leave what is open")
         ("Ctrl A", "Select all of it")
+        ("Esc", "Stop the agent, or leave what is open")
     ])
     ("Everything else", [
         ("Ctrl C", "Copy what is selected")
+        ("Two clicks", "Select a word, three a paragraph")
+        ("Right click", "What can be done with a chat")
+        ("Drop files", "They go with the message")
+        ("← ↑ → ↓", "Walk through the library")
+        ("Space", "Break in while an agent talks")
         ("Ctrl +", "Make everything bigger")
         ("Ctrl −", "Make everything smaller")
-        ("Ctrl 0", "All agents at once")
-        ("Ctrl Q", "Quit")
-        ("Right click", "What can be done with a chat")
-        ("Two clicks", "Select a word, three a paragraph")
         ("Ctrl ,", "Settings")
         ("F1", "This sheet")
+        ("Ctrl Q", "Quit")
     ])
 ]
 
@@ -57,7 +63,7 @@ fn help(mut v: ui.View<Msg>, s: State, k: Ink) {
                             v.col("g$g/$i", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
                                 hair(mut v, "line", k.line)
                                 v.row("row", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-                                    v.text_box("key", key, .Fixed { pt: 84.0 }, .Fixed { pt: 18.0 }, v.style(words(TINY, MONO, k.bone)))
+                                    v.text_box("key", key, .Fixed { pt: 88.0 }, .Fixed { pt: 18.0 }, v.style(words(TINY, MONO, k.bone)))
                                     label(mut v, "what", what, words(PLAINLY - 0.4, PLAIN, k.muted))
                                 }
                             }

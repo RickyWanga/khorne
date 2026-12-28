@@ -1,0 +1,83 @@
+/// Made-up groups, for pictures. See [[demo]].
+namespace hermes
+
+priv fn chair(agent: str, stance: Stance = .Idle, since: i64 = 0, tool: str = "") -> Seat { Seat { id: agent.clone(), handle: if agent == "default" { "hermes" } else { agent.clone() }, agent: agent.clone(), title: if agent == "default" { "Hermes" } else { spoken(agent) }, stance, since, tool: tool.clone() } }
+
+priv fn made_up_group(id: str, title: str, hours: i64, seats: Vec<Seat>) -> Chat { Chat { id: id.clone(), title: title.clone(), source: "group", at: DEMO_NOW - hours * 3600, local: DEMO_NOW - hours * 3600, live: true, seats: seats.clone() } }
+
+/// Something happens in the made-up group that is open, for a film. `what` is how somebody is (`works`, `next`, `done`, `idle`),
+/// or what they do: `tells`, `uses` and `wants` with a text, a tool or a command. `you` have said something, or `allowed` it.
+pub fn Desk.demo_table(mut d: Desk, what: str, who: str, with: str) {
+    let (entries, questions, circle): (Vec<Entry>, Vec<Question>, Circle) = if d.thread is .Some(t) && t.circle is .Some(c) { ([e.clone() for e in t.entries if e.key >= LOGGED], t.questions.clone(), c.clone()) } else { return }
+    let n = entries.len()
+    let stance: Option<Stance> = .None
+    let item: Option<Item> = .None
+    match what {
+        "works" | "allowed" => stance = .Some(.Working)
+        "next" => stance = .Some(.Next)
+        "done" => stance = .Some(.Done)
+        "idle" => stance = .Some(.Idle)
+        "you" => item = .Some(.User { text: with.clone(), at: d.time })
+        "tells" => { item = .Some(.Agent { text: with.clone(), by: who.clone() }); stance = .Some(.Done) }
+        "uses" => item = .Some(.Tool { id: "f$n", name: with.clone(), about: "", state: .Done, millis: 800, result: "", by: who.clone() })
+        "wants" => { questions.push(Question { id: "f$n", generation: 1, approval: true, text: "", command: with.clone(), choices: ["once", "deny"], by: who.clone() }); stance = .Some(.Asking) }
+        _ => return
+    }
+    if what == "allowed" { questions.clear() }
+    if item is .Some(x) { entries.push(Entry { key: LOGGED + 64 * n, rev: n, item: x.clone() }) }
+    if stance is .Some(x) { for s in mut circle.seats { if s.id == who { s.stance = x; s.since = d.time; s.tool = if what == "works" { with.clone() } else { "" } } } }
+    let busy = [s.title.clone() for s in circle.seats if s.stance is .Working | .Asking | .Next]
+    let doing: Doing = if questions.len() > 0 { .Waiting { since: d.time } } else if busy.len() > 0 { .Working { since: d.time } } else { .Idle }
+    let at = d.book.groups() ?? return
+    let chats = d.book.shelves[at].chats.clone()
+    chats[0].seats = circle.seats.clone()
+    d.hear(Heard { agent: GROUPS, events: [
+        .Chats(chats), .Doings([("moving", doing)]), .Wants { chat: "moving", question: if questions.len() > 0 { .Some(questions[0].clone()) } else { .None } }
+        .Followed(Following { chat: "moving", entries, running: busy.len() > 0, since: d.time, doing: if busy.len() > 0 { busy[0].clone() } else { "" }, questions, circle })
+    ] })
+}
+
+/// Gives the desk a place with groups. `scene` begins with `group` when one of them is looked at: `group`, `group/asks`,
+/// `group/paused`, `group/new`, or `group/begins` for a film.
+pub fn Desk.demo_groups(mut d: Desk, scene: str) {
+    let asks = scene == "group/asks"
+    let begins = scene == "group/begins"
+    let calm = scene == "group/paused" || scene == "group/table" || begins
+    let seats: Vec<Seat> = if asks { [chair("default", .Done), chair("forge", .Asking, DEMO_NOW - 9), chair("scribe", .Next)] } else if calm { [chair("default", .Done), chair("forge", .Done), chair("scribe", .Done)] } else { [chair("default", .Working, DEMO_NOW - 14, "Web search"), chair("forge", .Next), chair("scribe", .Done)] }
+    let open = scene.starts_with("group")
+    let shelf = Shelf { agent: Agent { name: GROUPS, title: "Groups", home: "" }, reach: .Up, read: true }
+    shelf.chats = [made_up_group("moving", "Moving house", if open { 0 } else { 4 }, if open { seats.clone() } else { [chair("default"), chair("forge"), chair("scribe")] }), made_up_group("fair", "The stand at the fair", 26, [chair("forge"), chair("scribe")]), made_up_group("garden", "What the garden needs", 170, [chair("default"), chair("scribe")])]
+    if open { shelf.chats[0].doing = if asks { .Waiting { since: DEMO_NOW - 9 } } else if calm { .Idle } else { .Working { since: DEMO_NOW - 14 } } }
+    if !open { shelf.news.push("fair") }
+    d.book.shelves.push(shelf)
+    if !open { return }
+    d.book.spot = .One { shelf: d.book.shelves.len() - 1 }
+    if scene == "group/new" {
+        d.thread = .None
+        d.begin()
+        return
+    }
+    let t = Thread.new(GROUPS, "moving", "Moving house")
+    let items: Vec<Item> = [
+        .User { text: "We move on the 14th. What comes first?", at: DEMO_NOW - 540 }
+        .Tool { id: "1", name: "calendar", about: "", state: .Done, millis: 300, result: "", by: "default" }, .Tool { id: "2", name: "web_search", about: "", state: .Done, millis: 2100, result: "", by: "default" }
+        .Agent { text: "Three things have a date already: the lift is booked for nine, the meter is read the day before, and the post wants two weeks. I would **begin with the post**, as it is the only one that can be too late.", by: "default" }
+        .Tool { id: "3", name: "write_file", about: "", state: .Done, millis: 90, result: "", by: "scribe" }
+        .Agent { text: "Then I write one letter for all of them. It says from when on we live there, and asks for a short answer. @forge, can you put in the eleven addresses?", by: "scribe" }
+        .Tool { id: "4", name: "read_file", about: "", state: .Done, millis: 20, result: "", by: "forge" }, .Tool { id: "5", name: "write_file", about: "", state: .Done, millis: 60, result: "", by: "forge" }, .Tool { id: "6", name: "terminal", about: "", state: .Done, millis: 1900, result: "", by: "forge" }
+        .Agent { text: "Done: `letters/` has eleven of them as PDF. Two addresses had no postcode, so I looked them up.", by: "forge" }
+        .Note { text: "They have heard each other, and go on" }
+        .Agent { text: "I have read all eleven. The one to the library still says *Dear Sir*, which I have changed.", by: "scribe" }
+        .User { text: "Good. And what about the piano?", at: DEMO_NOW - 40 }
+    ]
+    // There somebody is about to ask for the piano.
+    if begins { let _ = (try items.pop()).ok() } else if calm {
+        items.push(.Agent { text: "It needs four people or a lift that carries 400 kg. The one that is booked carries 300.", by: "default" })
+        items.push(.Agent { text: "There is a company in town that moves nothing but pianos. They are free on the 13th.", by: "forge" })
+    }
+    let questions: Vec<Question> = if asks { [Question { id: "q", generation: 1, approval: true, text: "sends an email", command: "send-mail --to office@piano.example letters/piano.pdf", choices: ["once", "deny"], by: "forge" }] } else { Vec.new() }
+    if asks { d.book.shelves[d.book.shelves.len() - 1].wants.push(("moving", questions[0].clone())) }
+    let entries = [Entry { key: LOGGED + 64 * i, rev: i, item: items[i].clone() } for i in 0..items.len()]
+    t.follow(Following { chat: "moving", entries, running: !calm, since: DEMO_NOW - 14, doing: "Hermes", questions, circle: Circle { seats, purpose: "From the first box to the last", notes: "The 14th is a Saturday. Marta has the key.", round: if calm { 0 } else { 1 }, rounds: 3, paused: scene == "group/paused" } })
+    d.thread = .Some(move t)
+}

@@ -12,9 +12,81 @@ fn demo(scene: str) -> State {
     if name == "beside" { s.bench.open = true }
     s.frame = Frame { own: true }
     if name.starts_with("setup") || name == "birth" { s.demo_setup(name) }
+    if name.starts_with("speaking") || name.starts_with("talk") || name.starts_with("reading") { s.demo_voice(name) }
+    if name.starts_with("library") { s.demo_library() }
+    if name == "group/new" { s.seat_everybody() }
+    if name == "group/table" { s.on(.Table) }
     if name.starts_with("heir/") { s.demo_heir(name[5..name.len()].clone()) }
     s
 }
+
+/// How loud somebody is who speaks: syllables, words, and a breath now and then.
+fn loudness(i: u64) -> f32 {
+    let t = i.to_f32()
+    let word = std.f32.abs(std.f32.sin(t * 0.61) * std.f32.sin(t * 0.23 + 1.0))
+    let breath: f32 = if i % 71 < 9 { 0.06 } else { 1.0 }
+    std.num.clamp((0.2 + 0.85 * word) * breath * (0.75 + 0.25 * std.f32.sin(t * 0.05)), 0.03, 1.0)
+}
+
+/// Somebody speaks, or an agent does: `speaking`, `reading`, `talk` or `talk/speaks`.
+priv fn State.demo_voice(mut s: State, what: str) {
+    for i in 0..360u64 { s.voice.levels.push(loudness(i)) }
+    s.voice.count = 360
+    s.voice.since = std.sync.wait_clock_ns() - 14_300_000_000
+    s.voice.at = s.addressee()
+    if what == "reading" {
+        s.voice.now = .Reading
+        if s.desk.thread is .Some(t) { for e in t.entries { if e.item is .Agent { .. } && s.voice.key.len() == 0 { s.voice.key = "e${e.key}" } } }
+        s.voice.at = s.open_chat()
+        return
+    }
+    let words = if what == "talk/speaks" { "" } else if what == "talk" { "Leave the thumbnails out, and tell me tomorrow how long" } else { "It should leave out the thumbnails, and tell me when it takes longer than" }
+    s.composing = Composing { caret: words.len(), text: words }
+    s.voice.now = if what == "talk/speaks" { .Reading } else { .Listening }
+    if what.starts_with("talk") && s.desk.thread is .Some(t) { s.voice.talk = .Some(Talk { agent: t.agent.clone(), chat: t.chat.clone(), ended: true }) }
+}
+
+/// The library with everything the made-up agents have made.
+priv fn State.demo_library(mut s: State) {
+    s.open_library(.None)
+    for x in s.desk.book.shelves { s.hear_haul(hermes.Haul { agent: x.agent.name.clone(), newest: 9, gone: if x.agent.is_default { 12 } else { 0 }, things: [t.clone() for t in hermes.demo_things(s.desk) if t.agent == x.agent.name] }, true) }
+}
+
+/// Something in the library is looked at closely: `text` or `picture`. Or it is looked for: `find`.
+priv fn look_closely(mut s: State, mut sh: ui.Window, what: str) needs { ui.WindowHost } {
+    s.arrange()
+    if what == "find" { return s.on(.Rummage { text: "landlord" }) }
+    if what == "none" { return s.on(.Rummage { text: "elephant" }) }
+    let (agent, path): (str, str) = if what == "picture" { ("default", "/home/me/work/alfama.png") } else { ("default", "/home/me/work/why-so-long.md") }
+    s.on(.Regard { agent: agent.clone(), path: path.clone() })
+    s.arrange()
+    if what == "picture" { show_made(mut s, mut sh, path) } else { s.bench.hear(.Read(hermes.Doc { path, kind: .Markdown, lang: "", text: REPORT, size: 700, modified: 1 })) }
+}
+
+/// Opens something from the made-up library: a picture as it is, and anything else as text.
+fn show_made(mut s: State, mut sh: ui.Window, path: str) needs { ui.WindowHost } {
+    let .Some(i) = s.library.things.find_index(|t| t.path == path) else { return }
+    let t = s.library.things[i].clone()
+    if t.stuff is .Picture {
+        let g = hermes.demo_glance(t, 1000)
+        let id = sh.upload_image(g.pixels.view_of(), g.w.to_u64(), g.h.to_u64())
+        let _ = s.keep(Photo { path: path.clone(), page: 0, id, w: g.w.to_f32(), h: g.h.to_f32(), full: (g.w, g.h) })
+        return s.bench.hear(.Read(hermes.Doc { path: path.clone(), kind: .Picture, size: 812_000, modified: 1 }))
+    }
+    let (kind, lang) = hermes.kind_of(path)
+    s.bench.hear(.Read(hermes.Doc { path: path.clone(), kind: if kind is .Text | .Table { kind } else { .Markdown }, lang, text: hermes.demo_text(t), size: t.size, modified: 1 }))
+}
+
+/// Shows how something from the made-up library looks from afar.
+fn glance_made(mut s: State, mut sh: ui.Window, path: str, high: u64) needs { ui.WindowHost } {
+    let .Some(i) = s.library.things.find_index(|t| t.path == path) else { return }
+    let g = hermes.demo_glance(s.library.things[i], high)
+    let id = if g.w > 0 { sh.upload_image(g.pixels.view_of(), g.w.to_u64(), g.h.to_u64()) } else { ui.ImageId.none() }
+    for old in s.keep_glimpse(g, id) { sh.release_image(old) }
+}
+
+/// Shows how these things look, right away.
+fn glance_all(mut s: State, mut sh: ui.Window) needs { ui.WindowHost } { for e in s.bench.take_errands() { if e is .Glance { path, high, .. } { glance_made(mut s, mut sh, path, high) } } }
 
 /// A khorne that knows of the next one: `out`, `coming`, `ready`, or `bar` with what the first page says of it. `seat` is one
 /// that nobody has given a place yet.
@@ -24,8 +96,8 @@ priv fn State.demo_heir(mut s: State, what: str) {
     s.seated = .Some(what != "seat")
     if what == "seat" { return }
     s.settings = what != "bar"
-    let news: Vec<str> = ["Talk to your agents instead of writing, and have them read their answers aloud.", "The library: everything your agents have ever made, in one place.", "Group chats, in which several agents talk with you and with each other."]
-    s.succession = hermes.Succession { heir: .Some(hermes.Heir { version: "0.4", news, page: "https://example.org", file: "-", bytes: 9_100_000, sum: "-" }), step: match what { "coming" => .Coming, "ready" => .Ready, _ => .Still }, got: 5_600_000 }
+    let news: Vec<str> = ["It is a little faster everywhere.", "What was found to be wrong has been put right, and a line that is as long as this one is broken where it does not fit.", "There are new things to find."]
+    s.succession = hermes.Succession { heir: .Some(hermes.Heir { version: "9.0", news, page: "https://example.org", file: "-", bytes: 9_100_000, sum: "-" }), step: match what { "coming" => .Coming, "ready" => .Ready, _ => .Still }, got: 5_600_000 }
 }
 
 /// Opens a made-up page: `setup-routines`, or `setup-skills+` for what can be added there.
@@ -60,7 +132,7 @@ priv fn State.demo_setup(mut s: State, scene: str) {
 }
 
 /// All there is to know about the made-up agents is known.
-fn State.arm_all(mut s: State) { for x in s.desk.book.shelves { if s.armory(x.agent.name).is_none() { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) } } }
+fn State.arm_all(mut s: State) { for x in s.desk.book.shelves { if !x.is_groups() && s.armory(x.agent.name).is_none() { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) } } }
 
 /// What the made-up Hermes has written.
 const REPORT: str = "The nightly backup read **1.3 million thumbnails** that the photo server has been writing since Thursday.\n\n### What was changed\n\n- The folder is on the list of what is left out.\n- 88 GB of it are gone from the last snapshot.\n\n### What to expect\n\n| Night | Files | Takes |\n|---|---:|---:|\n| Before | 48 210 | 20 min |\n| Last night | 1 349 656 | 3 h 51 |\n| Tonight | 48 212 | 21 min |\n\n### One more thing\n\nThe backup has no limit in time. If it ever takes this long again, you will only find out in the morning. I can have it tell you."
@@ -98,6 +170,7 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
         s.arrange()
         s.bench.hear(.Read(hermes.Doc { path: s.bench.path(), kind: .Markdown, lang: "", text: REPORT, size: 700, modified: 1 }))
     }
+    if scene.starts_with("library/") { look_closely(mut s, mut sh, scene[8..scene.len()].clone().replace(":loud", "")) }
     if scene.starts_with("carried") { s.carried = .Some((w / 2.0, h / 2.0)) }
     if scene.starts_with("composing") {
         s.on(.Typed { text: "Tell them that we meet on  at the station" })
@@ -106,9 +179,12 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
     }
     if scene.starts_with("peek") { s.peek = .Some(hermes.Who { agent: "default", chat: "chat-3" }) }
     // Heights are known only once drawn, and then the rows move. What fades or walks in has to arrive.
-    for n in 0..70u64 {
+    for n in 0..160u64 {
         s.arrange()
+        // Nothing glides to where it belongs: it is there.
+        s.eased_list = 0.0
         engrave_all(mut s, mut sh)
+        if s.library.open { glance_all(mut s, mut sh) }
         view.invalidate()
         let kind = view.step_host_with(s, mut sh, draw)
         let _ = sh.present_offscreen(mut view, kind, view.wants_frame())

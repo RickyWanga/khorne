@@ -45,6 +45,14 @@ pub fn Book.scene(b: Book, shelf: u64) -> Scene {
     }
     let n = x.badge()
     let all = b.latest(shelf)
+    // What it does in a group is its work as well.
+    if n.waiting == 0 && b.seat_in(x.agent.name, .Asking) is .Some((at, seat)) {
+        let want = b.shelves[at.shelf].want(b.chat(at).id)
+        return Scene { mood: .Asking, word: "Needs you", line: "in ${b.chat(at).title}", who: .Some(b.who(at)), asks: if want is .Some(q) && q.by == seat.id { .Some(q) } else { .None } }
+    }
+    if n.waiting + n.working == 0 && b.seat_in(x.agent.name, .Working) is .Some((at, seat)) {
+        return Scene { mood: .Working, word: "At work", time: if seat.since > 0 { ticking(b.real_now(b.chat(at)) - seat.since) } else { "" }, line: "in ${b.chat(at).title}", who: .Some(b.who(at)) }
+    }
     if n.waiting > 0 {
         // The one that waits longest, as in the list.
         let i = all.find_index(|c| x.chats[c].doing is .Waiting { .. }) ?? 0
@@ -119,5 +127,5 @@ pub fn Book.badge(b: Book) -> Badge {
 }
 
 /// Where to begin with an agent: at what needs somebody, at what is being worked on, or at what is new; none when
-/// there is nothing like that.
-pub fn Book.pressing(b: Book, shelf: u64) -> Option<At> { if b.scene(shelf).who is .Some(w) { b.at(w) } else { .None } }
+/// there is nothing like that. What it does in a group is somewhere else.
+pub fn Book.pressing(b: Book, shelf: u64) -> Option<At> { if b.scene(shelf).who is .Some(w) && w.agent == b.shelves[shelf].agent.name { b.at(w) } else { .None } }

@@ -1,0 +1,213 @@
+/// Groups, against what a real gateway said: `testdata/group.jsonl` was recorded from `tools/sandbox.py`. In it three agents
+/// talk about boxes, look, ask for leave, fail and are stopped; then one of them leaves.
+namespace hermes
+
+priv fn told_in_group(what: str) -> str needs { std.sys.Fs } {
+    for line in ((try std.sys.Fs.read_text("core/testdata/group.jsonl")).ok() ?? "").split("\n") {
+        if (try std.json.decode<Recorded>(line)).ok() is .Some(r) && r.what == what { return r.text.clone() }
+    }
+    "{}"
+}
+
+/// Answers the oldest question of this kind that has no answer yet.
+priv fn Moot.gets(mut m: Moot, method: str, result: str, mut said: Vec<Event>, now: u64 = 1) {
+    for i in 0..m.out.len() {
+        if !m.out[i].contains("\"method\":\"$method\"") { continue }
+        let id = std.json.Cursor.new(m.out[i]).opt_u64("id") ?? .None
+        let _ = (try m.out.remove(i)).ok()
+        return m.hear("{\"jsonrpc\":\"2.0\",\"id\":${id ?? 0},\"result\":$result}", now, mut said)
+    }
+    assert false
+}
+
+/// What was asked for: the methods, in order.
+priv fn Moot.asks_for(m: Moot) -> str { std.text.join([(std.json.Cursor.new(o).opt_str("method") ?? .None) ?? "" for o in m.out], " ") }
+
+/// One that has read all that was recorded, and looks at the group.
+priv fn at_the_table(mut said: Vec<Event>) -> Moot needs { std.sys.Fs } {
+    let m = Moot.new("t")
+    m.greet(1)
+    m.gets("groups.capabilities", told_in_group("able"), mut said)
+    m.gets("groups.list_all", told_in_group("list"), mut said)
+    m.tell(.Open { chat: "khorne-7-1", live: true }, mut said)
+    m.gets("groups.state", told_in_group("state"), mut said)
+    m.gets("groups.log", told_in_group("log"), mut said)
+    m
+}
+
+priv fn last_followed(said: Vec<Event>) -> Following {
+    let out = Following { chat: "" }
+    for e in said { if e is .Followed(f) { out = f.clone() } }
+    out
+}
+
+/// What is read, one line for each entry.
+priv fn as_read(all: Vec<Entry>) -> str {
+    std.text.join([match e.item {
+        .User { text, .. } => "You: ${first_line(text, 60)}", .Agent { text, by, .. } => "$by: ${first_line(text, 40)}", .Tool { name, state, by, .. } => "($by $name $state)".replace("ToolState.", "")
+        .Note { text } => "- $text", .Trouble { text, by } => "! $by: ${first_line(text, 30)}", .Answer { command, text } => "$command: $text", .Thought { text } => text.clone()
+    } for e in all], "\n")
+}
+
+test "a group is a conversation" {
+    provide { std.sys.Host } {
+        let said: Vec<Event> = Vec.new()
+        let _ = at_the_table(mut said)
+        let f = last_followed(said)
+        assert as_read(f.entries) == "You: Where should it all go?\ndefault: The cellar: it is dry, and the boxes are…\nscribe: I would number the boxes, and keep the l…\nforge: I can print labels with the numbers on t…\n- They have heard each other, and go on\ndefault: Those with the photos. They must not get…\nYou: @forge have a look at it\n(forge terminal Done)\n(forge terminal Done)\nforge: Done. Here is what I found:\nYou: @scribe please remove the junk\n(scribe terminal Failed)\nscribe: Done. Here is what I found:\nYou: @hermes this will fail\n! default: custom rejected this request a…\nYou: @all tell me a story\n- You have stopped them\n- From here on it is called “Under the roof”\n- Forge leaves it\nYou: who does what?\ndefault: The cellar: it is dry, and the boxes are…\nscribe: I would number the boxes, and keep the l…"
+        assert !f.running && f.questions.len() == 0 && !f.older && f.circle.purpose == "The house" && f.circle.notes == "It is cold up there." && [s.handle.clone() for s in f.circle.seats] == ["hermes", "scribe"]
+        // Keys go up, and each is there once.
+        assert ![i for i in 1..f.entries.len() if f.entries[i].key <= f.entries[i - 1].key].any(|_| true) && f.entries[0].key > LOGGED
+        let .Some(c) = said.find(|e| e is .Chats(all) && all.len() > 0 && all[0].reply.len() > 0) else { assert false; return }
+        let .Chats(all) = c else { return }
+        assert all[0].id == "khorne-7-1" && all[0].title == "Under the roof" && all[0].source == "group" && all[0].ask == "who does what?" && all[0].reply.starts_with("Scribe: I would number") && all[0].doing is .Idle
+    }
+}
+
+test "one sees who is at work, and with what" {
+    provide { std.sys.Host } {
+        let said: Vec<Event> = Vec.new()
+        let m = at_the_table(mut said)
+        said.clear()
+        m.hear(told_in_group("changed"), 2, mut said)
+        assert m.asks_for() == "groups.state groups.log"
+        // The same once more is not asked for twice.
+        m.hear(told_in_group("changed"), 2, mut said)
+        assert m.asks_for() == "groups.state groups.log"
+        m.gets("groups.state", told_in_group("at_work"), mut said)
+        let f = last_followed(said)
+        assert f.running && f.doing == "Forge" && f.circle.round == 1 && f.circle.seats[2].stance is .Working && f.circle.seats[2].since > 0 && f.circle.seats[0].stance is .Done
+        assert said.any(|e| e is .Doings(all) && all[0].1 is .Working { .. })
+        assert m.due() < 60 * SECOND && m.tick(2 + 4 * SECOND) && m.asks_for().contains("groups.state")
+    }
+}
+
+test "leave is given to the one who asks for it" {
+    provide { std.sys.Host } {
+        let said: Vec<Event> = Vec.new()
+        let m = at_the_table(mut said)
+        said.clear()
+        m.hear(told_in_group("changed"), 2, mut said)
+        m.gets("groups.state", told_in_group("asks"), mut said)
+        let f = last_followed(said)
+        assert f.questions.len() == 1 && f.questions[0].approval && f.questions[0].by == "scribe" && f.questions[0].command == "rm -r -- /box/junk" && f.questions[0].choices == ["once", "deny"]
+        assert f.circle.seats[1].stance is .Asking && said.any(|e| e is .Wants { question: .Some(q), .. } && q.id == f.questions[0].id) && said.any(|e| e is .Doings(all) && all[0].1 is .Waiting { .. })
+        m.out.clear()
+        m.tell(.Approve { chat: "khorne-7-1", generation: 1, question: f.questions[0].id.clone(), choice: "deny" }, mut said)
+        assert m.out.len() == 1 && m.out[0].contains("\"method\":\"groups.approve\"") && m.out[0].contains("\"member_id\":\"scribe\"") && m.out[0].contains("\"choice\":\"deny\"") && m.out[0].contains("\"execution_generation\":1")
+        // Nobody can answer it twice.
+        m.tell(.Settle { chat: "khorne-7-1", question: f.questions[0].id.clone(), choice: "once" }, mut said)
+        assert m.out.len() == 1
+    }
+}
+
+test "a new group begins with who is in it and what is said first" {
+    provide { std.sys.Host } {
+        let said: Vec<Event> = Vec.new()
+        let m = Moot.new("t")
+        m.greet(1)
+        m.gets("groups.list_all", "{\"rooms\":[],\"next_offset\":null}", mut said)
+        m.out.clear()
+        let seats: Vec<Seat> = [Seat { id: "default", handle: "hermes", agent: "default", title: "Hermes" }, Seat { id: "forge", handle: "forge", agent: "forge", title: "Forge" }]
+        m.tell(.Begin { key: 3, text: "Look at this", enclosed: [Enclosed { path: "/h/a b.jpg", data: "/9j/AAAA" }], seats, title: "Look at this" }, mut said)
+        assert m.out[0].contains("\"name\":\"Look at this\"") && m.out[0].contains("\"handle\":\"hermes\"") && m.out[0].contains("\"target\":{\"kind\":\"local\",\"profile\":\"forge\"}")
+        m.gets("groups.create", told_in_group("create"), mut said)
+        assert said.any(|e| e == Event.Begun { key: 3, chat: "khorne-7-1" }) && m.out.len() == 1 && m.out[0].contains("groups.attachment.upload") && m.out[0].contains("\"mime\":\"image/jpeg\"") && m.out[0].contains("\"name\":\"a b.jpg\"")
+        m.gets("groups.attachment.upload", "{\"attachment_id\":\"att_1\",\"kind\":\"image\",\"name\":\"a b.jpg\",\"size\":3,\"mime\":\"image/jpeg\",\"sha256\":\"x\",\"state\":\"uploaded\"}", mut said)
+        assert m.out[0].contains("groups.send") && m.out[0].contains("\"attachments\":[{\"attachment_id\":\"att_1\",\"kind\":\"image\",\"name\":\"a b.jpg\",\"size\":3,\"mime\":\"image/jpeg\"}]") && !m.out[0].contains("sha256")
+        said.clear()
+        m.gets("groups.send", told_in_group("say"), mut said)
+        assert m.asks_for() == "groups.state groups.log"
+    }
+}
+
+test "what is said next goes on in the same thread" {
+    provide { std.sys.Host } {
+        let said: Vec<Event> = Vec.new()
+        let m = at_the_table(mut said)
+        m.out.clear()
+        m.tell(.Say { chat: "khorne-7-1", text: "And then?", attached: true }, mut said)
+        let log = told_in_group("log")
+        let at = (try log.find("\"thread_id\": \"")).ok() ?? 0
+        let thread = log[at + 14..at + 50].clone()
+        assert m.out[0].contains("\"thread_id\":\"$thread\"") && m.out[0].contains("\"profile\":\"default\"") && m.out[0].contains("\"text\":\"And then?\"")
+        // Until somebody begins it is said that they listen.
+        said.clear()
+        m.gets("groups.send", "{}", mut said)
+        m.gets("groups.log", "{\"events\":[{\"seq\":900,\"event_id\":\"user:x\",\"kind\":\"message.user\",\"actor\":{\"kind\":\"user\",\"id\":\"desktop\"},\"payload\":{\"text\":\"And then?\",\"thread_id\":\"$thread\"},\"created_at\":5.0}]}", mut said, 9)
+        let f = last_followed(said)
+        assert f.running && f.doing == "Listening" && f.entries[f.entries.len() - 1].item is .User { text: "And then?", .. }
+        said.clear()
+        assert m.tick(9 + 20 * SECOND)
+        m.gets("groups.state", told_in_group("state"), mut said, 9 + 20 * SECOND)
+        assert !last_followed(said).running
+    }
+}
+
+test "an older Hermes has no groups" {
+    let said: Vec<Event> = Vec.new()
+    let m = Moot.new("t")
+    m.greet(1)
+    m.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"unknown method: groups.capabilities\"}}", 1, mut said)
+    assert said == [Event.NoGroups]
+}
+
+test "only what has changed in a group is asked to be changed" {
+    provide { std.sys.Host } {
+        let said: Vec<Event> = Vec.new()
+        let m = at_the_table(mut said)
+        let c = last_followed(said).circle.clone()
+        m.out.clear()
+        m.tell(.Arrange { chat: "khorne-7-1", circle: c.clone() }, mut said)
+        assert m.out.len() == 0
+        m.tell(.Arrange { chat: "khorne-7-1", circle: Circle { answers: .Fitting, lead: "", ..c.clone() } }, mut said)
+        assert m.asks_for() == "groups.context" && m.out[0].contains("\"routing\":\"auto\"") && m.out[0].contains("\"purpose\":\"The house\"")
+        m.out.clear()
+        let more = [s.clone() for s in c.seats]
+        more.push(Seat { id: "forge", handle: "forge", agent: "forge", title: "Forge" })
+        m.tell(.Arrange { chat: "khorne-7-1", circle: Circle { seats: more, ..c.clone() } }, mut said)
+        assert m.asks_for() == "groups.members.update" && m.out[0].contains("\"expected_revision\":3")
+        m.out.clear()
+        m.tell(.Change { chat: "khorne-7-1", what: .Delete }, mut said)
+        assert m.asks_for() == "groups.disband"
+    }
+}
+
+test "what they paused over goes on" {
+    let e: fn(u64, str, str, str) -> Logged = { (seq, kind, asked, reason) -> Logged => Logged { seq, kind: kind.clone(), id: "e$seq", asked: asked.clone(), reason: reason.clone(), text: "x" } }
+    let log: Vec<Logged> = [e(1, "message.user", "", ""), e(2, "room.activity", "e1", "bounded")]
+    assert paused_in(log) == .Some("e1")
+    let r = Room { id: "a", seats: [Seat { id: "x", handle: "x", agent: "x", title: "X" }], log: log.clone() }
+    assert r.seated().paused && as_read(r.entries()) == "You: x\n- They have gone on for as long as they may by themselves"
+    log.push(e(3, "room.continued", "e1", ""))
+    assert paused_in(log).is_none() && named_together(["A", "B", "C"]) == "A, B and C" && named_together(["A"]) == "A"
+}
+
+test "what was typed stands there until it is in the log, once" {
+    let item: fn(str) -> Item = { text => Item.User { text: text.clone(), at: 0 } }
+    let t = Thread.new(GROUPS, "g", "The attic")
+    let one = Entry { key: LOGGED + 127, rev: 1, item: item("Hello") }
+    t.follow(Following { chat: "g", entries: [one.clone()] })
+    t.say("Hello", 5)
+    assert t.entries.len() == 2 && t.running && t.doing == "Sending"
+    // It is told of once more without it.
+    t.follow(Following { chat: "g", entries: [one.clone()] })
+    assert t.entries.len() == 2 && t.running && t.doing == "Sending"
+    let two = Entry { key: LOGGED + 191, rev: 2, item: item("Hello ") }
+    t.follow(Following { chat: "g", entries: [one.clone(), two], running: true, since: 7, doing: "Forge" })
+    assert t.entries.len() == 2 && t.entries[1].key == LOGGED + 191 && t.doing == "Forge" && t.since == 7
+    let (rev, was) = (t.rev, t.entries[0].rev)
+    t.follow(Following { chat: "g", entries: [one.clone(), Entry { key: LOGGED + 191, rev: 2, item: item("Hello ") }] })
+    assert t.rev == rev && t.entries[0].rev == was && !t.running
+}
+
+test "a picture that went to a group is seen there, although its log only knows what it is called" {
+    let t = Thread.new(GROUPS, "g", "The attic")
+    t.follow(Following { chat: "g" })
+    t.say("What is this?", 5, ["/h/a.png"])
+    let logged = Entry { key: LOGGED + 127, rev: 1, item: Item.User { text: "What is this?\n\n*a.png*", at: 9 } }
+    for _ in 0..2 {
+        t.follow(Following { chat: "g", entries: [logged.clone()] })
+        assert t.entries.len() == 1 && t.entries[0].item == Item.User { text: "What is this?", at: 9, pictures: ["/h/a.png"] }
+    }
+}
