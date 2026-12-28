@@ -1,5 +1,7 @@
 # Counting installations
 
+*Not in use: khorne has no address to send this to, so it sends nothing and does not ask. This is how it would be.*
+
 khorne tells its maker that it was installed: once, and once more for each new version. This is all of it:
 
 ```json

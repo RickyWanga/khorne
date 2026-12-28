@@ -1,17 +1,20 @@
 """What `tools/robot.py` does with khorne. Most places are asked for by name; see `State.places`. Where a scenario
 is about the window itself they are points of the screen: it is 1240 by 820 and in the middle, so its corner is at
 130, 70."""
+import contextlib
+import hashlib
 import http.server
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
 
-from robot import HOME, OUT, SIZE, asks, chats, gateway, until
+from robot import HOME, OUT, ROOT, SIZE, asks, chats, gateway, until
 
 def begun(screen, words, agent=""):
     """Writes the first message of a new chat, and waits until Hermes has it."""
@@ -1460,6 +1463,107 @@ def counts(screen):
     server.shutdown()
 
 
+def inherits(screen):
+    """Is told of the next khorne, and lets it take over. What is not what was published, or does not run here, is not taken."""
+    shutil.rmtree(box := OUT / f"{screen.name}.heir", ignore_errors=True)
+    # As in an AppImage: the program, and what it needs to be put among others.
+    for part in ("usr/bin", "usr/share/applications", "usr/share/icons/hicolor/scalable/apps", "Downloads"):
+        (box / part).mkdir(parents=True)
+    os.link(os.environ.get("KHORNE_BIN", ROOT / "build" / "khorne"), box / "usr/bin/khorne")
+    shutil.copy(ROOT / "assets/khorne.desktop", box / "usr/share/applications/")
+    shutil.copy(ROOT / "assets/icon.svg", box / "usr/share/icons/hicolor/scalable/apps/khorne.svg")
+    os.environ["KHORNE_BIN"] = str(box / "usr/bin/khorne")
+    (file := box / "Downloads/khorne-x86_64.AppImage").write_text("the one before")
+    came = box / "came"
+    program = lambda version: (f'#!/bin/sh\n[ "$1" = --version ] && {{ echo "khorne {version}"; exit; }}\ntouch "{came}"\nexit\n# ' + "x" * 3_000_000).encode()
+    heir = {"file": program("99.1"), "sum": None, "asked": 0}
+
+    class Hub(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            if self.path == "/latest":
+                heir["asked"] += 1
+                sum_ = heir["sum"] or hashlib.sha256(heir["file"]).hexdigest()
+                self.wfile.write(json.dumps({"tag_name": "v99.1", "html_url": "https://example.org/v99.1", "body": "New is:\n\n- **Everything** is new.\n- And nothing is lost.", "assets": [
+                    {"name": "khorne-x86_64.AppImage", "size": len(heir["file"]), "digest": f"sha256:{sum_}", "browser_download_url": f"http://127.0.0.1:{self.server.server_port}/file"}]}).encode())
+                return
+            with contextlib.suppress(OSError):
+                for i in range(0, len(heir["file"]), 100_000):
+                    self.wfile.write(heir["file"][i:i + 100_000])
+                    time.sleep(0.06)
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = {"KHORNE_NO_UPDATE": "", "KHORNE_HEIR_URL": f"http://127.0.0.1:{server.server_port}/latest", "HOME": str(box), "XDG_DATA_HOME": str(box / "data")}
+
+    def look():
+        """That is at the end of the settings, and what comes of it at their top."""
+        asked = heir["asked"]
+        screen.move(SIZE[0] / 2, SIZE[1] / 2)
+        screen.wheel(40)
+        screen.press("look")
+        until("it asks again", lambda: heir["asked"] == asked + 1)
+        time.sleep(0.4)
+        screen.wheel(-40)
+    kept = lambda: sorted(p.name for p in (OUT / f"{screen.name}.state" / "khorne").glob("heir.*"))
+    with screen.khorne("--file", str(file), **here):
+        screen.sees("it could be among the programs", seat=True)
+        screen.press("seat:no")
+        screen.sees("but nobody wants that", seat=False)
+        screen.sees("there is a newer one", next="khorne 99.1 is out", seconds=10)
+        screen.press("heir")
+        screen.shot("1-out")
+        heir["sum"] = "0" * 64
+        look()
+        screen.press("crown")
+        screen.sees("it is on its way", next=lambda t: "%" in t and "0 %" not in t)
+        screen.shot("2-coming", 0)
+        screen.sees("what is not what was published is thrown away", crowning=lambda t: "not what was published" in t, next="khorne 99.1 is out", seconds=15)
+        screen.shot("3-wrong")
+        assert file.read_text() == "the one before" and kept() == ["heir.log"], kept()
+        heir.update(sum=None, file=program("98"))
+        look()
+        screen.press("crown")
+        screen.sees("what does not run here is not taken", crowning=lambda t: "does not run" in t, seconds=15)
+        assert file.read_text() == "the one before" and kept() == ["heir.log"], kept()
+        heir.update(file=program("99.1"))
+        look()
+        screen.key("Escape")
+        screen.press("writer")
+        screen.write("not sent yet")
+        screen.press("heir")
+        screen.press("crown")
+        screen.sees("the right one is in its place", next="khorne 99.1 is ready", seconds=15)
+        screen.shot("4-ready")
+        assert file.read_bytes() == heir["file"] and os.access(file, os.X_OK) and [p.name for p in file.parent.iterdir()] == [file.name], [*file.parent.iterdir()]
+        assert not came.exists()
+        screen.press("reopen")
+        until("it is opened", came.exists)
+        until("and this one is gone", lambda: subprocess.run(["pgrep", "-f", str(box / "usr/bin/khorne")], capture_output=True).returncode == 1, 5)
+    with screen.khorne("--file", str(file), remember=True, **here | {"KHORNE_NO_UPDATE": "1"}):
+        screen.sees("what was not sent is there again, and nobody asks", draft="not sent yet", seat=False)
+        screen.key("Ctrl", ",")
+        screen.move(SIZE[0] / 2, SIZE[1] / 2)
+        screen.wheel(40)
+        screen.shot("5-settings")
+        screen.press("seat")
+        until("it is among the programs", lambda: (box / ".local/bin/khorne").exists() and (box / "data/applications/khorne.desktop").exists() and not file.exists())
+        assert f'Exec="{box}/.local/bin/khorne"' in (box / "data/applications/khorne.desktop").read_text() and (box / "data/icons/hicolor/scalable/apps/khorne.svg").exists()
+    with screen.khorne("--file", str(box / ".local/bin/khorne"), **here | {"KHORNE_NO_UPDATE": "1"}):
+        time.sleep(1)
+        screen.sees("it knows that it is there", seat=False)
+    server.shutdown()
+    alone = lambda *a: subprocess.run([str(box / "usr/bin/khorne"), *a], env={**os.environ, "HOME": str(box), "XDG_DATA_HOME": str(box / "data")}, capture_output=True, text=True)
+    assert re.fullmatch(r"khorne \d+\.\d+(\.\d+)?\n", alone("--version").stdout)
+    assert alone("--remove").returncode == 0 and not (box / ".local/bin/khorne").exists() and not [*(box / "data").rglob("khorne.*")]
+    file.write_text("a khorne")
+    assert alone("--file", str(file), "--install").returncode == 0 and (box / ".local/bin/khorne").read_text() == "a khorne"
+    assert alone("--install").returncode == 1
+
+
 def rules(screen):
     """Changes what an agent may do without asking."""
     now = lambda: asks("/api/config", agent="scribe")
@@ -1688,7 +1792,7 @@ def drops(screen):
         assert "my notes.md" in said and words in said, said
 
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "rules", "recalls", "recruits", "composes", "drops", "insists", "tallies", "digs", "renews", "restores",
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "composes", "drops", "insists", "tallies", "digs", "renews", "restores",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
        "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud"]
 # These need GNOME Shell rather than its bare compositor.

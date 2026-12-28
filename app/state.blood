@@ -44,6 +44,18 @@ pub enum Msg {
     Poise { at: Option<u64> }
     /// Whether this installation may be counted.
     Count { on: bool }
+
+    // The next khorne; see core/heir.blood
+    /// Asks whether there is a newer one.
+    SeekHeir { by_hand: bool }
+    /// Whether that is done without being asked for.
+    Ahead { on: bool }
+    /// Has it take the place of this one.
+    Crown
+    /// Opens it, and closes this one.
+    Reopen
+    /// Puts khorne among the programs of whoever uses it, or lets it be.
+    Settled { on: bool }
     /// The pointer went to another message of the chat, or to none.
     Near { row: Option<u64> }
     /// The light on a message that was searched for goes out.
@@ -378,6 +390,18 @@ pub struct State {
     pub fresh_install: str = ""
     priv ping_seen: i64 = 0
     priv pinging: bool = false
+    /// The next khorne: where it is asked for, empty for nowhere; whether that is done without being asked for, when it was
+    /// done last, and what came of it.
+    pub heir_from: str = ""
+    pub ahead: bool = true
+    priv sought_at: i64 = 0
+    pub succession: hermes.Succession = hermes.Succession {}
+    /// The file khorne is in when it was fetched as one, and whether it is among somebody's programs, or is to be left alone.
+    pub file: str = ""
+    pub seated: Option<bool> = .None
+    pub loose: bool = false
+    /// The next khorne is to be opened once everything is written down that it goes on with.
+    pub reopening: bool = false
     /// Where a pointer is drawn; only on film.
     pub pointer: Option<(f32, f32)> = .None
     priv toasted: u64 = 0
@@ -507,20 +531,74 @@ fn State.habits(s: State) -> hermes.Habits {
         full: s.frame.maximized, zoom: s.zoom, narrow: s.narrow, beside: s.bench_w.to_u64(), left: s.desk.time, undone
         look: if s.look is .Loud { "loud" } else { "quiet" }, figures: ["${c.0}/${c.1}" for c in s.cast]
         ping: s.ping, ping_read: s.ping_read, pinged: s.pinged.clone(), install: if s.ping { s.install.clone() } else { "" }
+        ahead: s.ahead, loose: s.loose, unsent: if s.reopening { s.unsent() } else { Vec.new() }
     }
 }
 
-/// Whether somebody still has to read that installations are counted.
-pub fn State.asks_to_count(s: State) -> bool { s.ping_to.len() > 0 && s.ping && !s.ping_read }
+/// What was written for chats and not sent, each with whom it is for.
+priv fn State.unsent(s: State) -> Vec<str> {
+    let all = ["${d.0}\n${d.1.text}" for d in s.drafts if d.1.text.len() > 0]
+    if s.draft.text.len() > 0 && s.editing.is_none() { all.push("${s.addressee()}\n${s.draft.text}") }
+    all
+}
+
+/// Whether somebody still has to read that installations are counted. One question after the other.
+pub fn State.asks_to_count(s: State) -> bool { s.ping_to.len() > 0 && s.ping && !s.ping_read && !s.offers_a_seat() }
+
+/// Whether khorne could be among somebody's programs, and nobody has said yet whether it is to be.
+pub fn State.offers_a_seat(s: State) -> bool { s.file.len() > 0 && s.seated == .Some(false) && !s.loose }
+
+/// Asks for a newer khorne when that is due. The first time is a moment after it was opened.
+pub fn State.look_ahead(mut s: State) {
+    if !s.ahead || s.sought_at == 0 || s.desk.time - s.sought_at < hermes.DAY { return }
+    s.seek_heir(false)
+}
+
+priv fn State.seek_heir(mut s: State, by_hand: bool) {
+    if s.heir_from.len() == 0 || !(s.succession.step is .Still) { return }
+    s.sought_at = s.desk.time
+    s.succession.step = .Asking
+    s.succession.why = ""
+    s.bench.errands.push(.SeekHeir { url: s.heir_from.clone(), by_hand })
+}
+
+/// Takes in what came of any of that.
+fn State.hear_heir(mut s: State, f: hermes.Fetched) {
+    match f {
+        .Heir { heir, by_hand } => {
+            s.succession.step = .Still
+            // What was known before is as true as it was.
+            if heir is .Some(h) { s.succession.heir = .Some(h.clone()) } else if by_hand { s.succession.why = "GitHub could not be asked. Is this computer online?" }
+        }
+        .Crowning { got } => s.succession.got = got
+        .Crowned { why } => {
+            s.succession.step = if why.len() == 0 { .Ready } else { .Still }
+            s.succession.why = why.clone()
+            // Whoever does not look at it is told.
+            if !s.settings { if why.len() == 0 { s.say_shortly("The next khorne is in its place") } else { s.desk.notice = "khorne could not be updated: $why" } }
+        }
+        .Reopened { why } => if why.len() == 0 { s.later.push((1, .Quit)) } else {
+            s.reopening = false
+            s.succession.why = why.clone()
+        }
+        .Seated { yes } => s.seated = .Some(yes)
+        .Settled { file, why } => if why.len() == 0 {
+            s.file = file.clone()
+            s.seated = .Some(true)
+            s.say_shortly("khorne is among your programs")
+        } else { s.desk.notice = why.clone() }
+        _ => {}
+    }
+}
 
 /// Tells of this installation, once for each version, and never before that could be read for a while.
 pub fn State.report(mut s: State) {
-    if s.ping_to.len() == 0 || !s.ping || s.pinging || s.pinged == VERSION { return }
+    if s.ping_to.len() == 0 || !s.ping || s.pinging || s.pinged == hermes.VERSION { return }
     if s.ping_seen == 0 { s.ping_seen = s.desk.time }
     if !s.ping_read && s.desk.time - s.ping_seen < PING_AFTER { return }
     if s.install.len() == 0 { s.install = s.fresh_install.clone() }
     s.pinging = true
-    s.bench.errands.push(.Ping { url: s.ping_to.clone(), body: hermes.ping_body(s.install, VERSION) })
+    s.bench.errands.push(.Ping { url: s.ping_to.clone(), body: hermes.ping_body(s.install, hermes.VERSION) })
 }
 /// In seconds.
 const PING_AFTER: i64 = 20
@@ -538,6 +616,15 @@ fn State.remember(mut s: State, h: hermes.Habits) {
     s.ping_read = h.ping_read
     s.pinged = h.pinged.clone()
     s.install = h.install.clone()
+    s.ahead = h.ahead
+    s.loose = h.loose
+    for x in h.unsent {
+        let i = (try x.find("\n")).ok() ?? continue
+        let d = hermes.Draft.new()
+        d.set(x[i + 1..x.len()].clone())
+        // The first page is where nobody is written to yet.
+        if x[0..i] == "new" { s.draft = move d } else { s.drafts.push((x[0..i].clone(), move d, Vec.new())) }
+    }
     for x in h.figures { if (try x.find("/")).ok() is .Some(i) { s.cast.push((x[0..i].clone(), x[i + 1..x.len()].clone())) } }
     for x in h.undone { if (try x.find("/")).ok() is .Some(i) { s.desk.undone.push(hermes.Who { agent: x[0..i].clone(), chat: x[i + 1..x.len()].clone() }) } }
 }
@@ -726,6 +813,19 @@ priv fn State.take(mut s: State, move m: Msg) {
             // Whoever turns it off and on again is somebody new.
             if !on { s.install = "" }
         }
+        .SeekHeir { by_hand } => if by_hand || s.ahead { s.seek_heir(by_hand) }
+        .Ahead { on } => {
+            s.ahead = on
+            if on { s.seek_heir(true) }
+        }
+        .Crown => if s.succession.step is .Still && s.file.len() > 0 && s.succession.next() is .Some(h) && h.file.len() > 0 {
+            s.succession.step = .Coming
+            s.succession.got = 0
+            s.succession.why = ""
+            s.bench.errands.push(.Crown { heir: h, file: s.file.clone() })
+        }
+        .Reopen => if s.succession.step is .Ready { s.reopening = true }
+        .Settled { on } => if on { s.bench.errands.push(.Settle { file: s.file.clone() }) } else { s.loose = true }
         .Dress { look } => {
             s.look = look
             // Everything has other heights now.
@@ -1480,7 +1580,7 @@ fn State.keep(mut s: State, move p: Photo) -> Vec<ui.ImageId> {
 pub fn State.is_alive(s: State) -> bool {
     if s.desk.thread is .Some(t) && t.running { return true }
     // It is about to be told of.
-    if s.asks_to_count() && !s.pinging && s.pinged != VERSION { return true }
+    if s.asks_to_count() && !s.pinging && s.pinged != hermes.VERSION { return true }
     s.desk.book.shelves.any(|x| { let b = x.badge(); b.working + b.waiting > 0 })
 }
 

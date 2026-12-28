@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=khorne
+GenericName=Hermes client
+Comment=Work with your Hermes agents
+Exec=khorne
+Icon=khorne
+StartupWMClass=khorne
+StartupNotify=true
+Categories=Utility;
+Keywords=agent;assistant;chat;ai;

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Starts khorne. What an AppImage says about itself is for khorne alone: whatever is begun from in here, an agent or a shell,
+# would take it for its own. ARGV0 even gives other programs a wrong name when zsh begins them, and with TARGET_APPIMAGE, which
+# is AppImageLauncher's, another AppImage would open khorne.
+here="${APPDIR:-${0%/*}}" file="${APPIMAGE:-}"
+unset APPDIR APPIMAGE ARGV0 OWD TARGET_APPIMAGE REDIRECT_APPIMAGE
+if [ -n "$file" ]; then exec "$here/usr/bin/khorne" --file "$file" "$@"; else exec "$here/usr/bin/khorne" "$@"; fi

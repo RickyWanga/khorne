@@ -194,7 +194,7 @@
       <div class="ours" style="--v:19.4"><dt>khorne</dt><dd>19 MB</dd></div>
       <div style="--v:336.9"><dt>Hermes Desktop</dt><dd>337 MB</dd></div>
     </dl>
-    <p>One block is 10 MB. Of khorne’s two, one is the program and one a library for the graphics card. Both apps need Hermes itself, which is not counted.</p>
+    <p>One block is 10 MB. Of khorne’s two, one is the program and one a library for the graphics card; packed into the file you get, they are 9 MB. Both apps need Hermes itself, which is not counted.</p>
   </div>
   <div class="small">
     <p>Both had the same Hermes and the same chats, and a window as large as the screen. The numbers are medians of five starts each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Memory is that of all processes, one for khorne and thirteen for Hermes Desktop, without what is on the graphics card.</p>
@@ -215,7 +215,15 @@
   <p class="late">That is what khorne is for.</p>
   <div class="how">
     <h3>Get khorne</h3>
-    <p>It runs on Linux with Wayland, on a graphics card that knows Vulkan, and needs <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> on the same computer. You build it yourself, which takes a few minutes.</p>
+    <p>It is one file of 9 MB, for Linux with Wayland and a graphics card that knows Vulkan. It needs <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> on the same computer.</p>
+    <p class="go"><a class="act yes" href="https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage">Download khorne</a> <a class="act no" href="https://github.com/RickyWanga/khorne/releases/latest">What is new in it</a></p>
+    <p>Then allow it to run and open it. Or let the terminal do all three:</p>
+    <div class="code"><pre tabindex="0">curl -fLO https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage
+chmod +x khorne-x86_64.AppImage
+./khorne-x86_64.AppImage</pre></div>
+    <p>It offers to put itself among your programs. When there is a newer one it says so, and fetches it if you like. With <code>--demo home</code> behind the last line it shows made-up agents, without Hermes. It is for x86-64, and for systems of 2022 or later, such as Ubuntu 22.04, Debian 12 and Fedora 36.</p>
+    <details>
+    <summary>Or build it yourself</summary>
     <ol>
       <li>
         <h4>What it is built with</h4>
@@ -244,9 +252,10 @@ unzip wgpu-linux-x86_64-release.zip -d ~/.local/wgpu-native</pre></div>
         <div class="code"><pre tabindex="0">git clone https://github.com/RickyWanga/khorne
 cd khorne
 tools/install.sh</pre></div>
-        <p>Now it is among your programs. <code>tools/install.sh --remove</code> takes it away again, and <code>~/.local/bin/khorne --demo home</code> shows it with made-up agents, without Hermes.</p>
+        <p>Now it is among your programs. <code>tools/install.sh --remove</code> takes it away again.</p>
       </li>
     </ol>
+    </details>
   </div>
 </section>
 

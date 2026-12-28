@@ -8,9 +8,8 @@ more than one. Every agent is a champion, and you see at a glance who is at work
 *The pictures show made-up agents.*
 
 It is written in [Blood](https://github.com/anomalyco/blood) and draws everything itself on the graphics card. There is
-no browser inside: it is one program of 10 MB and a library for the graphics card of the same size. It works with the
-Hermes that is already on the computer, and shares its agents, chats, skills and settings with every other way you use
-them.
+no browser inside: [it is one file of 9 MB](#get-it). It works with the Hermes that is already on the computer, and shares
+its agents, chats, skills and settings with every other way you use them.
 
 ## Next to Hermes Desktop
 
@@ -69,9 +68,30 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 
 ![A chat, with the report it led to beside it](assets/chat.webp)
 
-## Start it
+## Get it
 
-It runs on Linux with Wayland and a graphics card that knows Vulkan. It needs Hermes, and to be built:
+It runs on Linux with Wayland and a graphics card that knows Vulkan, and needs Hermes on the same computer. All of it is in
+[one file](https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage):
+
+```sh
+curl -fLO https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage
+chmod +x khorne-x86_64.AppImage
+./khorne-x86_64.AppImage
+```
+
+It offers to put itself among your programs, or does so without asking with `--install`; `khorne --remove` takes it away
+again. When there is a newer one it says so, and fetches it if you like: it is checked against what was published, tried, and
+only then put in the place of the old one. [What is new](NEWS.md) is written down for each version.
+
+It is for x86-64, and for systems of 2022 or later: Ubuntu 22.04, Debian 12, Fedora 36, and whatever came after them. If it
+says something about FUSE, install `fuse3`. Where it was made can be checked with
+`gh attestation verify khorne-x86_64.AppImage -R RickyWanga/khorne`.
+
+To look at it without Hermes, there are made-up agents: `./khorne-x86_64.AppImage --demo home`, or `--demo home:loud`.
+
+### Or build it
+
+That takes
 
 - [Blood](https://github.com/anomalyco/blood) 0.0.23, in `~/.blood`. If you have a newer one, it asks whether it may
   fetch that
@@ -87,23 +107,28 @@ build/khorne-release
 
 tools/install.sh               # or: puts it below ~/.local, with an icon and an entry among the programs
 tools/install.sh --remove      # and takes it away again
+
+tools/release.sh               # makes the one file, in a container
 ```
 
-To look at it without Hermes, there are made-up agents: `build/khorne-release --demo home`, or `--demo home:loud`.
+### What it uses
 
-These programs are used when they are there, each for one thing: `python3` (searching what was said), `git` (changes), `curl` (being counted),
-`pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML), `zenity` (choosing files), `wl-paste`
+These programs are used when they are there, each for one thing: `python3` (searching what was said), `git` (changes), `curl`
+or `wget` (the next khorne), `pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML), `zenity` (choosing files), `wl-paste`
 (pasting pictures), `notify-send` (telling you when an agent is done), `setsid` (backups that go on when the window is
 closed), `xdg-open`.
 
 If the window stays empty, `khorne --check` says what of Hermes can be reached.
 
-## What it tells its maker
+## What leaves your computer
 
-That it was installed: once, and once for each new version. It sends the version, "linux" and a random number, says so
-before it does, and can be told not to, there, in the settings, or with `KHORNE_NO_PING=1` or `DO_NOT_TRACK=1`. Nothing about
-you, your agents or your chats leaves the computer through khorne. [What is sent and kept](telemetry/README.md) is
-written down, and so is the program that counts.
+Nothing about you, your agents or your chats does so through khorne. What agents say goes wherever you have told Hermes.
+
+khorne asks GitHub whether there is a newer one, when it is opened and once a day after that. There is a switch for it in the
+settings, and `KHORNE_NO_UPDATE=1` does the same.
+
+Installations are not counted. They may be one day: [what would be sent](telemetry/README.md) is written down, and khorne
+would say so before it does.
 
 ## What it does not do yet
 
@@ -124,7 +149,7 @@ design/  the mockups all of this follows, for a browser
 film/    a film about it, with a voice and music, which is a program as well
 site/    its website, https://khorne.rickywanga.com
 tools/   building, and trying it out
-telemetry/   counts how often khorne was installed
+telemetry/   would count how often khorne was installed; not in use
 ```
 
 Blood's `ui` is fetched into `pkg/` by `tools/vendor-ui.sh`, with a patch: GNOME gives Wayland windows no frame, `ui` had

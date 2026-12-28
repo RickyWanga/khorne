@@ -1,0 +1,57 @@
+# Makes khorne for everybody and publishes it, once a version is tagged: `git tag v0.4 && git push origin v0.4`. The tag is the
+# version in core/heir.blood with a `v` before it, and what is new stands in NEWS.md. Started by hand it only makes and tries it.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag, the version and what is new belong together
+        if: github.ref_type == 'tag'
+        run: |
+          test "v$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' core/heir.blood)" = "$GITHUB_REF_NAME"
+          tools/release.sh --news | grep -q '^- '
+      - run: tools/release.sh
+      - run: tools/release.sh --try
+      - uses: actions/upload-artifact@v7
+        with:
+          name: khorne
+          path: |
+            build/release/khorne-x86_64.AppImage
+            build/release/khorne-x86_64.AppImage.zsync
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: seen
+          path: build/release/seen
+  publish:
+    if: github.ref_type == 'tag'
+    needs: make
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: khorne
+          path: out
+      # So that it can be checked where this file comes from: gh attestation verify khorne-x86_64.AppImage -R RickyWanga/khorne
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/khorne-x86_64.AppImage
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/release.sh --news > news.md
+          # What is in the way is a release of the same name, and that is nobody's to replace.
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "khorne ${GITHUB_REF_NAME#v}" --notes-file news.md out/khorne-x86_64.AppImage out/khorne-x86_64.AppImage.zsync

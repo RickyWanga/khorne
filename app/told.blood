@@ -38,6 +38,9 @@ fn State.told(s: State) -> str {
         "help ${s.help}"
         "settings ${s.settings}"
         "counting ${s.asks_to_count()}"
+        "seat ${s.offers_a_seat()}"
+        "next ${quoted(s.next_in_words())}"
+        "crowning ${quoted(s.succession.why)}"
         "setup ${if s.setup is .Some(x) { if x.agent.len() == 0 { "birth" } else { "${x.w.part}".replace("Part.", "").lower() } } else { "" }}"
         "slats ${if s.setup is .Some(x) { x.slats.len() } else { 0 }}"
         "reading ${s.setup is .Some(x) && x.slats.any(|y| y.kind is .Wait)}"
@@ -117,7 +120,11 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         all.push(("answer:$who", row.child("inside").child("answers").child("answer")))
         all.push(("pin:$who", row.child("inside").child("end").child("pin").child("button")))
     } }
-    for x in ["yes", "no"] { all.push(("count:$x", window.child("counting").child("box").child(x))) }
+    for x in ["yes", "no"] { for (name, key) in [("count", "counting"), ("seat", "seat")] { all.push(("$name:$x", window.child(key).child("box").child(x))) } }
+    for x in ["crown", "reopen", "how", "page"] { all.push((x.clone(), sheet.child("heir").child("buttons").child(x))) }
+    for (name, key) in [("look", "seek"), ("ahead", "switch")] { all.push((name.clone(), sheet.child("ahead").child(key))) }
+    all.push(("seat", sheet.child("seat").child("yes")))
+    all.push(("heir", bar.child("heir")))
     let shelf = s.shelf_at()
     let begin = shelf.child("top").child("begin")
     for (name, id) in [("arms", begin.child("arms")), ("chats", begin.child("new")), ("birth", bar.child("birth")), ("sieve", sieve_id(s)), ("pages", setup_id(s).child("head").child("title").child("pages")), ("add", setup_id(s).child("head").child("tools").child("add"))] { all.push((name.clone(), id)) }

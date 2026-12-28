@@ -19,18 +19,6 @@ install -Dm644 assets/icon.svg "$icon"
 # the icon is in. It looks when the entry below is written.
 touch "$prefix/share/icons/hicolor"
 mkdir -p "$(dirname "$entry")"
-cat > "$entry" <<END
-[Desktop Entry]
-Type=Application
-Name=khorne
-GenericName=Hermes client
-Comment=Work with your Hermes agents
-Exec="$program"
-Icon=khorne
-StartupWMClass=khorne
-StartupNotify=true
-Categories=Utility;
-Keywords=agent;assistant;chat;ai;
-END
+sed "s|^Exec=.*|Exec=\"$program\"|" assets/khorne.desktop > "$entry"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$(dirname "$entry")" || true
 echo "installed as $program"

@@ -32,7 +32,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 seam(mut v, s, k)
                 drawer(mut v, s, k)
                 peek(mut v, s, k)
-                counting(mut v, s, k)
+                questions(mut v, s, k)
                 birth(mut v, s, k)
                 palette(mut v, s, k)
                 menu(mut v, s, k)
@@ -66,6 +66,9 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         let room = s.inner() - (if k.loud { c.rail + 20.0 } else { 94.0 }) - 104.0 - if s.frame.own { 134.0 } else { 0.0 }
         if all.news > 0 { room -= counted(mut v, all.news, "new") }
         if all.waiting > 0 { room -= counted(mut v, all.waiting, "need you ") }
+        let next = s.next_in_words()
+        let told = next.len() > 0 && room > v.measure_text(next, font(SMALL, STRONG)) + 30.0
+        if told { room -= v.measure_text(next, font(SMALL, STRONG)) + 30.0 }
         let fits = [false, false, false, false]
         let spare = [v.measure_text("New agent", font(SMALL, PLAIN)) + 42.0, v.measure_text("Find anything", font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, "at work"), counted(mut v, n, "champions")]
         for i in 0..4 {
@@ -79,6 +82,11 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
             if all.waiting > 0 { count(mut v, "ask", all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }, k.bone, k) }
         }
         v.space()
+        if told { v.row("heir", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.Settings)
+            v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(6.0) })
+            v.text("text", next, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
+        } }
         if fits[0] { v.row("birth", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Birth)
             icon(mut v, "icon", .Plus, 11.0, k.faint)
@@ -92,6 +100,12 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         window_buttons(mut v, s.frame, k)
     }
     handle(mut v, s)
+}
+
+/// What the bar says of the next khorne.
+fn State.next_in_words(s: State) -> str {
+    let .Some(h) = s.succession.next() else { return "" }
+    match s.succession.step { .Coming => "khorne ${h.version}: ${std.num.min(s.succession.got * 100 / std.num.max(h.bytes, 1), 100)} %", .Ready => "khorne ${h.version} is ready", _ => "khorne ${h.version} is out" }
 }
 
 /// How wide a number with what it counts is, and the room before it.

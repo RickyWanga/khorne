@@ -319,7 +319,7 @@ center-new-windows=true
         env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
         # Its home is the sandbox's, so that no picture shows what is in yours. Without the address of a bus programs would
         # find that of your desktop, and tell you there what made-up agents have done.
-        env.update({"WAYLAND_DISPLAY": DISPLAY, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1"} | {k: v for k, v in more.items() if k != "remember"})
+        env.update({"WAYLAND_DISPLAY": DISPLAY, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1", "KHORNE_NO_UPDATE": "1"} | {k: v for k, v in more.items() if k != "remember"})
         log = OUT / f"{self.name}.log"
         self.tell_file = OUT / f"{self.name}.told"
         self.tell_file.unlink(missing_ok=True)

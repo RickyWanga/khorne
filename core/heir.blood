@@ -1,0 +1,215 @@
+/// The khorne that comes after this one: whether it is there, what is new in it, and how it takes this one's place. One that
+/// was fetched is a single file, an AppImage, and that file is all there is to change. Whoever has built khorne builds it
+/// again.
+namespace hermes
+
+/// Which khorne this is. A release has the same number, with a `v` before it.
+pub const VERSION: str = "0.3"
+
+/// Where the newest one is told of. Nobody is asked while this is empty.
+pub const HEIR_URL: str = "https://api.github.com/repos/RickyWanga/khorne/releases/latest"
+/// How to get it by hand.
+pub const HOW_URL: str = "https://khorne.rickywanga.com/#get"
+/// The file for this kind of computer.
+const HEIR_FILE: str = "khorne-x86_64.AppImage"
+
+@derive(std.Eq)
+pub struct Heir {
+    pub version: str = ""
+    /// What is new in it, and where all of that stands.
+    pub news: Vec<str> = Vec.new()
+    pub page: str = ""
+    /// Where its file is, how big that is, and its SHA-256. Empty when it can only be built.
+    pub file: str = ""
+    pub bytes: u64 = 0
+    pub sum: str = ""
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Reign { Still, Asking, Coming, Ready }
+
+/// What is known of the next khorne.
+@derive(std.Eq)
+pub struct Succession {
+    /// The newest one there is, once somebody was asked. It may be this one.
+    pub heir: Option<Heir> = .None
+    pub step: Reign = .Still
+    /// How much of it is here, in bytes.
+    pub got: u64 = 0
+    /// Why the last thing that was tried did not work.
+    pub why: str = ""
+}
+
+/// The next one, if there is one.
+pub fn Succession.next(s: Succession) -> Option<Heir> { if s.heir is .Some(h) && comes_after(h.version, VERSION) { .Some(h.clone()) } else { .None } }
+
+/// Whether version `a` comes after `b`. What is left out counts as nothing, so `0.3` is `0.3.0`.
+pub fn comes_after(a: str, b: str) -> bool {
+    let (x, y) = (a.split("."), b.split("."))
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let m = if i < x.len() { (try x[i].parse_u64()).ok() ?? 0 } else { 0 }
+        let n = if i < y.len() { (try y[i].parse_u64()).ok() ?? 0 } else { 0 }
+        if m != n { return m > n }
+    }
+    false
+}
+
+/// What GitHub says of a release. None when that is not understood.
+fn heir_of(text: str) -> Option<Heir> {
+    let j = std.json.Cursor.new(text)
+    let read = try {
+        let tag = j.str_or("tag_name", "")?
+        let h = Heir { version: if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag }, news: news_in(j.opt_str("body")? ?? ""), page: j.str_or("html_url", "")? }
+        let files = all_of<(str, str, u64, str)>(j, "assets") { x => (x.str_or("name", "")?, x.str_or("browser_download_url", "")?, x.u64_or("size", 0)?, x.opt_str("digest")? ?? "") }?
+        for (name, at, bytes, sum) in files {
+            // What cannot be checked is not taken.
+            if name != HEIR_FILE || !sum.starts_with("sha256:") || sum.len() != 71 || bytes == 0 { continue }
+            h.file = at.clone()
+            h.bytes = bytes
+            h.sum = sum[7..sum.len()].clone()
+        }
+        h
+    }
+    let h = (move read).ok() ?? return .None
+    // Numbers and nothing else: it is part of what is drawn and run.
+    let odd = h.version.len() == 0 || h.version.len() > 20
+    for n in h.version.split(".") {
+        if n.len() == 0 || n.len() > 6 { odd = true }
+        for i in 0..n.len() { if n.byte(i) < '0' || n.byte(i) > '9' { odd = true } }
+    }
+    if odd { .None } else { .Some(h) }
+}
+
+/// The lines of its lists. What else is said there is for whoever opens the page.
+priv fn news_in(body: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for l in body.split("\n") {
+        let t = l.trim()
+        if !(t.starts_with("- ") || t.starts_with("* ")) || out.len() == MOST_NEWS { continue }
+        let said = first_line(printable(bare(t[2..t.len()].clone())), 240)
+        if said.len() > 0 { out.push(said) }
+    }
+    out
+}
+const MOST_NEWS: u64 = 9
+
+// Asking for it, and taking it
+
+/// Fetches `$1` into the file `$2`, or says it when that is `-`, in no more than `$3` seconds. Not every computer has the same
+/// program for that.
+const FETCH: str = "fetch() {
+    if command -v curl >/dev/null 2>&1; then curl -q -fsSL --retry 2 --connect-timeout 15 -m \"$$3\" --proto-redir =https -A khorne -o \"$$2\" -- \"$$1\"
+    elif command -v wget >/dev/null 2>&1; then wget -q -T 15 -t 3 -U khorne -O \"$$2\" -- \"$$1\"
+    else python3 -c 'import shutil, sys, urllib.request
+with urllib.request.urlopen(sys.argv[1], timeout=15) as f: shutil.copyfileobj(f, sys.stdout.buffer if sys.argv[2] == \"-\" else open(sys.argv[2], \"wb\"))' \"$$1\" \"$$2\"
+    fi
+}
+"
+
+fn seek_heir(url: str) -> Option<Heir> needs { std.sys.Process } { if ran("/bin/sh", ["-c", "${FETCH}fetch \"$$0\" - 20", url.clone()], 60) is .Some(t) { heir_of(t) } else { .None } }
+
+/// Fetches the next khorne and puts it in the place of this one: `$0` is where it is, `$1` the file it takes the place of, `$2`
+/// a folder to have it in until then, `$3` its SHA-256 and `$4` its version. It goes on by itself when khorne is closed.
+///
+/// It is only taken when it is what was published, and runs on this computer. The last step is a change of names, so that
+/// there is a whole khorne in that file at any time.
+const CROWN: str = "cd \"$$2\" || exit 1
+exec >heir.log 2>&1 </dev/null
+over() { rm -f heir.part heir.says; echo \"=== over $$1\"; exit; }
+echo '=== fetch'
+fetch \"$$0\" heir.part 3000 || over fetch
+echo '=== check'
+echo \"$$3  heir.part\" | sha256sum -c --status || over sum
+echo '=== try'
+chmod 755 heir.part
+[ \"$$(APPIMAGELAUNCHER_DISABLE=1 ./heir.part --version 2>heir.says)\" = \"khorne $$4\" ] || { head -n 3 heir.says; over unfit; }
+echo '=== place'
+new=\"$${1%/*}/.khorne-$$4.new\"
+mv -f heir.part \"$$new\" && mv -f \"$$new\" \"$$1\" || { rm -f \"$$new\"; over place; }
+over fine
+"
+
+/// How it went, from what that has said: `.None` while it goes on, and otherwise why it did not work.
+fn crowning_of(log: str) -> Option<str> {
+    let lines = [l.trim() for l in log.split("\n") if l.trim_view().len() > 0]
+    if lines.len() == 0 || !lines[lines.len() - 1].starts_with("=== over ") { return .None }
+    // What was said before that, if it was not about where it is.
+    let said = if lines.len() > 1 && !lines[lines.len() - 2].starts_with("=== ") { ": ${first_line(printable(lines[lines.len() - 2]), 160)}" } else { "" }
+    .Some(match lines[lines.len() - 1][9..lines[lines.len() - 1].len()] {
+        "fine" => "", "fetch" => "It could not be fetched$said", "sum" => "What came is not what was published, so it was thrown away", "unfit" => "It does not run on this computer$said"
+        "place" => "Its file could not be changed$said", _ => "It did not work$said"
+    })
+}
+
+/// How long nothing may come before nobody waits for it anymore.
+const MOST_SILENT_NS: u64 = 120 * SECOND
+
+/// Has it done, and tells how far it is.
+fn crown(h: Heir, file: str, out: std.sync.Sink<Fetched>, place: Place) -> Fetched needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    for f in [above(place.own), place.own.clone()] { let _ = try std.sys.Fs.create_dir_mode(f, 448) }
+    let (log, part) = ("${place.own}/heir.log", "${place.own}/heir.part")
+    // One that was begun by a khorne that was closed since is gone on with.
+    if !(crowning_of(text_at(log)).is_none() && std.sys.Clock.wall().ns - changed_at(part) < 20_000_000_000) {
+        for f in [log.clone(), part.clone()] { let _ = try std.sys.Fs.remove(f) }
+        if ran("setsid", ["--fork", "/bin/sh", "-c", "$FETCH$CROWN", h.file.clone(), file.clone(), place.own.clone(), h.sum.clone(), h.version.clone()], 10).is_none() { return .Crowned { why: "It could not be started" } }
+    }
+    let (got, since): (u64, u64) = (0, std.sync.wait_clock_ns())
+    while std.sync.wait_clock_ns() - since < MOST_SILENT_NS {
+        rest(SECOND / 5)
+        if crowning_of(text_at(log)) is .Some(why) { return .Crowned { why } }
+        let now = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(part))).ok() is .Some(s) { s.len } else { got }
+        if now != got {
+            got = now
+            since = std.sync.wait_clock_ns()
+            let _ = out.send(.Crowning { got })
+        }
+    }
+    .Crowned { why: "It takes too long. It may still go on in the background." }
+}
+
+/// Opens khorne once more, to take over from this one.
+fn reopen(file: str) -> Fetched needs { std.sys.Process } { .Reopened { why: if ran("setsid", ["--fork", file.clone()], 10).is_some() { "" } else { "It could not be opened. Close khorne and open it again." } } }
+
+// Among somebody's programs
+
+/// Whether an entry among the programs opens `file`. There are programs that make one for every AppImage.
+fn has_entry(file: str, place: Place) -> bool needs { std.sys.Fs } {
+    let folder = "${place.data}/applications"
+    for e in (try std.sys.Fs.list(folder)).ok() ?? Vec.new() {
+        if e.name.ends_with(".desktop") && e.name.lower().contains("khorne") && text_at("$folder/${e.name}").split("\n").any(|l| l.starts_with("Exec=") && l.contains(file)) { return true }
+    }
+    false
+}
+
+/// The entry that opens `file`, from the one khorne has with it.
+fn entry_for(file: str, entry: str) -> str { std.text.join([if l.starts_with("Exec=") { "Exec=\"${file.replace("\\", "\\\\").replace("\"", "\\\"")}\"" } else { l.clone() } for l in entry.split("\n")], "\n") }
+
+/// The three files that make a program of it, where tools/install.sh puts them as well.
+priv fn seats(place: Place) -> [str; 3] { ["${place.home}/.local/bin/khorne", "${place.data}/icons/hicolor/scalable/apps/khorne.svg", "${place.data}/applications/khorne.desktop"] }
+
+/// Puts khorne among somebody's programs, and says where its file is now, or why it could not be done.
+pub fn settle(file: str, place: Place) -> Fetched needs { std.sys.Fs, std.sys.Process } {
+    // What it needs for that is with it in the AppImage: usr/bin/khorne, and usr/share.
+    let share = "${above(above((try std.sys.Process.self_path()).ok() ?? ""))}/share"
+    let (icon, entry) = (text_at("$share/icons/hicolor/scalable/apps/khorne.svg"), text_at("$share/applications/khorne.desktop"))
+    if file.len() == 0 || icon.len() == 0 || entry.len() == 0 { return .Settled { file: file.clone(), why: "This khorne was built here. tools/install.sh puts it among your programs." } }
+    let at = seats(place)
+    let to = at[0].clone()
+    let done = try {
+        for f in at { std.sys.Fs.make_dir_all(above(f))? }
+        // On the same disk it only gets another name. From another one, or from where nothing can be taken away, it is copied.
+        if file != to && (try std.sys.Fs.rename(file, to)).is_err() {
+            let _ = std.sys.Fs.copy_file_with(file, "$to.new", std.sys.CopyOptions {})?
+            std.sys.Fs.rename("$to.new", to)?
+        }
+        std.sys.write_text(at[1], icon)?
+        // A desktop that is running looks for new icons only once the folder of the whole theme has changed.
+        let _ = ran("touch", ["${place.data}/icons/hicolor"], 5)
+        std.sys.write_text(at[2], entry_for(to, entry))?
+        let _ = ran("update-desktop-database", ["-q", "${place.data}/applications"], 20)
+    }
+    match done { .Ok(_) => .Settled { file: to, why: "" }, .Err(e) => .Settled { file: file.clone(), why: "It could not be put there: ${e.kind.message()}" } }
+}
+
+/// Takes it away from there again. What it remembers stays.
+pub fn unsettle(place: Place) needs { std.sys.Fs } { for f in seats(place) { let _ = try std.sys.Fs.remove(f) } }

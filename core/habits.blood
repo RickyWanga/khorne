@@ -26,6 +26,13 @@ pub struct Habits {
     /// The version that was told of last, and a random number that stands for this installation.
     pub pinged: str = ""
     pub install: str = ""
+    /// It looks for a newer khorne by itself.
+    pub ahead: bool = true
+    /// Nobody wants to be asked again whether it is to be among their programs.
+    pub loose: bool = false
+    /// What was written and not sent, `agent/chat` and the text on the lines below it. Only for the khorne that takes over from
+    /// this one.
+    pub unsent: Vec<str> = Vec.new()
 }
 
 /// Where installations are counted, see telemetry/README.md. Nothing is sent, nor asked, while this is empty.

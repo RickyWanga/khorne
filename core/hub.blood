@@ -27,6 +27,9 @@ pub struct Place {
     pub scratch: str
     /// Where khorne keeps what is its own.
     pub own: str
+    /// The folder of whoever uses it, and the one with what their programs have for the desktop.
+    pub home: str = ""
+    pub data: str = ""
 }
 
 /// The longest wait before trying a gateway again.

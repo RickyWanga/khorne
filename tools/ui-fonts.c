@@ -1,11 +1,15 @@
 // What khorne adds to the way Blood's `ui` draws text on Linux: its own fonts, which are in the program, a font
 // for every character some font on this computer has, emoji in their colors, and names large enough for a
 // poster. tools/vendor-ui.sh puts it beside the toolkit's own files, with a list of what is in assets/.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "ui_linux.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -17,6 +21,10 @@
 
 #define MOST_FACES 12u
 #define PATH_BYTES 1024u
+
+// What khorne was begun with stays with khorne. An AppImage is there for as long as anybody holds on to it, and what is
+// begun from in here, such as Hermes, may go on for days.
+__attribute__((constructor)) static void keep_to_itself(void) { (void)close_range(3u, ~0u, CLOSE_RANGE_CLOEXEC); }
 
 static const struct khorne_asset *asset(const char *name, size_t len) {
     for (size_t i = 0; i < sizeof(khorne_assets) / sizeof(khorne_assets[0]); i++) {

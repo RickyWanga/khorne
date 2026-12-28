@@ -1,0 +1,72 @@
+namespace hermes
+
+/// As GitHub answers, with less of it.
+priv fn told_of(tag: str, file: str, digest: str) -> str {
+    "{\"url\":\"https://api.github.com/repos/a/b/releases/1\",\"html_url\":\"https://github.com/a/b/releases/tag/$tag\",\"tag_name\":\"$tag\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"$file.zsync\",\"size\":9,\"digest\":\"sha256:${"0".repeat(64)}\",\"browser_download_url\":\"https://github.com/a/b/releases/download/$tag/$file.zsync\"},{\"name\":\"$file\",\"label\":null,\"size\":9095672,\"digest\":$digest,\"browser_download_url\":\"https://github.com/a/b/releases/download/$tag/$file\"}],\"body\":\"Three things are new.\\r\\n\\r\\n- **Talk** to your agents, and have them [read](https://example.org) `aloud`.\\r\\n* The library.\\r\\n\\r\\nHave fun!\"}"
+}
+
+test "the next khorne, as GitHub tells of it" {
+    let sum = "ab".repeat(32)
+    let h = heir_of(told_of("v0.4", "khorne-x86_64.AppImage", "\"sha256:$sum\"")) ?? Heir {}
+    assert h == Heir { version: "0.4", news: ["Talk to your agents, and have them read aloud.", "The library."], page: "https://github.com/a/b/releases/tag/v0.4", file: "https://github.com/a/b/releases/download/v0.4/khorne-x86_64.AppImage", bytes: 9_095_672, sum: sum.clone() }
+    // It is there, but there is nothing to fetch: for another kind of computer, or without what it can be checked by.
+    for (name, digest) in [("khorne-aarch64.AppImage", "\"sha256:$sum\""), ("khorne-x86_64.AppImage", "null"), ("khorne-x86_64.AppImage", "\"md5:abc\"")] {
+        let h = heir_of(told_of("v0.4", name, digest)) ?? Heir {}
+        assert h.version == "0.4" && h.file == "" && h.sum == ""
+    }
+    assert heir_of(told_of("nightly", "khorne-x86_64.AppImage", "null")).is_none() && heir_of(told_of("v1.0-beta", "x", "null")).is_none() && heir_of(told_of("v1..2", "x", "null")).is_none()
+    assert heir_of("{\"message\":\"Not Found\",\"status\":\"404\"}").is_none() && heir_of("").is_none() && heir_of("<html>").is_none()
+    assert heir_of("{\"tag_name\":\"v2\",\"body\":null,\"assets\":[]}") == .Some(Heir { version: "2" })
+}
+
+test "which one comes after which" {
+    for (a, b) in [("0.4", "0.3"), ("0.10", "0.9"), ("1", "0.9.9"), ("0.3.1", "0.3"), ("0.3.10", "0.3.9")] { assert comes_after(a, b) && !comes_after(b, a) }
+    assert !comes_after("0.3", "0.3") && !comes_after("0.3.0", "0.3") && !comes_after("0.3", "0.3.0") && !comes_after("", "0.3")
+    assert Succession {}.next().is_none() && Succession { heir: .Some(Heir { version: VERSION.clone() }) }.next().is_none() && Succession { heir: .Some(Heir { version: "999" }) }.next().is_some()
+}
+
+test "how it went" {
+    assert crowning_of("").is_none() && crowning_of("=== fetch\n").is_none() && crowning_of("=== fetch\n=== check\n=== try\n").is_none()
+    assert crowning_of("=== fetch\n=== check\n=== try\n=== place\n=== over fine\n") == .Some("")
+    assert crowning_of("=== fetch\ncurl: (6) Could not resolve host: github.com\n=== over fetch\n") == .Some("It could not be fetched: curl: (6) Could not resolve host: github.com")
+    assert crowning_of("=== fetch\n=== check\n=== over sum") == .Some("What came is not what was published, so it was thrown away")
+    assert crowning_of("=== fetch\n=== check\n=== try\n./heir.part: /lib/libc.so.6: version `GLIBC_2.99' not found\n=== over unfit\n") == .Some("It does not run on this computer: ./heir.part: /lib/libc.so.6: version `GLIBC_2.99' not found")
+    assert crowning_of("=== place\n=== over place\n") == .Some("Its file could not be changed")
+}
+
+test "the entry among the programs" {
+    let entry = "[Desktop Entry]\nName=khorne\nExec=khorne\nIcon=khorne\n"
+    assert entry_for("/home/me/.local/bin/khorne", entry) == "[Desktop Entry]\nName=khorne\nExec=\"/home/me/.local/bin/khorne\"\nIcon=khorne\n"
+    assert entry_for("/home/a \"b\"/khorne", entry).contains("Exec=\"/home/a \\\"b\\\"/khorne\"\n")
+}
+
+test "it takes the place of the one before, if it is what it should be" {
+    provide { std.sys.Host } {
+        let root = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "khorne-heir-${std.sys.Process.pid()}")
+        let _ = try std.sys.Fs.remove_tree(root)
+        std.sys.Fs.make_dir_all("$root/apps")?
+        std.sys.Fs.make_dir_all("$root/own")?
+        let (file, next) = ("$root/apps/khorne.AppImage", "$root/next")
+        std.sys.write_text(next, "#!/bin/sh\necho 'khorne 0.4'\n")?
+        let sum = (ran("sha256sum", [next.clone()], 10) ?? "").split(" ")[0].clone()
+        assert sum.len() == 64
+        std.sys.write_text(file, "the one before")?
+        assert crowned("file://$next", file, "$root/own", "0".repeat(64), "0.4").contains("not what was published")
+        assert crowned("file://$next", file, "$root/own", sum, "0.5").contains("does not run")
+        assert crowned("file://$root/nothing", file, "$root/own", sum, "0.4").starts_with("It could not be fetched")
+        assert text_at(file) == "the one before" && left(root) == 11
+        assert crowned("file://$next", "$root/elsewhere/khorne.AppImage", "$root/own", sum, "0.4").starts_with("Its file could not be changed")
+        assert crowned("file://$next", file, "$root/own", sum, "0.4") == ""
+        assert text_at(file).starts_with("#!/bin/sh") && ran(file, ["--version"], 10) == .Some("khorne 0.4\n") && left(root) == 11
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+/// Has it done as khorne does, but waits for it. `file://` is fetched like anything else.
+priv fn crowned(from: str, to: str, own: str, sum: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let _ = ran("/bin/sh", ["-c", "$FETCH$CROWN", from.clone(), to.clone(), own.clone(), sum.clone(), version.clone()], 20)
+    crowning_of(text_at("$own/heir.log")) ?? "it did not end"
+}
+
+/// How many files there are, those beside khorne ten times.
+priv fn left(root: str) -> u64 needs { std.sys.Fs } { ((try std.sys.Fs.list("$root/apps")).ok() ?? Vec.new()).len() * 10 + ((try std.sys.Fs.list("$root/own")).ok() ?? Vec.new()).len() }

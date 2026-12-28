@@ -367,7 +367,7 @@ test "an installation is counted once for each version, and only after that coul
     assert pings(mut s) == 1 && s.habits().install.len() == 32
     // The next time it is not told of again, but the next version is.
     let next = State { ping_to: "x", desk: hermes.demo("home") }
-    next.remember(hermes.Habits { pinged: VERSION, ping_read: true, install: "a" })
+    next.remember(hermes.Habits { pinged: hermes.VERSION, ping_read: true, install: "a" })
     next.report()
     assert pings(mut next) == 0
     next.pinged = "0.1"
@@ -388,6 +388,110 @@ test "whoever turns counting off is not counted, and leaves no number" {
 }
 
 priv fn pings(mut s: State) -> u64 { s.bench.take_errands().count(|e| e is .Ping { .. }) }
+
+priv fn heirs(mut s: State) -> Vec<hermes.Errand> { [e.clone() for e in s.bench.take_errands() if e is .SeekHeir { .. } | .Crown { .. } | .Settle { .. }] }
+
+priv fn some_heir(version: str) -> hermes.Heir { hermes.Heir { version: version.clone(), file: "https://example.org/khorne", bytes: 200, sum: "ab" } }
+
+test "a newer khorne is asked for once a day, and whenever somebody wants to know" {
+    let s = set_up()
+    s.desk.time = 1000
+    s.on(.SeekHeir { by_hand: true })
+    assert heirs(mut s).len() == 0
+    s.heir_from = "https://example.org"
+    s.on(.SeekHeir { by_hand: false })
+    s.on(.SeekHeir { by_hand: true })
+    assert heirs(mut s) == [hermes.Errand.SeekHeir { url: "https://example.org", by_hand: false }]
+    // Nobody could be asked, and nobody has asked for it: nothing is said.
+    s.hear_heir(.Heir { heir: .None, by_hand: false })
+    assert s.succession.why == "" && s.next_in_words() == ""
+    s.desk.time += 86_000
+    s.look_ahead()
+    assert heirs(mut s).len() == 0
+    s.desk.time += 400
+    s.look_ahead()
+    s.look_ahead()
+    assert heirs(mut s).len() == 1
+    s.hear_heir(.Heir { heir: .Some(some_heir("99.1")), by_hand: false })
+    assert s.next_in_words() == "khorne 99.1 is out"
+    // What is known stays known when the net is gone.
+    s.on(.SeekHeir { by_hand: true })
+    s.hear_heir(.Heir { heir: .None, by_hand: true })
+    assert s.next_in_words() == "khorne 99.1 is out" && s.succession.why.len() > 0
+    // This one is no news.
+    s.on(.SeekHeir { by_hand: true })
+    s.hear_heir(.Heir { heir: .Some(some_heir(hermes.VERSION)), by_hand: true })
+    assert s.next_in_words() == "" && s.succession.why == ""
+    let _ = heirs(mut s)
+    s.on(.Ahead { on: false })
+    s.desk.time += 200_000
+    s.look_ahead()
+    s.on(.SeekHeir { by_hand: false })
+    assert heirs(mut s).len() == 0 && !s.habits().ahead
+}
+
+test "the next khorne takes over from one that is a file of its own" {
+    let s = set_up()
+    s.heir_from = "https://example.org"
+    s.hear_heir(.Heir { heir: .Some(some_heir("99.1")), by_hand: false })
+    s.on(.Crown)
+    // It was built here, so there is nothing to take the place of.
+    assert heirs(mut s).len() == 0
+    s.file = "/home/me/khorne.AppImage"
+    s.on(.Reopen)
+    assert !s.reopening
+    s.on(.Crown)
+    s.on(.Crown)
+    assert heirs(mut s) == [hermes.Errand.Crown { heir: some_heir("99.1"), file: "/home/me/khorne.AppImage" }]
+    s.hear_heir(.Crowning { got: 50 })
+    assert s.next_in_words() == "khorne 99.1: 25 %"
+    s.hear_heir(.Crowned { why: "It could not be fetched" })
+    assert s.next_in_words() == "khorne 99.1 is out" && s.desk.notice.contains("It could not be fetched")
+    s.on(.Crown)
+    s.hear_heir(.Crowned { why: "" })
+    assert heirs(mut s).len() == 1 && s.next_in_words() == "khorne 99.1 is ready"
+    // What was written goes along, but is not kept for any other time.
+    s.on(.Home)
+    s.on(.Write { text: "for nobody yet" })
+    assert s.habits().unsent.len() == 0
+    s.on(.Reopen)
+    assert s.reopening
+    let next = State {}
+    next.remember(s.habits())
+    assert next.draft.text == "for nobody yet" && next.habits().unsent.len() == 0
+}
+
+test "what was written for a chat is there again in the next khorne" {
+    let s = state_with([some_chat("a", 200), some_chat("b", 100)])
+    s.on(.Look { who: of("a") })
+    s.on(.Write { text: "two\nlines" })
+    s.on(.Look { who: of("b") })
+    s.reopening = true
+    assert s.habits().unsent == ["default/a\ntwo\nlines"]
+    let next = state_with([some_chat("a", 200), some_chat("b", 100)])
+    next.remember(s.habits())
+    next.on(.Look { who: of("b") })
+    assert next.draft.text == "" && next.has_draft("default", "a")
+    next.on(.Look { who: of("a") })
+    assert next.draft.text == "two\nlines"
+}
+
+test "an AppImage asks once whether it is to be among the programs" {
+    let s = set_up()
+    s.ping_to = "x"
+    assert !s.offers_a_seat() && s.asks_to_count()
+    s.file = "/home/me/Downloads/khorne.AppImage"
+    assert !s.offers_a_seat()
+    s.hear_heir(.Seated { yes: false })
+    // One question after the other.
+    assert s.offers_a_seat() && !s.asks_to_count()
+    s.on(.Settled { on: false })
+    assert !s.offers_a_seat() && s.asks_to_count() && s.habits().loose && heirs(mut s).len() == 0
+    s.on(.Settled { on: true })
+    assert heirs(mut s) == [hermes.Errand.Settle { file: "/home/me/Downloads/khorne.AppImage" }]
+    s.hear_heir(.Settled { file: "/home/me/.local/bin/khorne", why: "" })
+    assert s.file == "/home/me/.local/bin/khorne" && s.seated == .Some(true)
+}
 
 test "what an input method puts together is no part of the text before it is done" {
     let s = state_with([some_chat("a", 200), some_chat("b", 100)])

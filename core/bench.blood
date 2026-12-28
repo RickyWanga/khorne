@@ -87,6 +87,15 @@ pub enum Errand {
     Tell { title: str, text: str, urgent: bool }
     /// Tells whoever counts installations of this one.
     Ping { url: str, body: str }
+    /// Asks for the newest khorne, because somebody wants to know or because it is time to.
+    SeekHeir { url: str, by_hand: bool }
+    /// Has it take the place of this one, which is in `file`.
+    Crown { heir: Heir, file: str }
+    /// Opens khorne once more, to take over.
+    Reopen { file: str }
+    /// Finds out whether `file` is among the programs of whoever uses it, or puts it there.
+    Seated { file: str }
+    Settle { file: str }
     /// Prints a layer of a figure.
     Engrave(Print)
 }
@@ -111,6 +120,15 @@ pub enum Fetched {
     Failed { why: str }
     /// This installation was counted.
     Pinged
+    /// The newest khorne; none when nobody could be asked.
+    Heir { heir: Option<Heir>, by_hand: bool }
+    /// So much of it is here, and what came of it: `why` is empty when it is in its place.
+    Crowning { got: u64 }
+    Crowned { why: str }
+    Reopened { why: str }
+    Seated { yes: bool }
+    /// Where the file is that khorne is in.
+    Settled { file: str, why: str }
     /// White of the shape that was asked for, `w` by `h` pixels.
     Engraved { key: str, w: u32, h: u32, pixels: Vec<u8> }
 }
@@ -294,7 +312,7 @@ pub fn Bench.hear(mut b: Bench, f: Fetched) {
             if d.path == path { d.pages = pages }
             b.doc = .Some(move d)
         }
-        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged => {}
+        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Settled { .. } => {}
     }
 }
 

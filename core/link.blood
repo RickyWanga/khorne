@@ -6,7 +6,6 @@ namespace hermes
 
 /// How khorne is called on the wire.
 const CLIENT: str = "khorne"
-const VERSION: str = "0.1.0"
 
 /// The most chats asked for at once; the gateway allows no more.
 const PAGE_CHATS: u64 = 200

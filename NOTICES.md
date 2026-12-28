@@ -65,6 +65,17 @@ SOFTWARE.
 `pty` and `abi` into `pkg/`, with their license. They are not part of this repository. `tools/ui.patch` changes `ui`,
 and quotes a few of its lines.
 
+## In the finished program
+
+The AppImage contains more than this repository does. The conditions of all of it are inside, in `usr/share/doc/khorne`
+(`khorne-x86_64.AppImage --appimage-extract` lays it open).
+
+- [wgpu-native](https://github.com/gfx-rs/wgpu-native), Apache License 2.0 or MIT: the library that talks to the graphics card.
+- Parts of [Blood](https://github.com/anomalyco/blood), MIT: its standard library and the packages named above, with what these
+  contain from others.
+- The [runtime](https://github.com/AppImage/type2-runtime) that starts an AppImage, MIT, by the AppImage project. It contains
+  libfuse (LGPL 2.1), squashfuse (BSD 2-Clause), Zstandard (BSD 3-Clause) and zlib.
+
 ## Wayland
 
 `tools/text-input/` is what `wayland-scanner` makes of `text-input-unstable-v3.xml` from

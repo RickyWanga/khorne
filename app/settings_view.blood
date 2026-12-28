@@ -32,6 +32,8 @@ fn settings(mut v: ui.View<Msg>, s: State, k: Ink) {
     if !s.settings { return }
     let wide = std.num.min(760.0, s.inner() - 80.0)
     page_over(mut v, s, "settings", "Settings", wide, .Settings, k) { mut v =>
+        // Whoever comes for the next khorne need not look for it.
+        if s.succession.next().is_some() { heir(mut v, s, wide, k) }
         part(mut v, "looks", "How it looks", "", k)
         v.row("cards", ui.Box { gap: 16.0, pad: side(0.0, 14.0, 0.0, 30.0) }) { mut v =>
             look_card(mut v, s, "quiet", "Quiet", "Dark. An agent's state is the light on it.", .Quiet, k)
@@ -43,10 +45,13 @@ fn settings(mut v: ui.View<Msg>, s: State, k: Ink) {
             v.text_box("now", "${s.zoom} %", .Fixed { pt: 66.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { text_align: .Some(.Center), ..words(PLAINLY, STRONG, k.bright) }))
             act(mut v, "more", "Larger", false, .Zoom { up: true }, k)
         }
-        part(mut v, "count", "Counting installations", "", k)
-        v.row("ping", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 26.0) }) { mut v =>
-            v.text_box("text", if s.ping_to.len() > 0 { "$COUNTED Turned off, nothing is sent." } else { "Off: nothing is sent from here." }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
-            if s.ping_to.len() > 0 { switch_(mut v, "count", "count", s.ping, .Count { on: !s.ping }, k) }
+        // Where nobody counts there is nothing to turn off.
+        if s.ping_to.len() > 0 || hermes.PING_URL.len() > 0 {
+            part(mut v, "count", "Counting installations", "", k)
+            v.row("ping", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 26.0) }) { mut v =>
+                v.text_box("text", if s.ping_to.len() > 0 { "$COUNTED Turned off, nothing is sent." } else { "Off: nothing is sent from here." }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+                if s.ping_to.len() > 0 { switch_(mut v, "count", "count", s.ping, .Count { on: !s.ping }, k) }
+            }
         }
         part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
         for i in 0..s.desk.book.shelves.len() {
@@ -58,7 +63,8 @@ fn settings(mut v: ui.View<Msg>, s: State, k: Ink) {
             }
             hair(mut v, "l-${a.name}", k.line)
         }
-        v.text("about", "khorne $VERSION, written in Blood. Free software under the MIT license.", v.style(ui.Style { pad: side(0.0, 26.0, 0.0, 0.0), ..words(TINY, MONO, k.faint) }))
+        if s.heir_from.len() > 0 || s.file.len() > 0 { itself(mut v, s, k) }
+        v.text("about", "khorne ${hermes.VERSION}, written in Blood. Free software under the MIT license.", v.style(ui.Style { pad: side(0.0, 26.0, 0.0, 0.0), ..words(TINY, MONO, k.faint) }))
     }
     v.on_input { move e => if e.kind is .Key { key: .Escape, .. } { .Send(.Settings) } else { .Pass } }
 }
@@ -66,19 +72,77 @@ fn settings(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// What is sent, in all places where it is said.
 const COUNTED: str = "Once per version khorne tells its maker that it is installed: the version, “linux”, and a random number. Nothing else."
 
-/// Says so before it is done for the first time.
-fn counting(mut v: ui.View<Msg>, s: State, k: Ink) {
-    if !s.asks_to_count() { return }
-    v.col("counting", ui.Box { h: .Fill, align: .Center, pad: side(12.0, s.cut().bar + 12.0, 12.0, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+/// What khorne has to ask about itself, the first time it is opened: whether it may be among the programs, and, before it is
+/// done for the first time, that it is counted.
+fn questions(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if s.offers_a_seat() {
+        inquiry(mut v, s, "seat", "khorne is not among your programs yet. It can move to ~/.local/bin, with its icon and an entry in the list of them.", ("Put it there", .Settled { on: true }), ("Leave it here", .Settled { on: false }), k)
+    } else if s.asks_to_count() { inquiry(mut v, s, "counting", COUNTED, ("Fine", .Count { on: true }), ("Turn it off", .Count { on: false }), k) }
+}
+
+priv fn inquiry(mut v: ui.View<Msg>, s: State, key: str, text: str, yes: (str, Msg), no: (str, Msg), k: Ink) {
+    v.col(key, ui.Box { h: .Fill, align: .Center, pad: side(12.0, s.cut().bar + 12.0, 12.0, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.row("box", ui.Box { w: .Fixed { pt: std.num.min(700.0, s.inner() - 24.0) }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(18.0, 13.0, 14.0, 13.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true }) }) { mut v =>
-            v.text_box("text", COUNTED, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.text)))
-            act(mut v, "yes", "Fine", true, .Count { on: true }, k)
-            act(mut v, "no", "Turn it off", false, .Count { on: false }, k)
+            v.text_box("text", text, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.text)))
+            act(mut v, "yes", yes.0, true, yes.1.clone(), k)
+            act(mut v, "no", no.0, false, no.1.clone(), k)
         }
     }
 }
 
-const VERSION: str = "0.2"
+/// How long the line is that shows how much of it is here.
+const WAY: f32 = 260.0
+
+/// The next khorne: what is new in it, and how to get it.
+priv fn heir(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
+    let .Some(h) = s.succession.next() else { return }
+    let x = s.succession
+    let title = match x.step { .Coming => "khorne ${h.version} is on its way", .Ready => "khorne ${h.version} is in its place", _ => "khorne ${h.version} is out" }
+    let about = if x.step is .Ready { "It is what opens the next time. What you have written and not sent goes along." } else if s.file.len() > 0 { "You have ${hermes.VERSION}. Your agents and chats are with Hermes, so nothing happens to them." } else { "You have ${hermes.VERSION}, which was built here. Fetch what is new with git, and build it again." }
+    v.col("heir", ui.Box { gap: 9.0, pad: side(0.0, 0.0, 0.0, 34.0) }) { mut v =>
+        headline(mut v, "title", title, fitting(mut v, title, if k.loud { 56.0 } else { 42.0 }, wide), .Fill, k.bone)
+        v.text_box("about", about, .Fill, .Hug, v.style(words(17.6, FELL, k.muted)))
+        if h.news.len() > 0 {
+            v.col("news", ui.Box { gap: 5.0, pad: side(0.0, 4.0, 0.0, 2.0) }) { mut v => for i in 0..h.news.len() {
+                v.row("n$i", ui.Box { gap: 11.0 }) { mut v =>
+                    v.row("mark", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) }
+                    v.text_box("text", h.news[i], .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.text)))
+                }
+            } }
+        }
+        trouble(mut v, x.why, k)
+        v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, align: .End, gap: 8.0 }) { mut v =>
+            // How far it is stands where that was asked for.
+            if x.step is .Coming { v.row("way", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, gap: 14.0, pad: side(0.0, 0.0, 14.0, 0.0) }) { mut v =>
+                let part = v.spring("part", if h.bytes > 0 { std.num.min(x.got.to_f32() / h.bytes.to_f32(), 1.0) } else { 0.0 }, FLIP)
+                v.stack("line", ui.Box { w: .Fixed { pt: WAY }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(k.hover) }) }) { mut v => if part > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, part * WAY, 6.0), fill: k.red }) } }
+                v.text("much", if x.got == 0 { "Asking for it…" } else if x.got >= h.bytes { "Trying whether it runs here…" } else { "${hermes.weight(x.got)} of ${hermes.weight(h.bytes)}" }, v.style(words(PLAINLY, MEDIUM, k.text)))
+            } }
+            if x.step is .Ready { act(mut v, "reopen", "Open it now", true, .Reopen, k) }
+            if x.step is .Still | .Asking && s.file.len() > 0 && h.file.len() > 0 { act(mut v, "crown", if x.why.len() > 0 { "Try again" } else { "Update" }, true, .Crown, k) }
+            if x.step is .Still | .Asking && (s.file.len() == 0 || h.file.len() == 0 || x.why.len() > 0) { act(mut v, "how", "How to get it", s.file.len() == 0, .Follow { link: hermes.HOW_URL.clone() }, k) }
+            if h.page.starts_with("https://") { act(mut v, "page", "All that is new", false, .Follow { link: h.page.clone() }, k) }
+        }
+    }
+}
+
+/// khorne as one of the things that can be looked after.
+priv fn itself(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let x = s.succession
+    v.spacer("above", .Fill, .Fixed { pt: 30.0 })
+    part(mut v, "itself", "khorne itself", "", k)
+    if s.heir_from.len() > 0 { v.row("ahead", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 8.0) }) { mut v =>
+        let now = match (x.step, x.heir) { (.Asking, _) => "Asking…", (_, .Some(h)) => if x.next().is_some() { "${h.version} is out." } else { "There is no newer one." }, _ => "" }
+        v.text_box("text", "This is ${hermes.VERSION}. $now It asks GitHub for a newer one when it is opened, and once a day after that. Nothing about you is told there.".replace("  ", " "), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+        act(mut v, "seek", "Look now", false, .SeekHeir { by_hand: true }, k)
+        switch_(mut v, "switch", "ahead", s.ahead, .Ahead { on: !s.ahead }, k)
+    } }
+    if x.next().is_none() { trouble(mut v, x.why, k) }
+    if s.file.len() > 0 && s.seated == .Some(false) { v.row("seat", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 8.0) }) { mut v =>
+        v.text_box("text", "It is not among your programs. It can move to ~/.local/bin, with its icon and an entry in the list of them.", .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+        act(mut v, "yes", "Put it there", false, .Settled { on: true }, k)
+    } }
+}
 
 priv fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {
     v.row(key, ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 12.0 }) { mut v =>

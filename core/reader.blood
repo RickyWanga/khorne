@@ -110,6 +110,11 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
                 if ran("curl", ["-q", "-fsS", "-m", "4", "-o", "/dev/null", "-A", "khorne", "-H", "content-type: application/json", "--data-raw", body.clone(), "--", url.clone()], 5).is_none() { continue }
                 .Pinged
             }
+            .SeekHeir { url, by_hand } => .Heir { heir: seek_heir(url), by_hand }
+            .Crown { heir, file } => crown(heir, file, out, place)
+            .Reopen { file } => reopen(file)
+            .Seated { file } => .Seated { yes: has_entry(file, place) }
+            .Settle { file } => settle(file, place)
             .Engrave(p) => {
                 let .Some(i) = printed(p) else { continue }
                 .Engraved { key: p.key.clone(), w: i.w, h: i.h, pixels: std.mem.take(mut i.pixels) }
