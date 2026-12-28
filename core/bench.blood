@@ -387,6 +387,13 @@ pub fn churn(diff: str) -> (u64, u64) {
     (added, removed)
 }
 
+/// How many files an agent wrote in the chat.
+pub fn Thread.touches(t: Thread) -> u64 {
+    let seen: Vec<str> = Vec.new()
+    for e in t.entries { if e.item is .Tool { files, state: .Done, .. } { for path in files { if !seen.contains(path) { seen.push(path.clone()) } } } }
+    seen.len()
+}
+
 /// The files an agent wrote in the chat, the last one first.
 pub fn Thread.touched(t: Thread) -> Vec<Touched> {
     let out: Vec<Touched> = Vec.new()

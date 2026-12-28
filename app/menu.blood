@@ -3,7 +3,7 @@ namespace khorne
 
 /// What a menu is about. What is in it is found when it is drawn.
 @derive(std.Eq)
-pub enum About { Chat { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 }, Thing { agent: str, path: str }, Answers }
+pub enum About { Chat { who: hermes.Who }, Memory { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 }, Thing { agent: str, path: str }, Answers }
 
 @derive(std.Eq)
 pub struct Menu { pub about: About, pub x: f32, pub y: f32, pub pick: u64 = NONE }
@@ -49,11 +49,12 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
                 Choice { text: "Delete…", icon: .Some(.Bin), bad: true, msg: .Doubt { what: .Some(.Delete { who: who.clone() }) } }
             ]
         }
+        .Memory { who } => [Choice { text: "Summarize it now", about: "makes room", icon: .Some(.Smaller), msg: .Change { who: who.clone(), what: .Compress } }]
         // What can be done with an agent as a whole.
         .Agent { shelf } => [
             Choice { text: "New chat", icon: .Some(.Pen), msg: .Greet { shelf } }
             Choice { text: "What it has made", icon: .Some(.Books), msg: .MadeBy { agent: s.desk.book.shelves[shelf].agent.name.clone() } }
-            Choice { text: "Skills and setup", icon: .Some(.Gear), msg: .Arm { shelf } }
+            Choice { text: "Settings of ${hermes.short_name(s.desk.book.shelves[shelf].agent.title)}", icon: .Some(.Gear), msg: .Arm { shelf } }
             Choice { text: "New agent…", icon: .Some(.Plus), msg: .Birth }
         ]
         .Thing { agent, path } => {
@@ -201,9 +202,9 @@ pub struct Hint { pub text: str, pub about: str = "", pub path: str = "" }
 pub struct Hints { pub from: u64, pub word: str, pub all: Vec<Hint>, pub pick: u64 = 0 }
 
 /// Commands of Hermes that mean something outside of a terminal. Skills all do.
-const COMMANDS: [str; 40] = [
-    "/new", "/model", "/reasoning", "/fast", "/title", "/branch", "/compress", "/retry", "/stop", "/status", "/context", "/usage", "/goal", "/plan", "/review", "/refine", "/bg", "/btw", "/queue", "/steer"
-    "/loop", "/learn", "/init", "/memory", "/skills", "/personality", "/yolo", "/approvals", "/help", "/diff", "/cron", "/suggestions", "/tools", "/mcp", "/toolsets", "/insights", "/agents", "/profile", "/whoami", "/version"
+const COMMANDS: [str; 45] = [
+    "/new", "/model", "/reasoning", "/fast", "/title", "/branch", "/compress", "/retry", "/undo", "/stop", "/status", "/context", "/usage", "/goal", "/plan", "/review", "/refine", "/bg", "/btw", "/queue", "/steer"
+    "/loop", "/learn", "/init", "/memory", "/skills", "/personality", "/yolo", "/approvals", "/help", "/diff", "/cron", "/suggestions", "/tools", "/mcp", "/plugins", "/logs", "/backup", "/skin", "/config", "/toolsets", "/insights", "/profile", "/whoami", "/version"
 ]
 
 priv fn is_ours(name: str) -> bool {

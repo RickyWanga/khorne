@@ -89,6 +89,23 @@ fn seam(mut v: ui.View<Msg>, s: State, k: Ink) {
     }
 }
 
+/// The line right of the list of chats, which can be moved as well. Two clicks put it back.
+fn list_seam(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if s.at_home() || s.is_slim() { return }
+    placed(mut v, "list-seam", s.left() - 4.0, s.cut().bar) { mut v =>
+        v.row("grip", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fill, justify: .Center }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed { pt: if s.list_taken.is_some() { 2.0 } else { 1.0 } }, h: .Fill, style: v.style(ui.Style { bg: .Some(if s.list_taken.is_some() { k.red } else { ui.Color.clear() }), hover_bg: .Some(k.red), inherit_hover: true }) })
+        }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, clicks } => .Send(if clicks == 2 { .PlainList } else { .GraspList { x: .Some(e.rect.x + e.x) } })
+            .Move => if s.list_taken.is_some() { .Send(.WidenList { x: e.rect.x + e.x }) } else if s.edges != 4 { .Send(.Edge { edges: 4 }) } else { .Pass }
+            .Leave => if s.list_taken.is_none() { .Send(.Edge { edges: 0 }) } else { .Pass }
+            .Up { .. } | .Cancel => .Send(.GraspList { x: .None })
+            _ => .Pass
+        } }
+    }
+}
+
 priv fn tabs(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.bench
     let n = s.wrote.len()

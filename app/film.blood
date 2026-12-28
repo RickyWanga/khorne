@@ -206,7 +206,7 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
                     s.hear_herald(.Heard { text: c.with.clone() })
                 }
                 "look" => s.look = if a == "loud" { .Loud } else { .Quiet }
-                "settings" => s.settings = !s.settings
+                "settings" => s.on(.Settings)
                 _ => {}
             }
         }

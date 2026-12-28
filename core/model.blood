@@ -177,6 +177,11 @@ pub enum Change {
     Compress
 }
 
+/// What an agent needs and must not read: the password of whoever uses this computer, a key, a code that was sent to them, or what
+/// opens the place where they keep their passwords.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Secret { Password, Key, Code, Lock }
+
 /// Something the agent waits for.
 @derive(std.Eq)
 pub struct Question {
@@ -190,7 +195,14 @@ pub struct Question {
     pub choices: Vec<str> = Vec.new()
     /// Who of a group asks.
     pub by: str = ""
+    /// When it is about several things at once, the numbers of them. All of them are said in the text, and leave is given for all.
+    pub jobs: Vec<u64> = Vec.new()
+    /// It is answered past the agent, and never in the chat.
+    pub secret: Option<Secret> = .None
+    /// Hermes was cut off while it answered this message. As long as nobody says what is to become of it the chat stands still.
+    pub lost: Option<str> = .None
 }
+
 
 /// A chat as it is when it is opened.
 @derive(std.Eq)
@@ -275,6 +287,8 @@ pub enum Event {
     /// What happened in the turn under way before anybody listened. `asked` is the message it answers when
     /// all of its steps are here; otherwise these are the last ones.
     Caught { chat: str, generation: u64, asked: Option<str>, steps: Vec<Step> }
+    /// What was done last in a chat that is watched, from before that began.
+    Glimpsed { chat: str, steps: Vec<Step> }
     /// The chat that was begun with `key` exists now.
     Begun { key: u64, chat: str }
     NotBegun { key: u64, why: str }
@@ -312,6 +326,8 @@ pub enum Order {
     Earlier { chat: str, older: str }
     /// The window looks at something else now. The chat goes on by itself.
     Leave { chat: str }
+    /// These are watched from afar, and no others: what is done in them is told, although none of them is open.
+    Watch { chats: Vec<str> }
     Say { chat: str, text: str, attached: bool, enclosed: Vec<Enclosed> = Vec.new(), spoken: bool = false }
     /// A new chat with its first message. A group begins with those who are in it.
     Begin { key: u64, text: str, fit: Fit = Fit {}, enclosed: Vec<Enclosed> = Vec.new(), spoken: bool = false, seats: Vec<Seat> = Vec.new(), title: str = "" }
@@ -321,8 +337,12 @@ pub enum Order {
     /// Runs `text`, which begins with a `/`.
     Command { chat: str, text: str, attached: bool }
     Stop { chat: str, generation: u64 }
-    Approve { chat: str, generation: u64, question: str, choice: str }
+    Approve { chat: str, generation: u64, question: str, choice: str, jobs: Vec<u64> = Vec.new() }
     Answer { chat: str, generation: u64, question: str, text: str }
+    /// Somebody knows that the answer to a message was cut off. `again` has it answered once more.
+    Acknowledge { chat: str, generation: u64, message: str, again: Option<str> }
+    /// Hands over what is to stay secret. An empty one says that there is none.
+    Hand { chat: str, question: str, value: str }
     /// Answers a question of a chat that is not open.
     Settle { chat: str, question: str, choice: str }
     Pin { chat: str, on: bool }

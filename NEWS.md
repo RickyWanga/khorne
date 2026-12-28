@@ -9,11 +9,16 @@ Your agents can hear you, sit down together, and show you everything they have e
 - Voice: hold `Ctrl T` while you speak and it is written down, have answers read to you, or talk with an agent and never type.
 - Groups (`Ctrl G`): several agents talk with you and with each other. Name one with `@`, and only that one answers.
 - The library (`Ctrl L`): everything your agents have ever made, day by day, and one click goes to where it was made.
-- In small windows nothing below the message is cut off anymore, and whatever covers the window can be left with `Esc`.
-- `F1` shows the new keys.
+- The quiet first page says all there is at once: who needs you, what came in, what each agent is doing at this moment, and what comes next.
+- One place for all settings (`Ctrl ,`), those of your agents and those of khorne, and whatever you look for is found by its name.
+- When an agent needs your password, a key or a code, it asks you, and the model does not get to read it. It used to wait two minutes for nothing.
+- A chat in which Hermes was cut off, as when the power goes, says so and goes on. It used to stand still for good.
+- `Ctrl J` goes to the next chat that needs you or has something new, and so do the numbers in the bar.
+- `/steer`, `/btw`, `/queue` and `/bg` do what they say, several routines can be allowed at once, and the list of chats is as wide as you make it.
 
-Who writes down what you say, in which language, and whose voice it is stands in the setup of each agent; all of it can stay
-on your computer. When somebody in a group needs leave for something, it is asked for in the group and on the first page.
+Who writes down what you say, in which language, and whose voice it is stands in the settings of each agent; all of it can
+stay on your computer. When somebody in a group needs leave for something, it is asked for in the group and on the first page.
+In small windows nothing below the message is cut off anymore, and `Esc` leaves whatever covers the window. `F1` shows all keys.
 
 ## 0.3
 

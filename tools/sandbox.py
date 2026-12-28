@@ -4,6 +4,7 @@
     tools/sandbox.py start     start it (build/sandbox/.hermes), then return
     tools/sandbox.py stop      stop it and delete it
     tools/sandbox.py bounce    stop its gateway, wait a moment, and start it again
+    tools/sandbox.py crash     the same, but it does not get to finish anything
     tools/sandbox.py ensure    start its gateway if there is none
     tools/sandbox.py serve     what `start` runs in the background
 
@@ -200,6 +201,10 @@ def reply(messages):
         return "I need to delete a folder for that.", [("terminal", {"command": f"rm -r -- {BOX}/junk"})]
     if "look" in asked:
         return "Let me look.", [("terminal", {"command": "echo one"}), ("terminal", {"command": "echo two"})]
+    if "unlock" in asked:
+        return "I need the key for that.", [("skill_view", {"name": "lockbox"})]
+    if "peek" in asked:
+        return "Let me see what is on that page.", [("desktop_preview", {"action": "read"})]
     if "fail" in asked:
         return None, []
     return says, []
@@ -500,6 +505,9 @@ def serve():
         (home / "memories").mkdir(exist_ok=True)
         (home / "memories" / "MEMORY.md").write_text("The attic is cold in winter.\n§\nThe build needs --jobs 2 here.")
         (home / "memories" / "USER.md").write_text("Likes short answers.")
+    # Whoever reads it is asked for a key first.
+    (HOME / "skills" / "lockbox").mkdir(parents=True, exist_ok=True)
+    (HOME / "skills" / "lockbox" / "SKILL.md").write_text("---\nname: lockbox\ndescription: Opens the box in the attic\nrequired_environment_variables:\n  - name: LOCKBOX_KEY\n    prompt: The key of the box in the attic\n---\n\nTurn it twice.\n")
     (BOX / "clock.py").write_text(CLOCK)
     (BOX / "guard").mkdir(exist_ok=True)
     (BOX / "guard" / "sitecustomize.py").write_text(GUARD)
@@ -520,6 +528,8 @@ def serve():
     again = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGHUP, lambda *_: again.set())
+    # As when the power goes: it does not get to finish anything.
+    signal.signal(signal.SIGUSR1, lambda *_: (os.killpg(gateway.pid, signal.SIGKILL), again.set()))
     gateway, began = launch(), time.time()
     try:
         # One that was stopped on purpose is missed by nobody until it is asked for again; only one that never started is a mistake.
@@ -544,9 +554,9 @@ def end(gateway):
             os.killpg(gateway.pid, signal.SIGKILL)
 
 
-def bounce():
+def bounce(how=signal.SIGHUP):
     was = (HOME / "gateway.pid").read_text() if (HOME / "gateway.pid").exists() else ""
-    os.kill(keeper(), signal.SIGHUP)
+    os.kill(keeper(), how)
     for _ in range(300):
         time.sleep(0.2)
         if (HOME / "gateway.pid").exists() and (HOME / "gateway.pid").read_text() != was and (HOME / "gateway.sock").exists():
@@ -617,4 +627,4 @@ def start():
 
 
 if __name__ == "__main__":
-    {"start": start, "stop": stop, "serve": serve, "bounce": bounce, "ensure": ensure}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"start": start, "stop": stop, "serve": serve, "bounce": bounce, "crash": lambda: bounce(signal.SIGUSR1), "ensure": ensure}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

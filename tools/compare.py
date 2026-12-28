@@ -203,6 +203,8 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT / "tools"))
     import robot
     import sandbox
+    # Whoever stops this stops all that it has opened.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     STILL, LOUD = "--still" in sys.argv, "--loud" in sys.argv
     DESKTOP, TIMES = Path(sys.argv[1]).resolve(), next((int(a) for a in sys.argv[2:] if a.isdigit()), 5)
     shutil.which("ffmpeg") or sys.exit("FFmpeg is missing")

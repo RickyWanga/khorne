@@ -287,3 +287,163 @@ test "what is planned is read with its time" {
     l.hear(reply(5, "\"jobs\":[{\"job_id\":\"a\",\"name\":\"Letter\",\"next_run_at\":\"1970-01-02T01:00:00+01:00\",\"enabled\":true},{\"job_id\":\"b\",\"name\":\"Paused\",\"next_run_at\":null,\"enabled\":false},{\"job_id\":\"c\",\"name\":\"\",\"prompt_preview\":\"Look at the disks\",\"next_run_at\":null,\"last_status\":\"error\",\"last_error\":\"no model\"}]"), 1, mut said)
     assert said == [Event.Jobs([Job { id: "a", name: "Letter", at: 86400, local: 86400 }, Job { id: "c", name: "Look at the disks", at: 0, local: 0, trouble: "no model" }])]
 }
+
+test "a chat is watched from what was done last, and let go of again" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Watch { chats: ["a", "b"] })
+    assert l.out.len() == 2 && l.out[0].contains("session.resume") && l.out[0].contains("\"omit_messages\":true") && l.out[1].contains("\"session_id\":\"b\"")
+    l.hear(reply(1, "\"session_id\":\"a\",\"subscription_id\":\"s1\",\"running\":true,\"last_sequence\":200,\"replay_epoch\":\"e\""), 1, mut said)
+    assert l.out.len() == 3 && l.out[2].contains("session.events.since") && l.out[2].contains("\"last_seen\":80")
+    let past = "\"events\":[{\"type\":\"tool.start\",\"seq\":190,\"session_id\":\"a\",\"payload\":{\"tool_id\":\"1\",\"name\":\"terminal\",\"context\":\"ls\"}},{\"type\":\"tool.complete\",\"seq\":191,\"session_id\":\"a\",\"payload\":{\"tool_id\":\"1\"}},{\"type\":\"message.delta\",\"seq\":201,\"session_id\":\"a\",\"payload\":{\"text\":\"x\"}}]"
+    l.hear(reply(3, past), 1, mut said)
+    // What came after that was told as it happened.
+    let .Glimpsed { chat, steps } = said[said.len() - 1] else { assert false; return }
+    assert chat == "a" && steps.len() == 1 && steps[0] is .ToolStarted { about, .. } && about == "ls"
+    // One is over before it could be watched.
+    l.hear(reply(2, "\"session_id\":\"b\",\"subscription_id\":\"s2\",\"running\":false,\"last_sequence\":9"), 1, mut said)
+    assert l.out.len() == 3
+    // The open one stays attached, whatever is watched.
+    l.tell(.Open { chat: "a", live: true })
+    l.tell(.Watch { chats: Vec.new() })
+    assert l.out.len() == 5 && l.out[4].contains("session.detach") && l.out[4].contains("\"subscription_id\":\"s2\"")
+    l.tell(.Leave { chat: "a" })
+    assert l.out.len() == 6 && l.out[5].contains("session.detach") && l.out[5].contains("\"subscription_id\":\"s1\"")
+    // Whoever has looked away before it was there does not stay.
+    l.tell(.Watch { chats: ["a"] })
+    l.tell(.Watch { chats: Vec.new() })
+    let n = l.out.len()
+    l.hear(reply(l.next, "\"session_id\":\"a\",\"subscription_id\":\"s3\",\"running\":true,\"last_sequence\":300"), 1, mut said)
+    assert l.out.len() == n + 1 && l.out[n].contains("session.detach") && l.out[n].contains("s3")
+}
+
+test "what a chat wants to be told is known without opening it, and answered in its way" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.greet(1)
+    // describe 1, live 2, doings 3, stored 4, jobs 5
+    l.hear(reply(3, "\"sessions\":[{\"id\":\"b\",\"status\":\"waiting\",\"turn_started_at\":7.5}]"), 1, mut said)
+    l.hear(reply(l.next, "\"approvals\":[]"), 1, mut said)
+    assert l.out[l.out.len() - 1].contains("session.resume") && !said.any(|e| e is .Wants { .. })
+    let prompts = "\"session_id\":\"b\",\"subscription_id\":\"s1\",\"execution_generation\":4,\"prompts\":[{\"kind\":\"clarify\",\"prompt_id\":\"q\",\"question\":\"Which disk?\",\"execution_generation\":4,\"choices\":[\"Both\"]}]"
+    l.hear(reply(l.next, prompts), 1, mut said)
+    let .Wants { question: .Some(q), .. } = said[said.len() - 1] else { assert false; return }
+    assert !q.approval && q.text == "Which disk?" && l.out[l.out.len() - 1].contains("session.detach")
+    // While it is open it says so itself. Nothing is told of it then, and it is asked for again once it is left.
+    let open = Link.new("test", false)
+    open.greet(1)
+    open.tell(.Open { chat: "b", live: true })
+    let waits = "\"sessions\":[{\"id\":\"b\",\"status\":\"waiting\",\"turn_started_at\":7.5}]"
+    open.hear(reply(3, waits), 1, mut said)
+    said.clear()
+    open.hear(reply(open.next, "\"approvals\":[]"), 1, mut said)
+    assert said.len() == 0
+    open.tell(.Leave { chat: "b" })
+    open.glance(1)
+    open.hear(reply(open.next, waits), 1, mut said)
+    open.hear(reply(open.next, "\"approvals\":[]"), 1, mut said)
+    assert open.out[open.out.len() - 1].contains("session.resume") && !said.any(|e| e is .Wants { .. })
+    // It is asked once.
+    let n = l.out.len()
+    l.glance(1)
+    l.hear(reply(l.next, "\"sessions\":[{\"id\":\"b\",\"status\":\"waiting\",\"turn_started_at\":7.5}]"), 1, mut said)
+    assert l.out.len() == n + 1
+    l.tell(.Settle { chat: "b", question: "q", choice: "Both" })
+    l.hear(reply(l.next, prompts), 1, mut said)
+    assert l.out.any(|o| o.contains("clarify.respond") && o.contains("\"answer\":\"Both\"") && o.contains("\"execution_generation\":4")) && !l.out.any(|o| o.contains("approval.respond"))
+}
+
+priv fn ask_of(id: str, method: str, rest: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":\"$id\",\"method\":\"$method\",\"params\":{\"session_id\":\"a\"$rest}}" }
+
+test "what is asked for in secret goes back the way it came" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.hear(ask_of("srq-1", "sudo", ",\"command\":\"sudo id\""), 1, mut said)
+    let .Turn { chat, step: .Asked(q), .. } = said[0] else { assert false; return }
+    assert chat == "a" && q.secret == .Some(.Password) && !q.approval && q.command == "sudo id" && l.out.len() == 0
+    l.tell(.Hand { chat: "a", question: "srq-1", value: "a \"b\"" })
+    assert l.out[0] == "{\"jsonrpc\":\"2.0\",\"id\":\"srq-1\",\"result\":{\"value\":\"a \\\"b\\\"\"}}"
+    // Somebody else was faster, or nobody waits for it anymore.
+    said.clear()
+    l.hear("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"request.cancel\",\"session_id\":\"a\",\"payload\":{\"id\":\"srq-1\",\"method\":\"sudo\",\"reason\":\"timeout\"}}}", 1, mut said)
+    assert said.any(|e| e is .Turn { step: .Settled { id }, .. } && id == "srq-1")
+    // It is told what it is for.
+    said.clear()
+    l.hear(ask_of("srq-2", "secret", ",\"env_var\":\"BOX_KEY\",\"prompt\":\"The key of the box\""), 1, mut said)
+    l.hear(ask_of("srq-3", "vault.code", ",\"site\":\"bank.example\""), 1, mut said)
+    assert [if e is .Turn { step: .Asked(q), .. } { q.text.clone() } else { "" } for e in said] == ["The key of the box (`BOX_KEY`)", "bank.example wants the code it has sent you."]
+}
+
+test "what nobody here can do is refused at once" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.hear(ask_of("srq-1", "preview.read", ""), 1, mut said)
+    assert said.len() == 0 && l.out.len() == 1 && l.out[0].contains("\"id\":\"srq-1\"") && l.out[0].contains("\"code\":-32601")
+    // Of these it hears in another way, in which they are answered.
+    for m in ["approval", "clarify"] { l.hear(ask_of("srq-2", m, ""), 1, mut said) }
+    assert l.out.len() == 1
+}
+
+test "what is still asked for is known when a chat is opened, or watched" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let open = "\"session_id\":\"a\",\"subscription_id\":\"s1\",\"running\":true,\"last_sequence\":9,\"open_requests\":[{\"id\":\"srq-1\",\"method\":\"sudo\",\"params\":{\"session_id\":\"a\",\"command\":\"sudo id\"}},{\"id\":\"srq-2\",\"method\":\"clarify\",\"params\":{}}]"
+    l.tell(.Watch { chats: ["a"] })
+    l.hear(reply(1, open), 1, mut said)
+    assert said.count(|e| e is .Turn { step: .Asked(_), .. }) == 1
+    l.tell(.Open { chat: "a", live: true })
+    l.hear(reply(l.next, open), 1, mut said)
+    let .Opened(o) = said[said.len() - 1] else { assert false; return }
+    assert o.questions.len() == 1 && o.questions[0].secret == .Some(.Password)
+}
+
+test "what is said beside a conversation has a way of its own" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let go: fn(mut Link, str) -> str = { mut l, text => { l.tell(.Command { chat: "a", text: text.clone(), attached: true }); l.out[l.out.len() - 1].clone() } }
+    let sent = go(mut l, "/steer use the *other* disk")
+    assert sent.contains("session.steer") && sent.contains("\"text\":\"use the *other* disk\"")
+    l.hear(reply(l.next, "\"status\":\"steered\",\"text\":\"\""), 1, mut said)
+    assert said[0] == Event.Answered { chat: "a", command: "/steer use the *other* disk", text: "It reads that with its next step." }
+    let sent = go(mut l, "/queue and then the garden")
+    assert sent.contains("prompt.submit") && sent.contains("\"queued\":true") && sent.contains("\"text\":\"and then the garden\"")
+    said.clear()
+    let sent = go(mut l, "/btw what is an inode?")
+    assert sent.contains("prompt.btw") && sent.contains("\"text\":\"what is an inode?\"")
+    l.hear(reply(l.next, "\"task_id\":\"btw_1\""), 1, mut said)
+    l.hear("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"btw.complete\",\"session_id\":\"a\",\"payload\":{\"task_id\":\"btw_1\",\"question\":\"what is an inode?\",\"text\":\"A line in a list.\"}}}", 1, mut said)
+    assert said == [Event.Answered { chat: "a", command: "/btw what is an inode?", text: "…" }, Event.Answered { chat: "a", command: "/btw what is an inode?", text: "A line in a list." }]
+    // Anything else goes to whoever knows it.
+    assert go(mut l, "/status").contains("slash.exec") && go(mut l, "/steer").contains("slash.exec")
+}
+
+test "a chat that stands still since Hermes was cut off says so, and is put right" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Open { chat: "a", live: true })
+    l.hear(reply(1, "\"session_id\":\"a\",\"running\":false,\"pending\":[{\"admission_id\":\"adm\",\"status\":\"unknown\",\"execution_generation\":7,\"text\":\"count them\"},{\"admission_id\":\"next\",\"status\":\"queued\",\"text\":\"and these\"}]"), 1, mut said)
+    let .Opened(o) = said[0] else { assert false; return }
+    assert o.questions.len() == 1 && o.questions[0].lost == .Some("count them") && o.questions[0].id == "adm" && o.questions[0].generation == 7
+    l.tell(.Acknowledge { chat: "a", generation: 7, message: "adm", again: .Some("count them") })
+    let n = l.out.len()
+    assert l.out[n - 2].contains("prompt.resolve_unknown") && l.out[n - 2].contains("\"admission_id\":\"adm\"") && l.out[n - 2].contains("\"execution_generation\":7") && l.out[n - 1].contains("prompt.submit") && l.out[n - 1].contains("count them")
+    // In one that was only read nobody could say so. What is said there goes on from it.
+    l.tell(.Say { chat: "old", text: "hello", attached: false })
+    l.hear(reply(l.next, "\"session_id\":\"old\",\"running\":false,\"pending\":[{\"admission_id\":\"adm\",\"status\":\"unknown\",\"execution_generation\":2,\"text\":\"x\"}]"), 1, mut said)
+    let n = l.out.len()
+    assert l.out[n - 2].contains("prompt.resolve_unknown") && l.out[n - 1].contains("prompt.submit") && l.out[n - 1].contains("hello")
+}
+
+test "leave for several things at once names all of them" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.hear("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"approval.request\",\"session_id\":\"a\",\"execution_generation\":2,\"payload\":{\"kind\":\"approval\",\"prompt_id\":\"q\",\"approval_kind\":\"schedule\",\"description\":\"Schedule these 2 jobs:\",\"choices\":[\"once\",\"deny\"],\"jobs\":[{\"index\":1,\"name\":\"Tea\"},{\"index\":2,\"name\":\"Cake\"}]}}}", 1, mut said)
+    let .Turn { step: .Asked(q), .. } = said[0] else { assert false; return }
+    assert q.approval && q.jobs == [1, 2]
+    l.tell(.Approve { chat: "a", generation: 2, question: "q", choice: "once", jobs: q.jobs.clone() })
+    assert l.out[0].contains("\"include\":[1,2]")
+    // To refuse is to refuse all of them, and one thing has no number.
+    l.tell(.Approve { chat: "a", generation: 2, question: "q", choice: "deny", jobs: q.jobs.clone() })
+    l.tell(.Approve { chat: "a", generation: 2, question: "q", choice: "once" })
+    assert !l.out[1].contains("include") && !l.out[2].contains("include")
+}

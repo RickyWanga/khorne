@@ -51,14 +51,21 @@ priv enum Ask {
     /// Attaches to a chat in order to run a command in it.
     Enter { chat: str, text: str }
     Command { chat: str, text: str }
+    /// Something was said beside the conversation: to whoever is at work, for later, or as a question of its own.
+    Aside { chat: str, text: str }
     Say { chat: str }
     Do { chat: str }
     Pin { chat: str, on: bool, again: bool }
     Wants { chat: str }
+    /// Attaches to a chat in order to hear what it asks, when that is not whether it may do something.
+    Inquire { chat: str }
     /// Attaches to a chat in order to answer a question of it.
     Settle { chat: str, question: str, choice: str }
     /// The answer to that question.
     Reply { chat: str }
+    /// Attaches to a chat in order to watch it, and reads what was done in it up to event `upto`.
+    Watch { chat: str }
+    Glimpse { chat: str, upto: u64 }
 }
 
 priv struct Waiting { id: u64, ask: Ask }
@@ -66,6 +73,8 @@ priv struct Waiting { id: u64, ask: Ask }
 /// A chat whose turn is being caught up with. What happens in it meanwhile waits in `frames`.
 priv struct Catching { chat: str, turn: u64, frames: Vec<str> = Vec.new() }
 
+/// How far back a chat is read that is only watched. What was done last is among that.
+const GLANCE_BACK: u64 = 120
 /// How far back a turn is read. The gateway keeps 512 events of a chat, and a few may come until it answers.
 const BACK: u64 = 480
 
@@ -101,12 +110,16 @@ pub struct Link {
     priv wanted: Vec<str> = Vec.new()
     /// The questions that were answered from here, until it is clear that the gateway knows.
     priv answered: Vec<Answered> = Vec.new()
+    /// Questions that were asked beside a chat, by what the gateway calls them: which chat, and what was typed.
+    priv asides: Vec<(str, str, str)> = Vec.new()
     /// Whether the gateway takes a name for the client on a new chat.
     priv named: bool = false
     /// The chats this connection is attached to, and what the gateway calls each attachment.
     priv seats: Vec<(str, str)> = Vec.new()
     /// The chats the window looks at. Whatever else is done with one of them, it stays attached.
     priv held: Vec<str> = Vec.new()
+    /// Those that are only watched.
+    priv watched: Vec<str> = Vec.new()
     /// What the list calls a chat, and what the gateway calls it once it is loaded. The two differ after
     /// some ways of shortening it.
     priv other_names: Vec<(str, str)> = Vec.new()
@@ -152,9 +165,18 @@ priv struct CreateParams { request_id: str, source: str = "gui", @std.Json(omit_
 @derive(std.Json)
 priv struct StopParams { session_id: str, execution_generation: u64 }
 @derive(std.Json)
-priv struct ApproveParams { session_id: str, execution_generation: u64, prompt_id: str, choice: str }
+priv struct ApproveParams { session_id: str, execution_generation: u64, prompt_id: str, choice: str, @std.Json(omit_empty) include: Option<Vec<u64>> }
 @derive(std.Json)
 priv struct AnswerParams { session_id: str, execution_generation: u64, prompt_id: str, answer: str }
+/// Answers to what the gateway asks. A fault with this number says that nobody here can do that.
+@derive(std.Json)
+priv struct Given { value: str }
+@derive(std.Json)
+priv struct Handed { jsonrpc: str = "2.0", id: str, result: Given }
+@derive(std.Json)
+priv struct Fault { code: i64 = -32601, message: str }
+@derive(std.Json)
+priv struct Declined { jsonrpc: str = "2.0", id: str, error: Fault }
 @derive(std.Json)
 priv struct Pinning { pinned: bool }
 @derive(std.Json)
@@ -171,6 +193,12 @@ priv struct Thinking { effort: str }
 priv struct Rewinding { target_message_id: u64 }
 @derive(std.Json)
 priv struct CommandParams { session_id: str, command: str }
+@derive(std.Json)
+priv struct ResolveParams { session_id: str, admission_id: str, execution_generation: u64 }
+@derive(std.Json)
+priv struct AsideParams { session_id: str, text: str }
+@derive(std.Json)
+priv struct QueuedParams { session_id: str, submission_id: str, text: str, surface: str = "desktop", queued: bool = true }
 @derive(std.Json)
 priv struct SkillParams { session_id: str, submission_id: str, text: str, api_text: str, surface: str = "desktop" }
 @derive(std.Json)
@@ -269,6 +297,11 @@ pub fn Link.tell(mut l: Link, o: Order) {
             l.held.retain(|h| h != chat)
             l.let_go(chat)
         }
+        .Watch { chats } => {
+            let before = std.mem.replace(mut l.watched, [l.name_of(c) for c in chats])
+            for c in before { if !l.watched.contains(c) { l.let_go(c) } }
+            for c in l.watched.clone() { if !before.contains(c) { l.send("session.resume", ResumeParams { session_id: c.clone(), omit_messages: true }, .Watch { chat: c.clone() }) } }
+        }
         .Say { chat, text, attached, enclosed, spoken } => {
             if spoken { l.spoken.push(text.clone()) }
             if attached { l.enclose(chat, text, enclosed, Vec.new()) } else {
@@ -296,14 +329,19 @@ pub fn Link.tell(mut l: Link, o: Order) {
             l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Enter { chat: chat.clone(), text: text.clone() })
         }
         .Stop { chat, generation } => l.send("session.interrupt", StopParams { session_id: chat.clone(), execution_generation: generation }, .Do { chat: chat.clone() })
-        .Approve { chat, generation, question, choice } => {
+        .Approve { chat, generation, question, choice, jobs } => {
             l.note_answer(chat, question)
-            l.send("approval.respond", ApproveParams { session_id: chat.clone(), execution_generation: generation, prompt_id: question.clone(), choice: choice.clone() }, .Do { chat: chat.clone() })
+            l.send("approval.respond", ApproveParams { session_id: chat.clone(), execution_generation: generation, prompt_id: question.clone(), choice: choice.clone(), include: included(choice, jobs) }, .Do { chat: chat.clone() })
         }
         .Answer { chat, generation, question, text } => {
             l.note_answer(chat, question)
             l.send("clarify.respond", AnswerParams { session_id: chat.clone(), execution_generation: generation, prompt_id: question.clone(), answer: text.clone() }, .Do { chat: chat.clone() })
         }
+        .Acknowledge { chat, generation, message, again } => {
+            l.send("prompt.resolve_unknown", ResolveParams { session_id: chat.clone(), admission_id: message.clone(), execution_generation: generation }, .Do { chat: chat.clone() })
+            if again is .Some(text) { l.submit(chat, text, Vec.new()) }
+        }
+        .Hand { question, value, .. } => l.out.push(std.json.encode(Handed { id: question.clone(), result: Given { value: value.clone() } }))
         .Settle { chat, question, choice } => {
             l.note_answer(chat, question)
             l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Settle { chat: chat.clone(), question: question.clone(), choice: choice.clone() })
@@ -314,6 +352,9 @@ pub fn Link.tell(mut l: Link, o: Order) {
         .Portrait { name } => l.send("profiles.get_asset", AssetParams { name: name.clone() }, .Face { name: name.clone() })
     }
 }
+
+/// Leave for several things at once has to name them, or Hermes does not take it. To refuse is to refuse all.
+priv fn included(choice: str, jobs: Vec<u64>) -> Option<Vec<u64>> { if jobs.len() > 0 && choice != "deny" { .Some(jobs.clone()) } else { .None } }
 
 /// From now on what is heard about this question may be older than its answer.
 priv fn Link.note_answer(mut l: Link, chat: str, question: str) {
@@ -372,6 +413,7 @@ priv fn Link.seated(mut l: Link, chat: str, r: std.json.Cursor, mut said: Vec<Ev
     if id != chat && chat.len() > 0 && !l.other_names.any(|n| n.0 == chat) {
         l.other_names.push((chat.clone(), id.clone()))
         for h in mut l.held { if h == chat { h = id.clone() } }
+        for w in mut l.watched { if w == chat { w = id.clone() } }
         for c in mut l.stored { if c.id == chat { c.id = id.clone() } }
         said.push(.Moved { chat: chat.clone(), to: id.clone() })
     }
@@ -384,7 +426,7 @@ priv fn Link.seated(mut l: Link, chat: str, r: std.json.Cursor, mut said: Vec<Ev
 
 /// Leaves a chat, unless the window looks at it. The chat goes on by itself.
 priv fn Link.let_go(mut l: Link, chat: str) {
-    if l.held.contains(chat) { return }
+    if l.held.contains(chat) || l.watched.contains(chat) { return }
     let .Some(i) = l.seats.find_index(|s| s.0 == chat) else { return }
     let name = l.seats[i].1.clone()
     l.seats.retain(|s| s.0 != chat)
@@ -397,7 +439,23 @@ priv fn Link.name_of(l: Link, chat: str) -> str { if l.other_names.find_index(|n
 priv fn filled(s: str) -> Option<str> { if s.len() > 0 { .Some(s.clone()) } else { .None } }
 
 /// Runs a command in a chat that is loaded.
-priv fn Link.enter(mut l: Link, chat: str, text: str) { l.send("slash.exec", CommandParams { session_id: chat.clone(), command: text[1..text.len()].clone() }, .Command { chat: chat.clone(), text: text.clone() }) }
+priv fn Link.enter(mut l: Link, chat: str, text: str) {
+    let name = first_word(text)
+    let rest = text[name.len()..text.len()].trim()
+    let ask: Ask = .Aside { chat: chat.clone(), text: text.clone() }
+    // Hermes has calls of their own for these, and refuses them as commands.
+    match name {
+        "/steer" if rest.len() > 0 => return l.send("session.steer", AsideParams { session_id: chat.clone(), text: rest }, ask)
+        "/btw" if rest.len() > 0 => return l.send("prompt.btw", AsideParams { session_id: chat.clone(), text: rest }, ask)
+        // It is not among those that were sent from here, so that it is shown when its turn comes and not before.
+        "/queue" if rest.len() > 0 => {
+            let id = l.made_up()
+            return l.send("prompt.submit", QueuedParams { session_id: chat.clone(), submission_id: move id, text: rest }, ask)
+        }
+        _ => {}
+    }
+    l.send("slash.exec", CommandParams { session_id: chat.clone(), command: text[1..text.len()].clone() }, .Command { chat: chat.clone(), text: text.clone() })
+}
 
 // What is heard
 
@@ -417,7 +475,7 @@ priv fn Link.take(mut l: Link, text: str, now: u64, mut said: Vec<Event>) fails 
                 if l.catching.find_index(|x| x.chat == chat) is .Some(i) { return l.catching[i].frames.push(text.clone()) }
             }
             l.event(p, now, mut said)?
-        }
+        } else if c.opt_str("id")? is .Some(id) { l.requested(id, m, c.opt_field("params")? ?? std.json.Cursor.new("{}"), mut said)? }
         return
     }
     let .Some(id) = c.opt_u64("id")? else { return }
@@ -425,6 +483,44 @@ priv fn Link.take(mut l: Link, text: str, now: u64, mut said: Vec<Event>) fails 
     let ask = match try l.waiting.remove(at) { .Ok(w) => w.ask.clone(), .Err(_) => return }
     if c.opt_field("error")? is .Some(e) { return l.refused(ask, e, mut said)? }
     if c.opt_field("result")? is .Some(r) { l.answer(ask, r, now, mut said)? }
+}
+
+/// The gateway asks something of whoever looks at a chat, and an agent waits until it has an answer.
+priv fn Link.requested(mut l: Link, id: str, method: str, p: std.json.Cursor, mut said: Vec<Event>) fails { std.json.Bad } {
+    let chat = p.str_or("session_id", "")?
+    if chat.len() > 0 && secret_of(id, method, p)? is .Some(q) { return said.push(.Turn { chat, generation: 0, step: .Asked(q) }) }
+    // Of these it tells in another way as well, and that is how they are answered.
+    if method is "approval" | "clarify" { return }
+    // To look into a browser or to move a window is nothing khorne can do. Whoever waits for that is to know at once.
+    l.out.push(std.json.encode(Declined { id: id.clone(), error: Fault { message: "$CLIENT has nothing for $method" } }))
+}
+
+/// What is asked for in secret, if that is what it is.
+priv fn secret_of(id: str, method: str, p: std.json.Cursor) -> Option<Question> fails { std.json.Bad } {
+    let q = Question { id: id.clone(), generation: 0, approval: false, text: "" }
+    match method {
+        "sudo" => {
+            q.secret = .Some(.Password)
+            q.command = p.str_or("command", "")?
+        }
+        "secret" => {
+            let (name, prompt) = (p.str_or("env_var", "")?, p.str_or("prompt", "")?.trim())
+            q.secret = .Some(.Key)
+            q.text = if prompt.len() > 0 && prompt != name { "$prompt (`$name`)" } else { "`$name`" }
+        }
+        "vault.code" => {
+            let (site, hint) = (p.str_or("site", "")?, p.str_or("hint", "")?)
+            q.secret = .Some(.Code)
+            q.text = "${if site.len() > 0 { site } else { "A site" }} wants the code it has sent you. $hint".trim()
+        }
+        "vault.unlock_prompt" => {
+            let name = p.str_or("display_name", "")?
+            q.secret = .Some(.Lock)
+            q.text = "It needs a password that is in ${if name.len() > 0 { name } else { "your password manager" }}."
+        }
+        _ => return .None
+    }
+    .Some(q)
 }
 
 priv fn Link.refused(mut l: Link, ask: Ask, e: std.json.Cursor, mut said: Vec<Event>) fails { std.json.Bad } {
@@ -444,6 +540,7 @@ priv fn Link.refused(mut l: Link, ask: Ask, e: std.json.Cursor, mut said: Vec<Ev
             said.push(.Problem { chat: "", text: "That did not work: ${meaning(why)}" })
         }
         .Load { .. } => said.push(.Problem { chat: "", text: "That did not work: ${meaning(why)}" })
+        .Aside { chat, text } => said.push(.Answered { chat: chat.clone(), command: text.clone(), text: "That did not work: ${meaning(why)}" })
         .Enter { chat, text } | .Command { chat, text } => said.push(.Answered { chat: chat.clone(), command: text.clone(), text: if why == "unsupported_command" { "This command is for Hermes in a terminal only." } else { "That did not work: ${meaning(why)}" } })
         .Page { chat, .. } | .Follow { chat } => said.push(.Problem { chat: chat.clone(), text: "Could not read this chat: ${meaning(why)}" })
         .Join { chat, .. } | .Say { chat } | .Enclose { chat, .. } => said.push(.Problem { chat: chat.clone(), text: "Not sent: ${meaning(why)}" })
@@ -461,7 +558,9 @@ priv fn Link.refused(mut l: Link, ask: Ask, e: std.json.Cursor, mut said: Vec<Ev
         .Agents | .Live | .Stored => said.push(.Problem { chat: "", text: "Could not read the chats: ${meaning(why)}" })
         .Catch { chat, upto, turn, .. } => l.resume_with(chat, turn, upto, mut said)?
         // An older gateway may not know these; it works without.
-        .Describe | .Doings | .Face { .. } | .Wants { .. } | .Models | .Commands | .Jobs => {}
+        .Describe | .Doings | .Face { .. } | .Wants { .. } | .Inquire { .. } | .Models | .Commands | .Jobs | .Glimpse { .. } => {}
+        // It was over by then. The list says so.
+        .Watch { chat } => l.watched.retain(|w| w != chat)
     }
 }
 
@@ -565,14 +664,27 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
                 l.answered.retain(|a| a.chat != chat)
                 if question.is_some() { return l.glance(now) }
             }
+            // Then it wants to be told something, and only the chat itself knows what. An open one says so where it is open, and
+            // once it is left it is asked for again.
+            if question.is_none() && l.wanted.contains(chat) {
+                if l.held.contains(chat) { return l.wanted.retain(|w| w != chat) }
+                return l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .Inquire { chat: chat.clone() })
+            }
             said.push(.Wants { chat: chat.clone(), question })
+        }
+        .Inquire { chat } => {
+            let id = l.seated(chat, r, mut said)?
+            let o = opening_of(id, r)?
+            if !l.answered.any(|a| a.chat == id) { said.push(.Wants { chat: id.clone(), question: o.questions.find(|q| q.lost.is_none()) }) }
+            l.let_go(id)
         }
         .Settle { chat, question, choice } => {
             let id = l.seated(chat, r, mut said)?
             let o = opening_of(id, r)?
             if o.questions.find_index(|q| q.id == question) is .Some(i) {
+                let q = o.questions[i]
                 l.note_answer(id, question)
-                l.send("approval.respond", ApproveParams { session_id: id.clone(), execution_generation: o.questions[i].generation, prompt_id: question.clone(), choice: choice.clone() }, .Reply { chat: id.clone() })
+                if q.approval { l.send("approval.respond", ApproveParams { session_id: id.clone(), execution_generation: q.generation, prompt_id: question.clone(), choice: choice.clone(), include: included(choice, q.jobs) }, .Reply { chat: id.clone() }) } else { l.send("clarify.respond", AnswerParams { session_id: id.clone(), execution_generation: q.generation, prompt_id: question.clone(), answer: choice.clone() }, .Reply { chat: id.clone() }) }
             } else {
                 // Somebody else was faster, or it asks something else by now. The list is to show which.
                 l.answered.retain(|a| a.chat != id)
@@ -587,6 +699,30 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
             while rows.next_elem()? is .Some(x) { item_of(x, mut items)? }
             let older = r.opt_str("next_cursor")?
             said.push(if first { .Opened(Opening { chat: chat.clone(), items, older }) } else { .Earlier { chat: chat.clone(), items, older } })
+        }
+        .Watch { chat } => {
+            let id = l.seated(chat, r, mut said)?
+            // It may have been asking for something before anybody watched.
+            if l.watched.contains(id) { for q in opening_of(id, r)?.questions { if q.secret.is_some() { said.push(.Turn { chat: id.clone(), generation: 0, step: .Asked(q.clone()) }) } } }
+            if r.bool_or("running", false)? && l.watched.contains(id) {
+                let upto = r.u64_or("last_sequence", 0)?
+                l.send("session.events.since", SinceParams { session_id: id.clone(), last_seen: if upto > GLANCE_BACK { upto - GLANCE_BACK } else { 0 }, replay_epoch: r.str_or("replay_epoch", "")? }, .Glimpse { chat: id.clone(), upto })
+            }
+            // The first page may be left by now.
+            l.let_go(id)
+        }
+        .Glimpse { chat, upto } => {
+            let steps: Vec<Step> = Vec.new()
+            let rows = list_of(r, "events")?
+            while rows.next_elem()? is .Some(x) {
+                // What comes after that is told as it happens.
+                if x.u64_or("seq", 0)? > upto { continue }
+                if !(x.str_or("type", "")? is "message.start" | "message.delta" | "message.interim" | "reasoning.delta" | "tool.generating" | "tool.start") { continue }
+                let one: Vec<Event> = Vec.new()
+                l.event(x, now, mut one)?
+                for e in one { if e is .Turn { step, .. } { steps.push(step.clone()) } }
+            }
+            said.push(.Glimpsed { chat: chat.clone(), steps })
         }
         .Follow { chat } => {
             let id = l.seated(chat, r, mut said)?
@@ -647,8 +783,10 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
         }
         .Join { chat, text, enclosed } => {
             let id = l.seated(chat, r, mut said)?
-            l.enclose(id, text, enclosed, Vec.new())
             let o = opening_of(id, r)?
+            // It was only read, so nobody could say that an answer was cut off there. What is said now goes on from that.
+            for q in o.questions { if q.lost.is_some() { l.tell(.Acknowledge { chat: id.clone(), generation: q.generation, message: q.id.clone(), again: .None }) } }
+            l.enclose(id, text, enclosed, Vec.new())
             said.push(.Turn { chat: id.clone(), generation: o.generation, step: .Heard { text: "", ours: true } })
         }
         .Enclose { chat, text, left, done } => {
@@ -736,6 +874,13 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
             let o = opening_of(id, r)?
             said.push(.Turn { chat: id.clone(), generation: o.generation, step: .Heard { text: "", ours: true } })
             l.enter(id, text)
+        }
+        .Aside { chat, text } => {
+            let task = r.str_or("task_id", "")?
+            if task.len() > 0 { l.asides.push((task.clone(), chat.clone(), text.clone())) }
+            // How Hermes has taken it. To a question the answer comes later, and in this place.
+            let how = if task.len() > 0 { "…" } else if text.starts_with("/steer") && r.str_or("status", "")? != "queued" { "It reads that with its next step." } else { "That comes next." }
+            said.push(.Answered { chat: chat.clone(), command: text.clone(), text: how.clone() })
         }
         .Command { chat, text } => {
             let kind = r.str_or("type", "exec")?
@@ -865,6 +1010,12 @@ priv fn opening_of(chat: str, r: std.json.Cursor) -> Opening fails { std.json.Ba
     o.since = (r.opt_f64("turn_started_at")? ?? 0.0).to_i64()
     let rows = list_of(r, "prompts")?
     while rows.next_elem()? is .Some(x) { o.questions.push(question_of(x)?) }
+    let rows = list_of(r, "pending")?
+    while rows.next_elem()? is .Some(x) { if x.str_or("status", "")? == "unknown" {
+        o.questions.push(Question { id: x.str_or("admission_id", "")?, generation: x.u64_or("execution_generation", 0)?, approval: false, text: "Hermes stopped in the middle of this, and it is not certain how far it got. Trying again may do something twice.", choices: [TRY_AGAIN.clone(), LET_BE.clone()], lost: .Some(as_written(x.str_or("text", "")?).0) })
+    } }
+    let rows = list_of(r, "open_requests")?
+    while rows.next_elem()? is .Some(x) { if x.opt_field("params")? is .Some(p) && secret_of(x.str_or("id", "")?, x.str_or("method", "")?, p)? is .Some(q) { o.questions.push(q) } }
     if r.opt_field("info")? is .Some(i) {
         o.model = i.str_or("model", "")?
         o.provider = i.str_or("provider", "")?
@@ -885,6 +1036,8 @@ priv fn question_of(x: std.json.Cursor) -> Question fails { std.json.Bad } {
     }
     let offered = list_of(x, "choices")?
     while offered.next_elem()? is .Some(c) { q.choices.push(c.as_str()?) }
+    let several = list_of(x, "jobs")?
+    while several.next_elem()? is .Some(j) { q.jobs.push(j.u64_or("index", 0)?) }
     q
 }
 
@@ -917,6 +1070,8 @@ priv fn Link.event(mut l: Link, p: std.json.Cursor, now: u64, mut said: Vec<Even
             .Some(.Asked(q))
         }
         "approval.settled" | "clarify.settled" | "approval.cancelled" => .Some(.Settled { id: x.str_or("prompt_id", "")? })
+        // It has its answer, from here or from somewhere else, or nobody waits for it anymore.
+        "request.cancel" => .Some(.Settled { id: x.str_or("id", "")? })
         "message.complete" => {
             let failed = x.str_or("status", "complete")? == "error"
             let text = if x.opt_field("text")? is .Some(t) && t.kind()? is .Str { t.as_str()? } else { "" }
@@ -933,6 +1088,16 @@ priv fn Link.event(mut l: Link, p: std.json.Cursor, now: u64, mut said: Vec<Even
         }
         "session.title" => {
             said.push(.Titled { chat: x.str_or("session_id", chat)?, title: gist(x.str_or("title", "")?, 120) })
+            .None
+        }
+        "btw.complete" => {
+            let task = x.str_or("task_id", "")?
+            if l.asides.find_index(|a| a.0 == task) is .Some(i) {
+                let text = x.str_or("text", "")?
+                let failed = text.starts_with("error: ")
+                said.push(.Answered { chat: l.asides[i].1.clone(), command: l.asides[i].2.clone(), text: if failed { "That did not work: ${text[7..text.len()]}" } else { text } })
+                l.asides.retain(|a| a.0 != task)
+            }
             .None
         }
         // The agent shows something beside the chat.

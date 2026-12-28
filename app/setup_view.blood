@@ -1,4 +1,5 @@
-/// How the pages look on which an agent is set up. What is on them, and what it does, comes from core/pages.blood.
+/// How the settings look: the list of all their pages, and each page that comes from Hermes. What is on those, and what it does,
+/// comes from core/pages.blood.
 namespace khorne
 
 fn setup_id(s: State) -> ui.Id { if s.is_birth() { ui.key("root").child("frame").child("window").child("birth").child("card").child("box") } else { inside().child("setup").child("all") } }
@@ -10,8 +11,11 @@ fn sieve_id(s: State) -> ui.Id {
     let opened: Option<u64> = if x.w.open.starts_with("key:") { x.slats.find_index(|y| y.kind is .Field && y.key.starts_with("write:")) } else if x.w.adding && x.slats.len() > 0 && x.slats[0].kind is .Field { .Some(0) } else { .None }
     if opened is .Some(n) { return slats_id(s).child("slat").index(n).child("field").child("line").child("box").child("field") }
     if x.w.seeks().len() > 0 && !s.is_birth() { return setup_id(s).child("head").child("tools").child("sieve").child("field") }
-    setup_id(s)
+    setup_id(s).child("body")
 }
+
+/// Where one looks for something among all that can be set.
+fn finder_id(s: State) -> ui.Id { s.shelf_at().child("finder").child("field") }
 
 /// The widest a page gets, and the room left and right of it.
 const SETUP: f32 = 860.0
@@ -19,16 +23,19 @@ const SETUP_EDGE: f32 = 36.0
 
 fn State.setup_w(s: State) -> f32 { std.num.min(s.talk() - 2.0 * SETUP_EDGE, SETUP) }
 
-/// The page of an agent, in the place of its chat.
+/// A page of the settings, in the place of a chat.
 fn setup(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
     let w = s.talk()
+    let own = x.w.part.whose() is .App
     v.stack("setup", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
-        banner(mut v, s, w, k)
+        banner(mut v, s, x, w, k)
         v.col("all", ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
             setup_head(mut v, s, x, k)
             v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                slats(mut v, s, x, s.setup_w(), k)
-                scrollbar(mut v, x.list, k)
+                if own { own_page(mut v, s, x.w.part, s.setup_w(), k) } else {
+                    slats(mut v, s, x, s.setup_w(), k)
+                    scrollbar(mut v, x.list, k)
+                }
             }
             v.on_input { move e => combed(e) }
         }
@@ -59,13 +66,13 @@ fn State.at_banner(s: State, i: u64, w: f32) -> Stand {
     Stand { x: w - FACE - BUST_W / 2.0, y: 0.0, w: BUST_W, h: HEAD_HIGH, scale: BUST_SCALE, left: BUST_W / 2.0 - fx * BUST_SCALE, top: y - fy * BUST_SCALE }
 }
 
-/// Whether there is room for it.
-fn State.has_banner(s: State) -> bool { s.talk() > 720.0 }
+/// Whether there is room for it, and the page is about it.
+fn State.has_banner(s: State) -> bool { s.talk() > 720.0 && s.setup is .Some(x) && x.agent.len() > 0 && x.w.part.whose() is .Agent }
 
 /// Asks for the figure as the head of the page needs it.
 fn State.want_banner(mut s: State) {
-    if !(s.setup is .Some(x) && x.agent.len() > 0) || !s.has_banner() { return }
-    let i = s.desk.host()
+    if !s.has_banner() { return }
+    let i = s.whose()
     if i >= s.desk.book.shelves.len() { return }
     let f = s.figure(i)
     let t = s.at_banner(i, s.talk())
@@ -81,11 +88,14 @@ fn State.want_banner(mut s: State) {
     }
 }
 
-priv fn banner(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
-    let i = s.desk.host()
+/// The colors of the head of a page in the loud look: those of its agent, or blood when it is about none.
+priv fn State.paint(s: State, x: Setup) -> Paint { let i = s.whose(); paint_of(if x.w.part.whose() is .Agent && i < s.desk.book.shelves.len() { s.desk.book.scene(i).mood } else { .Working }) }
+
+priv fn banner(mut v: ui.View<Msg>, s: State, x: Setup, w: f32, k: Ink) {
+    let i = s.whose()
     if i >= s.desk.book.shelves.len() { return }
     let mood = s.desk.book.scene(i).mood
-    let p = paint_of(mood)
+    let p = s.paint(x)
     let band = band_high(k)
     if k.loud { sized(mut v, "band", 0.0, 0.0, w, band) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p.ground) }) }) } }
     if !s.has_banner() { return }
@@ -114,10 +124,10 @@ fn band_high(k: Ink) -> f32 { if k.loud { 124.0 } else { 0.0 } }
 
 /// What the page is about, how much of it there is, and what can be done with all of it.
 priv fn setup_head(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
-    let i = s.desk.host()
+    let i = s.whose()
     if i >= s.desk.book.shelves.len() { return }
     let .Some(a) = s.armory(s.keeper(x)) else { return }
-    let p = paint_of(s.desk.book.scene(i).mood)
+    let p = s.paint(x)
     let (ink, soft) = if k.loud { (p.text, p.soft) } else { (k.bone, k.muted) }
     let title = x.w.part.title()
     let size: f32 = if k.loud { 92.0 } else { 66.0 }
@@ -125,9 +135,9 @@ priv fn setup_head(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
     let seeks = x.w.seeks()
     let add = x.w.addable()
     let many = x.w.picks().len() > 0
-    // In the loud look nothing is behind the place for what can be done with the page, so it is only there with something in it.
-    let bare = k.loud && seeks.len() == 0 && add.len() == 0 && !many
-    v.col("head", ui.Box { h: .Fixed { pt: if bare { band_high(k) + 6.0 } else { HEAD_HIGH } }, pad: side(SETUP_EDGE, if k.loud { 15.0 } else { 25.0 }, SETUP_EDGE, 0.0) }) { mut v =>
+    // The place for what can be done with the page is only there with something in it, or where its agent stands behind it.
+    let bare = seeks.len() == 0 && add.len() == 0 && !many && (k.loud || !s.has_banner())
+    v.col("head", ui.Box { h: .Fixed { pt: if bare { if k.loud { band_high(k) + 6.0 } else { 122.0 } } else { HEAD_HIGH } }, pad: side(SETUP_EDGE, if k.loud { 15.0 } else { 25.0 }, SETUP_EDGE, 0.0) }) { mut v =>
         v.row("title", ui.Box { h: .Fixed { pt: head_high(size) }, align: .End }) { mut v =>
             if !s.is_slim() { return headline(mut v, "text", title, fitting(mut v, title, size, room), .Fixed { pt: room }, ink) }
             // The other pages are not beside this one then, so its title leads to them.
@@ -138,7 +148,13 @@ priv fn setup_head(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
                 v.row("more", ui.Box { w: .Hug, h: .Fixed { pt: head_high(pt) }, align: .Center }) { mut v => icon(mut v, "icon", .Open, 20.0, soft) }
             }
         }
-        v.row("line", ui.Box { h: .Fixed { pt: 27.0 }, align: .Center }) { mut v => v.text_box("text", s.armories[a].line(x.w, s.desk.book.now), .Fixed { pt: room }, .Fixed { pt: 24.0 }, v.style(words(17.6, FELL, soft))) }
+        v.row("line", ui.Box { h: .Fixed { pt: 27.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            // Whose page it is.
+            let whose = match x.w.part.whose() { .Agent => hermes.short_name(s.desk.book.shelves[i].agent.title), .All => if s.desk.book.agents() > 1 { "All agents" } else { "" }, .App => "" }
+            let wide = if whose.len() > 0 { v.measure_text(whose, font(PLAINLY, STRONG)) + 1.0 } else { 0.0 }
+            if wide > 0.0 { v.text_box("whose", whose, .Fixed { pt: wide }, .Fixed { pt: 20.0 }, v.style(words(PLAINLY, STRONG, ink))) }
+            v.text_box("text", s.armories[a].line(x.w, s.desk.book.now), .Fixed { pt: room - wide - 10.0 }, .Fixed { pt: 24.0 }, v.style(words(17.6, FELL, soft)))
+        }
         if bare { return }
         v.space()
         v.row("tools", ui.Box { w: .Fixed { pt: s.setup_w() }, h: .Fixed { pt: 40.0 }, align: .Center, gap: 14.0 }) { mut v =>
@@ -199,7 +215,7 @@ priv fn slat(mut v: ui.View<Msg>, s: State, x: Setup, y: hermes.Slat, top: bool,
         }
         .Figures => v.col("figures", ui.Box { gap: 12.0, pad: side(0.0, 22.0, 0.0, 10.0) }) { mut v =>
             v.text("title", y.title, v.style(words(PLAINLY, STRONG, k.text)))
-            let i = s.desk.host()
+            let i = s.whose()
             let name = s.desk.book.shelves[i].agent.name
             v.row("row", ui.Box { gap: 4.0 }) { mut v =>
                 for c in hermes.CHAMPIONS { thumb(mut v, s, i, c.file, c.file, k) }
@@ -369,11 +385,13 @@ priv fn text_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
     }
 }
 
-// Beside the page: all pages of the agent
+// Beside the page: all pages there are
 
 /// How many there are of what a page is about; empty where that says nothing.
 priv fn State.amount(s: State, part: hermes.Part) -> str {
-    let host = s.desk.host()
+    let host = s.whose()
+    // The next khorne, if there is one.
+    if part is .App { return if s.succession.next() is .Some(h) { h.version.clone() } else { "" } }
     let .Some(i) = s.armory(s.desk.book.shelves[host].agent.name) else { return "" }
     let a = s.armories[i]
     match part {
@@ -390,27 +408,106 @@ priv fn State.amount(s: State, part: hermes.Part) -> str {
     }
 }
 
-/// The names of the pages, where the list of chats is otherwise.
-fn parts(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
+/// How high the title of the settings is, with the room above it.
+priv fn nav_top(k: Ink) -> f32 { if k.loud { 112.0 } else { 86.0 } }
+const NAV_HEAD: f32 = 34.0
+
+/// The list of all pages, where the chats are otherwise: those of an agent, those of all agents, and those of khorne.
+fn settings_nav(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
+    let wide = s.cut().shelf
+    v.row("title", ui.Box { h: .Fixed { pt: nav_top(k) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 12.0, if k.loud { 8.0 } else { 14.0 }) }) { mut v =>
+        let size: f32 = if k.loud { 84.0 } else { 58.0 }
+        headline(mut v, "name", "Settings", fitting(mut v, "Settings", size, wide - 76.0), .Fill, k.bone)
+        v.row("end", ui.Box { w: .Hug, h: .Fixed { pt: head_high(size) }, align: .Center }) { mut v => plain_button(mut v, "shut", .Close, 14.0, k.muted, .Settings, k) }
+    }
+    handle(mut v, s)
+    hair(mut v, "over", k.line)
+    v.stack("finder", ui.Box { h: .Fixed { pt: SEEK } }) { mut v =>
+        v.field("field", "Find a setting", x.find, ui.FieldSpec {
+            h: .Fixed { pt: SEEK }
+            style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(20.0, 10.0, 34.0, 8.0), caret_ink: .Some(k.glow), ..words(PLAINLY, PLAIN, if x.find.len() > 0 { k.bright } else { k.faint }) })
+        }) { move t => .FindSetting { text: t } }
+        v.on_key(.Escape, ui.Mods {}, .StepOut)
+        v.on_key(.Enter, ui.Mods {}, .FirstSetting)
+        if x.find.len() > 0 { v.row("clear", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 12.0, 0.0) }) { mut v => plain_button(mut v, "clear", .Close, 12.0, k.faint, .FindSetting { text: "" }, k) } }
+    }
+    hair(mut v, "under", k.line)
+    v.scroll("parts", ui.Box { h: .Fill, pad: side(0.0, 4.0, 0.0, 12.0) }) { mut v => if x.find.trim().len() > 0 { found_parts(mut v, s, x, k) } else { parts(mut v, s, x, wide, k) } }
+}
+
+priv fn parts(mut v: ui.View<Msg>, s: State, x: Setup, wide: f32, k: Ink) {
     // In a low window they move closer together, so that all of them are seen. If even that is not enough there is the wheel.
-    let room = s.high() - s.top_high() - 38.0 - 10.0
-    let gap: f32 = if room < 400.0 { 7.0 } else if room < 510.0 { 13.0 } else { 21.0 }
-    let each = std.num.clamp((room - 2.0 * gap) / hermes.PARTS.len.to_f32(), 21.0, 36.0)
-    v.scroll("parts", ui.Box { h: .Fill, pad: side(0.0, 10.0, 0.0, 0.0) }) { mut v =>
-        for (part, key, title) in hermes.PARTS {
-            // What an agent can do comes first, then what it may, and who it is. At the end is what keeps it going.
-            if part is .Minds | .Usage { v.row("gap-$key", ui.Box { h: .Fixed { pt: gap }, align: .Center, pad: side(20.0, 0.0, 20.0, 0.0) }) { mut v => hair(mut v, "line", k.line) } }
-            let on = x.w.part == part
-            let bg = if on { if k.loud { k.red } else { k.picked } } else { k.side }
-            v.stack(key, ui.Box { h: .Fixed { pt: each }, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
-                v.on_click(.Setup { part: .Some(part) })
-                if on && !k.loud { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
-                v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: side(20.0, 0.0, if on && k.loud { 28.0 } else { 20.0 }, 0.0) }) { mut v =>
-                    label(mut v, "title", title, ui.Style { hover_color: .Some(if on && k.loud { k.black } else { k.bright }), inherit_hover: true, ..words(if each < 27.0 { 13.2 } else { 14.4 }, if on { STRONG } else { PLAIN }, if on { if k.loud { k.black } else { k.bright } } else { rgb(0xd2c4b7) }) })
-                    let n = s.amount(part)
-                    if n.len() > 0 { v.text("n", n, v.style(words(SMALL, PLAIN, if on && k.loud { k.black.with_alpha(0.7) } else { k.faint }))) }
-                }
-                if on && k.loud { slanted_end(mut v, 17.0, each, k.side) }
+    let tabs = if s.desk.book.agents() > 1 { whose_high(mut v, s, wide) } else { 0.0 }
+    let room = s.high() - nav_top(k) - SEEK - 2.0 - tabs - 2.0 * NAV_HEAD - 18.0
+    let each = std.num.clamp(room / hermes.PARTS.len.to_f32(), 23.0, 32.0)
+    if tabs > 0.0 { whose_tabs(mut v, s, x, wide, k) }
+    let last: hermes.Whose = .Agent
+    for (part, key, title) in hermes.PARTS {
+        let whose = part.whose()
+        if whose != last {
+            last = whose
+            let name = if whose is .All { if s.desk.book.agents() > 1 { "All agents" } else { "Hermes" } } else { "khorne" }
+            v.row("head-$key", ui.Box { h: .Fixed { pt: NAV_HEAD }, align: .End, gap: 10.0, pad: side(20.0, 0.0, 20.0, 7.0) }) { mut v =>
+                v.text("text", if k.loud { name.upper() } else { name }, v.style(words(if k.loud { TINY } else { SMALL }, STRONG, if k.loud { k.red } else { k.faint })))
+                v.row("line", ui.Box { h: .Fixed { pt: 9.0 } }) { mut v => hair(mut v, "line", if k.loud { rgb(0x3a1319) } else { k.line }) }
+            }
+        }
+        nav_row(mut v, key, title, "", s.amount(part), x.w.part == part, each, .Setup { part: .Some(part) }, k)
+    }
+}
+
+/// A line of the list: a page, what was found on it, and how much there is of it.
+priv fn nav_row(mut v: ui.View<Msg>, key: str, title: str, about: str, n: str, on: bool, high: f32, move m: Msg, k: Ink) {
+    let bg = if on { if k.loud { k.red } else { k.picked } } else { k.side }
+    v.stack(key, ui.Box { h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
+        v.on_click(move m)
+        if on && !k.loud { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: side(20.0, 0.0, if on && k.loud { 28.0 } else { 20.0 }, 0.0) }) { mut v =>
+            v.col("words", ui.Box { justify: .Center }) { mut v =>
+                label(mut v, "title", title, ui.Style { hover_color: .Some(if on && k.loud { k.black } else { k.bright }), inherit_hover: true, ..words(if high < 27.0 { 13.2 } else { 14.2 }, if on { STRONG } else { PLAIN }, if on { if k.loud { k.black } else { k.bright } } else { rgb(0xd2c4b7) }) })
+                if about.len() > 0 { label(mut v, "about", about, words(SMALL, PLAIN, if on && k.loud { k.black.with_alpha(0.75) } else { k.faint })) }
+            }
+            if n.len() > 0 { v.text("n", n, v.style(words(SMALL, PLAIN, if on && k.loud { k.black.with_alpha(0.7) } else { k.faint }))) }
+        }
+        if on && k.loud { slanted_end(mut v, 17.0, high, k.side) }
+    }
+}
+
+/// What was found of what is looked for.
+priv fn found_parts(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
+    let all = hermes.settings_with(x.find)
+    if all.len() == 0 { return v.text("none", "Nothing is called that", v.style(ui.Style { pad: side(20.0, 14.0, 20.0, 0.0), ..words(PLAINLY, PLAIN, k.faint) })) }
+    for (part, hint) in all { nav_row(mut v, "found-${part.title()}", part.title(), hint, if hint.len() == 0 { s.amount(part) } else { "" }, x.w.part == part, if hint.len() > 0 { 48.0 } else { 34.0 }, .Setup { part: .Some(part) }, k) }
+}
+
+const TAB_HIGH: f32 = 30.0
+
+/// How wide the names of the agents are, and how high all of them, in as many lines as they take.
+priv fn whose_wide(mut v: ui.View<Msg>, s: State) -> Vec<f32> { [v.measure_text(hermes.without_emoji(hermes.short_name(s.desk.book.shelves[i].agent.title)), font(14.0, STRONG)) + 18.0 for i in 0..s.desk.book.agents()] }
+
+priv fn whose_high(mut v: ui.View<Msg>, s: State, wide: f32) -> f32 {
+    let (lines, used): (f32, f32) = (1.0, 0.0)
+    for w in whose_wide(mut v, s) {
+        if used > 0.0 && used + 8.0 + w > wide - 22.0 {
+            lines += 1.0
+            used = 0.0
+        }
+        used += w + if used > 0.0 { 8.0 } else { 0.0 }
+    }
+    lines * (TAB_HIGH + 8.0) + 8.0
+}
+
+/// Whose pages the first ones are.
+priv fn whose_tabs(mut v: ui.View<Msg>, s: State, x: Setup, wide: f32, k: Ink) {
+    let all = whose_wide(mut v, s)
+    v.col("whose", ui.Box { pad: side(11.0, 8.0, 11.0, 8.0) }) { mut v =>
+        flowing(mut v, "all", all, wide - 22.0, TAB_HIGH) { mut v, i =>
+            let a = s.desk.book.shelves[i].agent
+            let on = a.name == x.agent
+            v.stack("w-${a.name}", ui.Box { w: .Fixed { pt: all[i] }, h: .Fixed { pt: TAB_HIGH }, style: v.style(ui.Style { bg: .Some(if on && k.loud { k.bone } else { ui.Color.clear() }) }) }) { mut v =>
+                v.on_click(.Arm { shelf: i })
+                v.row("name", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("text", hermes.without_emoji(hermes.short_name(a.title)), v.style(ui.Style { hover_color: .Some(if on && k.loud { k.black } else { k.bright }), inherit_hover: true, ..words(14.0, STRONG, if on { if k.loud { k.black } else { k.bright } } else { k.faint }) })) }
+                if on && !k.loud { v.col("under", ui.Box { h: .Fill, justify: .End, pad: side(9.0, 0.0, 9.0, 0.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(k.red) }) }) } }
             }
         }
     }

@@ -333,8 +333,6 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
                     }
                     if x.asks is .Some(q) && !beside && x.who is .Some(who) { v.row("answers", ui.Box { pad: side(0.0, 12.0, 0.0, 0.0) }) { mut v => slabs(mut v, who, q, k) } }
                 }
-                // Whoever has to decide something is not to be led elsewhere.
-                if x.asks.is_none() && s.rescue(i).len() == 0 && w > 250.0 { v.row("setup", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center }) { mut v => to_setup(mut v, i, p.soft, p.text) } }
                 if x.asks is .Some(q) && beside && x.who is .Some(who) { v.row("answers", ui.Box { w: .Hug }) { mut v => slabs(mut v, who, q, k) } }
                 if s.rescue(i).len() > 0 { v.row("answers", ui.Box { w: .Hug }) { mut v => v.row("slabs", ui.Box { w: .Hug }) { mut v => slab(mut v, "start", s.rescue(i), true, .Reach { shelf: i }, k.bone, k.black) } } }
             }

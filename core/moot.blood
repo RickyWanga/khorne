@@ -272,7 +272,7 @@ pub fn Moot.tell(mut m: Moot, o: Order, mut said: Vec<Event>) {
         }
         .Arrange { chat, circle } => m.arrange(chat, circle)
         // A group has none of these.
-        .Knock | .Launch | .Farewell | .Models | .Commands | .Command { .. } | .Pin { .. } | .Portrait { .. } | .Agents => {}
+        .Knock | .Launch | .Farewell | .Watch { .. } | .Hand { .. } | .Acknowledge { .. } | .Models | .Commands | .Command { .. } | .Pin { .. } | .Portrait { .. } | .Agents => {}
     }
 }
 

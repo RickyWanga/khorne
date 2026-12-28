@@ -230,25 +230,182 @@ priv fn set_up() -> State {
 /// What Hermes was asked for since the last time.
 priv fn quests(mut s: State) -> Vec<(str, hermes.Chore)> { [(q.agent.clone(), q.chore.clone()) for q in std.mem.take(mut s.quests)] }
 
-test "an agent is set up in its own place, and its chats are one step away" {
+test "there is one place for the settings, and it is left for where one was" {
     let s = set_up()
+    s.on(.Settings)
+    s.arrange()
+    // From the first page that is about khorne itself, and the first page is still behind it.
+    assert s.in_settings() && !s.at_home() && s.setup is .Some(x) && x.w.part is .Look && x.agent == "default"
+    s.on(.Settings)
+    assert s.setup.is_none() && s.at_home()
+    s.on(.Look { who: of("chat-3") })
+    s.on(.Settings)
+    s.arrange()
+    // Beside a chat it is about the agent it is with.
+    assert s.setup is .Some(x) && x.w.part is .Skills && x.agent == "default" && x.slats.len() > 10
+    s.on(.Setup { part: .Some(.Routines) })
+    s.on(.Settings)
+    assert s.setup.is_none() && s.open_chat() == "default/chat-3"
+    // It is opened where it was left.
+    s.on(.Settings)
+    assert s.setup is .Some(x) && x.w.part is .Routines
+}
+
+test "the settings show those of another agent without going to it" {
+    let s = set_up()
+    s.on(.Look { who: of("chat-3") })
+    s.on(.Setup { part: .Some(.Routines) })
     s.on(.Arm { shelf: 2 })
     s.arrange()
-    assert !s.at_home() && s.setup is .Some(x) && x.agent == "scribe" && x.w.part is .Skills && x.slats.len() > 10
-    // Another agent: the same page of that one.
-    s.on(.Setup { part: .Some(.Routines) })
+    assert s.setup is .Some(x) && x.agent == "scribe" && x.w.part is .Routines && s.open_chat() == "default/chat-3" && s.is_about(2) && !s.is_about(0)
+    // What is about all agents is about none of them in particular.
+    s.on(.Setup { part: .Some(.Updates) })
+    assert s.setup is .Some(x) && x.agent == "scribe" && !s.is_about(2)
+    // An agent of the rail leads to its chats, out of the settings. The one whose chat is open leads back to that.
+    s.on(.Enter { shelf: 0 })
+    assert s.setup.is_none() && s.open_chat() == "default/chat-3"
+    s.on(.Arm { shelf: 1 })
+    s.on(.Enter { shelf: 1 })
+    assert s.setup.is_none() && !s.at_home() && s.desk.host() == 1
+    for m in [Msg.Begin, .Home, .Library] {
+        s.on(.Arm { shelf: 1 })
+        s.on(m.clone())
+        assert s.setup.is_none()
+    }
+}
+
+test "a setting is found by what it is called, and by what it does" {
+    let s = set_up()
+    s.on(.Settings)
+    s.on(.FindSetting { text: "loud" })
+    assert s.aim is .Finder
+    s.on(.FirstSetting)
+    assert s.setup is .Some(x) && x.w.part is .Look && x.find == ""
+    s.on(.FindSetting { text: "password" })
+    // One step back takes back what was looked for, the next one leaves.
+    s.on(.StepOut)
+    assert s.setup is .Some(x) && x.find == ""
+    s.on(.StepOut)
+    assert s.setup.is_none()
+}
+
+test "what was seen on the first page is not new anymore, and what is new is gone through" {
+    let s = set_up()
+    assert s.at_home() && s.brief.head == "Forge needs you" && s.brief.news.len() == 2 && s.brief.asks.len() == 1
+    // First whoever needs somebody, then what is new, then from the beginning.
+    s.on(.NextFor { cause: .None })
+    assert s.open_chat() == "forge/chat-100"
+    s.on(.NextFor { cause: .None })
+    assert s.open_chat() == "default/chat-2"
+    s.on(.NextFor { cause: .Some(.Work) })
+    assert s.open_chat() == "default/chat-1"
+    // A group is as good as a chat.
+    s.on(.NextFor { cause: .Some(.News) })
+    assert s.open_chat() == "@groups/fair" && s.toast == ""
+    s.on(.NextFor { cause: .Some(.News) })
+    assert s.open_chat() == "@groups/fair" && s.toast.len() > 0
+    let s = set_up()
+    s.on(.Seen { who: of("chat-2") })
+    s.arrange()
+    assert s.brief.news.len() == 1 && s.at_home() && s.brief.again.any(|n| n.who == of("chat-2"))
+}
+
+test "chats that are worked on are watched while the first page is open" {
+    let s = set_up()
+    let watches: fn(mut State) -> Vec<str> = { mut s =>
+        let out: Vec<str> = Vec.new()
+        for r in s.desk.take_requests() { if r is .Tell { agent, order: .Watch { chats } } { out.push("$agent: ${std.text.join(chats, " ")}") } }
+        out
+    }
+    // The one that is made up is watched already.
+    assert watches(mut s).len() == 0 && s.brief.work[0].step == "Terminal" && s.brief.work[0].about == "du --inodes /srv"
     s.on(.Enter { shelf: 1 })
     s.arrange()
-    assert s.setup is .Some(y) && y.agent == "forge" && y.w.part is .Routines
-    // Once more on the same one leads to its chats, and so does whatever is about a chat.
-    s.on(.Enter { shelf: 1 })
-    assert s.setup.is_none() && !s.at_home()
-    s.on(.Setup { part: .None })
-    s.on(.Begin)
-    assert s.setup.is_none()
-    s.on(.Setup { part: .None })
+    assert watches(mut s) == ["default: "]
     s.on(.Home)
-    assert s.setup.is_none() && s.at_home()
+    s.arrange()
+    s.arrange()
+    assert watches(mut s) == ["default: chat-1"]
+    // The loud first page does not tell of it.
+    s.look = .Loud
+    s.arrange()
+    assert watches(mut s) == ["default: "]
+}
+
+test "commands that set something lead to where that is set" {
+    let s = set_up()
+    s.on(.Look { who: of("chat-3") })
+    let page: fn(State) -> str = { s => if s.setup is .Some(x) { "${x.w.part}".replace("Part.", "") } else { "" } }
+    for (text, part) in [("/tools", "Tools"), ("/mcp list", "Servers"), ("/plugins", "Plugins"), ("/logs", "Logs"), ("/backup", "Backups"), ("/skin", "Look")] {
+        s.on(.Write { text: text.clone() })
+        s.on(.Submit)
+        assert page(s) == part && s.draft.text == ""
+        s.on(.Settings)
+    }
+    // One that wants more is said so, and stays.
+    s.on(.Write { text: "/steer" })
+    s.on(.Submit)
+    assert s.desk.notice.contains("/steer") && s.draft.text == "/steer"
+}
+
+test "the last message can be taken back" {
+    let s = state_with([some_chat("a", 200)])
+    s.on(.Look { who: of("a") })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items: [.User { text: "first", row: 3 }, .Agent { text: "yes" }, .User { text: "second", row: 5 }, .Agent { text: "no" }], attached: true })] })
+    s.on(.Write { text: "/undo" })
+    s.on(.Submit)
+    assert s.draft.text == "second" && s.editing.is_some()
+    s.on(.Edit { key: .None })
+    assert s.draft.text == "" && s.editing.is_none()
+}
+
+test "a password is kept nowhere once it is given, or nobody asks for it anymore" {
+    let s = state_with([hermes.Chat { live: true, ..some_chat("a", 200) }])
+    s.on(.Look { who: of("a") })
+    let q = hermes.Question { id: "srq-1", generation: 0, approval: false, text: "", command: "sudo id", secret: .Some(.Password) }
+    let ask: hermes.Event = .Turn { chat: "a", generation: 1, step: .Asked(q) }
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items: Vec.new(), attached: true, running: true }), ask.clone()] })
+    s.on(.Write { text: "a message" })
+    s.on(.Whisper { question: "srq-1", text: "pass" })
+    s.arrange()
+    assert s.whispered == "pass" && s.draft.text == "a message" && !s.told().contains("pass\"")
+    let _ = s.desk.take_requests()
+    s.on(.Hand { question: "srq-1", give: true })
+    let sent = [order.clone() for r in s.desk.take_requests() if r is .Tell { order, .. }]
+    assert sent == [hermes.Order.Hand { chat: "a", question: "srq-1", value: "pass" }] && s.whispered == ""
+    // Nothing is handed over by a key that was pressed too early.
+    s.desk.hear(hermes.Heard { agent: "default", events: [ask.clone()] })
+    s.on(.Hand { question: "srq-1", give: true })
+    assert s.desk.take_requests().count(|r| r is .Tell { order: .Hand { .. }, .. }) == 0
+    s.on(.Whisper { question: "srq-1", text: "pass" })
+    // Another one has come in its place while somebody typed. It gets nothing of that.
+    let other = hermes.Question { id: "srq-2", generation: 0, approval: false, text: "`BOX_KEY`", secret: .Some(.Key) }
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Turn { chat: "a", generation: 1, step: .Settled { id: "srq-1" } }, .Turn { chat: "a", generation: 1, step: .Asked(other) }] })
+    s.on(.Hand { question: "srq-2", give: true })
+    assert s.desk.take_requests().count(|r| r is .Tell { order: .Hand { .. }, .. }) == 0 && s.whispered == ""
+    s.on(.Whisper { question: "srq-2", text: "key" })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Turn { chat: "a", generation: 1, step: .Settled { id: "srq-2" } }] })
+    s.arrange()
+    assert s.whispered == ""
+}
+
+test "the list of chats is as wide as somebody makes it" {
+    let s = state_with([some_chat("a", 200)])
+    s.w = 1200.0
+    s.h = 800.0
+    let was = s.cut().shelf
+    s.on(.GraspList { x: .Some(was) })
+    s.on(.WidenList { x: was + 60.0 })
+    s.on(.GraspList { x: .None })
+    // Without having taken it nothing is moved.
+    s.on(.WidenList { x: 900.0 })
+    assert s.cut().shelf == was + 60.0 && s.habits().list == (was + 60.0).to_u64() && s.left() == s.cut().rail + was + 60.0
+    // The chat keeps enough of a small window.
+    s.w = 780.0
+    assert s.cut().shelf <= 780.0 - s.cut().rail - 400.0
+    s.w = 1200.0
+    s.on(.PlainList)
+    assert s.cut().shelf == was && s.habits().list == 0
 }
 
 test "Escape goes back one step at a time" {
@@ -881,28 +1038,21 @@ test "what is about Hermes itself is asked of its first agent" {
 
 priv fn widely(t: str, bold: bool) -> f32 { t.len().to_f32() * if bold { 8.0 } else { 7.0 } }
 
-/// What stands below a message when there is that much room for it.
-priv fn below(all: Vec<Lever>, room: f32) -> str {
-    let (some, how) = fitted_levers(all, room, |t, bold| widely(t, bold))
-    "$how: ${std.text.join([x.key.clone() for x in some], " ")}".replace("Wordy.", "")
-}
+/// How much is said below a message when there is that much room for it.
+priv fn below(all: Vec<Lever>, room: f32) -> Wordy { how_wordy(all, room, |t, bold| widely(t, bold)) }
 
 priv fn long(all: Vec<Lever>, how: Wordy) -> f32 { levers_wide(all, how, |t, bold| widely(t, bold)) }
 
 test "what is said below a message is said whole, or not at all" {
     let s = State { desk: hermes.demo("chat"), w: 1200.0, h: 800.0, seated: .Some(true) }
     let all = s.levers(0)
-    let some = [x.clone() for x in all if x.key != "folder"]
-    assert below(all, 2000.0) == "All: attach speak talk model effort folder"
-    // Where it works is said above the chat as well.
-    assert below(all, long(all, .All) - 1.0) == "All: attach speak talk model effort"
-    assert below(all, long(some, .All) - 1.0) == "Less: attach speak talk model effort"
-    assert below(all, long(some, .Less) - 1.0) == "Least: attach speak talk model effort"
-    for how in [Wordy.All, .Less, .Least] { for x in some {
+    assert std.text.join([x.key.clone() for x in all], " ") == "attach speak talk model effort"
+    assert below(all, 2000.0) is .All && below(all, long(all, .All) - 1.0) is .Less && below(all, long(all, .Less) - 1.0) is .Least
+    for how in [Wordy.All, .Less, .Least] { for x in all {
         let (word, value) = x.says(how)
         assert word.len() + value.len() > 0 || x.icon.is_some()
     } }
-    assert long(some, .All) > long(some, .Less) && long(some, .Less) > long(some, .Least)
+    assert long(all, .All) > long(all, .Less) && long(all, .Less) > long(all, .Least)
 }
 
 test "whatever covers the whole window takes the keys" {

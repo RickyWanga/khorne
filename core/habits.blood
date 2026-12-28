@@ -11,7 +11,8 @@ pub struct Habits {
     pub zoom: u64 = 100
     /// The list of chats is hidden.
     pub narrow: bool = false
-    /// How wide what stands beside the chat is.
+    /// How wide the list of chats is, where that was changed, and what stands beside the chat.
+    pub list: u64 = 0
     pub beside: u64 = 494
     /// When khorne was last open, in seconds since 1970, and what was being worked on then: `agent/chat`.
     pub left: i64 = 0

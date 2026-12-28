@@ -183,3 +183,18 @@ test "steps wait for what is said about them, and nothing else joins them" {
     t.step(1, .Ended { text: "Here", trouble: .Some("It broke"), row: 0 }, 4)
     assert t.rows().len() == 3 && t.rows()[2].did == 0
 }
+
+test "what a chat says again when it is read anew stays what it was" {
+    let t = Thread.new("a", "c", "C")
+    let items: Vec<Item> = [.User { text: "one", row: 1 }, .Agent { text: "yes", row: 2 }, .User { text: "two", row: 3 }]
+    t.open(Opening { chat: "c", items }, 1)
+    let keys = [e.key for e in t.entries]
+    // Something was said in the meantime, and something else is not there anymore.
+    let more: Vec<Item> = [.Agent { text: "yes", row: 2 }, .User { text: "between", row: 9 }, .User { text: "two", row: 3 }, .Agent { text: "yes", row: 2 }]
+    t.open(Opening { chat: "c", items: more }, 2)
+    let now = [e.key for e in t.entries]
+    assert now[0] == keys[1] && now[2] == keys[2] && !keys.contains(now[1]) && !keys.contains(now[3]) && now[1] != now[3]
+    // The same words from the beginning are not the same twice.
+    t.open(Opening { chat: "c", items: [Item.Agent { text: "no", row: 4 }] }, 3)
+    assert t.entries.len() == 1 && !now.contains(t.entries[0].key)
+}

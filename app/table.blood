@@ -430,3 +430,23 @@ fn ways_to_answer(c: hermes.Circle) -> Vec<(str, hermes.Answers, str)> {
 }
 
 fn answers_name(c: hermes.Circle) -> str { match c.answers { .Everyone => "all of them", .Fitting => "whoever fits", .Lead => if c.seat(c.lead) is .Some(i) { "${hermes.short_name(c.seats[i].title)} first" } else { "one first" } } }
+
+/// Something that takes the whole window below the bar, with a large title.
+fn page_over(mut v: ui.View<Msg>, s: State, key: str, title: str, wide: f32, shut: Msg, k: Ink, body: |mut ui.View<Msg>| -> ()) {
+    let x = std.num.max((s.inner() - wide) / 2.0, 0.0)
+    v.stack(key, ui.Box { h: .Fill, pad: side(0.0, s.cut().bar, 0.0, 0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v => v.on_click(shut.clone()) }
+        v.col("card", ui.Box { w: .Fixed { pt: wide + x }, h: .Fill, pad: side(x, std.num.clamp(s.h * 0.075, 16.0, 70.0), 0.0, 0.0) }) { mut v =>
+            v.col("box", ui.Box { h: .Fill }) { mut v =>
+                v.on_click(.Nothing)
+                v.row("head", ui.Box { h: .Fixed { pt: head_high(if k.loud { 104.0 } else { 66.0 }) }, align: .Center }) { mut v =>
+                    headline(mut v, "title", title, if k.loud { 104.0 } else { 66.0 }, .Fill, k.bone)
+                    plain_button(mut v, "shut", .Close, 16.0, k.muted, shut.clone(), k)
+                }
+                v.spacer("gap", .Fill, .Fixed { pt: 26.0 })
+                // Whoever has many agents, or a small window, gets to the end of it with the wheel.
+                v.scroll("pages", ui.Box { h: .Fill, pad: side(0.0, 0.0, 0.0, 24.0) }) { mut v => body(mut v) }
+            }
+        }
+    }
+}

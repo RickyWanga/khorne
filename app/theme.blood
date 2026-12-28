@@ -18,6 +18,9 @@ const CODE_LINE: f32 = 20.0
 /// What stands beside the chat is no narrower than this, and leaves the chat at least that much.
 const BENCH_LEAST: f32 = 340.0
 const CHAT_LEAST: f32 = 400.0
+/// And how wide the list of chats can be.
+const LIST_LEAST: f32 = 220.0
+const LIST_MOST: f32 = 520.0
 /// The widest a transcript gets; longer lines are hard to read.
 const COLUMN: f32 = 720.0
 

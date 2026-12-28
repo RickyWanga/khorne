@@ -109,3 +109,15 @@ test "badges count what an agent wants to be noticed for" {
 test "short words for how long" {
     assert lasting(-3) == "0s" && lasting(59) == "59s" && lasting(3599) == "59m" && lasting(7200) == "2h" && lasting(3 * DAY) == "3d"
 }
+
+test "what came in says in the list how it begins, until it is opened" {
+    let d = Desk { time: 1000 }
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), .Chats([Chat { id: "a", title: "A", at: 10, local: 10, reply: "It is done." }, Chat { id: "b", title: "B", at: 9, local: 9 }])] })
+    d.book.shelves[0].news = ["a", "b"]
+    let shapes: fn(Desk) -> Vec<Shape> = { d => [if l is .Row { shape, .. } { shape } else { Shape.Card } for l in d.book.lines() if l is .Row { .. }] }
+    // Of the other one nothing is known.
+    assert shapes(d) == [Shape.Letter, Shape.Plain]
+    d.look(At { shelf: 0, chat: 0 })
+    assert shapes(d) == [Shape.Plain, Shape.Plain]
+}

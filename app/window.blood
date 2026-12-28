@@ -27,9 +27,13 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                if k.loud { posters(mut v, s, k) } else { portraits(mut v, s, k) }
+                // The agents stand above what is behind them: a page, or in a narrow window the rail of the first page.
+                let small = home && !k.loud && !s.has_cards()
+                if k.loud { posters(mut v, s, k) } else if !small { portraits(mut v, s, k) }
                 if home { home_page(mut v, s, k) } else { numbers(mut v, s, k) }
+                if small { portraits(mut v, s, k) }
                 seam(mut v, s, k)
+                list_seam(mut v, s, k)
                 drawer(mut v, s, k)
                 peek(mut v, s, k)
                 questions(mut v, s, k)
@@ -37,8 +41,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 palette(mut v, s, k)
                 menu(mut v, s, k)
                 doubt(mut v, s, k)
-                help(mut v, s, k)
-                settings(mut v, s, k)
                 table_page(mut v, s, k)
                 carried(mut v, s, k)
                 toast(mut v, s, k)
@@ -62,7 +64,8 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
             v.text("name", "KHORNE", v.style(ui.Style { hover_color: .Some(if k.loud { k.black } else { k.red }), inherit_hover: true, ..words(if k.loud { 23.0 } else { 21.0 }, HEAD, if k.loud { k.red } else { k.bone }) }))
         }
         // What needs somebody always stands there. The rest does as long as there is room for it, what is of most use first.
-        let all = b.badge()
+        // The quiet first page says all of it itself.
+        let all = if s.at_home() && !k.loud { hermes.Badge {} } else { b.badge() }
         let n = b.agents()
         let room = s.inner() - (if k.loud { c.rail + 20.0 } else { 94.0 }) - 104.0 - if s.frame.own { 134.0 } else { 0.0 }
         if all.news > 0 { room -= counted(mut v, all.news, "new") }
@@ -71,18 +74,18 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         let told = next.len() > 0 && room > v.measure_text(next, font(SMALL, STRONG)) + 30.0
         if told { room -= v.measure_text(next, font(SMALL, STRONG)) + 30.0 }
         let light = s.light_of_groups(false, k)
-        let fits = [false, false, false, false, false, false]
-        let spare = [v.measure_text("New agent", font(SMALL, PLAIN)) + 42.0, v.measure_text("Find anything", font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, "at work"), counted(mut v, n, "champions"), v.measure_text("Library", font(SMALL, PLAIN)) + 43.0, v.measure_text("Groups", font(SMALL, PLAIN)) + if light.is_some() { 57.0 } else { 43.0 }]
-        for i in [5u64, 4, 0, 1, 2, 3] {
-            // Beside a chat these are somewhere else.
-            fits[i] = room >= spare[i] && match i { 0 | 4 => s.at_home(), 5 => s.at_home() && b.groups().is_some(), 2 => all.working > 0, 3 => n > 1, _ => true }
+        let fits = [false, false, false, false, false, false, false]
+        let spare = [v.measure_text("New agent", font(SMALL, PLAIN)) + 42.0, v.measure_text("Find anything", font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, "at work"), counted(mut v, n, "champions"), v.measure_text("Library", font(SMALL, PLAIN)) + 43.0, v.measure_text("Groups", font(SMALL, PLAIN)) + if light.is_some() { 57.0 } else { 43.0 }, v.measure_text("Settings", font(SMALL, PLAIN)) + 43.0]
+        for i in [6u64, 5, 4, 0, 1, 2, 3] {
+            // Beside a chat these are somewhere else, and in the quiet look always.
+            fits[i] = room >= spare[i] && match i { 0 => s.at_home(), 4 | 6 => s.at_home() && k.loud, 5 => s.at_home() && k.loud && b.groups().is_some(), 2 => all.working > 0, 3 => n > 1 && !(s.at_home() && !k.loud), _ => true }
             if fits[i] { room -= spare[i] }
         }
         v.row("sum", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 17.0, pad: side(if k.loud { 20.0 } else { 14.0 }, 0.0, 0.0, 0.0) }) { mut v =>
-            if fits[3] { count(mut v, "all", n, "champions", k.muted, k) }
-            if fits[2] { count(mut v, "work", all.working, "at work", k.muted, k) }
-            if all.news > 0 { count(mut v, "news", all.news, "new", k.glow, k) }
-            if all.waiting > 0 { count(mut v, "ask", all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }, k.bone, k) }
+            if fits[3] { count(mut v, "all", n, "champions", k.muted, .Home, k) }
+            if fits[2] { count(mut v, "work", all.working, "at work", k.muted, .NextFor { cause: .Some(.Work) }, k) }
+            if all.news > 0 { count(mut v, "news", all.news, "new", k.glow, .NextFor { cause: .Some(.News) }, k) }
+            if all.waiting > 0 { count(mut v, "ask", all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }, k.bone, .NextFor { cause: .Some(.Asks) }, k) }
         }
         v.space()
         let reads = read_in_words(s)
@@ -92,7 +95,7 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
             v.text("text", "$reads. Hush", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
         } }
         if told { v.row("heir", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-            v.on_click(.Settings)
+            v.on_click(.Setup { part: .Some(.App) })
             v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(6.0) })
             v.text("text", next, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
         } }
@@ -106,6 +109,11 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
             v.on_click(.Library)
             icon(mut v, "icon", .Books, 13.0, k.faint)
             v.text("text", "Library", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
+        } }
+        if fits[6] { v.row("settings", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.Settings)
+            icon(mut v, "icon", .Gear, 13.0, k.faint)
+            v.text("text", "Settings", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
         } }
         if fits[0] { v.row("birth", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Birth)
@@ -131,10 +139,13 @@ fn State.next_in_words(s: State) -> str {
 /// How wide a number with what it counts is, and the room before it.
 priv fn counted(mut v: ui.View<Msg>, n: u64, what: str) -> f32 { v.measure_text("$n", font(SMALL, STRONG)) + v.measure_text(what, font(SMALL, PLAIN)) + 21.0 }
 
-priv fn count(mut v: ui.View<Msg>, key: str, n: u64, what: str, color: ui.Color, k: Ink) {
-    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-        v.text("n", "$n", v.style(words(SMALL, STRONG, k.bone)))
-        v.text("what", what, v.style(words(SMALL, PLAIN, color)))
+/// How many there are of something. It leads to one of them, and then to the next.
+priv fn count(mut v: ui.View<Msg>, key: str, n: u64, what: str, color: ui.Color, move m: Msg, k: Ink) {
+    let lit = if k.loud { k.red } else { k.bright }
+    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(move m)
+        v.text("n", "$n", v.style(ui.Style { hover_color: .Some(lit), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
+        v.text("what", what, v.style(ui.Style { hover_color: .Some(lit), inherit_hover: true, ..words(SMALL, PLAIN, color) }))
     }
 }
 
@@ -160,7 +171,9 @@ priv fn keys(mut v: ui.View<Msg>, s: State) {
     v.key(.Char { ch: 'f' }, ctrl, .Seek)
     v.key(.Char { ch: 'b' }, ctrl, .Panel)
     v.key(.Char { ch: 'e' }, ctrl, .Beside)
-    v.key(.Char { ch: 'i' }, ctrl, .Setup { part: .None })
+    v.key(.Char { ch: 'j' }, ctrl, .NextFor { cause: .None })
+    // They were two places once.
+    v.key(.Char { ch: 'i' }, ctrl, .Settings)
     v.key(.Down, ui.Mods { opt: true }, .Step { by: 1 })
     v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
     v.key(.Down, ctrl, .Turn { by: 1 })
@@ -173,3 +186,11 @@ priv fn keys(mut v: ui.View<Msg>, s: State) {
 
 /// Moves what is on the screen by a part of its height: a page of the setup, or else the chat.
 priv fn State.leafed(s: State, part: f32) -> Msg { if s.library.open { .Stroll { by: s.h * part, ease: true } } else if s.setup.is_some() { .Comb { by: s.h * part, ease: true } } else { .Scroll { by: s.h * part, ease: true } } }
+
+/// A few words that go away by themselves, in the middle of the lower edge.
+fn toast(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if s.toast.len() == 0 { return }
+    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(if s.at_home() { 0.0 } else { s.left() }, 0.0, s.beside(), 130.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(16.0, 0.0, 16.0, 0.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v => v.text("text", s.toast, v.style(words(PLAINLY, MEDIUM, k.bright))) }
+    }
+}

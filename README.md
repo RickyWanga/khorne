@@ -15,14 +15,14 @@ its agents, chats, skills and settings with every other way you use them.
 
 | | khorne | Hermes Desktop | |
 |---|--:|--:|--:|
-| Everything is on the screen after | 0.5 s | 3.1 s | 6 × |
-| Memory | 74 MB | 713 MB | 9 × |
+| Everything is on the screen after | 0.5 s | 3.0 s | 6 × |
+| Memory | 82 MB | 715 MB | 9 × |
 | Processes | 1 | 13 | |
 | Size on the disk | 21 MB | 337 MB | 16 × |
 
 Both had the same Hermes and the same chats, and a window as large as the screen; the numbers are medians of five starts
 each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Its
-loading screen ends with an animation: whoever has asked their computer for less motion waits 1.6 s instead of 3.1. Memory
+loading screen ends with an animation: whoever has asked their computer for less motion waits 1.6 s instead of 3.0. Memory
 is that of all processes, without what is on the graphics card. [`tools/compare.py`](tools/compare.py) measures all of it
 again on yours.
 
@@ -38,9 +38,10 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 
 ## What it does
 
-- **A first page for all agents.** What each one is doing right now, what needs you, what came in while you were away,
-  and what is planned next. Leave to run a command is given or refused right there. A button that has only just come to
-  be under the pointer does not count, so nothing is allowed by accident.
+- **A first page for all agents.** Who needs you comes first, and gets an answer right there. Below that is what came in and
+  how it begins, what each agent is doing at this moment, down to the command, and what is planned next. A button that has
+  only just come to be under the pointer does not count, so nothing is allowed by accident. `Ctrl J` goes from one that
+  needs you to the next.
 - **Agents are places.** Step inside, and the others stay at your side, small. The list belongs to the agent you are
   with, so nothing is mixed up.
 - **What was done stands in the margin**, next to the words it led to. A click shows all of it.
@@ -58,14 +59,17 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 - **Everything by its name.** `Ctrl K` finds chats, agents, things to do, and words in everything that was ever said,
   and goes to that very message.
 - **Chats go on anywhere.** What is said on the phone or in a terminal shows up as it happens.
-- **All that an agent is, in one place**, behind *Setup* or `Ctrl I`: its skills, plugins, tools, MCP servers and routines;
-  its models, accounts and keys; what it may do without asking, what it remembers, and how it should be. Skills and
-  plugins are found and added there, too, and so are new agents.
+- **One place for all settings**, `Ctrl ,`. Those of your agents: skills, plugins, tools, MCP servers and routines; models,
+  accounts and keys; what they may do without asking, what they remember, and how they should be. And those of khorne.
+  Whatever you look for is found there by its name, and a click goes from one agent to the next.
+- **What is secret stays secret.** When an agent needs your password, a key or a code, it asks you, and you give it past the
+  agent: the model does not get to read it, and it is not in the chat.
 - **And what keeps them going.** What each agent has used, day by day, and what that costs. Its log, which can be
   searched, and read even when Hermes does not start; with one click the agent is asked about what broke. Updates of
   Hermes, with what is new in them. And backups, which bring everything back to how it was.
 - **Commands, skills and files** with `/` and `@`, files dropped on the window, pictures from the clipboard, another
-  model or a longer think for any chat.
+  model or a longer think for any chat. While an agent is at work `/steer` tells it something, `/btw` asks something beside
+  the conversation, and `/bg` begins another chat.
 - **Every language.** What an input method puts together, as for Chinese or Japanese, stands in the message while you
   write it.
 
@@ -75,7 +79,7 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 
 ![The library: pictures, papers, code, a table, sounds and links that were made today and yesterday](assets/library.webp)
 
-![The skills of an agent, each with a switch](assets/setup.webp)
+![The settings: the skills of an agent, each with a switch, and beside them everything else](assets/setup.webp)
 
 ![What an agent has used in thirty days, next to what the others have used](assets/usage.webp)
 
@@ -148,10 +152,21 @@ would say so before it does.
 
 ## What it does not do yet
 
-- Anything but Linux with Wayland.
-- Screen readers.
+Hermes Desktop can do these, and khorne cannot:
+
+- Anything but Linux with Wayland, Hermes on another computer, and screen readers.
 - Setting up Telegram and the like. Chats from there are shown.
-- Hermes on another computer.
+- Beginning a chat in a folder of your choice, and projects.
+- Showing the helpers an agent has sent out, and what runs in the background.
+- Taking back what an agent has changed in your files, and bringing back archived chats.
+- Changing messages that wait for their turn.
+- A model to fall back on, and models of their own for helpers.
+- A browser in the window, and the screen of an agent.
+- The Kanban board, saved passwords, connected apps, webhooks, and chats from other programs.
+- Two chats side by side, an icon in the tray, a light look, and other languages for the window itself.
+
+And of what it does:
+
 - PDF and HTML are shown as pictures: their text cannot be selected.
 - Displays with fractional scaling were not tried.
 

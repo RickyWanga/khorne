@@ -20,11 +20,8 @@ pub enum Act {
     Fit { fit: Fit }
     /// Lists the models.
     Models
-    /// Lists the keys.
-    Help
-    /// Shows what can be set.
     Settings
-    /// Shows how an agent is set up.
+    /// Shows a page of the settings, for that agent if it is about one.
     Setup { shelf: u64, part: Part }
     /// Makes a new agent.
     Birth
@@ -88,10 +85,12 @@ pub fn Desk.find(d: Desk, query: str, narrow: bool) -> Vec<Find> {
     let host = d.host()
     for f in move doings {
         // The pages of all agents are many. They are there for whoever types what they are about.
-        if words.len() == 0 && f.act is .Setup { shelf, part } && !(shelf == host && part is .Skills) { continue }
+        if words.len() == 0 && f.act is .Setup { part, .. } && !(part is .Keys && f.keys.len() > 0) { continue }
         let score = worth(words, f.title, f.about)
         if score > 0 { out.push((score * 4 + 1, move f)) }
     }
+    // What can be set is found by more than the name of its page.
+    for (part, hint) in move settings_with(query) { if hint.len() > 0 { out.push((worth(words, hint, "") * 4, Find { act: .Setup { shelf: if host < d.book.agents() { host } else { 0 }, part }, sort: .Action, title: hint, about: "Settings, ${part.title()}" })) } }
     // Sorting keeps the order of what is worth the same, which is by time.
     if words.len() > 0 { out.sort_by { (x: (u64, Find), y: (u64, Find)) -> Ordering => y.0.cmp(x.0) } }
     if out.len() > MOST_FOUND { out.truncate(MOST_FOUND) }
@@ -148,12 +147,14 @@ pub fn with_made(move finds: Vec<Find>, things: Vec<Thing>, query: str) -> Vec<F
 /// The folders the messages of all agents are in.
 pub fn Desk.homes(d: Desk) -> Vec<(str, str)> { [(x.agent.name.clone(), x.agent.home.clone()) for x in d.book.shelves if x.agent.home.len() > 0] }
 
-/// The models `query` finds, each once for everybody who offers it. The one in use comes first.
-pub fn Desk.find_models(d: Desk, query: str) -> Vec<Find> {
+/// The models `query` finds, each once for everybody who offers it: for the open chat, or for the agent `of`. The one in use
+/// comes first.
+pub fn Desk.find_models(d: Desk, query: str, of: Option<u64> = .None) -> Vec<Find> {
     let words = [w.clone() for w in folded(query).split(" ") if w.len() > 0]
-    let shelf = if d.thread is .Some(t) { d.book.shelf(t.agent) ?? 0 } else { d.host() }
+    let shelf = of ?? if d.thread is .Some(t) { d.book.shelf(t.agent) ?? 0 } else { d.host() }
     if shelf >= d.book.shelves.len() { return Vec.new() }
-    let (model, provider) = d.in_use(shelf)
+    let own = d.book.shelves[shelf].own
+    let (model, provider) = if of.is_none() || own.model.len() == 0 { d.in_use(shelf) } else { (own.model.clone(), own.provider.clone()) }
     let out: Vec<(u64, Find)> = Vec.new()
     for s in d.book.shelves[shelf].supplies {
         for m in s.models {
@@ -198,10 +199,15 @@ priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
     // Those of the agent one is with first.
     let shelves: Vec<u64> = [host]
     for i in 0..d.book.agents() { if i != host { shelves.push(i) } }
-    for i in shelves { if i < d.book.agents() { for (part, _, title) in PARTS { if i == host || !part.is_common() { out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who ${short_name(d.book.shelves[i].agent.title)} is" } else if part.is_common() { title.clone() } else { "$title of ${short_name(d.book.shelves[i].agent.title)}" }, about: "Setup", keys: if i == host && part is .Skills { "Ctrl I" } else { "" } }) } } } }
-    out.push(Find { act: .Birth, sort: .Action, title: "New agent", about: "Setup" })
-    out.push(Find { act: .Settings, sort: .Action, title: "Settings", about: "", keys: "Ctrl ," })
-    out.push(Find { act: .Help, sort: .Action, title: "Show all keys", about: "", keys: "F1" })
+    for i in shelves { if i < d.book.agents() { for (part, _, title) in PARTS { if part.whose() is .Agent {
+        let name = short_name(d.book.shelves[i].agent.title)
+        out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who $name is" } else { "$title of $name" }, about: "Settings" })
+    } } } }
+    out.push(Find { act: .Birth, sort: .Action, title: "New agent", about: "" })
+    out.push(Find { act: .Settings, sort: .Action, title: "Settings", about: "Of your agents, of Hermes, and of khorne", keys: "Ctrl ," })
+    // What is about none of them is there once.
+    let first = if host < d.book.agents() { host } else { 0 }
+    for (part, _, title) in PARTS { if !(part.whose() is .Agent) { out.push(Find { act: .Setup { shelf: first, part }, sort: .Action, title: title.clone(), about: "Settings", keys: if part is .Keys { "F1" } else { "" } }) } }
     out.push(Find { act: .List, sort: .Action, title: if narrow { "Show the list of chats" } else { "Hide the list of chats" }, about: "", keys: "Ctrl B" })
     out
 }

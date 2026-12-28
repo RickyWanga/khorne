@@ -1,70 +1,92 @@
-/// The first page: all agents side by side. What is said about each is decided in `hermes.Book.scene`; the
-/// agents themselves are drawn in champion.blood.
+/// The first page. In the loud look the agents fill it, each with a poster; see poster.blood. In the quiet one they stand at its
+/// left, where they are beside a chat as well, and the rest of it says what there is to do; see brief_view.blood. The agents
+/// themselves are drawn in champion.blood.
 namespace khorne
 
 fn home_page(mut v: ui.View<Msg>, s: State, k: Ink) {
-    let (per, w, h) = s.grid()
-    let top = s.cut().bar
     v.stack("home", ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
         // Posters say it all by themselves.
-        for i in 0..if k.loud { 0 } else { s.desk.book.agents() } {
-            let (x, y) = ((i % per).to_f32() * w, top + (i / per).to_f32() * h)
-            // All of it leads to the agent, but for what lies on it.
-            alive(mut v, "cell$i", x, y, w, h, .Enter { shelf: i }) { move e => what_with(e, i) }
-            if i % per > 0 { sized(mut v, "line$i", x, y + 22.0, 1.0, h - 48.0) { mut v => v.rect("line", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) } }
-            let edge = std.num.clamp(w * 0.083, 18.0, 40.0)
-            let high = legend_high(h)
-            sized(mut v, "legend$i", x + edge, y + h - high - 12.0, w - 2.0 * edge, high) { mut v => legend(mut v, s, i, w - 2.0 * edge, high > 200.0, k) }
+        if !k.loud {
+            ranks(mut v, s, k)
+            briefing(mut v, s, k)
         }
-        v.col("say", ui.Box { h: .Fill, justify: .End }) { mut v => home_writer(mut v, s, k) }
+        v.col("say", ui.Box { h: .Fill, justify: .End, pad: side(s.ranks_w(), 0.0, 0.0, 0.0) }) { mut v => home_writer(mut v, s, k) }
     }
 }
 
-/// Who it is, how it is, and what that is about.
-priv fn legend(mut v: ui.View<Msg>, s: State, i: u64, w: f32, roomy: bool, k: Ink) {
+/// The agents, one below the other. A press leads to where its chats are.
+priv fn ranks(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let (w, h, top) = (s.ranks_w(), s.card_high(), s.cut().bar)
+    if !s.has_cards() { return placed(mut v, "ranks", 0.0, top) { mut v => rail(mut v, s, k) } }
+    v.stack("ranks", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..s.desk.book.agents() {
+            placed(mut v, "cell$i", 0.0, top + i.to_f32() * h) { mut v =>
+                v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.bone.with_alpha(0.035)), clip_children: true }) }) { mut v =>
+                    v.on_click(.Enter { shelf: i })
+                    card(mut v, s, i, w, h, k)
+                }
+                v.on_input { move e => what_with(e, i) }
+            }
+        }
+        sized(mut v, "ways", 0.0, top + s.high() - WAYS, w, WAYS) { mut v =>
+            v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg) }) })
+            ways(mut v, s, w, k)
+        }
+        sized(mut v, "edge", w - 1.0, top, 1.0, s.high()) { mut v => v.rect("line", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
+    }
+}
+
+/// Who it is, how it is, and what that is about. With the pointer there it can be begun with, or set up.
+priv fn card(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, k: Ink) {
     let a = s.desk.book.shelves[i].agent
     let x = s.desk.book.scene(i)
     let tone = eased(mut v, "tone", light_of(x.mood).1)
     let name = hermes.short_name(a.title)
-    v.col("words", ui.Box {}) { mut v =>
-        headline(mut v, "name", name, fitting(mut v, name, if roomy { 98.0 } else { 58.0 }, w), .Fill, tone)
-        v.row("how", ui.Box { h: .Fixed { pt: if roomy { 37.0 } else { 26.0 } }, align: .End, gap: 7.0 }) { mut v =>
-            v.text("word", x.word, v.style(words(14.4, STRONG, tone)))
-            if x.time.len() > 0 { v.text("time", x.time, v.style(words(14.4, MEDIUM, tone.scale_alpha(0.8)))) }
+    // Large where there is room; with many agents the names come closer to each other.
+    let size: f32 = if h > 190.0 { 62.0 } else if h > 128.0 { 46.0 } else if h > 88.0 { 34.0 } else { 27.0 }
+    let edge: f32 = 24.0
+    v.col("words", ui.Box { h: .Fill, justify: .End, pad: side(edge, 0.0, 14.0, if h > 128.0 { 16.0 } else if h > 88.0 { 10.0 } else { 6.0 }) }) { mut v =>
+        headline(mut v, "name", name, fitting(mut v, name, size, w - 2.0 * edge), .Fill, tone)
+        v.row("how", ui.Box { h: .Fixed { pt: if h > 128.0 { 27.0 } else { 20.0 } }, align: if h > 128.0 { .End } else { .Center }, gap: 7.0 }) { mut v =>
+            v.text("word", x.word, v.style(words(PLAINLY, STRONG, tone)))
+            if x.time.len() > 0 { v.text("time", x.time, v.style(words(PLAINLY, MEDIUM, tone.scale_alpha(0.8)))) }
             if x.mood is .Away { spinner(mut v, "wait", 12.0, tone) }
-            v.space()
-            to_setup(mut v, i, k.faint, k.bright)
         }
-        about(mut v, x, k)
-        if !roomy { return }
-        v.spacer("gap", .Fill, .Fixed { pt: if x.asks.is_some() { 15.0 } else { 13.0 } })
-        if x.asks is .Some(q) && x.who is .Some(who) { answers(mut v, "answers", who, q, k) } else if s.rescue(i).len() > 0 {
-            v.row("answers", ui.Box { h: .Fixed { pt: 36.0 } }) { mut v => act(mut v, "start", s.rescue(i), true, .Reach { shelf: i }, k) }
-        } else {
-            for (at, note) in s.desk.book.recent(i, 3) {
-                let c = s.desk.book.chat(at)
-                let news = s.desk.book.shelves[i].news.contains(c.id)
-                v.col("r-${c.id}", ui.Box { h: .Fixed { pt: 27.0 } }) { mut v =>
-                    v.on_click(.Look { who: s.desk.book.who(at) })
-                    hair(mut v, "line", k.line)
-                    v.row("row", ui.Box { h: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-                        if news { v.rect("new", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) }
-                        label(mut v, "title", c.title, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, if news { STRONG } else { PLAIN }, if x.mood is .Resting | .Away { k.muted } else { k.text }) })
-                        v.text("note", note, v.style(words(SMALL, PLAIN, k.faint)))
-                    }
-                }
-            }
-        }
+        if h > 88.0 { label(mut v, "line", x.line, words(if h > 128.0 { 17.0 } else { 15.6 }, FELL, if x.mood is .Resting | .Away { k.faint } else { k.muted })) }
+        if s.rescue(i).len() > 0 && h > 128.0 { v.row("answers", ui.Box { h: .Fixed { pt: 44.0 }, align: .End }) { mut v => act(mut v, "start", s.rescue(i), true, .Reach { shelf: i }, k) } }
+    }
+    v.row("quick", ui.Box { h: .Fixed { pt: std.num.min(40.0, h) }, justify: .End, align: .Center, gap: 2.0, pad: side(0.0, 4.0, 10.0, 0.0), style: v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v =>
+        for (key, what, m) in [("begin", Icon.Pen, Msg.Greet { shelf: i }), ("arm", Icon.Gear, Msg.Arm { shelf: i })] { quick(mut v, key, what, m.clone(), k) }
+    }
+    if i > 0 { v.col("over", ui.Box {}) { mut v => hair(mut v, "line", k.line) } }
+}
+
+/// A small button that is only there while the pointer is near.
+fn quick(mut v: ui.View<Msg>, key: str, what: Icon, move m: Msg, k: Ink) {
+    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.bg.with_alpha(0.7)), hover_bg: .Some(k.red) }), ..square(28.0) }) { mut v =>
+        v.on_click(move m)
+        icon(mut v, "icon", what, 14.0, k.bone)
     }
 }
 
-/// The way to where an agent is set up.
-fn to_setup(mut v: ui.View<Msg>, i: u64, color: ui.Color, bright: ui.Color) {
-    v.row("arms", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        v.on_click(.Arm { shelf: i })
-        icon(mut v, "icon", .Gear, 13.0, color)
-        v.text("text", "Setup", v.style(ui.Style { hover_color: .Some(bright), inherit_hover: true, ..words(SMALL + 0.3, PLAIN, color) }))
-    }
+/// Where else one can go: the same places as at the foot of the rail.
+priv fn ways(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    let all: Vec<(str, str, Icon, Msg, Option<ui.Color>)> = Vec.new()
+    if s.desk.book.groups().is_some() { all.push(("groups", "Groups", .Table, .Groups, s.light_of_groups(false, k))) }
+    all.push(("library", "Library", .Books, .Library, .None))
+    all.push(("settings", "Settings", .Gear, .Settings, if s.succession.next().is_some() { .Some(k.red) } else { .None }))
+    v.col("over", ui.Box {}) { mut v => hair(mut v, "line", k.line) }
+    // Where there is no room for the pictures the words are enough.
+    let need = 20.0
+    for (_, word, _, _, light) in all { need += v.measure_text(word, font(SMALL + 0.4, MEDIUM)) + 33.0 + if light.is_some() { 13.0 } else { 0.0 } }
+    v.row("row", ui.Box { h: .Fill, pad: side(10.0, 0.0, 10.0, 0.0) }) { mut v => for (key, word, what, m, light) in all {
+        v.row(key, ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 7.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(m.clone())
+            if need <= w { icon(mut v, "icon", what, 14.0, k.muted) }
+            v.text("text", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, MEDIUM, k.muted) }))
+            if light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
+        }
+    } }
 }
 
 /// What can be done about an agent that is not there; nothing while it may come back by itself.
@@ -74,17 +96,6 @@ fn State.rescue(s: State, i: u64) -> str {
     // It is away for a reason, and comes back by itself.
     if s.renewal().len() > 0 { return "" }
     if x.read && !x.is_lost(s.desk.time) { "" } else if absent { "Start Hermes" } else { "Try again" }
-}
-
-/// What it is about, in the hand of somebody who keeps the books. A command stands as it is.
-priv fn about(mut v: ui.View<Msg>, x: hermes.Scene, k: Ink) {
-    let soft = match x.mood { .Asking => rgb(0xcbb9a6), .Resting | .Away => k.faint, _ => k.muted }
-    v.row("about", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }) { mut v =>
-        if x.asks is .Some(q) && q.command.len() > 0 {
-            v.text("wants", "wants to run", v.style(words(18.4, FELL, soft)))
-            label(mut v, "command", hermes.first_line(q.command, 90), words(13.0, MONO, k.bone))
-        } else { label(mut v, "line", x.line, words(18.4, FELL, soft)) }
-    }
 }
 
 /// How large `text` can be in capitals to fit into `w`, but not larger than `most`.

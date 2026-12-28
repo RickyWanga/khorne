@@ -1,7 +1,9 @@
-/// What can be set: how khorne looks, how large, and which figure stands for which agent.
+/// The pages of the settings that are about khorne itself: how it looks, which keys there are, and what there is to know about
+/// it. All others come from Hermes, and are drawn in setup_view.blood.
 namespace khorne
 
-fn settings_id() -> ui.Id { ui.key("root").child("frame").child("window").child("settings") }
+/// Where one of them is, for whoever has to find something on it.
+fn own_id(s: State, part: hermes.Part) -> ui.Id { setup_id(s).child("body").child("own-$part").child("in") }
 
 /// A figure as it is shown to be chosen.
 const THUMB_W: f32 = 54.0
@@ -10,7 +12,8 @@ const THUMB_SCALE: f32 = 0.3
 
 /// Asks for all figures, small.
 fn State.want_thumbs(mut s: State) {
-    if !s.settings && !(s.setup is .Some(x) && x.w.part is .Person) { return }
+    let look = s.setup is .Some(x) && x.w.part is .Look
+    if !look && !(s.setup is .Some(x) && x.w.part is .Person) { return }
     let all = [c.file.clone() for c in hermes.CHAMPIONS]
     for f in s.faces { all.push("$OWN:${f.0}") }
     for f in all {
@@ -20,7 +23,7 @@ fn State.want_thumbs(mut s: State) {
             wide: (THUMB_W / THUMB_SCALE).to_u64(), tall: (THUMB_H / THUMB_SCALE).to_u64(), w: (THUMB_W * s.dots).round().to_u64(), h: (THUMB_H * s.dots).round().to_u64()
         })
     }
-    if !s.settings { return }
+    if !look { return }
     // Three of them as they are on posters.
     for i in 0..3u64 { for (layer, name) in [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] {
         let c = hermes.CHAMPIONS[i]
@@ -28,46 +31,155 @@ fn State.want_thumbs(mut s: State) {
     } }
 }
 
-fn settings(mut v: ui.View<Msg>, s: State, k: Ink) {
-    if !s.settings { return }
-    let wide = std.num.min(760.0, s.inner() - 80.0)
-    page_over(mut v, s, "settings", "Settings", wide, .Settings, k) { mut v =>
-        // Whoever comes for the next khorne need not look for it.
-        if s.succession.next().is_some() { heir(mut v, s, wide, k) }
-        part(mut v, "looks", "How it looks", "", k)
-        v.row("cards", ui.Box { gap: 16.0, pad: side(0.0, 14.0, 0.0, 30.0) }) { mut v =>
-            look_card(mut v, s, "quiet", "Quiet", "Dark. An agent's state is the light on it.", .Quiet, k)
-            look_card(mut v, s, "loud", "Loud", "Posters. The state takes the whole plate.", .Loud, k)
-        }
-        part(mut v, "size", "How large", "Ctrl + and Ctrl −", k)
-        v.row("zoom", ui.Box { h: .Fixed { pt: 64.0 }, align: .Center, gap: 8.0, pad: side(0.0, 0.0, 0.0, 12.0) }) { mut v =>
-            act(mut v, "less", "Smaller", false, .Zoom { up: false }, k)
-            v.text_box("now", "${s.zoom} %", .Fixed { pt: 66.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { text_align: .Some(.Center), ..words(PLAINLY, STRONG, k.bright) }))
-            act(mut v, "more", "Larger", false, .Zoom { up: true }, k)
-        }
-        // Where nobody counts there is nothing to turn off.
-        if s.ping_to.len() > 0 || hermes.PING_URL.len() > 0 {
-            part(mut v, "count", "Counting installations", "", k)
-            v.row("ping", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 26.0) }) { mut v =>
-                v.text_box("text", if s.ping_to.len() > 0 { "$COUNTED Turned off, nothing is sent." } else { "Off: nothing is sent from here." }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
-                if s.ping_to.len() > 0 { switch_(mut v, "count", "count", s.ping, .Count { on: !s.ping }, k) }
-            }
-        }
-        part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
-        for i in 0..s.desk.book.agents() {
-            let a = s.desk.book.shelves[i].agent
-            v.row("f-${a.name}", ui.Box { h: .Fixed { pt: THUMB_H + 24.0 }, align: .Center, gap: 4.0 }) { mut v =>
-                headline(mut v, "name", hermes.short_name(a.title), 34.0, .Fill, k.bone)
-                for c in hermes.CHAMPIONS { thumb(mut v, s, i, c.file, c.file, k) }
-                if s.faces.any(|f| f.0 == a.name) { thumb(mut v, s, i, "$OWN:${a.name}", OWN, k) }
-            }
-            hair(mut v, "l-${a.name}", k.line)
-        }
-        if s.heir_from.len() > 0 || s.file.len() > 0 { itself(mut v, s, k) }
-        v.text("about", "khorne ${hermes.VERSION}, written in Blood. Free software under the MIT license.", v.style(ui.Style { pad: side(0.0, 26.0, 0.0, 0.0), ..words(TINY, MONO, k.faint) }))
+/// A page that is about khorne itself. Its title and what is said below that are drawn like those of any other.
+fn own_page(mut v: ui.View<Msg>, s: State, part: hermes.Part, w: f32, k: Ink) {
+    v.scroll("own-$part", ui.Box { h: .Fill, pad: side(SETUP_EDGE, 6.0, 0.0, 50.0) }) { mut v =>
+        v.col("in", ui.Box { w: .Fixed { pt: w } }) { mut v => match part {
+            .Look => look_page(mut v, s, w, k)
+            .Keys => keys_page(mut v, w, k)
+            _ => app_page(mut v, s, w, k)
+        } }
     }
-    v.on_input { move e => if e.kind is .Key { key: .Escape, .. } { .Send(.Settings) } else { .Pass } }
 }
+
+priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    part(mut v, "looks", "How it looks", "", k)
+    v.row("cards", ui.Box { gap: 16.0, pad: side(0.0, 14.0, 0.0, 30.0) }) { mut v =>
+        look_card(mut v, s, "quiet", "Quiet", "What there is to do comes first", .Quiet, k)
+        look_card(mut v, s, "loud", "Loud", "Posters. The state takes the whole plate", .Loud, k)
+    }
+    part(mut v, "size", "How large", "Ctrl + and Ctrl −", k)
+    v.row("zoom", ui.Box { h: .Fixed { pt: 64.0 }, align: .Center, gap: 8.0, pad: side(0.0, 0.0, 0.0, 12.0) }) { mut v =>
+        act(mut v, "less", "Smaller", false, .Zoom { up: false }, k)
+        v.text_box("now", "${s.zoom} %", .Fixed { pt: 66.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { text_align: .Some(.Center), ..words(PLAINLY, STRONG, k.bright) }))
+        act(mut v, "more", "Larger", false, .Zoom { up: true }, k)
+    }
+    part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
+    for i in 0..s.desk.book.agents() {
+        let a = s.desk.book.shelves[i].agent
+        let all = [c.file.clone() for c in hermes.CHAMPIONS]
+        if s.faces.any(|f| f.0 == a.name) { all.push(OWN.clone()) }
+        // Beside the name where there is room for all of them, and below it where there is not.
+        let each = THUMB_W + 14.0
+        let beside = w > each * all.len().to_f32() + 150.0
+        if beside {
+            v.row("f-${a.name}", ui.Box { h: .Fixed { pt: THUMB_H + 24.0 }, align: .Center }) { mut v =>
+                headline(mut v, "name", hermes.short_name(a.title), 34.0, .Fill, k.bone)
+                v.col("figures", ui.Box { w: .Fixed { pt: each * all.len().to_f32() - 8.0 } }) { mut v => choices_of(mut v, s, i, all, each * all.len().to_f32(), k) }
+            }
+        } else {
+            v.col("f-${a.name}", ui.Box { gap: 8.0, pad: side(0.0, 14.0, 0.0, 12.0) }) { mut v =>
+                headline(mut v, "name", hermes.short_name(a.title), 34.0, .Fill, k.bone)
+                v.col("figures", ui.Box {}) { mut v => choices_of(mut v, s, i, all, w, k) }
+            }
+        }
+        hair(mut v, "l-${a.name}", k.line)
+    }
+}
+
+/// All figures that can stand for an agent, in as many lines as they take.
+priv fn choices_of(mut v: ui.View<Msg>, s: State, i: u64, all: Vec<str>, room: f32, k: Ink) {
+    let wide = [THUMB_W + 6.0 for _ in all]
+    flowing(mut v, "all", wide, room, THUMB_H + 6.0) { mut v, n => thumb(mut v, s, i, if all[n] == OWN { "$OWN:${s.desk.book.shelves[i].agent.name}" } else { all[n].clone() }, all[n], k) }
+}
+
+/// khorne as one of the things that can be looked after.
+priv fn app_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    v.spacer("above", .Fill, .Fixed { pt: 8.0 })
+    if s.succession.next().is_some() { heir(mut v, s, w, k) }
+    itself(mut v, s, k)
+    // Where nobody counts there is nothing to turn off.
+    if s.ping_to.len() > 0 || hermes.PING_URL.len() > 0 {
+        part(mut v, "count", "Counting installations", "", k)
+        v.row("ping", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 26.0) }) { mut v =>
+            v.text_box("text", if s.ping_to.len() > 0 { "$COUNTED Turned off, nothing is sent." } else { "Off: nothing is sent from here." }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+            if s.ping_to.len() > 0 { switch_(mut v, "count", "count", s.ping, .Count { on: !s.ping }, k) }
+        }
+    }
+    part(mut v, "about", "Where it comes from", "", k)
+    v.text_box("text", "khorne is free software under the MIT license, written in Blood. It is an independent project, and not made by the makers of Hermes.", .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 14.0), ..words(PLAINLY, PLAIN, k.muted) }))
+    v.row("links", ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0 }) { mut v =>
+        for (key, name, link) in [("site", "Website", "https://khorne.rickywanga.com"), ("source", "Source", "https://github.com/RickyWanga/khorne"), ("news", "What is new in each version", "https://github.com/RickyWanga/khorne/blob/main/NEWS.md")] { act(mut v, key, name, false, .Follow { link: link.clone() }, k) }
+    }
+}
+
+// All keys
+
+/// Where there are fewer, the last are empty.
+const KEYS: [(str, [(str, str); 12]); 3] = [
+    ("Go somewhere", [
+        ("Ctrl K", "Find a chat, a message, a command")
+        ("Ctrl F", "Find in the list of chats")
+        ("Ctrl 1–9", "Go to an agent, Ctrl 0 to all of them")
+        ("Ctrl J", "The next one that needs you, or is new")
+        ("Ctrl ↑ ↓", "The agent above or below")
+        ("Alt ↑ ↓", "The chat above or below")
+        ("PgUp PgDn", "Move through the chat")
+        ("Ctrl G", "Groups, where several agents talk")
+        ("Ctrl L", "The library of what they made")
+        ("Ctrl B", "Hide or show the list of chats")
+        ("Ctrl E", "Changes, files and a terminal")
+        ("Ctrl ,", "Settings of your agents, and of khorne")
+    ])
+    ("Write or speak", [
+        ("Ctrl N", "New chat")
+        ("Enter", "Send, Shift Enter begins a new line")
+        ("/", "Commands and skills")
+        ("@", "Name a file, or somebody in a group")
+        ("Ctrl V", "Paste text or a picture")
+        ("Ctrl T", "Speak, or hold it while you do")
+        ("Ctrl Shift T", "Talk, and nobody has to type")
+        ("Ctrl M", "Choose another model")
+        ("Ctrl Z", "Undo, Ctrl Shift Z does it again")
+        ("Ctrl A", "Select all of it")
+        ("Esc", "Stop the agent, or leave what is open")
+        ("", "")
+    ])
+    ("Everything else", [
+        ("Ctrl C", "Copy what is selected")
+        ("Two clicks", "Select a word, three a paragraph")
+        ("Right click", "What can be done with a chat")
+        ("Drop files", "They go with the message")
+        ("← ↑ → ↓", "Walk through the library")
+        ("Space", "Break in while an agent talks")
+        ("Ctrl +", "Make everything bigger")
+        ("Ctrl −", "Make everything smaller")
+        ("Hold Ctrl", "See which number an agent has")
+        ("F1", "This sheet")
+        ("Ctrl Q", "Quit")
+        ("", "")
+    ])
+]
+
+/// All keys, a group below the other or beside it.
+priv fn keys_page(mut v: ui.View<Msg>, w: f32, k: Ink) {
+    let columns: u64 = if w > 900.0 { 3 } else if w > 560.0 { 2 } else { 1 }
+    let each = (w - 44.0 * (columns - 1).to_f32()) / columns.to_f32()
+    v.row("columns", ui.Box { gap: 44.0, pad: side(0.0, 8.0, 0.0, 0.0) }) { mut v =>
+        for c in 0..columns {
+            v.col("c$c", ui.Box { w: .Fixed { pt: each } }) { mut v =>
+                for g in 0..KEYS.len() {
+                    if g % columns != c { continue }
+                    let (name, keys) = KEYS[g]
+                    v.text("g$g", name, v.style(ui.Style { pad: side(0.0, if g >= columns { 26.0 } else { 0.0 }, 0.0, 9.0), ..words(SMALL, STRONG, k.muted) }))
+                    for i in 0..keys.len() {
+                        let (key, what) = keys[i]
+                        if key.len() == 0 { continue }
+                        v.col("g$g/$i", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
+                            hair(mut v, "line", k.line)
+                            v.row("row", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                                v.text_box("key", key, .Fixed { pt: 88.0 }, .Fixed { pt: 18.0 }, v.style(words(TINY, MONO, k.bone)))
+                                label(mut v, "what", what, words(PLAINLY - 0.4, PLAIN, k.muted))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What there is to know about khorne
 
 /// What is sent, in all places where it is said.
 const COUNTED: str = "Once per version khorne tells its maker that it is installed: the version, “linux”, and a random number. Nothing else."
@@ -126,22 +238,28 @@ priv fn heir(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
     }
 }
 
-/// khorne as one of the things that can be looked after.
+/// How new it is, and whether it is among somebody's programs.
 priv fn itself(mut v: ui.View<Msg>, s: State, k: Ink) {
     let x = s.succession
-    v.spacer("above", .Fill, .Fixed { pt: 30.0 })
-    part(mut v, "itself", "khorne itself", "", k)
-    if s.heir_from.len() > 0 { v.row("ahead", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 8.0) }) { mut v =>
+    if s.heir_from.len() == 0 && s.file.len() == 0 {
+        // Nobody can say whether there is a newer one of what was built from its source.
+        part(mut v, "itself", "This one was built here", "", k)
+        v.text_box("built", "Fetch what is new with git, and build it again.", .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 26.0), ..words(PLAINLY, PLAIN, k.muted) }))
+        return
+    }
+    part(mut v, "itself", "How new it is", "", k)
+    if s.heir_from.len() > 0 { v.row("ahead", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 12.0, 0.0, 14.0) }) { mut v =>
         let now = match (x.step, x.heir) { (.Asking, _) => "Asking…", (_, .Some(h)) => if x.next().is_some() { "${h.version} is out." } else { "There is no newer one." }, _ => "" }
         v.text_box("text", "This is ${hermes.VERSION}. $now It asks GitHub for a newer one when it is opened, and once a day after that. Nothing about you is told there.".replace("  ", " "), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
         act(mut v, "seek", "Look now", false, .SeekHeir { by_hand: true }, k)
         switch_(mut v, "switch", "ahead", s.ahead, .Ahead { on: !s.ahead }, k)
     } }
     if x.next().is_none() { trouble(mut v, x.why, k) }
-    if s.file.len() > 0 && s.seated == .Some(false) { v.row("seat", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 8.0) }) { mut v =>
+    if s.file.len() > 0 && s.seated == .Some(false) { v.row("seat", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 4.0, 0.0, 14.0) }) { mut v =>
         v.text_box("text", "It is not among your programs. It can move to ~/.local/bin, with its icon and an entry in the list of them.", .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
         act(mut v, "yes", "Put it there", false, .Settled { on: true }, k)
     } }
+    v.spacer("below", .Fill, .Fixed { pt: 14.0 })
 }
 
 priv fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {

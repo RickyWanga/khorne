@@ -14,17 +14,29 @@ fn State.deciding(s: State) -> Vec<(str, str, ui.Id)> {
     let b = s.desk.book
     let out: Vec<(str, str, ui.Id)> = Vec.new()
     let window = ui.key("root").child("frame").child("window")
-    if s.at_home() {
+    if s.at_home() && s.look is .Loud {
         for i in 0..b.agents() {
             let .Some(q) = b.scene(i).asks else { continue }
             let foot = window.child("wall").child("captions").child("words$i").child("in").child("words").child("foot")
             for key in ["yes", "no"] {
                 let name = "$key:${b.shelves[i].agent.name}"
-                out.push((name.clone(), q.id.clone(), window.child("home").child("legend$i").child("in").child("words").child("answers").child(key)))
                 for at in [foot, foot.child("how")] { out.push((name.clone(), q.id.clone(), at.child("answers").child("slabs").child(key))) }
             }
         }
     }
+    // On the quiet first page all choices are there, and an agent may ask for more than one thing.
+    if s.at_home() && s.look is .Quiet { for p in s.brief.asks {
+        let .Some(q) = p.q else { continue }
+        let card = p.note.who
+        let (events, first) = (brief_id(), !out.any(|o| p.note.shelf is .Some(n) && o.0 == "yes:${b.shelves[n].agent.name}"))
+        let agent = if p.note.shelf is .Some(n) { b.shelves[n].agent.name.clone() } else { "" }
+        for from in [events.child("columns").child("main"), events.child("main")] { for i in 0..q.choices.len() { for r in 0..i + 1 {
+            let id = from.child("asks").child("a-${card.agent}/${card.chat}").child("in").child("choices").child("r$r").child("c$i")
+            out.push(("pick:${card.agent}/${card.chat}/$i", q.id.clone(), id))
+            let word = match q.choices[i] { "once" => "yes", "deny" => "no", _ => "" }
+            if first && word.len() > 0 { out.push(("$word:$agent", q.id.clone(), id)) }
+        } } }
+    } }
     for l in s.lines { if l is .Row { at, shape: .Card, .. } && at.shelf < b.shelves.len() && at.chat < b.shelves[at.shelf].chats.len() {
         let .Some(q) = b.shelves[at.shelf].want(b.chat(at).id) else { continue }
         let who = "${b.shelves[at.shelf].agent.name}/${b.chat(at).id}"

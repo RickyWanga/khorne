@@ -68,26 +68,27 @@ priv fn State.hint(s: State) -> (u64, str) {
     if s.in_group() { return (host, if s.is_convening() { "What is there to talk about?" } else if s.desk.thread is .Some(t) && t.running { "Add something while they talk…" } else { "Say something to all of them, or name one with @…" }) }
     let name = if host < s.desk.book.shelves.len() { hermes.short_name(s.desk.book.shelves[host].agent.title) } else { "Hermes" }
     let running = if s.desk.thread is .Some(t) { t.running } else { false }
-    let asked = if s.desk.thread is .Some(t) { t.questions.any(|q| !q.approval) } else { false }
+    let asked = if s.desk.thread is .Some(t) { t.questions.any(|q| !q.approval && q.secret.is_none() && q.lost.is_none()) } else { false }
     let away = host < s.desk.book.shelves.len() && s.desk.book.shelves[host].is_away()
     (host, if away { "$name is not connected right now…" } else if s.editing.is_some() { "Say it better…" } else if asked { "Your answer…" } else if running { "Add something while $name works…" } else { "Write to $name…" })
 }
 
-/// On the first page the message has the whole width, and says large whom it is for.
+/// On the first page the message has all the room there is beside the agents, and says large whom it is for.
 fn home_writer(mut v: ui.View<Msg>, s: State, k: Ink) {
     let (host, hint) = s.hint()
     if host >= s.desk.book.shelves.len() { return }
     let name = hermes.short_name(s.desk.book.shelves[host].agent.title)
     let large: f32 = if k.loud { 74.0 } else { 46.0 }
-    let edge: f32 = if k.loud { 30.0 } else { 40.0 }
+    let whole = s.inner() - s.ranks_w()
+    let edge: f32 = if k.loud { 30.0 } else { brief_edge(whole) }
     let send: f32 = if k.loud { s.cut().say } else { 44.0 }
-    let size = fitting(mut v, name, large, s.inner() * 0.3)
+    let size = fitting(mut v, name, large, whole * 0.3)
     let to = v.measure_text(hermes.without_emoji(name).upper(), font(size, HEAD)) + 2.0
     let lead = v.measure_text("to", font(18.4, FELL)) + 11.0
-    let width = s.inner() - edge - lead - to - 18.0 - if k.loud { send + 26.0 } else { send + 2.0 * edge }
+    let width = whole - edge - lead - to - 18.0 - if k.loud { send + 26.0 } else { send + 2.0 * edge }
     let above: f32 = if k.loud { 21.0 } else { 17.0 }
     v.col("over", ui.Box { pad: side(edge, 0.0, edge, 12.0) }) { mut v =>
-        if s.desk.notice.len() > 0 { notice(mut v, "notice", s.desk.notice, 0.0, std.num.min(s.inner() - 2.0 * edge, COLUMN), k) }
+        if s.desk.notice.len() > 0 { notice(mut v, "notice", s.desk.notice, 0.0, std.num.min(whole - 2.0 * edge, COLUMN), k) }
         hints(mut v, s, k)
     }
     if !k.loud { hair(mut v, "line", k.line) }
@@ -184,7 +185,6 @@ fn State.levers(s: State, host: u64) -> Vec<Lever> {
     let (model, effort) = (if there { s.desk.in_use(host).0 } else { "" }, s.effort())
     out.push(Lever { key: "model", word: "Model", value: if model.len() > 0 { model } else { ITS_OWN }, does: .Some(.Models) })
     out.push(Lever { key: "effort", word: "Effort", value: if effort.len() > 0 { effort_name(effort) } else { ITS_OWN }, opens: .Some(.Effort) })
-    if !s.at_home() && s.desk.thread is .Some(t) && t.folder.len() > 0 { out.push(Lever { key: "folder", word: "Folder", value: short_folder(home_as_tilde(t.folder, s.home)) }) }
     out
 }
 
@@ -218,16 +218,15 @@ fn levers_wide(all: Vec<Lever>, how: Wordy, measure: |str, bool| -> f32) -> f32 
     w
 }
 
-/// Which of them fit into `room`, and how much each may say. The folder is the first to go.
-fn fitted_levers(all: Vec<Lever>, room: f32, measure: |str, bool| -> f32) -> (Vec<Lever>, Wordy) {
-    if levers_wide(all, .All, measure) <= room { return (all.clone(), .All) }
-    let some = [x.clone() for x in all if x.key != "folder"]
-    for how in [Wordy.All, .Less] { if levers_wide(some, how, measure) <= room { return (some, how) } }
-    (some, .Least)
+/// How much each of them may say for all of them to fit into `room`.
+fn how_wordy(all: Vec<Lever>, room: f32, measure: |str, bool| -> f32) -> Wordy {
+    for how in [Wordy.All, .Less] { if levers_wide(all, how, measure) <= room { return how } }
+    .Least
 }
 
 priv fn tools(mut v: ui.View<Msg>, s: State, host: u64, room: f32, k: Ink) {
-    let (all, how) = fitted_levers(s.levers(host), room, |t: str, bold: bool| v.measure_text(t, font(SMALL + 0.2, if bold { STRONG } else { PLAIN })))
+    let all = s.levers(host)
+    let how = how_wordy(all, room, |t: str, bold: bool| v.measure_text(t, font(SMALL + 0.2, if bold { STRONG } else { PLAIN })))
     for x in all {
         let (word, value) = x.says(how)
         v.row(x.key, ui.Box { w: if word.len() + value.len() > 0 { .Hug } else { .Fixed { pt: BARE } }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>

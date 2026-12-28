@@ -3,9 +3,13 @@
 /// is given here.
 namespace khorne
 
-/// A figure on the graphics card: which, for what, and how many pixels wide it was made.
+/// A figure on the graphics card: which, for what, how many pixels wide it was made, and which part of the figure it shows.
 @derive(std.Eq)
-pub struct Printed { pub name: str, pub id: ui.ImageId, pub w: u64, pub h: u64 }
+pub struct Printed { pub name: str, pub id: ui.ImageId, pub w: u64, pub h: u64, pub part: Part = Part {} }
+
+/// A part of a figure in the figure's own measure, which is 1000 by 1064. This is all of it.
+@derive(std.Copy, std.Eq)
+pub struct Part { pub left: u64 = 0, pub top: u64 = 0, pub wide: u64 = 1000, pub tall: u64 = 1064 }
 
 /// A figure that is to be made.
 @derive(std.Eq)
@@ -60,26 +64,25 @@ fn Stand.towards(a: Stand, b: Stand, t: f32) -> Stand {
     Stand { x: between(a.x, b.x, t), y: between(a.y, b.y, t), w: between(a.w, b.w, t), h: between(a.h, b.h, t), scale: between(a.scale, b.scale, t), left: between(a.left, b.left, t), top: between(a.top, b.top, t) }
 }
 
-/// How the quiet first page is divided: agents in a row, how wide each is, and how high.
-fn State.grid(s: State) -> (u64, f32, f32) {
-    let n = std.num.max(s.desk.book.agents(), 1)
-    let per = std.num.clamp((s.inner() / 270.0).to_u64(), 1, n)
-    let rows = (n + per - 1) / per
-    // Two full rows look better than one and a single one below.
-    if rows > 1 { per = (n + rows - 1) / rows }
-    (per, s.inner() / per.to_f32(), (s.high() - s.cut().say) / rows.to_f32())
-}
+/// How wide the place of the agents is on the quiet first page. In a narrow window they stand there as they do beside a chat.
+fn State.ranks_w(s: State) -> f32 { if s.look is .Loud { 0.0 } else if s.inner() < 800.0 { s.cut().rail } else { std.num.clamp(s.inner() * 0.245, 232.0, 330.0) } }
 
-/// Room for what is said about an agent on the first page.
-fn legend_high(cell: f32) -> f32 { if cell > 480.0 { 246.0 } else { 150.0 } }
+/// Whether each of them has a card there.
+fn State.has_cards(s: State) -> bool { s.ranks_w() > s.cut().rail }
 
-/// Where agent `i` stands on the quiet first page.
+/// How high the ways to the groups, to the library and to the settings are, below them.
+const WAYS: f32 = 50.0
+
+/// How high the card of an agent is. All of them share what room there is.
+fn State.card_high(s: State) -> f32 { std.num.clamp((s.high() - WAYS) / std.num.max(s.desk.book.agents(), 1).to_f32(), 62.0, 330.0) }
+
+/// Where agent `i` stands on the quiet first page: at the right of its card, so that what is said about it has the left.
 fn State.at_page(s: State, i: u64) -> Stand {
-    let (per, w, h) = s.grid()
+    if !s.has_cards() { return s.at_rail(i) }
+    let (w, h) = (s.ranks_w(), s.card_high())
     let (fx, fy) = face_at(s.figure(i))
-    let scale = std.num.clamp(std.num.min(if h > 480.0 { (h - 130.0) / 800.0 } else { (h - 60.0) / 860.0 }, w / 430.0), 0.2, 1.2)
-    let (x, y) = ((i % per).to_f32() * w, s.cut().bar + (i / per).to_f32() * h)
-    Stand { x, y, w, h, scale, left: w / 2.0 - fx * scale, top: h * 0.343 - fy * scale }
+    let scale = std.num.clamp(h / 400.0, 0.24, 0.66)
+    Stand { x: 0.0, y: s.cut().bar + i.to_f32() * h, w, h, scale, left: w * 0.69 - fx * scale, top: h * 0.42 - fy * scale }
 }
 
 const TILE_W: f32 = 64.0
@@ -87,18 +90,20 @@ const TILE_H: f32 = 76.0
 const TILE_SCALE: f32 = 0.375
 const TILE_TOP: f32 = 14.0
 const TILE_STEP: f32 = 122.0
-const RAIL_END: f32 = 160.0
+const RAIL_END: f32 = 214.0
 /// The same in the loud look.
-const PLATES_END: f32 = 90.0
+const PLATES_END: f32 = 135.0
 
-/// How far it is from one agent to the next in the rail; less when there are many. At its end are the ways to the groups and to the library.
+/// How far it is from one agent to the next in the rail; less when there are many. At its end are the ways to the groups, to the
+/// library and to the settings.
 fn State.rail_step(s: State) -> f32 { std.num.clamp((s.high() - TILE_TOP - RAIL_END) / std.num.max(s.desk.book.agents(), 1).to_f32(), 58.0, TILE_STEP) }
 
 /// Where agent `i` stands beside a chat.
 fn State.at_rail(s: State, i: u64) -> Stand {
     let (fx, fy) = face_at(s.figure(i))
     let step = s.rail_step()
-    let h = std.num.min(TILE_H, step - if step > 100.0 { 34.0 } else if step > 76.0 { 22.0 } else { 6.0 })
+    // What is said below it has to fit in as well.
+    let h = std.num.min(TILE_H, step - if step > 100.0 { 46.0 } else if step > 76.0 { 28.0 } else { 6.0 })
     Stand { x: (s.cut().rail - TILE_W) / 2.0, y: s.cut().bar + TILE_TOP + i.to_f32() * step, w: TILE_W, h, scale: TILE_SCALE, left: TILE_W / 2.0 - fx * TILE_SCALE, top: h * 0.53 - fy * TILE_SCALE }
 }
 
@@ -108,10 +113,22 @@ fn State.print(s: State, name: str) -> Option<Printed> { if s.prints.find_index(
 
 /// Has a print made, unless there is one of this size or it is on its way.
 fn State.want_print(mut s: State, move x: Want) {
-    if s.ordered.any(|o| o.0 == x.name && o.1 == x.w) { return }
+    let part = Part { left: x.left, top: x.top, wide: x.wide, tall: x.tall }
+    if s.ordered.any(|o| o.0 == x.name && o.1 == x.w && o.2 == part) { return }
     s.ordered.retain(|o| o.0 != x.name)
-    s.ordered.push((x.name.clone(), x.w))
+    s.ordered.push((x.name.clone(), x.w, part))
     s.wanted.push(move x)
+}
+
+/// What of its figure is seen from where it stands. In steps, so that a window that is pulled larger does not ask for each size
+/// on the way.
+fn Stand.part(t: Stand) -> Part {
+    let step: f32 = 40.0
+    let from: fn(f32) -> f32 = { x => (std.num.max(x, 0.0) / 40.0).floor() * 40.0 }
+    let (left, top) = (from(0.0 - t.left / t.scale), from(0.0 - t.top / t.scale))
+    let to: fn(f32, f32) -> f32 = { x, most => std.num.min((x / 40.0).ceil() * 40.0, most) }
+    let (right, low) = (to((t.w - t.left) / t.scale, 1000.0), to((t.h - t.top) / t.scale, 1064.0))
+    Part { left: left.to_u64(), top: top.to_u64(), wide: std.num.max(right - left, step).to_u64(), tall: std.num.max(low - top, step).to_u64() }
 }
 
 /// Asks for the figures as they are needed now.
@@ -124,9 +141,10 @@ fn State.want_figures(mut s: State) {
         let key = if version > 0 { "$f@$version" } else { f.clone() }
         {
             if s.at_home() {
-                // In steps, so that a window that is pulled larger does not ask for each size on the way.
-                let w = std.num.clamp((s.at_page(i).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
-                s.want_print(Want { name: "$key/page", figure: f.clone(), layer: .Lit, w, h: w * 1064 / 1000 })
+                // Only what is seen of it, which is less than half.
+                let (t, p) = (s.at_page(i), s.at_page(i).part())
+                let w = std.num.clamp((t.scale * p.wide.to_f32() * s.dots / 40.0).ceil().to_u64() * 40, 80, 1200)
+                s.want_print(Want { name: "$key/page", figure: f.clone(), layer: .Lit, left: p.left, top: p.top, wide: p.wide, tall: p.tall, w, h: w * p.tall / p.wide })
             } else if s.desk.host() == i && s.is_fresh() {
                 let w = std.num.clamp((s.at_fresh(i).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
                 s.want_print(Want { name: "$key/fresh", figure: f.clone(), layer: .Lit, reach: 1.28, w, h: w * 1064 / 1000 })
@@ -143,9 +161,12 @@ fn State.want_figures(mut s: State) {
 
 /// Takes a print that was made, and says which one it replaces.
 fn State.take_print(mut s: State, name: str, id: ui.ImageId, w: u64, h: u64) -> Vec<ui.ImageId> {
+    // One of another size may be under way by now. Which part this one shows is not known anymore.
+    let order = s.ordered.find(|o| o.0 == name)
+    if order is .Some(o) && o.1 != w { return [id] }
     let gone: Vec<ui.ImageId> = [p.id for p in s.prints if p.name == name]
     s.prints.retain(|p| p.name != name)
-    if !id.is_none() { s.prints.push(Printed { name: name.clone(), id, w, h }) }
+    if !id.is_none() { s.prints.push(Printed { name: name.clone(), id, w, h, part: if order is .Some(o) { o.2 } else { Part {} } }) }
     gone
 }
 
@@ -162,10 +183,10 @@ fn State.print_of(s: State, i: u64, use_of: str) -> str {
 fn light_of(mood: hermes.Mood) -> (ui.Color, ui.Color) {
     match mood {
         .Asking => (rgb(0xf4e9d8), rgb(0xf4e9d8))
-        .Working => (rgb(0xe42440), rgb(0xea2f48))
-        .Done => (rgb(0xa8283d), rgb(0xe9ddce))
-        .Resting => (rgb(0x6a1828), rgb(0x917e77))
-        .Away => (rgb(0x33101a), rgb(0x6d5b56))
+        .Working => (rgb(0xe42440), rgb(0xec3850))
+        .Done => (rgb(0xb42c43), rgb(0xe9ddce))
+        .Resting => (rgb(0x7c1d30), rgb(0xb3a298))
+        .Away => (rgb(0x3d1420), rgb(0x7d6a65))
     }
 }
 
@@ -174,14 +195,16 @@ fn eased(mut v: ui.View<Msg>, key: str, to: ui.Color) -> ui.Color {
     ui.Color { r: v.spring("$key.r", to.r, ui.motion.DRIFT), g: v.spring("$key.g", to.g, ui.motion.DRIFT), b: v.spring("$key.b", to.b, ui.motion.DRIFT), a: v.spring("$key.a", to.a, ui.motion.DRIFT) }
 }
 
-/// Draws the part of a print of the whole figure that is seen through the window of `t`.
-fn seen_through(mut v: ui.View<Msg>, key: str, id: ui.ImageId, t: Stand, ink: ui.Color) {
-    let (w, h) = (1000.0 * t.scale, 1064.0 * t.scale)
-    let (x0, y0) = (std.num.max(t.left, 0.0), std.num.max(t.top, 0.0))
-    let (x1, y1) = (std.num.min(t.left + w, t.w), std.num.min(t.top + h, t.h))
+/// Draws what is seen of a print through the window of `t`.
+fn seen_through(mut v: ui.View<Msg>, key: str, p: Printed, t: Stand, ink: ui.Color) {
+    // Where the print lies behind the window.
+    let (left, top) = (t.left + p.part.left.to_f32() * t.scale, t.top + p.part.top.to_f32() * t.scale)
+    let (w, h) = (p.part.wide.to_f32() * t.scale, p.part.tall.to_f32() * t.scale)
+    let (x0, y0) = (std.num.max(left, 0.0), std.num.max(top, 0.0))
+    let (x1, y1) = (std.num.min(left + w, t.w), std.num.min(top + h, t.h))
     if x1 <= x0 || y1 <= y0 { return }
     placed(mut v, key, t.x + x0, t.y + y0) { mut v =>
-        v.image_inked("figure", ui.Size { w: x1 - x0, h: y1 - y0 }, id, ui.Inked { ink, u0: (x0 - t.left) / w, v0: (y0 - t.top) / h, u1: (x1 - t.left) / w, v1: (y1 - t.top) / h })
+        v.image_inked("figure", ui.Size { w: x1 - x0, h: y1 - y0 }, p.id, ui.Inked { ink, u0: (x0 - left) / w, v0: (y0 - top) / h, u1: (x1 - left) / w, v1: (y1 - top) / h })
     }
 }
 
@@ -206,22 +229,18 @@ fn portraits(mut v: ui.View<Msg>, s: State, k: Ink) {
                 let shade = if home || on || mood is .Asking { ink } else { ink.scale_alpha(between(0.72, 1.0, t)) }
                 if t < 0.02 && small is .Some(p) {
                     placed(mut v, "small", at.x, at.y) { mut v => v.image_inked("figure", ui.Size { w: at.w, h: at.h }, p.id, ui.Inked { ink: shade }) }
-                } else if large is .Some(p) { seen_through(mut v, "large", p.id, at, shade) }
-                if t > 0.02 {
-                    // Towards its edges a figure melts into the dark.
+                } else if large is .Some(p) { seen_through(mut v, "large", p, at, shade) }
+                if t > 0.02 && s.has_cards() {
+                    // Where something is said about it, it melts into the dark.
                     let none = k.bg.with_alpha(0.0)
                     let dark = k.bg.with_alpha(std.num.clamp(t * 1.6 - 0.6, 0.0, 1.0))
-                    let soft = std.num.min(90.0, at.w * 0.2)
                     sized(mut v, "melt", at.x, at.y, at.w, at.h) { mut v =>
                         v.row("sides", ui.Box { h: .Fill }) { mut v =>
-                            v.rect("left", ui.Box { w: .Fixed { pt: soft }, h: .Fill, style: v.style(ui.Style { gradient: fade(dark, none, false) }) })
+                            v.rect("left", ui.Box { w: .Fixed { pt: at.w * 0.74 }, h: .Fill, style: v.style(ui.Style { gradient: fade(dark, none, false) }) })
                             v.space()
-                            v.rect("right", ui.Box { w: .Fixed { pt: soft }, h: .Fill, style: v.style(ui.Style { gradient: fade(none, dark, false) }) })
+                            v.rect("right", ui.Box { w: .Fixed { pt: at.w * 0.1 }, h: .Fill, style: v.style(ui.Style { gradient: fade(none, dark, false) }) })
                         }
-                        v.col("below", ui.Box { h: .Fill, justify: .End }) { mut v =>
-                            v.rect("fade", ui.Box { h: .Fixed { pt: at.h * 0.26 }, style: v.style(ui.Style { gradient: fade(none, dark, true) }) })
-                            v.rect("dark", ui.Box { h: .Fixed { pt: at.h * 0.2 }, style: v.style(ui.Style { bg: .Some(dark) }) })
-                        }
+                        v.col("below", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("fade", ui.Box { h: .Fixed { pt: at.h * 0.64 }, style: v.style(ui.Style { gradient: fade(none, dark, true) }) }) }
                     }
                 }
             }

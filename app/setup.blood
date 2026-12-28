@@ -1,12 +1,15 @@
-/// Setting up an agent: which of its pages is open, what is filled in there, and what Hermes is to be asked for it.
-/// What the pages say is decided in core/pages.blood; they are drawn in setup_view.blood.
+/// The settings: which of their pages is open, what is filled in there, and what Hermes is to be asked for it. There is one
+/// place for all of them; which pages it has is said in core/settings.blood, and what those of an agent say in core/pages.blood.
+/// They are drawn in setup_view.blood, and those of khorne itself in own_pages.blood.
 namespace khorne
 
 /// The page that is open.
 pub struct Setup {
     pub w: hermes.View_ = hermes.View_ {}
-    /// The agent it is about; empty for one that is still to be made.
+    /// The agent whose pages are among them; empty for one that is still to be made.
     pub agent: str = ""
+    /// What is looked for among all that can be set.
+    pub find: str = ""
     pub slats: Vec<hermes.Slat> = Vec.new()
     pub list: ui.VList = empty_list()
     pub eased: f32 = 0.0
@@ -57,6 +60,12 @@ pub fn State.renewal(s: State) -> str {
     ""
 }
 
+/// Whether the settings are open. A new agent is made on a page of its own, over everything.
+pub fn State.in_settings(s: State) -> bool { s.setup is .Some(x) && x.agent.len() > 0 }
+
+/// The agent they are about, by its place.
+pub fn State.whose(s: State) -> u64 { if s.setup is .Some(x) && x.agent.len() > 0 { s.desk.book.shelf(x.agent) ?? 0 } else { s.desk.host() } }
+
 /// Has something asked or changed about an agent.
 fn State.chore(mut s: State, agent: str, c: hermes.Chore) {
     // What is not an agent yet is made by the first one.
@@ -65,27 +74,58 @@ fn State.chore(mut s: State, agent: str, c: hermes.Chore) {
     if s.armories[i].begin(c) { s.quests.push(hermes.Quest { agent: agent.clone(), home: s.desk.book.shelves[shelf].agent.home.clone(), chore: c.clone() }) }
 }
 
-/// Opens a page of the agent that is looked at.
+/// Opens the settings where they were left, or shuts them. Beside a chat they begin with what is about its agent, and
+/// elsewhere with what is about khorne.
+fn State.turn_settings(mut s: State) {
+    if s.in_settings() { return s.close_setup() }
+    let host = s.desk.host()
+    let with_agent = !s.at_home() && !s.library.open && host < s.desk.book.agents()
+    s.open_setup(if with_agent { s.last_part } else { s.last_page })
+}
+
+/// Opens a page of the settings, for the agent they are about already, or for the one that is looked at.
 fn State.open_setup(mut s: State, part: hermes.Part) {
     let host = s.desk.host()
-    if host >= s.desk.book.agents() { return }
+    let agent = if s.setup is .Some(x) && x.agent.len() > 0 { x.agent.clone() } else if s.desk.book.agents() == 0 { "" } else { s.desk.book.shelves[if host < s.desk.book.agents() { host } else { 0 }].agent.name.clone() }
+    s.open_page(agent, part)
+}
+
+fn State.open_page(mut s: State, agent: str, part: hermes.Part) {
+    if s.desk.book.shelf(agent).is_none() { return }
     s.close_library()
-    if s.at_home() { s.on(.Enter { shelf: host }) }
+    s.table = .None
     s.put_away()
-    let w = if s.setup is .Some(x) { x.w.turned(part) } else { hermes.View_ { part } }
+    let (w, find) = if s.setup is .Some(x) { (x.w.turned(part), x.find.clone()) } else { (hermes.View_ { part }, "") }
     s.turns += 1
-    s.setup = .Some(Setup { w, agent: s.desk.book.shelves[host].agent.name.clone(), turn: s.turns })
+    s.setup = .Some(Setup { w, find, agent: agent.clone(), turn: s.turns })
+    s.last_page = part
+    if part.whose() is .Agent { s.last_part = part }
     s.peek = .None
     s.drawer = false
     s.read_page()
     // How much there is of everything stands next to the names of the pages.
     for c in [hermes.Chore.Skills, .Plugins, .Tools, .Servers, .Routines] { s.read_once(c) }
     // These change without anybody here doing something, and are quickly told.
-    let (agent, first) = if s.setup is .Some(x) { (x.agent.clone(), s.keeper(Setup { w: hermes.View_ { part: .Updates }, agent: x.agent.clone() })) } else { return }
+    let first = s.keeper(Setup { w: hermes.View_ { part: .Updates }, agent: agent.clone() })
     s.chore(agent, .Ills)
     s.chore(first, .Release { again: false })
     if part is .Logs | .Backups { s.later.push((REREAD_MS, .Reread { turn: s.turns })) }
     s.aim = .Sieve
+}
+
+/// Looks for something among all that can be set.
+fn State.find_setting(mut s: State, text: str) {
+    s.with_setup { mut x => x.find = text.clone() }
+    s.aim = .Finder
+}
+
+/// Goes to the first page on which that is.
+fn State.first_setting(mut s: State) {
+    let .Some(x) = s.setup else { return }
+    let all = hermes.settings_with(x.find)
+    if all.len() == 0 { return }
+    s.open_setup(all[0].0)
+    s.with_setup { mut x => x.find = "" }
 }
 
 priv fn State.read_once(mut s: State, c: hermes.Chore) {
@@ -239,12 +279,13 @@ fn State.is_filled_in(s: State, at: ui.Id) -> bool {
     false
 }
 
-/// One step back: out of what is opened, out of a search, and in the end out of the page.
+/// One step back: out of what is opened, out of a search, and in the end out of the settings.
 fn State.step_out(mut s: State) {
     if s.setup.is_none() { return }
     if s.is_birth() { return s.close_setup() }
     if s.put_away() { return }
     let .Some(x) = s.setup else { return }
+    if x.find.len() > 0 { return s.with_setup { mut x => x.find = "" } }
     if x.w.open.len() > 0 || x.w.adding { s.deed(.Open { key: "" }) } else if x.w.query.len() > 0 { s.sieve("") } else { s.close_setup() }
 }
 
@@ -313,8 +354,8 @@ fn State.deed(mut s: State, d: hermes.Deed) {
         }
         .Choose => {
             s.desk.relearn(agent, true)
-            s.on(.Models)
             s.lasting = true
+            s.on(.Models)
         }
         .Turn { part } => s.open_setup(part)
         .All => s.with_setup { mut x => x.w.all = true }
@@ -334,11 +375,14 @@ fn State.deed(mut s: State, d: hermes.Deed) {
             }
             s.read_page()
         }
-        // The page goes along by itself; see `arrange_setup`.
-        .Visit { agent } => if s.desk.book.shelf(agent) is .Some(i) && i != s.desk.host() { s.on(.Enter { shelf: i }) }
+        .Visit { agent } => {
+            let part = x.w.part
+            s.open_page(agent, part)
+        }
         .Discuss { text } => {
+            let shelf = s.whose()
             s.close_setup()
-            s.on(.Begin)
+            s.on(.Greet { shelf })
             s.draft.set(text)
         }
     }
@@ -385,15 +429,9 @@ priv fn guess(x: hermes.Slat) -> f32 {
 /// Brings the open page in line with what is known. To be called before drawing.
 fn State.arrange_setup(mut s: State) {
     let .Some(x) = s.setup else { return }
-    let host = s.desk.host()
-    if x.agent.len() > 0 {
-        if host >= s.desk.book.agents() || s.at_home() { return s.close_setup() }
-        // Somebody went on to another agent: the same page of that one.
-        if s.desk.book.shelves[host].agent.name != x.agent {
-            let part = x.w.part
-            return s.open_setup(part)
-        }
-    }
+    // One that is gone has no pages anymore.
+    if x.agent.len() > 0 && s.desk.book.shelf(x.agent).is_none() { return s.close_setup() }
+    let host = s.whose()
     let whose = s.keeper(x)
     let i = s.armory_at(whose)
     let host = if x.agent.len() > 0 { s.desk.book.shelf(whose) ?? host } else { host }
@@ -453,6 +491,14 @@ fn State.arrange_setup(mut s: State) {
             x.list = ui.VList.from(slats.len() + 8, 0, heights, [false for _ in slats], 600.0, 300.0)
             x.list.view = view
             let _ = x.list.scroll_to(if first is .Some((key, below)) && slats.find_index(|y| y.key == key) is .Some(n) { x.list.rows.top(n) + below } else { at })
+            // A field that was opened at the lower edge of the window comes into sight.
+            if x.w.open.starts_with("key:") && slats.find_index(|y| y.kind is .Field && !x.slats.any(|z| z.key == y.key && z.kind is .Field)) is .Some(n) {
+                let (was, low) = (x.list.offset(), x.list.rows.top(n) + x.list.rows.height(n) + ui.engine.units(14.0))
+                if view > 0 && low > was + view {
+                    let _ = x.list.scroll_to(low - view)
+                    x.eased += points(x.list.offset() - was)
+                }
+            }
             x.slats = slats.clone()
         }
     }
@@ -473,6 +519,7 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
         .Created { name } => {
             s.close_setup()
             s.expected = .Some(name.clone())
+            s.expected_set_up = false
             s.desk.recount()
         }
         _ => {}
@@ -515,7 +562,7 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
             // Hermes' first agent keeps its folder; of any other the folder has another name now, so it is somebody else.
             if s.desk.book.shelf(b.agent) is .Some(n) && !s.desk.book.shelves[n].agent.is_default {
                 s.expected = .Some(to.clone())
-                s.close_setup()
+                s.expected_set_up = here
             } else { s.with_setup { mut x => x.filled = "" } }
             s.desk.recount()
         }
@@ -532,8 +579,9 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
 
 /// Goes to an agent that was only just made, or has got another name, as soon as it is there.
 fn State.greet_expected(mut s: State) {
-    let .Some(name) = s.expected else { return }
+    let name = (if s.expected is .Some(x) { x.clone() } else { return })
     let .Some(i) = s.desk.book.shelf(name) else { return }
     s.expected = .None
+    if s.expected_set_up { return s.open_page(name, .Person) }
     s.on(.Enter { shelf: i })
 }

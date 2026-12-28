@@ -59,7 +59,7 @@ pub fn Book.scene(b: Book, shelf: u64) -> Scene {
         for n in 0..all.len() { if x.chats[all[n]].doing is .Waiting { .. } && x.turn_of(x.chats[all[n]].id) < x.turn_of(x.chats[all[i]].id) { i = n } }
         let c = x.chats[all[i]]
         let want = x.want(c.id)
-        let line = if want is .Some(q) && !q.approval && q.text.len() > 0 { first_line(q.text, 90) } else { c.title.clone() }
+        let line = if want is .Some(q) && !q.approval && q.text.len() > 0 { first_line(bare(q.text), 90) } else { c.title.clone() }
         return Scene { mood: .Asking, word: if n.waiting == 1 { "Needs you" } else { "Needs you ${n.waiting} times" }, line, who: .Some(b.who(At { shelf, chat: all[i] })), asks: want }
     }
     if n.working > 0 {

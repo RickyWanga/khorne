@@ -80,11 +80,25 @@ pub fn Thread.pictures(t: Thread) -> Vec<str> {
     out
 }
 
+/// How far on something is looked for that was there before.
+const FAR: u64 = 60
+
 /// Takes the chat as it is now. What was typed and is on its way stays at the end.
 pub fn Thread.open(mut t: Thread, o: Opening, now: i64) {
-    t.entries.clear()
+    let had = std.mem.take(mut t.entries)
     t.rev += 1
-    for i in o.items { t.push(i.clone()) }
+    // What is the same as before stays who it was: it may be read aloud, unfolded or pointed at right now.
+    let next: u64 = 0
+    for i in o.items {
+        let end = std.num.min(next + FAR, had.len())
+        let same: Option<u64> = .None
+        for n in next..end { if had[n].item == i { same = .Some(n); break } }
+        if same is .Some(n) {
+            t.entries.push(had[n].clone())
+            next = n + 1
+        } else { t.push(i.clone()) }
+    }
+    t.growing = false
     t.older = o.older.clone()
     t.reading = false
     t.attached = o.attached
@@ -169,7 +183,8 @@ pub fn Thread.cut(mut t: Thread, key: u64) {
 
 /// Takes what a command answered.
 pub fn Thread.answer(mut t: Thread, command: str, text: str) {
-    t.push(.Answer { command: command.clone(), text: text.clone() })
+    // One that was still to come is there now.
+    if t.entries.find_index(|e| e.item is .Answer { command: c, text: "…" } && c == command) is .Some(i) { t.change(i, .Answer { command: command.clone(), text: text.clone() }) } else { t.push(.Answer { command: command.clone(), text: text.clone() }) }
     if t.doing == "Sending" {
         t.running = false
         t.doing = ""
@@ -264,8 +279,9 @@ pub fn Thread.step(mut t: Thread, generation: u64, s: Step, now: i64) {
             t.doing = "Waiting for you"
         }
         .Settled { id } => {
+            let asked = t.questions.len() > 0
             t.questions.retain(|q| q.id != id)
-            if t.questions.len() == 0 { t.doing = "Working" }
+            if asked && t.questions.len() == 0 { t.doing = "Working" }
         }
         .Ended { text, trouble, row } => {
             t.settle(text)

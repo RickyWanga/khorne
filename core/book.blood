@@ -39,6 +39,9 @@ pub struct Shelf {
     pub wants: Vec<(str, Question)> = Vec.new()
     /// What it does by itself, and when.
     pub jobs: Vec<Job> = Vec.new()
+    /// The chats that are watched while they are being worked on, and what is seen of them.
+    pub watched: Vec<str> = Vec.new()
+    pub glimpses: Vec<Glimpse> = Vec.new()
 }
 
 /// Whether it was there before and is not now.
@@ -74,6 +77,8 @@ pub enum Heading { Waiting, Working, Pinned, Dated, Scheduled, Found }
 pub enum Shape {
     /// Its title.
     Plain
+    /// And how what came in begins.
+    Letter
     /// And what is going on.
     Busy
     /// Its title, and who is in it.
@@ -243,7 +248,7 @@ priv fn Book.shape(b: Book, at: At) -> Shape {
     let c = b.chat(at)
     if at.shelf >= b.agents() && !(c.doing is .Waiting { .. } && b.shelves[at.shelf].want(c.id).is_some()) { return .Party }
     match c.doing {
-        .Idle => .Plain
+        .Idle => if c.reply.len() > 0 && b.shelves[at.shelf].news.contains(c.id) { .Letter } else { .Plain }
         .Working { .. } => .Busy
         .Waiting { .. } => if b.shelves[at.shelf].want(c.id).is_some() { .Card } else { .Busy }
     }

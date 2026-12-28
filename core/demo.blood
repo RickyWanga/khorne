@@ -36,6 +36,8 @@ pub fn demo(scene: str) -> Desk {
     for i in [6u64, 9] { d.book.shelves[0].chats[i].pinned = true }
     d.book.shelves[0].chats[0].doing = .Working { since: DEMO_NOW - 163 }
     d.book.shelves[0].chats[0].live = true
+    d.book.shelves[0].watched.push("chat-1")
+    d.book.shelves[0].glimpses.push(Glimpse { chat: "chat-1", step: "Terminal", about: "du --inodes /srv", words: "The thumbnails are left out from tonight on, and 88 GB of the last snapshot are free again. I am counting once more to be sure that nothing else has grown." })
     for i in 0..9u64 { d.book.shelves[0].chats.push(Chat { source: "cron", ..made_up(60 + i, "Morning report", 12 + 24 * i.to_i64()) }) }
     for (i, ask, reply) in [(2u64, "Our landlord wants to raise the rent from March. Draft a polite reply that asks for the numbers behind it.", "Here is a draft. It thanks them, asks for the statement of costs, and names the notice period."), (0, "The backup last night took almost four hours.", "The photo server started to write thumbnails two days ago, and the backup reads every one of them."), (1, "Rename the photos from Lisbon by the date they were taken.", "Done: 412 photos have new names. Three have no date and are in a folder of their own.")] {
         d.book.shelves[0].chats[i].ask = ask.clone()
@@ -44,13 +46,18 @@ pub fn demo(scene: str) -> Desk {
         d.book.shelves[0].chats[i].folder = "/home/me/documents/flat"
     }
     d.book.shelves[0].news.push("chat-2")
+    for (i, reply) in [(3u64, "The second one is cheaper by 1 900 € over ten years, but louder at night. I would ask for a night mode before signing."), (4, "It drops whenever the radio changes its channel. I have fixed it to 36, and it has held for six hours."), (5, "Leek tart, lentils twice, and one evening for leftovers. The list has eleven things on it."), (7, "Done, with the paragraphs numbered as in the original. Two words have no exact counterpart, and I marked them."), (8, "Four are missing, all from September. Two of them may be in the car.")] { d.book.shelves[0].chats[i].reply = reply.clone() }
+    d.book.shelves[0].jobs = [Job { id: "report", name: "Morning report", at: DEMO_NOW + 12 * 3600 + 2400, local: DEMO_NOW + 12 * 3600 + 2400 }, Job { id: "invoices", name: "File the invoices", at: DEMO_NOW + 39 * 3600 - 1200, local: DEMO_NOW + 39 * 3600 - 1200, trouble: "The folder is not there" }]
     let forge: [(str, i64); 8] = [("Make the build fast again", 0), ("Release notes for the parser", 5), ("Move the tests to the new runner", 8), ("Why is the lexer allocating", 25), ("Speed up the gallery", 28), ("Port the icons", 100), ("Benchmark the two hash maps", 170), ("Crash when a file is empty", 270)]
     for i in 0..forge.len() { d.book.shelves[1].chats.push(made_up(100 + i, forge[i].0, forge[i].1)) }
+    for (i, reply) in [(1u64, "Written, in the tone of the last ones. The change to the grammar stands first, since it breaks something."), (2, "All 214 tests run there now, in 41 seconds instead of 190. Three needed a clock of their own."), (3, "Every token got a string of its own. It borrows them now, and allocates twice for a whole file.")] { d.book.shelves[1].chats[i].reply = reply.clone() }
+    d.book.shelves[1].jobs = [Job { id: "nightly", name: "Nightly build", at: DEMO_NOW + 6 * 3600 + 2400, local: DEMO_NOW + 6 * 3600 + 2400 }]
     d.book.shelves[1].chats[0].doing = .Waiting { since: DEMO_NOW - 38 }
     d.book.shelves[1].chats[0].live = true
     d.book.shelves[1].wants.push(("chat-100", the_question()))
     let scribe: [(str, i64); 6] = [("The garden, chapter two", 5), ("Minutes of the club meeting", 9), ("Titles for the garden story", 23), ("Letter to the city", 200), ("Letter to the photo club", 1200), ("A speech for Marta", 1300)]
     for i in 0..scribe.len() { d.book.shelves[2].chats.push(made_up(200 + i, scribe[i].0, scribe[i].1)) }
+    for (i, reply) in [(0u64, "The second chapter is finished. The pear tree has the last word, and I left the kettle where it is."), (1, "Two pages, with who does what by when. Marta has not said yes to the raffle."), (2, "Ten titles, from plain to odd. My favourite is the seventh: “A Guest Who Came Too Early”.")] { d.book.shelves[2].chats[i].reply = reply.clone() }
     for i in 0..3u64 {
         d.book.shelves[i].reach = .Up
         d.book.shelves[i].read = true
@@ -74,6 +81,14 @@ pub fn demo(scene: str) -> Desk {
         "question" => {
             d.look(d.book.find("forge", "chat-100") ?? At { shelf: 1, chat: 0 })
             d.demo_question()
+        }
+        "secret" => {
+            d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })
+            d.demo_talk(99)
+            d.with { mut t =>
+                t.questions = [Question { id: "s", generation: 0, approval: false, text: "", command: "sudo systemctl restart backup.timer", secret: .Some(.Password) }]
+                t.doing = "Waiting for you"
+            }
         }
         "search" => {
             d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })

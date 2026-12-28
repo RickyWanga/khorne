@@ -408,3 +408,73 @@ test "Hermes is started by itself only when it was never there" {
     d.hear(Heard { agent: "default", events: [.Up] })
     assert !d.book.shelves[0].is_away() && d.book.shelves[0].gone == 0
 }
+
+test "a secret goes past the chat, and what is written in it is no secret" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    d.hear(Heard { agent: "default", events: [.Opened(Opening { chat: "b", items: Vec.new(), attached: true, running: true, generation: 2 })] })
+    let q = Question { id: "srq-1", generation: 0, approval: false, text: "", command: "sudo id", secret: .Some(.Password) }
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 0, step: .Asked(q) }] })
+    let _ = asked(mut d)
+    assert d.thread is .Some(t) && t.generation == 2 && t.questions.len() == 1
+    assert d.say("something else") && asked(mut d) == [("default", Order.Say { chat: "b", text: "something else", attached: true, enclosed: Vec.new() })]
+    d.hand("other", "x")
+    assert asked(mut d).len() == 0
+    d.hand("srq-1", "pass")
+    assert asked(mut d) == [("default", Order.Hand { chat: "b", question: "srq-1", value: "pass" })] && d.thread is .Some(t) && t.questions.len() == 0
+    for e in (d.thread ?? Thread.new("", "", "")).entries { assert !(e.item is .User { text, .. } && text.contains("pass")) }
+}
+
+test "the list goes on saying that something secret is asked for, until that is over" {
+    let d = desk()
+    let _ = asked(mut d)
+    let q = Question { id: "srq-1", generation: 0, approval: false, text: "", command: "sudo id", secret: .Some(.Password) }
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 5 })]), .Turn { chat: "b", generation: 0, step: .Asked(q) }] })
+    // Hermes only says that it is at it.
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 5 })])] })
+    let at = d.book.find("default", "b") ?? At { shelf: 9, chat: 9 }
+    assert d.book.chat(at).doing is .Waiting { .. } && d.book.shelves[0].want("b").is_some() && d.calls.len() == 1
+    // As long as it is, that chat is listened to, also when nobody looks at the first page.
+    d.watch(false)
+    assert asked(mut d) == [("default", Order.Watch { chats: ["b"] })]
+    d.hear(Heard { agent: "default", events: [.Turn { chat: "b", generation: 0, step: .Settled { id: "srq-1" } }] })
+    d.watch(false)
+    assert d.book.chat(at).doing is .Working { .. } && d.book.shelves[0].want("b").is_none() && asked(mut d) == [("default", Order.Watch { chats: Vec.new() })]
+}
+
+test "something can be begun beside the chat that is open" {
+    let d = desk()
+    d.look(At { shelf: 0, chat: 1 })
+    let _ = asked(mut d)
+    assert d.begin_beside(" count the *stones* ") && !d.begin_beside(" ")
+    assert asked(mut d) == [("default", Order.Begin { key: 1, text: "count the *stones*" })]
+    d.hear(Heard { agent: "default", events: [.Begun { key: 1, chat: "new" }] })
+    // It is let go of, and in the list.
+    assert asked(mut d) == [("default", Order.Leave { chat: "new" })] && d.thread is .Some(t) && t.chat == "b"
+    assert d.book.find("default", "new") is .Some(at) && d.book.chat(at).title == "count the stones" && d.book.chat(at).doing is .Working { .. }
+}
+
+test "an answer that was cut off is given again, or left, or gone on from" {
+    let q = Question { id: "adm", generation: 7, approval: false, text: "It stopped.", choices: [TRY_AGAIN.clone(), LET_BE.clone()], lost: .Some("count them") }
+    let cut_off: fn(Question) -> Desk = { q =>
+        let d = desk()
+        d.look(At { shelf: 0, chat: 1 })
+        d.hear(Heard { agent: "default", events: [.Opened(Opening { chat: "b", items: [.User { text: "count them" }], attached: true, questions: [q.clone()] })] })
+        let _ = asked(mut d)
+        d
+    }
+    let d = cut_off(q)
+    d.choose("adm", TRY_AGAIN)
+    assert asked(mut d) == [("default", Order.Acknowledge { chat: "b", generation: 7, message: "adm", again: .Some("count them") })]
+    assert d.thread is .Some(t) && t.questions.len() == 0 && t.running && t.entries.len() == 2
+    let d = cut_off(q)
+    d.choose("adm", LET_BE)
+    assert asked(mut d) == [("default", Order.Acknowledge { chat: "b", generation: 7, message: "adm", again: .None })] && d.thread is .Some(t) && !t.running
+    let d = cut_off(q)
+    assert d.say("something else")
+    assert asked(mut d) == [("default", Order.Acknowledge { chat: "b", generation: 7, message: "adm", again: .None }), ("default", Order.Say { chat: "b", text: "something else", attached: true, enclosed: Vec.new() })]
+    // The list does not say that it waits for somebody: it does not, it stands still.
+    let d = cut_off(q)
+    d.look(At { shelf: 0, chat: 0 })
+    assert d.book.shelves[0].want("b").is_none()
+}

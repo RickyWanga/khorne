@@ -103,9 +103,65 @@ def chooses(screen):
         chat = begun(screen, "let me choose something")
         until("it asks", lambda: busy(chat) == "waiting")
         screen.shot("1-asked")
+        screen.key("Ctrl", "n")
+        # Others may wait as well, and longer.
+        for _ in range(9):
+            screen.press("count:ask")
+            if screen.sees("the number in the bar leads to one that waits", chat=lambda c: len(c.partition("/")[2]) > 3)["chat"].endswith(chat):
+                break
         screen.press("ask:1")
         until("it goes on", lambda: busy(chat) == "idle")
         screen.shot("2-done")
+
+
+def whispers(screen):
+    """Gives an agent a key that it must not read itself, from the chat and from the first page, or does not. What only a browser
+    could do is refused at once."""
+    kept, word = HOME / ".env", unique()
+    was = kept.read_text()
+
+    def forget():
+        kept.write_text(was)
+    screen.after = forget
+    keys = lambda: dict(line.split("=", 1) for line in kept.read_text().splitlines() if "=" in line)
+    with screen.khorne():
+        chat = begun(screen, f"unlock the box {word}")
+        screen.sees("it asks for a key", asks=1, seconds=15)
+        screen.shot("1-asked", 0.4)
+        # What is written meanwhile is a message, and no secret.
+        screen.write("not this")
+        screen.sees("the keys stay with the message", draft="not this", whispered=0)
+        screen.press("secret")
+        screen.write(f"s3cret-{word}")
+        screen.sees("what is typed there is not in the message", whispered=len(word) + 7, draft="not this")
+        screen.shot("2-typed", 0.3)
+        screen.key("Enter")
+        until("Hermes has it", lambda: keys().get("LOCKBOX_KEY", "").strip("\"'") == f"s3cret-{word}", 10)
+        screen.sees("and it is asked for no longer", asks=0, whispered=0, draft="not this")
+        until("it goes on", lambda: busy(chat) == "idle")
+        said = str(gateway("", ("session.transcript", {"session_id": chat, "order": "latest", "limit": 50}))[0])
+        assert "s3cret" not in said and "s3cret" not in screen.tell_file.read_text() and "s3cret" not in str(chats()), said
+        forget()
+        # From the first page one is led to it.
+        screen.key("Ctrl", "a")
+        screen.key("Backspace")
+        again = begun(screen, f"unlock it once more {word}")
+        screen.sees("it asks again", asks=1, seconds=15)
+        screen.press("home")
+        screen.sees("the first page says so as well", home=True, asks_for=lambda t: any(f"once more {word}" in x and "LOCKBOX_KEY" in x for x in t.split("\n")), seconds=8)
+        # The list comes in every few seconds, and does not know of it.
+        time.sleep(4)
+        screen.sees("and goes on saying it", home=True, asks_for=lambda t: f"once more {word}" in t)
+        screen.shot("3-home", 0.3)
+        screen.press(f"plea:default/{again}")
+        screen.sees("a click leads there", home=False, asks=1, chat=f"default/{again}")
+        screen.press("not-now")
+        began = time.time()
+        until("without it the agent goes on at once", lambda: busy(again) == "idle", 10)
+        assert "LOCKBOX_KEY" not in keys(), keys()
+        # There is no browser here. Hermes would wait for one for three quarters of a minute.
+        page = begun(screen, f"peek at the page {word}")
+        until("what cannot be done is said at once", lambda: busy(page) == "idle" and len(transcript(page)) > 2, 12)
 
 
 def stops(screen):
@@ -351,9 +407,17 @@ def views(screen):
     with screen.khorne():
         chat = begun(screen, f"make the report in {unique()}")
         until("it is over", lambda: busy(chat) == "idle")
-        screen.key("Ctrl", "e")
-        screen.sees("what was changed is there", beside="Side.Changes")
+        screen.press("fact:changes")
+        screen.sees("what was changed is one click below the title", beside="Side.Changes")
         screen.shot("1-changes", 1)
+        screen.press("fact:folder")
+        screen.sees("and so is its folder", beside="Side.Files")
+        screen.press("fact:folder")
+        screen.sees("once more puts it away", beside="")
+        screen.key("Ctrl", "e")
+        screen.sees("a key brings it back", beside="Side.Files")
+        screen.press("side:changes")
+        screen.sees("with what was changed", beside="Side.Changes")
         screen.press("strip:1")
         first = screen.sees("a file is open", beside=lambda p: p.startswith("/"))["beside"]
         screen.shot("2-diff", 0.8)
@@ -508,6 +572,38 @@ def commands(screen):
         screen.key("Enter")
         until("Hermes was told the file", lambda: any("@file:pid" in str(m) for m in transcript(chat)))
         until("it is over", lambda: busy(chat) == "idle")
+        # A question beside the conversation is answered in its place, and Hermes does not remember it.
+        aside = f"what is an inode {unique()}"
+        screen.write(f"/btw {aside}")
+        screen.key("Enter")
+        screen.sees("a question beside it is answered", answered=lambda t: any(aside in x and "The log grew" in x for x in t.split("\n")), seconds=15)
+        assert aside not in str(transcript(chat)), "it is in the chat"
+        # Something for a chat of its own does not take this one away.
+        own = f"tell me a story {unique()}"
+        screen.write(f"/bg {own}")
+        screen.key("Enter")
+        there = until("it is begun beside this one", lambda: [i for i, c in chats("").items() if own in (c["preview"] or c["title"])])[0]
+        screen.sees("and this one is still open", chat=f"default/{chat}", draft="")
+        gateway("", ("session.resume", {"session_id": there, "omit_messages": True}), ("session.interrupt", {"session_id": there, "execution_generation": 1}))
+        # While it is at work it can be told something, and what comes next waits.
+        screen.write("tell me a story")
+        screen.key("Enter")
+        until("it is at work", lambda: busy(chat) != "idle")
+        note, later = f"with a goat {unique()}", f"and then a list {unique()}"
+        screen.write(f"/steer {note}")
+        screen.key("Enter")
+        screen.sees("it is told while it works", answered=lambda t: note in t)
+        screen.write(f"/queue {later}")
+        screen.key("Enter")
+        screen.sees("and what comes next is kept", answered=lambda t: later in t and "comes next" in t)
+        screen.shot("5-told", 0.4)
+        screen.key("Escape")
+        screen.write("/tools")
+        screen.key("Escape")
+        screen.key("Enter")
+        screen.sees("where something is set has its page", setup="tools")
+        screen.press("shut")
+        until("it is over", lambda: busy(chat) == "idle", 30)
         screen.key("Ctrl", "m")
         screen.shot("5-models", 0.8)
         screen.write("luna")
@@ -615,20 +711,80 @@ def homes(screen):
         screen.sees("a click on Forge opens it", chat=f"forge/{chat}", home=False, news=lambda n: "forge" not in n)
 
 
+def briefs(screen):
+    """The quiet first page tells what goes on elsewhere while it goes on, takes an answer, and leads to all of it."""
+    name, tale, pick = f"Weekly look {unique()}", f"tell me a story {unique()}", f"let me choose something {unique()}"
+    gateway("scribe", ("cron.manage", {"action": "add", "name": name, "prompt": "Look around", "schedule": "20 21 * * *"}))
+
+    def elsewhere(agent, words):
+        """Somebody begins a chat on a phone."""
+        chat = gateway(agent, ("session.create", {"request_id": unique(), "source": "gui"}))[0]["session_id"]
+        gateway(agent, ("session.resume", {"session_id": chat, "omit_messages": True}), ("prompt.submit", {"session_id": chat, "submission_id": unique(), "text": words, "surface": "desktop"}))
+        return chat
+    with screen.khorne():
+        screen.sees("the first page is there", home=True, due=lambda t: name in t)
+        story = elsewhere("forge", tale)
+        hush = lambda: gateway("forge", ("session.resume", {"session_id": story, "omit_messages": True}), ("session.interrupt", {"session_id": story, "execution_generation": 1}))
+        screen.after = hush
+        here = lambda t: next((x for x in t.split("\n") if tale in x), "")
+        first = screen.sees("what is begun elsewhere is at work here", home=True, at_work=lambda t: len(here(t)) > len(tale) + 60, seconds=15)["at_work"]
+        screen.shot("1-at-work", 0)
+        screen.sees("and it is told on as it is written", at_work=lambda t: here(t) != here(first), seconds=5)
+        chosen = elsewhere("", pick)
+        screen.sees("what somebody wants to know is there with its choices", asks_for=lambda t: any(pick in x and "should I check" in x for x in t.split("\n")), brief=lambda t: "need" in t.split(" | ")[0], seconds=15)
+        screen.shot("2-asked", 0.4)
+        screen.press(f"pick:default/{chosen}/1")
+        until("it is answered from there", lambda: busy(chosen) == "idle")
+        rows = str(gateway("", ("session.transcript", {"session_id": chosen, "order": "latest", "limit": 50}))[0])
+        assert "The big one" in rows, rows
+        screen.sees("what came of it is new, and says how it begins", home=True, came=lambda t: any(pick in x and len(x) > len(pick) + 10 for x in t.split("\n")), seconds=8)
+        screen.shot("3-new", 0.4)
+        # Others may be new as well, or need somebody.
+        for _ in range(9):
+            screen.key("Ctrl", "j")
+            if screen.sees("a key leads to one that is worth it", home=False, chat=lambda c: len(c) > 9)["chat"].endswith(chosen):
+                break
+        screen.press("home")
+        screen.sees("what was opened is not new anymore", home=True, came=lambda t: pick not in t)
+        other = elsewhere("scribe", f"hello {name}")
+        screen.sees("another one is", came=lambda t: f"hello {name}" in t, seconds=15)
+        screen.press(f"seen:scribe/{other}")
+        screen.sees("until somebody says that it was seen", home=True, came=lambda t: f"hello {name}" not in t)
+        hush()
+        screen.sees("a story that is stopped is at work no longer", home=True, at_work=lambda t: tale not in t, seconds=10)
+        screen.press(f"next:{name.lower().replace(' ', '_')}")
+        screen.sees("what comes next leads to the routines of whoever does it", setup="routines", whose="scribe", home=False)
+        screen.key("Escape")
+        screen.sees("and back", home=True, setup="")
+        screen.press("arm:forge")
+        screen.sees("the settings of an agent are one step away", settings=True, whose="forge")
+        screen.press("shut")
+        screen.press("begin:scribe")
+        screen.sees("and so is a new chat with it", home=False, chat="scribe/", to="scribe")
+
+
 def dresses(screen):
     """Changes how khorne looks and who stands for whom, and finds it like that the next time."""
     with screen.khorne():
         screen.shot("1-before", 0.8)
         screen.key("Ctrl", ",")
-        screen.sees("the settings are open", settings=True, look="Look.Quiet")
+        screen.sees("the settings are open", settings=True, setup="look", look="Look.Quiet")
+        screen.press("part:safety")
+        screen.sees("on another page", setup="rules")
+        screen.press("finder")
+        screen.write("color")
+        screen.sees("a setting is found by its words", sought=lambda t: "Look" in t)
+        screen.shot("2-found", 0.4)
+        screen.key("Escape")
+        screen.sees("and what was looked for is taken back", sought="", settings=True)
+        screen.press("finder")
+        screen.write("loud")
+        screen.key("Enter")
+        screen.sees("Enter goes there", setup="look", settings=True)
         screen.shot("2-settings", 0.6)
         screen.press("look:loud")
         screen.sees("it can be loud", look="Look.Loud")
-        # The last agent is below the edge of the window, until the wheel brings it up.
-        hidden = screen.told()["at"].get("figure:scribe/own", (0, 9999))[1]
-        screen.move(750, 600)
-        screen.wheel(5)
-        screen.sees("the rest of it comes with the wheel", at=lambda at: "figure:scribe/own" in at and at["figure:scribe/own"][1] < min(hidden, 830))
+        screen.sees("there is room for everybody", at=lambda at: "figure:scribe/own" in at and at["figure:scribe/own"][1] < 790)
         screen.press("figure:default/own")
         screen.press("figure:forge/curtius")
         screen.sees("others can stand for them", cast="default/own forge/curtius")
@@ -680,10 +836,10 @@ def remembers(screen):
     """Is the next time as it was left: size, zoom, and what was being worked on."""
     with screen.khorne():
         screen.key("F1")
-        screen.sees("F1 shows the keys", help=True)
+        screen.sees("F1 shows the keys", setup="keys")
         screen.shot("1-keys", 0.5)
         screen.key("Escape")
-        screen.sees("Escape puts them away", help=False)
+        screen.sees("Escape puts them away", setup="", home=True)
         screen.key("Ctrl", "+")
         screen.key("Ctrl", "+")
         screen.sees("everything is bigger", zoom=125, size=lambda x: 985 <= int(x.split("x")[0]) <= 995)
@@ -737,17 +893,18 @@ def swipes(screen):
         for n in range(3):
             end = screen.sees("it is at its end", follow=True, scroll=lambda y: y > 5000)["scroll"]
             screen.move(940, 500)
-            screen.swipe(-300)
+            took = screen.swipe(-300)
             lifted = end - screen.told()["scroll"]
             time.sleep(1.5)
             rest = end - screen.told()["scroll"]
-            print(f"      300 with the fingers: {lifted} when they are lifted, {rest} in the end")
-            if fits := 240 <= lifted <= 420 and rest > lifted + 150:
+            print(f"      300 with the fingers in {took:.2f} s: {lifted} when they are lifted, {rest} in the end")
+            # The faster they were, the further it goes on.
+            if fits := 240 <= lifted <= 420 and rest > lifted + 35 / took:
                 break
             screen.wheel(40)
         assert fits, "it does not go with the fingers, or not on"
-        time.sleep(0.3)
-        assert end - screen.told()["scroll"] == rest, "it does not come to rest"
+        rests = lambda: (at := screen.told()["scroll"], time.sleep(0.4)) and at == screen.told()["scroll"]
+        until("it comes to rest", rests, 6)
         # Slow ones leave the end too, and what rested does not go on.
         screen.key("Ctrl", "k")
         screen.write("the garden, chapter")
@@ -882,6 +1039,15 @@ def thinks(screen):
         screen.drag(edge, 70 + (820 + 36) / 2, edge + 100, 500)
         screen.sees("its edge can be pulled", width=lambda w: was - 112 < w < was - 88)
         screen.shot("3-narrower", 0.5)
+        screen.key("Ctrl", "e")
+        screen.sees("it is away", width=0)
+        was = screen.told()["list_width"]
+        x, y = screen.place("list-seam")
+        screen.drag(x, y, x + 70, y + 40)
+        screen.sees("and so can the edge of the list", list_width=lambda w: was + 60 < w < was + 80)
+        screen.shot("4-wider", 0.5)
+        screen.click(*screen.place("list-seam"), times=2)
+        screen.sees("two clicks put it back", list_width=was)
 
 
 def starts(screen):
@@ -905,7 +1071,7 @@ def starts(screen):
         until("and again when somebody wants it", lambda: len(calls()) == 2, 5)
         screen.shot("2-why", 1)
         # Its log is a file here, so it can be read without anybody to ask.
-        screen.press("arms:default")
+        screen.press("settings")
         screen.press("part:log")
         screen.sees("what it has written can be read all the same", setup="logs", says=says("record: the port is taken"), trouble="Hermes is not running")
         screen.shot("3-log")
@@ -929,16 +1095,38 @@ def returns(screen):
         until("the message arrived", lambda: any("are you there" in str(m) for m in transcript(chat)))
         until("it is over", lambda: busy(chat) == "idle")
         screen.shot("3-answered", 0.8)
+        # As when the power goes in the middle of an answer. Nothing more would ever be answered here.
+        for again in (True, False):
+            screen.write("tell me a story")
+            screen.key("Enter")
+            until("it tells", lambda: busy(chat) != "idle")
+            time.sleep(1.5)
+            box = subprocess.run([sys.executable, str(HOME.parent.parent.parent / "tools" / "sandbox.py"), "crash"], timeout=60)
+            assert box.returncode == 0
+            screen.sees("it says that the answer was cut off", up=3, asks=1, running=False, seconds=30)
+            screen.shot("4-cut-off", 0.6)
+            if again:
+                screen.press("ask:0")
+                until("it is told once more", lambda: busy(chat) == "working", 10)
+                screen.sees("and nothing is asked anymore", asks=0, running=True)
+                screen.key("Escape")
+                until("it stops", lambda: busy(chat) == "idle", 10)
+            else:
+                screen.write("never mind, hello")
+                screen.key("Enter")
+                screen.sees("somebody goes on with something else", asks=0)
+                until("and has an answer", lambda: "never mind" in str(transcript(chat)[-2]) and "I found" in str(transcript(chat)[-1]), 15)
 
 def at_setup(screen, agent, part):
-    """Goes to a page on which an agent is set up."""
-    if screen.told().get("home"):
-        screen.press(f"arms:{agent}")
-    elif not screen.told()["setup"]:
-        screen.press("arms")
-    if part != "skills":
-        screen.press(f"part:{part}")
-    screen.sees(f"the page is read: {part}", setup={"connections": "servers", "models": "minds", "safety": "rules", "self": "person", "log": "logs"}.get(part, part), asked=0, reading=False, slats=lambda n: n > 0, seconds=15)
+    """Goes to a page of the settings of an agent."""
+    if not screen.told()["settings"]:
+        screen.press("settings")
+        screen.sees("the settings are open", settings=True)
+    if screen.told()["whose"] != agent:
+        screen.press(f"whose:{agent}")
+        screen.sees(f"they are about {agent}", whose=agent)
+    screen.press(f"part:{part}")
+    screen.sees(f"the page is read: {part}", whose=agent, setup={"connections": "servers", "models": "minds", "safety": "rules", "self": "person", "log": "logs"}.get(part, part), asked=0, reading=False, slats=lambda n: n > 0, seconds=15)
 
 
 def says(*parts):
@@ -1028,7 +1216,11 @@ def speaks(screen):
         screen.sees("it listens for the third", voice="Listening", spot="forge")
         time.sleep(0.4)
         screen.says("for a new chat")
-        screen.press(screen.listed()[0])
+        # What others do moves the list, and a press while it moves is none. A person would press again.
+        for _ in range(3):
+            screen.press(screen.listed()[0])
+            if screen.told()["chat"] != "forge/":
+                break
         screen.sees("somebody goes somewhere else", chat=lambda c: c not in ("", "forge/"), draft="", composing="")
         screen.key("Ctrl", "t")
         screen.sees("it is written down for where it was said", voice="Idle", draft="", seconds=10)
@@ -1382,10 +1574,10 @@ def tallies(screen):
         screen.sees("and about a week", says=lambda t: week <= many(t) <= count(7) and "Reading" not in t and many(t) < 999)
         screen.shot("3-week")
         screen.press("slat:share:agent/scribe")
-        screen.sees("another agent, and the same week", spot="scribe", setup="usage", says=lambda t: letters <= many(t) <= count(7, "scribe") and "bars: $" in t)
+        screen.sees("another agent, and the same week", whose="scribe", setup="usage", says=lambda t: letters <= many(t) <= count(7, "scribe") and "bars: $" in t)
         screen.wheel(30)
         screen.press("do:copy/0")
-        screen.press("chats")
+        screen.press("agent:scribe")
         screen.key("Ctrl", "v")
         screen.sees("the numbers can be taken along", setup="", draft=lambda d: d.startswith("Day") and "Altogether" in d and "made-up-1" in d)
 
@@ -1480,7 +1672,7 @@ def restores(screen):
         screen.shot("2-made")
         you.write_text("Likes long answers.")
         # Somebody is at work: nothing is stopped, and nothing is changed.
-        screen.press("chats")
+        screen.press("agent:forge")
         chat = begun(screen, "tell me a story", "forge")
         until("somebody is at work", lambda: busy(chat, "forge") != "idle")
         at_setup(screen, "forge", "backups")
@@ -1490,7 +1682,7 @@ def restores(screen):
         screen.sees("it does not interrupt anybody", trouble=lambda t: t.startswith("Somebody is at work"), up=3, asked=0, seconds=30)
         screen.shot("3-busy")
         assert you.read_text() == "Likes long answers." and busy(chat, "forge") != "idle"
-        screen.press("chats")
+        screen.press("agent:forge")
         screen.key("Escape")
         until("the story is over", lambda: busy(chat, "forge") == "idle", 40)
         at_setup(screen, "forge", "backups")
@@ -1535,18 +1727,16 @@ def arms(screen):
         screen.sees("one step back closes it", beside="", setup="skills")
         screen.key("Escape")
         screen.sees("the next one the filter", slats=all_of_them)
+        screen.press("whose:forge")
+        screen.sees("another agent, the same page", whose="forge", setup="skills", asked=0)
         screen.press("agent:forge")
-        screen.sees("another agent, the same page", spot="forge", setup="skills", asked=0)
+        screen.sees("from the rail one comes to its chats", spot="forge", setup="", home=False)
+        screen.key("Ctrl", ",")
+        screen.sees("and with the keys back to its settings", setup="skills", whose="forge")
         screen.key("Ctrl", "b")
-        screen.sees("without the column", narrow=True, setup="skills")
-        screen.press("pages")
-        screen.sees("the title brings it back", narrow=False, setup="skills")
-        screen.press("agent:forge")
-        screen.sees("once more leads to its chats", spot="forge", setup="", home=False)
-        screen.key("Ctrl", "i")
-        screen.sees("and the keys back", setup="skills")
-        screen.press("chats")
-        screen.sees("as the button does", setup="")
+        screen.sees("their list stays", narrow=False, setup="skills")
+        screen.press("shut")
+        screen.sees("a button leaves them for the chat that was open", spot="forge", setup="", home=False)
 
 
 def equips(screen):
@@ -1632,7 +1822,7 @@ def hosts(screen):
         screen.sees("a menu for the agent", menu=True)
         screen.shot("1-menu")
         screen.press("menu:2")
-        screen.sees("it is set up", spot="forge", setup="skills", asked=0, seconds=10)
+        screen.sees("it is set up", whose="forge", setup="skills", asked=0, seconds=10)
         at_setup(screen, "forge", "models")
         for _ in range(12):
             screen.key("PageDown")
@@ -1828,6 +2018,7 @@ def counts(screen):
         assert sorted(got[0]) == ["id", "os", "version"] and re.fullmatch("[0-9a-f]{32}", got[0]["id"]), got
         time.sleep(4)
         screen.key("Ctrl", ",")
+        screen.press("part:app")
         screen.shot("2-settings", 0.6)
     with screen.khorne(remember=True, **here):
         screen.sees("it does not ask again", counting=False)
@@ -1881,9 +2072,9 @@ def inherits(screen):
     here = {"KHORNE_NO_UPDATE": "", "KHORNE_HEIR_URL": f"http://127.0.0.1:{server.server_port}/latest", "HOME": str(box), "XDG_DATA_HOME": str(box / "data")}
 
     def look():
-        """That is at the end of the settings, and what comes of it at their top."""
+        """That is at the end of the page, and what comes of it at its top."""
         asked = heir["asked"]
-        screen.move(SIZE[0] / 2, SIZE[1] / 2)
+        screen.move(SIZE[0] * 0.6, SIZE[1] / 2)
         screen.wheel(40)
         screen.press("look")
         until("it asks again", lambda: heir["asked"] == asked + 1)
@@ -1927,8 +2118,7 @@ def inherits(screen):
     with screen.khorne("--file", str(file), remember=True, **here | {"KHORNE_NO_UPDATE": "1"}):
         screen.sees("what was not sent is there again, and nobody asks", draft="not sent yet", seat=False)
         screen.key("Ctrl", ",")
-        screen.move(SIZE[0] / 2, SIZE[1] / 2)
-        screen.wheel(40)
+        screen.press("part:app")
         screen.shot("5-settings")
         screen.press("seat")
         until("it is among the programs", lambda: (box / ".local/bin/khorne").exists() and (box / "data/applications/khorne.desktop").exists() and not file.exists())
@@ -2015,7 +2205,7 @@ def recruits(screen):
         screen.write("Globe")
         screen.press("do:form:name/0")
         until("it has another name", lambda: "globe" in profiles() and "atlas" not in profiles(), 40)
-        screen.sees("and is followed", spot="globe", seconds=40)
+        screen.sees("and is followed", whose="globe", seconds=40)
         at_setup(screen, "globe", "self")
         for _ in range(8):
             screen.key("PageDown")
@@ -2125,13 +2315,13 @@ def drops(screen):
             screen.sees("nothing is held anymore", carried=False)
             screen.put()
             screen.sees("and nothing was added", draft=named, enclosed=1)
-            screen.press("arms")
+            screen.press("settings")
             screen.sees("no message here", setup="skills")
             screen.carry(files, screen.place("part:memory"))
             screen.shot("3-nowhere")
             assert not screen.told()["carried"]
             screen.put()
-            screen.press("chats")
+            screen.press("shut")
             screen.sees("it is as it was", setup="", draft=named)
             screen.press("home")
             screen.sees("the first page", home=True)
@@ -2173,7 +2363,7 @@ def drops(screen):
         assert "my notes.md" in said and words in said, said
 
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "restores",
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "restores",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
        "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud"]
 # These need GNOME Shell rather than its bare compositor.

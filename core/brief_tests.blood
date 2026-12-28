@@ -1,0 +1,189 @@
+/// What the first page tells, tried with agents nobody has.
+namespace hermes
+
+priv const NOW_: i64 = 20_000 * DAY + 19 * 3600
+
+priv fn chat_ago(id: str, ago: i64, doing: Doing = .Idle, reply: str = "") -> Chat { Chat { id: id.clone(), title: "About $id", at: NOW_ - ago, local: NOW_ - ago, doing, reply: reply.clone(), live: true } }
+
+/// Hermes, Forge and Scribe with these chats.
+priv fn three(a: [Chat], b: [Chat], c: [Chat]) -> Book {
+    let d = Desk { time: NOW_ }
+    d.book.now = NOW_
+    let _ = d.book.meet([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }, Agent { name: "forge", title: "Forge", home: "/f" }, Agent { name: "scribe", title: "Scribe", home: "/s" }])
+    for (i, all) in [(0u64, a), (1, b), (2, c)] {
+        d.book.shelves[i].reach = .Up
+        d.book.shelves[i].read = true
+        for x in all { d.book.shelves[i].chats.push(x.clone()) }
+    }
+    d.book.clone()
+}
+
+priv fn asks_for(chat: str, command: str) -> (str, Question) { (chat.clone(), Question { id: "q$chat", generation: 1, approval: true, text: "", command: command.clone(), choices: ["once", "deny"] }) }
+
+test "whoever needs somebody comes first, then what is new" {
+    let b = three([chat_ago("a", 60, .Working { since: NOW_ - 163 }), chat_ago("old", 90_000)], [chat_ago("b", 5, .Waiting { since: NOW_ - 38 }), chat_ago("c", 9, .Waiting { since: NOW_ - 300 })], [chat_ago("d", 3600, .Idle, "It is **done**.\n\nAll of it.")])
+    b.shelves[1].wants = [asks_for("b", "rm -r cache"), asks_for("c", "git push")]
+    b.shelves[2].news = ["d"]
+    let x = b.brief()
+    assert x.head == "Forge needs you" && x.line == "1 new answer, and Hermes is at work"
+    // The one that waits longest is above the other, wherever they are in the lists.
+    assert [p.q is .Some(q) && q.command == "git push" for p in x.asks] == [true, false] && x.asks[0].name == "Forge" && x.asks[0].note.time == "05:00"
+    assert x.news.len() == 1 && x.news[0].text == "It is done. All of it."
+    assert x.work.len() == 1 && x.work[0].time == "02:43" && x.work[0].shelf == .Some(0)
+    assert [n.title.clone() for n in x.again] == ["About old"] && x.again[0].time == "yesterday"
+}
+
+test "all of it is said in one line" {
+    let quiet = three([chat_ago("a", 60)], [], [])
+    assert quiet.brief().head == "Nobody needs you" && quiet.brief().line == "nothing since 18:59"
+    quiet.shelves[0].jobs = [Job { id: "j", name: "Morning report", at: NOW_ + 13 * 3600, local: NOW_ + 13 * 3600 }]
+    assert quiet.brief().line == "next is Morning report, tomorrow 08:00"
+    let busy = three([chat_ago("a", 1, .Working { since: 1 })], [chat_ago("b", 1, .Working { since: 1 })], [])
+    assert busy.brief().head == "Hermes and Forge are at work"
+    let two = three([chat_ago("a", 1, .Working { since: 1 }), chat_ago("b", 1, .Working { since: 2 })], [], [])
+    assert two.brief().head == "Hermes is at work" && two.brief().work.len() == 2
+    let news = three([chat_ago("a", 60), chat_ago("b", 70)], [], [])
+    news.shelves[0].news = ["a", "b"]
+    news.shelves[2].reach = .Down { absent: true }
+    assert news.brief().head == "2 new answers" && news.brief().line == "Scribe is not connected"
+    // Before anything is known nothing is said about anybody.
+    let fresh = three([], [], [])
+    for x in mut fresh.shelves { x.read = false; x.reach = .Coming }
+    assert fresh.brief().head == "" && fresh.brief().line == "Connecting…"
+    fresh.shelves[0].reach = .Down { absent: true }
+    fresh.shelves[0].why = "Hermes is not running"
+    assert fresh.brief().head == "Hermes is not there" && fresh.brief().line == "Hermes is not running"
+}
+
+test "what comes next is told in time, and what went wrong with it" {
+    let b = three([], [], [])
+    b.shelves[0].jobs = [Job { id: "late", name: "Late", at: 1, local: NOW_ + 3 * DAY }, Job { id: "never", name: "Never", at: 0, local: 0 }, Job { id: "far", name: "Far", at: 1, local: NOW_ + 30 * DAY }]
+    b.shelves[1].jobs = [Job { id: "soon", name: "Soon", at: 1, local: NOW_ + 600, trouble: "no more room" }]
+    let x = b.brief()
+    assert [n.name.clone() for n in x.next] == ["Soon", "Late"] && x.next[0].shelf == 1 && x.next[0].trouble == "no more room" && x.next[0].when == "19:10"
+}
+
+test "in a group it is somebody in particular" {
+    let b = three([], [], [])
+    let seat: fn(str, str, Stance, str) -> Seat = { id, title, stance, tool => Seat { id: id.clone(), handle: id.clone(), agent: id.clone(), title: title.clone(), stance, tool: tool.clone() } }
+    b.shelves.push(Shelf { agent: Agent { name: GROUPS, title: "Groups", home: "" }, reach: .Up, read: true })
+    b.shelves[3].chats = [
+        Chat { seats: [seat("default", "Hermes", .Done, ""), seat("forge", "Forge", .Working, "Web search")], ..chat_ago("g", 9, .Working { since: NOW_ - 14 }) }
+        Chat { seats: [seat("scribe", "Scribe", .Asking, "")], ..chat_ago("h", 9, .Waiting { since: NOW_ - 4 }) }
+    ]
+    b.shelves[3].wants = [("h", Question { id: "q", generation: 1, approval: true, text: "", command: "mail", by: "scribe" })]
+    let x = b.brief()
+    assert x.head == "Scribe needs you" && x.line == "Forge is at work" && x.asks[0].note.is_group && x.asks[0].note.shelf == .Some(2)
+    assert x.work[0].text == "Forge uses web search" && x.work[0].shelf == .Some(1) && x.work[0].time == "00:14"
+}
+
+priv fn turn_of(chat: str, step: Step) -> Event { .Turn { chat: chat.clone(), generation: 1, step: step.clone() } }
+
+/// What was asked for since the last time, when it is about watching.
+priv fn watches(mut d: Desk) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for r in d.take_requests() { if r is .Tell { agent, order: .Watch { chats } } { out.push("$agent: ${std.text.join(chats, " ")}") } }
+    out
+}
+
+/// A desk with these chats of one agent, all of them known.
+priv fn desk_with(all: [Chat]) -> Desk {
+    let d = Desk { time: NOW_, book: three(all, [], []) }
+    d.book.now = NOW_
+    d
+}
+
+test "what is worked on is watched as long as somebody looks" {
+    let d = desk_with([chat_ago("a", 1, .Working { since: NOW_ - 60 }), chat_ago("b", 1), chat_ago("c", 1, .Waiting { since: NOW_ - 9 }), Chat { live: false, ..chat_ago("d", 1, .Working { since: NOW_ - 5 }) }])
+    d.watch(true)
+    assert watches(mut d) == ["default: a"]
+    // Nothing is said as long as nothing changes.
+    d.watch(true)
+    assert watches(mut d).len() == 0
+    d.hear(Heard { agent: "default", events: [.Doings([("a", .Working { since: NOW_ - 60 }), ("b", .Working { since: NOW_ })])] })
+    d.watch(true)
+    assert watches(mut d) == ["default: a b"]
+    d.watch(false)
+    assert watches(mut d) == ["default: "] && d.book.shelves[0].glimpses.len() == 0
+    // Whoever is there again after a break has to be told once more.
+    d.watch(true)
+    let _ = watches(mut d)
+    d.hear(Heard { agent: "default", events: [.Up] })
+    d.watch(true)
+    assert watches(mut d) == ["default: a b"]
+}
+
+test "what an agent does while it is watched is told as it happens" {
+    let d = desk_with([chat_ago("a", 1, .Working { since: NOW_ - 60 })])
+    d.watch(true)
+    let told: fn(Desk) -> Note = { d => d.book.brief().work[0].clone() }
+    // What happens before the past is known comes after it.
+    d.hear(Heard { agent: "default", events: [turn_of("a", .More { text: " and **more**." })] })
+    d.hear(Heard { agent: "default", events: [.Glimpsed { chat: "a", steps: [.ToolStarted { id: "1", name: "read_file", about: "x.txt" }, .More { text: "It is this" }] }] })
+    assert told(d).text == "It is this and more." && told(d).step == ""
+    d.hear(Heard { agent: "default", events: [turn_of("a", .Said { text: "It is this and more." }), turn_of("a", .Preparing { tool: "terminal" })] })
+    assert told(d).step == "Preparing Terminal" && told(d).about == ""
+    d.hear(Heard { agent: "default", events: [turn_of("a", .ToolStarted { id: "2", name: "terminal", about: "du -sh /srv\nls" })] })
+    assert told(d).step == "Terminal" && told(d).about == "du -sh /srv" && told(d).text == "It is this and more."
+    d.hear(Heard { agent: "default", events: [turn_of("a", .Thinking { text: "hm" })] })
+    assert told(d).step == "Thinking"
+    // A chat nobody watches is not told of, and neither is one that is over.
+    d.hear(Heard { agent: "default", events: [turn_of("b", .More { text: "x" }), .Glimpsed { chat: "b", steps: [.More { text: "x" }] }] })
+    assert d.book.shelves[0].glimpses.len() == 1
+}
+
+test "a watched chat that ends is new at once, and called for once" {
+    let d = desk_with([chat_ago("a", 100, .Working { since: NOW_ - 60 })])
+    d.watch(true)
+    d.hear(Heard { agent: "default", events: [turn_of("a", .Ended { text: "# Done\n\nAll **four** of them.", trouble: .None, row: 0 })] })
+    let x = d.book.brief()
+    assert x.work.len() == 0 && x.news.len() == 1 && x.news[0].text == "Done All four of them." && x.news[0].time == "19:00"
+    assert d.calls.len() == 1 && !d.calls[0].waits && d.calls[0].text == "Done All four of them."
+    // The list says the same later on.
+    d.hear(Heard { agent: "default", events: [.Doings([("a", .Idle)])] })
+    assert d.calls.len() == 1 && d.book.shelves[0].news == ["a"]
+    // One that was planned and has found nothing says so.
+    let d = desk_with([Chat { source: "cron", ..chat_ago("p", 100, .Working { since: NOW_ - 60 }) }])
+    d.hear(Heard { agent: "default", events: [turn_of("p", .Ended { text: "[SILENT]", trouble: .None, row: 0 })] })
+    assert d.calls.len() == 0 && d.book.shelves[0].news.len() == 0
+}
+
+test "what a watched chat asks is there at once, and called for once" {
+    let d = desk_with([chat_ago("a", 100, .Working { since: NOW_ - 600 })])
+    d.watch(true)
+    let q = Question { id: "q", generation: 1, approval: false, text: "Which **disk**?", command: "", choices: ["The fast one", "Both"] }
+    d.hear(Heard { agent: "default", events: [turn_of("a", .Asked(q))] })
+    let x = d.book.brief()
+    assert x.head == "Hermes needs you" && x.asks[0].q is .Some(y) && y.choices.len() == 2 && x.asks[0].note.time == "00:00" && d.calls.len() == 1 && d.calls[0].waits
+    // The list says it as well, and since when it has been at it rather than since when it waits.
+    d.time += 5
+    d.book.now += 5
+    d.hear(Heard { agent: "default", events: [.Doings([("a", .Waiting { since: NOW_ - 600 })])] })
+    assert d.calls.len() == 1 && d.book.brief().asks[0].note.time == "00:05"
+    // Somebody has answered it elsewhere.
+    d.hear(Heard { agent: "default", events: [turn_of("a", .Settled { id: "q" })] })
+    assert d.book.brief().asks.len() == 0 && d.book.brief().work.len() == 1
+}
+
+test "the end of what is said begins with a sentence, and with the same one for a while" {
+    assert last_words("Short **words**.", 40) == "Short words."
+    let long = "One sentence that is over. Another one that goes on for quite a while, and then some more"
+    assert last_words(long, 70) == "Another one that goes on for quite a while, and then some more"
+    assert last_words("$long of it", 70) == "… and then some more of it" || last_words("$long of it", 74) == "Another one that goes on for quite a while, and then some more of it"
+    // Without a sentence it is a comma, without a comma a word, and without a word a letter.
+    assert last_words("aaaa bbbb, cccc dddd eeee", 20) == "… cccc dddd eeee"
+    assert last_words("aaaa bbbb cccc dddd", 12) == "… cccc dddd"
+    assert last_words("éééééééééé", 5) == "… ééé"
+}
+
+test "chats are gone through in the order in which they matter" {
+    let b = three([chat_ago("a", 60, .Working { since: NOW_ - 9 }), chat_ago("n", 70)], [chat_ago("w", 5, .Waiting { since: NOW_ - 38 })], [chat_ago("m", 3600)])
+    b.shelves[0].news = ["n"]
+    b.shelves[2].news = ["m"]
+    let at: fn(Option<At>) -> str = { x => if x is .Some(p) { "${p.shelf}/${p.chat}" } else { "" } }
+    assert at(b.next_for([.Asks, .News], .None)) == "1/0" && at(b.next_for([.Asks, .News], .Some(At { shelf: 1, chat: 0 }))) == "0/1"
+    assert at(b.next_for([.Asks, .News], .Some(At { shelf: 2, chat: 0 }))) == "1/0" && at(b.next_for([.Work], .Some(At { shelf: 2, chat: 0 }))) == "0/0"
+    b.shelves[0].news.clear()
+    b.shelves[2].news.clear()
+    assert b.next_for([.News], .None).is_none()
+}

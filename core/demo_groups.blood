@@ -48,7 +48,10 @@ pub fn Desk.demo_groups(mut d: Desk, scene: str) {
     let shelf = Shelf { agent: Agent { name: GROUPS, title: "Groups", home: "" }, reach: .Up, read: true }
     shelf.chats = [made_up_group("moving", "Moving house", if open { 0 } else { 4 }, if open { seats.clone() } else { [chair("default"), chair("forge"), chair("scribe")] }), made_up_group("fair", "The stand at the fair", 26, [chair("forge"), chair("scribe")]), made_up_group("garden", "What the garden needs", 170, [chair("default"), chair("scribe")])]
     if open { shelf.chats[0].doing = if asks { .Waiting { since: DEMO_NOW - 9 } } else if calm { .Idle } else { .Working { since: DEMO_NOW - 14 } } }
-    if !open { shelf.news.push("fair") }
+    if !open {
+        shelf.news.push("fair")
+        for c in mut shelf.chats { if c.id == "fair" { c.reply = "Scribe: The booklet is at the printer, and Forge has borrowed the lights. Only the table is missing." } }
+    }
     d.book.shelves.push(shelf)
     if !open { return }
     d.book.spot = .One { shelf: d.book.shelves.len() - 1 }

@@ -10,9 +10,6 @@ pub struct Tile { pub what: Measure, pub name: str, pub much: str, pub about: st
 @derive(std.Eq)
 pub struct Peer { pub agent: str, pub title: str, pub sum: Option<Sum> = .None }
 
-/// Whether a page is about Hermes itself, and so the same for all agents.
-pub fn Part.is_common(p: Part) -> bool { p is .Updates | .Backups }
-
 /// What can be picked above a page: what it is called, what it does, and whether it is so now.
 pub fn View_.picks(w: View_) -> Vec<(str, Deed, bool)> {
     match w.part {

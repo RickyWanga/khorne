@@ -7,8 +7,8 @@ fn demo(scene: str) -> State {
     let name = if loud { scene[0..scene.len() - 5].clone() } else { scene.clone() }
     let s = State { desk: hermes.demo(name), focused: name != "search", look: if loud { .Loud } else { .Quiet } }
     if name == "narrow" { s.narrow = true }
-    if name == "settings" || name == "many-settings" { s.settings = true }
-    if name == "help" { s.help = true }
+    if name == "settings" || name == "many-settings" { s.demo_setup("setup-look") }
+    if name == "help" { s.demo_setup("setup-keys") }
     if name == "beside" { s.bench.open = true }
     s.frame = Frame { own: true }
     if name.starts_with("setup") || name == "birth" { s.demo_setup(name) }
@@ -95,7 +95,7 @@ priv fn State.demo_heir(mut s: State, what: str) {
     s.heir_from = "-"
     s.seated = .Some(what != "seat")
     if what == "seat" { return }
-    s.settings = what != "bar"
+    if what != "bar" { s.demo_setup("setup-app") }
     let news: Vec<str> = ["It is a little faster everywhere.", "What was found to be wrong has been put right, and a line that is as long as this one is broken where it does not fit.", "There are new things to find."]
     s.succession = hermes.Succession { heir: .Some(hermes.Heir { version: "9.0", news, page: "https://example.org", file: "-", bytes: 9_100_000, sum: "-" }), step: match what { "coming" => .Coming, "ready" => .Ready, _ => .Still }, got: 5_600_000 }
 }
@@ -118,6 +118,10 @@ priv fn State.demo_setup(mut s: State, scene: str) {
     if line.len() == 0 { return }
     if hermes.PERIODS.find_index(|x| x.1.lower().replace(" ", "-") == line) is .Some(i) { return s.deed(.Period { days: hermes.PERIODS[i].0 }) }
     match line {
+        "find" => {
+            s.find_setting("up")
+            for a in mut s.armories { a.busy.clear() }
+        }
         "open" => s.deed(.Open { key: "log:${s.desk.book.now - 800}/0" })
         // Something that is under way there.
         "waits" => for a in mut s.armories { a.course = .Going(hermes.Progress { action: "a", waits: true, left: 540, work: ["Why did the backup take four hours", "Release notes for the parser"], can_stop: true, lines: ["Updating Hermes Agent...", "Waiting up to 600s for in-flight turns"] }) }

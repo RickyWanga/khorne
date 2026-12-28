@@ -13,13 +13,13 @@ It comes in two looks. They share the rooms, the keys and the words; only the vo
 | | Loud | Quiet |
 |---|---|---|
 | Idea | posters: the whole plate takes the state's color | portraits in the dark: the state is the light on the figure |
-| First page | slanted plates, the one who needs you gets the most room, the name stands behind the figure | three equal columns on hairlines, name and last chats under the figure |
+| First page | slanted plates, the one who needs you gets the most room, the name stands behind the figure | the agents in a column at the left, and beside them what there is to do, in the order in which it matters: who needs you, what is new, who is at work and with what, what comes next |
 | Agents beside the chat | plates over the full height, 104 wide | small pictures, 64 × 76, in a rail of 88 |
-| List | 280 wide; chosen row and "New chat" are slabs of blood | 284 wide; chosen row is a shade lighter with a red edge |
+| List | 280 wide, or as wide as somebody makes it; chosen row and "New chat" are slabs of blood | 284 wide; chosen row is a shade lighter with a red edge |
 | Your messages | blood with black text | a shade lighter than the ground |
 | Asking for permission | a slab of bone | a bone outline |
 | Viewer | bone paper with a slanted edge | dark, on a hairline |
-| Setting an agent up | its champion in a band of its color above the page | its champion in the dark, behind the title |
+| Settings | the champion they are about in a band of its color above the page | the champion in the dark, behind the title |
 | The library | things hang aslant, papers are bone | things hang straight, papers are dark |
 | A number that is looked at | a slab of blood | a shade lighter with a red edge |
 | Large type | names, titles, headings, buttons | names and titles only |
@@ -29,6 +29,9 @@ What both keep:
 
 - The list is flat with plain headings, as in the first Hermes Desktop. Agents are never nested in it.
 - A button that decides something never moves while the pointer is on its way to it.
+- There is one place for settings, where the list of chats is otherwise: those of an agent, those of all agents, and those of
+  khorne, with one field to find any of them.
+- What is secret is typed on the card that asks for it, as dots, and nowhere else.
 - Tool steps stand small in the margin, beside the text they led to. In a group everybody has their face there, and the steps
   are counted.
 - A thing in the library looks like what is in it: a paper by its first lines, a sound by its waves, a page of the web by

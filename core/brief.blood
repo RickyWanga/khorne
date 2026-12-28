@@ -1,0 +1,270 @@
+/// What the quiet first page tells, in the order in which it matters: who needs somebody, what came in and what it says, what is
+/// being worked on, what comes next, and what could be gone on with. It is about all agents and groups together. Decided here,
+/// drawn in app/brief_view.blood.
+namespace hermes
+
+/// What is seen of a chat that is being worked on while it is not open: the step that is being taken, what that is about, and the
+/// last words.
+@derive(std.Eq)
+pub struct Glimpse { pub chat: str, pub step: str = "", pub about: str = "", pub words: str = "" }
+
+/// How many chats of an agent are watched at once, and how much of what is said in them is kept.
+const MOST_WATCHED: u64 = 6
+const MOST_WORDS: u64 = 600
+/// How much of that is told.
+const MOST_TOLD: u64 = 160
+
+/// Takes in what happens in one of them.
+fn Shelf.glimpse(mut s: Shelf, chat: str, step: Step) {
+    if step is .Ended { .. } { return s.glimpses.retain(|g| g.chat != chat) }
+    if !s.watched.contains(chat) { return }
+    let i = s.glimpses.find_index(|g| g.chat == chat) ?? {
+        s.glimpses.push(Glimpse { chat: chat.clone() })
+        s.glimpses.len() - 1
+    }
+    s.glimpses[i].take(step)
+}
+
+priv fn Glimpse.take(mut g: Glimpse, step: Step) {
+    let (doing, about) = match step {
+        .Started | .Thinking { .. } => ("Thinking", "")
+        .Preparing { tool } => ("Preparing ${spoken(tool)}", "")
+        .ToolStarted { name, about, .. } => (spoken(name), first_line(about, 160))
+        // What is being written needs no other word for it.
+        .More { .. } => ("", "")
+        .Said { .. } => (g.step.clone(), g.about.clone())
+        _ => return
+    }
+    g.step = doing
+    g.about = about
+    match step {
+        .Started => g.words = ""
+        .More { text } => g.words.push(text)
+        // That was the whole of it, and what follows is something new.
+        .Said { text } => g.words = "$text\n\n"
+        _ => {}
+    }
+    if g.words.len() > MOST_WORDS { g.words = g.words[g.words.floor_char_boundary(g.words.len() - MOST_WORDS)..g.words.len()].clone() }
+}
+
+/// What was done before anybody watched. What came in meanwhile goes after it.
+fn Shelf.look_back(mut s: Shelf, chat: str, steps: Vec<Step>) {
+    if !s.watched.contains(chat) { return }
+    let g = Glimpse { chat: chat.clone() }
+    for x in steps { g.take(x) }
+    if s.glimpses.find_index(|x| x.chat == chat) is .Some(i) {
+        let since = s.glimpses[i].clone()
+        if since.step.len() > 0 || since.words.len() > 0 {
+            g.step = since.step
+            g.about = since.about
+        }
+        g.words.push(since.words)
+        s.glimpses[i] = g
+    } else { s.glimpses.push(g) }
+}
+
+/// Has what is being worked on watched as long as `on`, which is while the first page is looked at. Only what has changed is said.
+pub fn Desk.watch(mut d: Desk, on: bool) {
+    for i in 0..d.book.agents() {
+        let x = d.book.shelves[i]
+        if !(x.reach is .Up) { continue }
+        // One that waits for something secret is not let out of sight: only there it is said whether it still does.
+        let want = [c.id.clone() for c in x.chats if c.live && (on && c.doing is .Working { .. } || x.wants.any(|w| w.0 == c.id && w.1.secret.is_some()))]
+        want.truncate(MOST_WATCHED)
+        if want == x.watched { continue }
+        let name = x.agent.name.clone()
+        d.book.shelves[i].watched = want.clone()
+        d.book.shelves[i].glimpses.retain(|g| want.contains(g.chat))
+        d.requests.push(.Tell { agent: name, order: .Watch { chats: want } })
+    }
+}
+
+/// The end of what is being said. It begins with a sentence, or at least after a comma, and with the same one for as long as there
+/// is room: otherwise all of it would move with every word.
+fn last_words(text: str, most: u64) -> str {
+    let all = bare(text).trim()
+    if all.len() <= most { return all }
+    let from = all.len() - most
+    let (word, part): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in from..all.len() - 1 {
+        if all.byte(i) != ' ' { continue }
+        match all.byte(i - 1) {
+            '.' | '!' | '?' | ':' => return all[i + 1..all.len()].clone()
+            ',' | ';' => if part.is_none() { part = .Some(i + 1) }
+            _ => if word.is_none() { word = .Some(i + 1) }
+        }
+    }
+    let at = part ?? word ?? all.floor_char_boundary(from)
+    "… ${all[at..all.len()]}"
+}
+
+/// A chat as it is told of there.
+@derive(std.Eq)
+pub struct Note {
+    pub who: Who
+    /// The agent it is about, by its place. In a group that is whoever is at it, if anybody is.
+    pub shelf: Option<u64> = .None
+    pub title: str
+    /// What it says: the beginning of the last answer, or the end of the one that is being written.
+    pub text: str = ""
+    /// What is being done for that right now, and what that is about.
+    pub step: str = ""
+    pub about: str = ""
+    pub time: str = ""
+    pub is_group: bool = false
+}
+
+/// Something somebody wants to be allowed or told. What it is may not be known yet.
+@derive(std.Eq)
+pub struct Petition { pub note: Note, pub name: str, pub q: Option<Question> = .None }
+
+/// Something an agent does by itself before long.
+@derive(std.Eq)
+pub struct Coming { pub shelf: u64, pub id: str, pub name: str, pub when: str, pub trouble: str = "" }
+
+@derive(std.Eq)
+pub struct Brief {
+    /// All of it in a few words, and in a few more.
+    pub head: str = ""
+    pub line: str = ""
+    pub asks: Vec<Petition> = Vec.new()
+    pub news: Vec<Note> = Vec.new()
+    pub work: Vec<Note> = Vec.new()
+    pub next: Vec<Coming> = Vec.new()
+    pub again: Vec<Note> = Vec.new()
+}
+
+/// How far ahead it looks, and how much there is at most to go on with.
+const AHEAD: i64 = 7 * DAY
+const MOST_AGAIN: u64 = 12
+const MOST_NEXT: u64 = 6
+
+pub fn Book.brief(b: Book) -> Brief {
+    let out = Brief {}
+    let (asked, news, work, again): (Vec<At>, Vec<At>, Vec<At>, Vec<At>) = (Vec.new(), Vec.new(), Vec.new(), Vec.new())
+    for s in 0..b.shelves.len() { for i in 0..b.shelves[s].chats.len() {
+        let c = b.shelves[s].chats[i]
+        let at = At { shelf: s, chat: i }
+        match c.doing {
+            .Waiting { .. } => asked.push(at)
+            .Working { .. } => work.push(at)
+            .Idle => if b.shelves[s].news.contains(c.id) { news.push(at) } else if !c.is_scheduled() && (again.len() < MOST_AGAIN || c.at > b.chat(again[again.len() - 1]).at) {
+                // Only the newest are of interest, and there may be thousands of others.
+                again.push(at)
+                b.newest_first(mut again)
+                if again.len() > MOST_AGAIN { again.truncate(MOST_AGAIN) }
+            }
+        }
+    } }
+    // Whoever has waited longest comes first; of everything else what is newest.
+    let since: fn(Chat) -> i64 = { c => match c.doing { .Waiting { since } | .Working { since } => since, .Idle => 0 } }
+    asked.sort_by { (x: At, y: At) -> Ordering => since(b.chat(x)).cmp(since(b.chat(y))) }
+    work.sort_by { (x: At, y: At) -> Ordering => since(b.chat(y)).cmp(since(b.chat(x))) }
+    b.newest_first(mut news)
+    out.asks = [b.petition(at) for at in asked]
+    out.news = [b.told_of(at, true) for at in news]
+    out.work = [b.told_of(at, false) for at in work]
+    out.again = [b.told_of(at, true) for at in again]
+    for s in 0..b.agents() { for j in b.shelves[s].jobs {
+        if j.at == 0 || j.local - b.now > AHEAD || j.local < b.now - 60 { continue }
+        out.next.push(Coming { shelf: s, id: j.id.clone(), name: j.name.clone(), when: day_of(j.local, b.now, true), trouble: j.trouble.clone() })
+    } }
+    let due: fn(Book, Coming) -> i64 = { b, x => if b.shelves[x.shelf].jobs.find_index(|j| j.id == x.id) is .Some(i) { b.shelves[x.shelf].jobs[i].local } else { 0 } }
+    out.next.sort_by { (x: Coming, y: Coming) -> Ordering => due(b, x).cmp(due(b, y)) }
+    if out.next.len() > MOST_NEXT { out.next.truncate(MOST_NEXT) }
+    b.sum_up(mut out)
+    out
+}
+
+/// What a chat may be gone to for.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Cause { Asks, News, Work }
+
+/// The chat to go to for one of `causes`: the one after `from`, or the first of them when that is none of these.
+pub fn Book.next_for(b: Book, causes: Vec<Cause>, from: Option<At>) -> Option<At> {
+    let x = b.brief()
+    let all: Vec<Who> = Vec.new()
+    for c in causes {
+        if c is .Asks { for p in x.asks { all.push(p.note.who.clone()) } } else { for n in if c is .News { x.news.clone() } else { x.work.clone() } { all.push(n.who.clone()) } }
+    }
+    if all.len() == 0 { return .None }
+    let here: Option<u64> = if from is .Some(at) { all.find_index(|w| w == b.who(at)) } else { .None }
+    b.at(all[if here is .Some(i) { (i + 1) % all.len() } else { 0 }])
+}
+
+/// The chat at `at`. With `said` it tells how the last answer begins, and otherwise what is being done.
+priv fn Book.told_of(b: Book, at: At, said: bool) -> Note {
+    let c = b.chat(at)
+    let is_group = b.shelves[at.shelf].is_groups()
+    let shelf: Option<u64> = if is_group { .None } else { .Some(at.shelf) }
+    let doing = ""
+    // In a group it is somebody in particular who is at it.
+    for x in c.seats { if x.stance is .Working | .Asking && x.here {
+        shelf = b.shelf(x.agent)
+        doing = "${short_name(x.title)} ${if x.tool.len() > 0 { "uses ${x.tool.lower()}" } else { "is speaking" }}"
+    } }
+    let (step, about) = ("", "")
+    if !said && b.shelves[at.shelf].glimpses.find_index(|g| g.chat == c.id) is .Some(i) {
+        let g = b.shelves[at.shelf].glimpses[i]
+        doing = last_words(g.words, MOST_TOLD)
+        step = g.step.clone()
+        about = g.about.clone()
+    }
+    let time = match c.doing { .Working { since } | .Waiting { since } => if since > 0 { ticking(b.real_now(c) - since) } else { "" }, .Idle => day_of(c.local, b.now, false) }
+    Note { who: b.who(at), shelf, title: c.title.clone(), text: if said { bare(c.reply) } else { doing }, step, about, time, is_group }
+}
+
+priv fn Book.petition(b: Book, at: At) -> Petition {
+    let n = b.told_of(at, false)
+    let q = b.shelves[at.shelf].want(b.chat(at).id)
+    // Who of a group asks is said with the question.
+    let name = if n.is_group && q is .Some(x) && b.chat(at).seats.find_index(|s| s.id == x.by) is .Some(i) { short_name(b.chat(at).seats[i].title) } else if n.shelf is .Some(s) { short_name(b.shelves[s].agent.title) } else { "Somebody" }
+    Petition { note: n, name, q }
+}
+
+/// `Forge`, `Forge and Scribe`, or how many they are.
+priv fn all_named(names: Vec<str>) -> str {
+    let once: Vec<str> = Vec.new()
+    for n in names { if !once.contains(n) { once.push(n.clone()) } }
+    if once.len() > 3 { "${once.len()} of them" } else { named_together(once) }
+}
+
+/// `Forge needs you`, or `Forge and Scribe need you`.
+priv fn they_are(names: Vec<str>, one: str, many: str) -> str { "${all_named(names)} ${if names.any(|n| n != names[0]) { many } else { one }}" }
+
+/// Says all of it in one line, and what that leaves out in a second one.
+priv fn Book.sum_up(b: Book, mut x: Brief) {
+    let agents = b.agents()
+    if !b.shelves.any(|a| a.read && !a.is_groups()) {
+        let down = b.shelves.find_index(|a| a.reach is .Down { .. } && !a.is_groups())
+        x.head = if down.is_some() { "Hermes is not there" } else { "" }
+        x.line = if down is .Some(i) { b.shelves[i].why.clone() } else { "Connecting…" }
+        return
+    }
+    let rest: Vec<str> = Vec.new()
+    let askers = [p.name.clone() for p in x.asks]
+    let workers = [if n.shelf is .Some(i) { short_name(b.shelves[i].agent.title) } else { n.title.clone() } for n in x.work]
+    let answers = if x.news.len() == 1 { "1 new answer" } else { "${x.news.len()} new answers" }
+    if askers.len() > 0 {
+        x.head = they_are(askers, "needs you", "need you")
+        if x.news.len() > 0 { rest.push(answers) }
+        if workers.len() > 0 { rest.push(they_are(workers, "is at work", "are at work")) }
+    } else if x.news.len() > 0 {
+        x.head = answers
+        if workers.len() > 0 { rest.push(they_are(workers, "is at work", "are at work")) }
+    } else if workers.len() > 0 { x.head = they_are(workers, "is at work", "are at work") } else { x.head = "Nobody needs you" }
+    let gone = [short_name(b.shelves[i].agent.title) for i in 0..agents if b.shelves[i].is_away() || !b.shelves[i].read && b.shelves[i].reach is .Down { .. }]
+    if gone.len() > 0 { rest.push(they_are(gone, "is not connected", "are not connected")) }
+    if rest.len() == 0 && askers.len() + x.news.len() > 0 { rest.push("all else is quiet") }
+    if rest.len() == 0 {
+        if x.next.len() > 0 { rest.push("next is ${x.next[0].name}, ${x.next[0].when}") } else if x.again.len() > 0 { rest.push("nothing since ${x.again[0].time}") } else { rest.push("nothing was asked of them yet") }
+    }
+    x.line = std.text.join(rest, ", and ")
+}
+
+/// The first `lines` lines of a text, but no more than `most` letters.
+pub fn curtailed(text: str, lines: u64, most: u64) -> str {
+    let all = [l.clone() for l in text.trim().split("\n")]
+    let some = std.text.join([all[i].clone() for i in 0..std.num.min(all.len(), lines)], "\n")
+    if some.len() > most { "${some[0..some.floor_char_boundary(most)]}…" } else if all.len() > lines { "$some\n…" } else { some }
+}

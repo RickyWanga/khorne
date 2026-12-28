@@ -237,8 +237,18 @@ center-new-windows=true
         raise SystemExit(f"  NO  there is no {name}, but {' '.join(sorted(self.told().get('at', {})))}")
 
     def press(self, name, times=1, button=0x110):
-        at = self.place(name)
+        at, before = self.place(name), self.told().get("deeds")
         self.click(*at, times, button)
+        # A dozen windows at once can keep the graphics card so busy that a click is lost before khorne gets it. A person would
+        # press again. One that has arrived is never repeated, whatever came of it. Of fields khorne hears nothing until one types.
+        if name.startswith(("field:", "finder", "secret", "writer", "sieve", "search", "rummage", "table:", "plot")):
+            return
+        end = time.time() + 0.5
+        while (now := self.told().get("deeds")) == before and time.time() < end:
+            time.sleep(0.03)
+        if now is not None and now == before and self.told()["at"].get(name):
+            print(f"      the click on {name[:40]} did not arrive, once more")
+            self.click(*self.place(name), times, button)
         if name.startswith(("yes:", "no:")) and "/" in name:
             # A card is gone once it is answered. While it moves it does not count, and a person would press again.
             time.sleep(0.8)
@@ -283,12 +293,14 @@ center-new-windows=true
         time.sleep(0.2)
 
     def swipe(self, points, seconds=0.25):
-        """Two fingers on a touchpad: `points` in all, downwards, and then they are lifted at full speed."""
-        n = max(int(seconds * 90), 2)
+        """Two fingers on a touchpad: `points` in all, downwards, and then they are lifted at full speed. Gives back how long that
+        took: a busy computer has slow fingers."""
+        n, began = max(int(seconds * 90), 2), time.time()
         for i in range(n):
             self.tell("NotifyPointerAxis", "(ddu)", 0.0, points / n, 4)
             time.sleep(seconds / n)
         self.tell("NotifyPointerAxis", "(ddu)", 0.0, 0.0, 4 | 1)
+        return time.time() - began
 
     def hold(self, *names):
         for n in names:
