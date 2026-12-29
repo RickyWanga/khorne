@@ -200,7 +200,7 @@ design/  the mockups all of this follows, for a browser
 film/    a film about it, with a voice and music, which is a program as well
 site/    its website, https://khorne.rickywanga.com
 tools/   building, and trying it out
-telemetry/   would count how often khorne was installed; not in use
+telemetry/   counts how often khorne was installed
 ```
 
 Blood's `ui` is fetched into `pkg/` by `tools/vendor-ui.sh`, with a patch: GNOME gives Wayland windows no frame, `ui` had

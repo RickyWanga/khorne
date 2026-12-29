@@ -157,3 +157,8 @@ for (const box of $$('.code')) {
   });
   box.append(button);
 }
+
+// How often it is fetched from here. The link does not wait for that.
+document.addEventListener('click', e => {
+  if (e.target.closest?.('a[href$=".AppImage"]')) window.umami?.track('download')?.catch?.(() => {})
+})
