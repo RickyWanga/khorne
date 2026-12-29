@@ -242,6 +242,12 @@ They are engravings by Hendrick Goltzius: *The Roman Heroes*, Haarlem, 1586. The
 pictures of them to everybody. Horatius Cocles held a bridge alone, Mucius Scaevola put his hand into the fire, Marcus
 Curtius rode into the abyss, and Publius Horatius won a fight of one against three. They do well with cron jobs.
 
+## No gods, only progress
+
+<img src="assets/seal.webp" width="280" alt="khorne’s seal: a young man with long dark hair and one tear of blood. Around him stands: No gods, only progress.">
+
+This is khorne’s seal. [`design/seal/`](design/seal) has it as a drawing, and what makes it.
+
 khorne was built using [R3 Code](https://github.com/RickyWanga/r3code-releases).
 
 khorne is under the [MIT license](LICENSE). What comes from others is in [NOTICES.md](NOTICES.md). It is an independent

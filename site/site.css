@@ -194,7 +194,8 @@ kbd{font-size:.84em;font-weight:550;border:1px solid #6b3a43;padding:2px 7px;col
 #arch:not(:checked)~.code:nth-of-type(1),#fedora:not(:checked)~.code:nth-of-type(2),#ubuntu:not(:checked)~.code:nth-of-type(3){display:none}
 
 /* ---------------------------------------------------------------- the end */
-footer{padding:34px var(--side) 40px;font-size:15px;line-height:1.6;color:var(--dust);display:grid;grid-template-columns:minmax(0,46em) auto;justify-content:space-between;gap:14px 50px}
+footer{padding:clamp(40px,5vw,72px) var(--side);font-size:15px;line-height:1.6;color:var(--dust);text-align:center} footer p{max-width:52em;margin:12px auto 0;text-wrap:balance}
+.seal{display:block;width:clamp(240px,30vw,420px);height:auto;margin:0 auto 34px}
 
 @media (min-width:1101px){
   /* The forearm and the sword, over the poster beside it. */
@@ -232,7 +233,6 @@ footer{padding:34px var(--side) 40px;font-size:15px;line-height:1.6;color:var(--
   .measure{grid-template-columns:minmax(0,1fr)} .measure p{grid-column:1} .measure dl{--thin:1px}
   .get{padding-top:calc(76vw + var(--slope))} .get .fig{--fh:128vw;left:-6vw;top:0;-webkit-mask:linear-gradient(#0000,#000 4%,#000 40%,#0000 62%);mask:linear-gradient(#0000,#000 4%,#000 40%,#0000 62%)}
   .get .how{margin-inline:calc(4px - var(--side));padding-inline:calc(var(--side) - 4px)} .code pre{padding-inline:14px;padding-top:48px} .tabs pre{padding-top:17px;padding-right:80px}
-  footer{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:340px){.since{display:none}}
 @media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}

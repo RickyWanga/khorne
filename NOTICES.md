@@ -9,6 +9,14 @@ whose games Khorne is a name as well. Some of what it contains comes from others
 of [The Metropolitan Museum of Art](https://www.metmuseum.org/art/collection/search/343570), objects 343570 to 343573,
 which it has dedicated to the public domain (CC0).
 
+## The seal
+
+The figure in `design/seal/`, `assets/seal.webp` and on the website was made with an image model,
+[WAI-illustrious-SDXL](https://civitai.com/models/827184) v17, and worked over. Its maker allows the pictures it makes to be
+used, and sold as well; the license of the model it is based on (Fair AI Public License 1.0-SD) does not cover them. The
+letters are those of Noto Serif Display, The Noto Project Authors (SIL Open Font License 1.1). The model is not part of this
+repository.
+
 ## Fonts
 
 They are under the SIL Open Font License 1.1, reduced to what is needed, and built into the program.

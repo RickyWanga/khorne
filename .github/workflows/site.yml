@@ -3,7 +3,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: [site/**, assets/champions/**, assets/icon.svg, assets/social.jpg, design/type/**, .github/workflows/site.yml]
+    paths: [site/**, assets/champions/**, assets/icon.svg, assets/social.jpg, assets/seal.webp, design/type/**, .github/workflows/site.yml]
   workflow_dispatch:
 permissions:
   contents: read
