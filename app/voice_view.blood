@@ -34,12 +34,12 @@ fn dictating(mut v: ui.View<Msg>, s: State, width: f32, k: Ink) {
     v.row("ear", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 24.0 }, align: .Center, gap: 12.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
         if writes {
             spinner(mut v, "wait", 13.0, k.glow)
-            label(mut v, "text", "Writing it down…", words(PLAINLY - 0.4, MEDIUM, k.muted))
+            label(mut v, "text", k.say("Writing it down…"), words(PLAINLY - 0.4, MEDIUM, k.muted))
         } else {
             pulse(mut v, "mark", 8.0, k.red)
             v.text("time", s.spoken_for(), v.style(words(TINY, MONO, k.glow)))
             let room = width - 330.0
-            if s.voice.deaf { label(mut v, "deaf", "Nothing comes from the microphone. Is it muted?", words(PLAINLY - 0.4, MEDIUM, k.trouble)) } else if room > 60.0 { wave(mut v, "wave", s, room, 24.0, k.bone, k.faint.with_alpha(0.5)) } else { v.space() }
+            if s.voice.deaf { label(mut v, "deaf", k.say("Nothing comes from the microphone. Is it muted?"), words(PLAINLY - 0.4, MEDIUM, k.trouble)) } else if room > 60.0 { wave(mut v, "wave", s, room, 24.0, k.bone, k.faint.with_alpha(0.5)) } else { v.space() }
         }
         v.space()
         small_button(mut v, "no", .Close, "Never mind", .Silence, k)
@@ -51,7 +51,7 @@ fn dictating(mut v: ui.View<Msg>, s: State, width: f32, k: Ink) {
 fn reading_mark(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     v.row("reads", ui.Box { h: .Fixed { pt: SMALL * 1.45 }, justify: .End, align: .Center, gap: 9.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.on_click(.Silence)
-        v.text("word", "Hush", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY + 0.4, MEDIUM, k.bone) }))
+        v.text("word", k.say("Hush"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY + 0.4, MEDIUM, k.bone) }))
         wave(mut v, "wave", s, std.num.min(46.0, w - 40.0), 16.0, k.red, k.red.with_alpha(0.5))
     }
 }
@@ -76,7 +76,7 @@ fn stage(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.on_click(.BreakIn)
         v.col("in", ui.Box { w: .Fixed { pt: width }, gap: 12.0 }) { mut v =>
             v.row("top", ui.Box { h: .Fixed { pt: head_high(40.0) }, align: .Center, gap: 14.0 }) { mut v =>
-                headline(mut v, "word", word, 40.0, .Hug, ink)
+                headline(mut v, "word", k.say(word), 40.0, .Hug, ink)
                 if since.len() > 0 { v.text("since", since, v.style(words(PLAINLY, MONO, k.glow))) }
                 v.space()
                 small_button(mut v, "end", .Close, "End", .Talk, k)
@@ -87,7 +87,7 @@ fn stage(mut v: ui.View<Msg>, s: State, k: Ink) {
             // What was understood so far, or what can be done.
             let said = s.composing.text.trim()
             let hint = match s.voice.now { .Listening => if s.voice.deaf { "Nothing comes from the microphone. Is it muted?" } else { "Just speak. “Stop” ends it." }, .Reading => "Space: let me say something", _ => "" }
-            label(mut v, "said", if said.len() > 0 { said } else { hint }, words(19.0, FELL, if said.len() > 0 { k.bright } else { k.faint }))
+            label(mut v, "said", if said.len() > 0 { said } else { k.say(hint) }, words(19.0, FELL, if said.len() > 0 { k.bright } else { k.faint }))
         }
         // Who writes all the same begins to write again.
         v.on_input { move e => match e.kind { .Key { key: .Space | .Enter, .. } => .Send(.BreakIn), .Key { key: .Escape, .. } => .Send(.Talk), _ => .Pass } }

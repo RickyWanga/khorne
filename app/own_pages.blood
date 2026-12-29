@@ -19,7 +19,7 @@ fn State.want_thumbs(mut s: State) {
     for f in all {
         let (x, y) = face_at(f)
         s.want_print(Want {
-            name: "$f/thumb", figure: f.clone(), layer: .Lit, left: (x - THUMB_W / 2.0 / THUMB_SCALE).to_u64(), top: (y - THUMB_H * 0.52 / THUMB_SCALE).to_u64()
+            name: "$f/thumb${if s.look.is_bright() { BY_DAY } else { "" }}", figure: f.clone(), layer: s.look.layer(), left: (x - THUMB_W / 2.0 / THUMB_SCALE).to_u64(), top: (y - THUMB_H * 0.52 / THUMB_SCALE).to_u64()
             wide: (THUMB_W / THUMB_SCALE).to_u64(), tall: (THUMB_H / THUMB_SCALE).to_u64(), w: (THUMB_W * s.dots).round().to_u64(), h: (THUMB_H * s.dots).round().to_u64()
         })
     }
@@ -42,18 +42,49 @@ fn own_page(mut v: ui.View<Msg>, s: State, part: hermes.Part, w: f32, k: Ink) {
     }
 }
 
-priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
-    part(mut v, "looks", "How it looks", "", k)
-    v.row("cards", ui.Box { gap: 16.0, pad: side(0.0, 14.0, 0.0, 30.0) }) { mut v =>
-        look_card(mut v, s, "quiet", "Quiet", "What there is to do comes first", .Quiet, k)
-        look_card(mut v, s, "loud", "Loud", "Posters. The state takes the whole plate", .Loud, k)
+priv fn brightness(mut v: ui.View<Msg>, s: State, k: Ink) {
+    part(mut v, "light", "How bright", if !s.shines_along { "" } else if s.daylight { "The computer is light now" } else { "The computer is dark now" }, k)
+    v.row("shine", ui.Box { h: .Fixed { pt: 64.0 }, align: .Center, gap: 8.0, pad: side(0.0, 0.0, 0.0, 12.0) }) { mut v =>
+        act(mut v, "dark", "Dark", !s.shines_along && !s.bright, .Shine { as_it_is: false, light: false }, k)
+        act(mut v, "light", "Light", !s.shines_along && s.bright, .Shine { as_it_is: false, light: true }, k)
+        act(mut v, "along", "Like the computer", s.shines_along, .Shine { as_it_is: true, light: false }, k)
     }
+}
+
+priv fn largeness(mut v: ui.View<Msg>, s: State, k: Ink) {
     part(mut v, "size", "How large", "Ctrl + and Ctrl −", k)
     v.row("zoom", ui.Box { h: .Fixed { pt: 64.0 }, align: .Center, gap: 8.0, pad: side(0.0, 0.0, 0.0, 12.0) }) { mut v =>
         act(mut v, "less", "Smaller", false, .Zoom { up: false }, k)
         v.text_box("now", "${s.zoom} %", .Fixed { pt: 66.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { text_align: .Some(.Center), ..words(PLAINLY, STRONG, k.bright) }))
         act(mut v, "more", "Larger", false, .Zoom { up: true }, k)
     }
+}
+
+priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    part(mut v, "looks", "How it looks", "", k)
+    v.row("cards", ui.Box { gap: 16.0, pad: side(0.0, 14.0, 0.0, 30.0) }) { mut v =>
+        look_card(mut v, s, "quiet", "Quiet", "What there is to do comes first", look_of(false, s.look.is_bright()), k)
+        look_card(mut v, s, "loud", "Loud", "Posters. The state takes the whole plate", look_of(true, s.look.is_bright()), k)
+    }
+    // Next to each other where there is room for both.
+    if w > 660.0 { v.row("both", ui.Box { gap: 34.0 }) { mut v =>
+        v.col("bright", ui.Box {}) { mut v => brightness(mut v, s, k) }
+        v.col("large", ui.Box { w: .Fixed { pt: w * 0.42 } }) { mut v => largeness(mut v, s, k) }
+    } } else { v.col("both", ui.Box {}) { mut v =>
+        v.col("bright", ui.Box {}) { mut v => brightness(mut v, s, k) }
+        v.col("large", ui.Box {}) { mut v => largeness(mut v, s, k) }
+    } }
+    part(mut v, "language", "In which language", if s.speaks is "" | "like" { "It is the one of your computer" } else { "" }, k)
+    let all: Vec<(str, str)> = [("like", k.say("Like the computer"))]
+    for (_, code, name) in hermes.LANGUAGES { all.push((code.clone(), name.clone())) }
+    let widths = [v.measure_text(x.1, font(PLAINLY - 0.4, MEDIUM)) + 28.0 for x in all]
+    v.col("languages", ui.Box { pad: side(0.0, 14.0, 0.0, 26.0) }) { mut v => flowing(mut v, "all", widths, w, 30.0) { mut v, i =>
+        let on = if all[i].0 == "like" { s.speaks is "" | "like" } else { s.speaks == all[i].0 }
+        v.row("l-${all[i].0}", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { k.bg }), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.rule }), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
+            v.on_click(.SpeakIn { code: all[i].0.clone() })
+            v.text("text", all[i].1, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
+        }
+    } }
     part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
     for i in 0..s.desk.book.agents() {
         let a = s.desk.book.shelves[i].agent
@@ -92,12 +123,12 @@ priv fn app_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     if s.ping_to.len() > 0 || hermes.PING_URL.len() > 0 {
         part(mut v, "count", "Counting installations", "", k)
         v.row("ping", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 10.0, 0.0, 26.0) }) { mut v =>
-            v.text_box("text", if s.ping_to.len() > 0 { "$COUNTED Turned off, nothing is sent." } else { "Off: nothing is sent from here." }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+            v.text_box("text", if s.ping_to.len() > 0 { hermes.in_a_row([k.say(COUNTED), k.say("Turned off, nothing is sent.")]) } else { k.say("Off: nothing is sent from here.") }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
             if s.ping_to.len() > 0 { switch_(mut v, "count", "count", s.ping, .Count { on: !s.ping }, k) }
         }
     }
     part(mut v, "about", "Where it comes from", "", k)
-    v.text_box("text", "khorne is free software under the MIT license, written in Blood. It is an independent project, and not made by the makers of Hermes.", .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 14.0), ..words(PLAINLY, PLAIN, k.muted) }))
+    v.text_box("text", k.say("khorne is free software under the MIT license, written in Blood. It is an independent project, and not made by the makers of Hermes."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 14.0), ..words(PLAINLY, PLAIN, k.muted) }))
     v.row("links", ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0 }) { mut v =>
         for (key, name, link) in [("site", "Website", "https://khorne.rickywanga.com"), ("source", "Source", "https://github.com/RickyWanga/khorne"), ("news", "What is new in each version", "https://github.com/RickyWanga/khorne/blob/main/NEWS.md")] { act(mut v, key, name, false, .Follow { link: link.clone() }, k) }
     }
@@ -106,7 +137,7 @@ priv fn app_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
 // All keys
 
 /// Where there are fewer, the last are empty.
-const KEYS: [(str, [(str, str); 12]); 3] = [
+const KEYS: [(str, [(str, str); 14]); 3] = [
     ("Go somewhere", [
         ("Ctrl K", "Find a chat, a message, a command")
         ("Ctrl F", "Find in the list of chats")
@@ -119,17 +150,21 @@ const KEYS: [(str, [(str, str); 12]); 3] = [
         ("Ctrl L", "The library of what they made")
         ("Ctrl B", "Hide or show the list of chats")
         ("Ctrl E", "Changes, files and a terminal")
+        ("Ctrl H", "Helpers, and commands in the background")
+        ("Ctrl P", "Projects, to look at one of them only")
         ("Ctrl ,", "Settings of your agents, and of khorne")
     ])
     ("Write or speak", [
         ("Ctrl N", "New chat")
         ("Enter", "Send, Shift Enter begins a new line")
+        ("↑", "What you said before")
         ("/", "Commands and skills")
         ("@", "Name a file, or somebody in a group")
         ("Ctrl V", "Paste text or a picture")
         ("Ctrl T", "Speak, or hold it while you do")
         ("Ctrl Shift T", "Talk, and nobody has to type")
         ("Ctrl M", "Choose another model")
+        ("Ctrl O", "Work in another folder")
         ("Ctrl Z", "Undo, Ctrl Shift Z does it again")
         ("Ctrl A", "Select all of it")
         ("Esc", "Stop the agent, or leave what is open")
@@ -137,6 +172,7 @@ const KEYS: [(str, [(str, str); 12]); 3] = [
     ])
     ("Everything else", [
         ("Ctrl C", "Copy what is selected")
+        ("Ctrl S", "Save this chat as a file")
         ("Two clicks", "Select a word, three a paragraph")
         ("Right click", "What can be done with a chat")
         ("Drop files", "They go with the message")
@@ -147,7 +183,7 @@ const KEYS: [(str, [(str, str); 12]); 3] = [
         ("Hold Ctrl", "See which number an agent has")
         ("F1", "This sheet")
         ("Ctrl Q", "Quit")
-        ("", "")
+        ("", ""), ("", "")
     ])
 ]
 
@@ -161,15 +197,15 @@ priv fn keys_page(mut v: ui.View<Msg>, w: f32, k: Ink) {
                 for g in 0..KEYS.len() {
                     if g % columns != c { continue }
                     let (name, keys) = KEYS[g]
-                    v.text("g$g", name, v.style(ui.Style { pad: side(0.0, if g >= columns { 26.0 } else { 0.0 }, 0.0, 9.0), ..words(SMALL, STRONG, k.muted) }))
+                    v.text("g$g", k.say(name), v.style(ui.Style { pad: side(0.0, if g >= columns { 26.0 } else { 0.0 }, 0.0, 9.0), ..words(SMALL, STRONG, k.muted) }))
                     for i in 0..keys.len() {
                         let (key, what) = keys[i]
                         if key.len() == 0 { continue }
                         v.col("g$g/$i", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
                             hair(mut v, "line", k.line)
                             v.row("row", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-                                v.text_box("key", key, .Fixed { pt: 88.0 }, .Fixed { pt: 18.0 }, v.style(words(TINY, MONO, k.bone)))
-                                label(mut v, "what", what, words(PLAINLY - 0.4, PLAIN, k.muted))
+                                v.text_box("key", k.say(key), .Fixed { pt: 88.0 }, .Fixed { pt: 18.0 }, v.style(words(TINY, MONO, k.bone)))
+                                label(mut v, "what", k.say(what), words(PLAINLY - 0.4, PLAIN, k.muted))
                             }
                         }
                     }
@@ -195,7 +231,7 @@ fn questions(mut v: ui.View<Msg>, s: State, k: Ink) {
 priv fn inquiry(mut v: ui.View<Msg>, s: State, key: str, text: str, yes: (str, Msg), no: (str, Msg), k: Ink) {
     v.col(key, ui.Box { h: .Fill, align: .Center, pad: side(12.0, s.cut().bar + 12.0, 12.0, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.row("box", ui.Box { w: .Fixed { pt: std.num.min(700.0, s.inner() - 24.0) }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(18.0, 13.0, 14.0, 13.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true }) }) { mut v =>
-            v.text_box("text", text, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.text)))
+            v.text_box("text", k.say(text), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.text)))
             act(mut v, "yes", yes.0, true, yes.1.clone(), k)
             act(mut v, "no", no.0, false, no.1.clone(), k)
         }
@@ -209,11 +245,11 @@ const WAY: f32 = 260.0
 priv fn heir(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
     let .Some(h) = s.succession.next() else { return }
     let x = s.succession
-    let title = match x.step { .Coming => "khorne ${h.version} is on its way", .Ready => "khorne ${h.version} is in its place", _ => "khorne ${h.version} is out" }
+    let title = k.say(match x.step { .Coming => "khorne ${h.version} is on its way", .Ready => "khorne ${h.version} is in its place", _ => "khorne ${h.version} is out" })
     let about = if x.step is .Ready { "It is what opens the next time. What you have written and not sent goes along." } else if s.file.len() > 0 { "You have ${hermes.VERSION}. Your agents and chats are with Hermes, so nothing happens to them." } else { "You have ${hermes.VERSION}, which was built here. Fetch what is new with git, and build it again." }
     v.col("heir", ui.Box { gap: 9.0, pad: side(0.0, 0.0, 0.0, 34.0) }) { mut v =>
         headline(mut v, "title", title, fitting(mut v, title, if k.loud { 56.0 } else { 42.0 }, wide), .Fill, k.bone)
-        v.text_box("about", about, .Fill, .Hug, v.style(words(17.6, FELL, k.muted)))
+        v.text_box("about", k.say(about), .Fill, .Hug, v.style(words(17.6, FELL, k.muted)))
         if h.news.len() > 0 {
             v.col("news", ui.Box { gap: 5.0, pad: side(0.0, 4.0, 0.0, 2.0) }) { mut v => for i in 0..h.news.len() {
                 v.row("n$i", ui.Box { gap: 11.0 }) { mut v =>
@@ -228,7 +264,7 @@ priv fn heir(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
             if x.step is .Coming { v.row("way", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, gap: 14.0, pad: side(0.0, 0.0, 14.0, 0.0) }) { mut v =>
                 let part = v.spring("part", if h.bytes > 0 { std.num.min(x.got.to_f32() / h.bytes.to_f32(), 1.0) } else { 0.0 }, FLIP)
                 v.stack("line", ui.Box { w: .Fixed { pt: WAY }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(k.hover) }) }) { mut v => if part > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, part * WAY, 6.0), fill: k.red }) } }
-                v.text("much", if x.got == 0 { "Asking for it…" } else if x.got >= h.bytes { "Trying whether it runs here…" } else { "${hermes.weight(x.got)} of ${hermes.weight(h.bytes)}" }, v.style(words(PLAINLY, MEDIUM, k.text)))
+                v.text("much", k.say(if x.got == 0 { "Asking for it…" } else if x.got >= h.bytes { "Trying whether it runs here…" } else { "${hermes.weight(x.got)} of ${hermes.weight(h.bytes)}" }), v.style(words(PLAINLY, MEDIUM, k.text)))
             } }
             if x.step is .Ready { act(mut v, "reopen", "Open it now", true, .Reopen, k) }
             if x.step is .Still | .Asking && s.file.len() > 0 && h.file.len() > 0 { act(mut v, "crown", if x.why.len() > 0 { "Try again" } else { "Update" }, true, .Crown, k) }
@@ -244,19 +280,19 @@ priv fn itself(mut v: ui.View<Msg>, s: State, k: Ink) {
     if s.heir_from.len() == 0 && s.file.len() == 0 {
         // Nobody can say whether there is a newer one of what was built from its source.
         part(mut v, "itself", "This one was built here", "", k)
-        v.text_box("built", "Fetch what is new with git, and build it again.", .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 26.0), ..words(PLAINLY, PLAIN, k.muted) }))
+        v.text_box("built", k.say("Fetch what is new with git, and build it again."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 26.0), ..words(PLAINLY, PLAIN, k.muted) }))
         return
     }
     part(mut v, "itself", "How new it is", "", k)
     if s.heir_from.len() > 0 { v.row("ahead", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 12.0, 0.0, 14.0) }) { mut v =>
         let now = match (x.step, x.heir) { (.Asking, _) => "Asking…", (_, .Some(h)) => if x.next().is_some() { "${h.version} is out." } else { "There is no newer one." }, _ => "" }
-        v.text_box("text", "This is ${hermes.VERSION}. $now It asks GitHub for a newer one when it is opened, and once a day after that. Nothing about you is told there.".replace("  ", " "), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+        v.text_box("text", hermes.in_a_row([k.say("This is ${hermes.VERSION}."), k.say(now), k.say("It asks GitHub for a newer one when it is opened, and once a day after that. Nothing about you is told there.")]), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
         act(mut v, "seek", "Look now", false, .SeekHeir { by_hand: true }, k)
         switch_(mut v, "switch", "ahead", s.ahead, .Ahead { on: !s.ahead }, k)
     } }
     if x.next().is_none() { trouble(mut v, x.why, k) }
     if s.file.len() > 0 && s.seated == .Some(false) { v.row("seat", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 4.0, 0.0, 14.0) }) { mut v =>
-        v.text_box("text", "It is not among your programs. It can move to ~/.local/bin, with its icon and an entry in the list of them.", .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+        v.text_box("text", k.say("It is not among your programs. It can move to ~/.local/bin, with its icon and an entry in the list of them."), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
         act(mut v, "yes", "Put it there", false, .Settled { on: true }, k)
     } }
     v.spacer("below", .Fill, .Fixed { pt: 14.0 })
@@ -264,8 +300,8 @@ priv fn itself(mut v: ui.View<Msg>, s: State, k: Ink) {
 
 priv fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {
     v.row(key, ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 12.0 }) { mut v =>
-        if k.loud { headline(mut v, "name", name, 28.0, .Hug, k.bone) } else { v.text("name", name, v.style(words(15.0, STRONG, k.bright))) }
-        if hint.len() > 0 { v.text("hint", hint, v.style(words(16.0, FELL, k.faint))) }
+        if k.loud { headline(mut v, "name", k.say(name), 28.0, .Hug, k.bone) } else { v.text("name", k.say(name), v.style(words(15.0, STRONG, k.bright))) }
+        if hint.len() > 0 { v.text("hint", k.say(hint), v.style(words(16.0, FELL, k.faint))) }
         hair(mut v, "line", k.line)
     }
 }
@@ -273,26 +309,26 @@ priv fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {
 /// A look, with the first three agents as they would stand in it.
 priv fn look_card(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, look: Look, k: Ink) {
     let on = s.look == look
-    let loud = look is .Loud
+    let loud = look.is_loud()
     v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: if on { 2.0 } else { 1.0 } }) }) { mut v =>
         v.on_click(.Dress { look })
-        v.row("stage", ui.Box { h: .Fixed { pt: 108.0 }, style: v.style(ui.Style { bg: .Some(rgb(0x070304)), clip_children: true }), pad: ui.Insets.all(2.0) }) { mut v =>
+        v.row("stage", ui.Box { h: .Fixed { pt: 108.0 }, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }), pad: ui.Insets.all(2.0) }) { mut v =>
             for i in 0..3u64 {
                 let mood: hermes.Mood = [hermes.Mood.Working, .Asking, .Resting][i]
-                let ground = if loud { [rgb(0xda1530), rgb(0xefe4d2), rgb(0x17080c)][i] } else { rgb(0x0a0506) }
+                let ground = if loud { paint_of(mood, look.is_bright()).ground } else { look.ink().bg }
                 v.row("p$i", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ground) }) }) { mut v =>
                     let file = hermes.CHAMPIONS[i].file
                     if loud {
                         v.stack("figure", ui.Box { h: .Fixed { pt: 104.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                            for (name, ink) in [("body", paint_of(mood).body), ("ink", rgb(0x070304))] { if s.print("$file/card/$name") is .Some(p) { v.image_inked(name, ui.Size { w: 123.0, h: 104.0 }, p.id, ui.Inked { ink }) } }
+                            for (name, ink) in [("body", paint_of(mood, look.is_bright()).body), ("ink", k.press)] { if s.print("$file/card/$name") is .Some(p) { v.image_inked(name, ui.Size { w: 123.0, h: 104.0 }, p.id, ui.Inked { ink }) } }
                         }
-                    } else if s.print("$file/thumb") is .Some(p) { v.image_inked("figure", ui.Size { w: 85.0, h: 104.0 }, p.id, ui.Inked { ink: light_of(mood).0 }) }
+                    } else if s.print("$file/thumb${if look.is_bright() { BY_DAY } else { "" }}") is .Some(p) { v.image_inked("figure", ui.Size { w: 85.0, h: 104.0 }, p.id, ui.Inked { ink: light_of(mood, look.is_bright()).0 }) }
                 }
             }
         }
         v.row("words", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 11.0, pad: side(16.0, 0.0, 14.0, 0.0) }) { mut v =>
-            v.text("name", name, v.style(words(PLAINLY + 0.6, STRONG, if on { k.bright } else { k.muted })))
-            label(mut v, "about", about, words(SMALL, PLAIN, k.faint))
+            v.text("name", k.say(name), v.style(words(PLAINLY + 0.6, STRONG, if on { k.bright } else { k.muted })))
+            label(mut v, "about", k.say(about), words(SMALL, PLAIN, k.faint))
             if on { icon(mut v, "on", .Done, 14.0, k.glow) }
         }
     }
@@ -301,8 +337,8 @@ priv fn look_card(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str
 priv fn thumb(mut v: ui.View<Msg>, s: State, i: u64, figure: str, choice: str, k: Ink) {
     let name = s.desk.book.shelves[i].agent.name
     let on = s.figure(i) == figure
-    v.stack("t-$choice", ui.Box { w: .Fixed { pt: THUMB_W + 6.0 }, h: .Fixed { pt: THUMB_H + 6.0 }, pad: ui.Insets.all(3.0), style: v.style(ui.Style { bg: .Some(rgb(0x160a0d)), border: .Some(if on { k.bone } else { ui.Color.clear() }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: 2.0 }) }) { mut v =>
+    v.stack("t-$choice", ui.Box { w: .Fixed { pt: THUMB_W + 6.0 }, h: .Fixed { pt: THUMB_H + 6.0 }, pad: ui.Insets.all(3.0), style: v.style(ui.Style { bg: .Some(k.tile), border: .Some(if on { k.bone } else { ui.Color.clear() }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: 2.0 }) }) { mut v =>
         v.on_click(.Cast { agent: name.clone(), figure: choice.clone() })
-        if s.print("$figure/thumb") is .Some(p) { v.image_inked("figure", ui.Size { w: THUMB_W, h: THUMB_H }, p.id, ui.Inked { ink: light_of(if on { .Asking } else { .Resting }).0 }) }
+        if s.print("$figure/thumb${if s.look.is_bright() { BY_DAY } else { "" }}") is .Some(p) { v.image_inked("figure", ui.Size { w: THUMB_W, h: THUMB_H }, p.id, ui.Inked { ink: light_of(if on { .Asking } else { .Resting }, k.paper).0 }) }
     }
 }

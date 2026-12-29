@@ -2,7 +2,17 @@
 Type=Application
 Name=khorne
 GenericName=Hermes client
+GenericName[de]=Hermes-Client
+GenericName[es]=Cliente de Hermes
+GenericName[fr]=Client Hermes
+GenericName[it]=Client per Hermes
+GenericName[pt]=Cliente do Hermes
 Comment=Work with your Hermes agents
+Comment[de]=Arbeite mit deinen Hermes-Agenten
+Comment[es]=Trabaja con tus agentes de Hermes
+Comment[fr]=Travaille avec tes agents Hermes
+Comment[it]=Lavora con i tuoi agenti Hermes
+Comment[pt]=Trabalhe com os seus agentes do Hermes
 Exec=khorne
 Icon=khorne
 StartupWMClass=khorne

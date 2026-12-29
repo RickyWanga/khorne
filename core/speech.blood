@@ -109,15 +109,19 @@ priv fn is_unfinished(word: str) -> bool {
     false
 }
 
-const UNFINISHED: [str; 44] = [
+const UNFINISHED: [str; 78] = [
     "a", "an", "and", "as", "at", "because", "but", "by", "for", "from", "if", "in", "into", "is", "like", "my", "of", "on", "or", "so", "than", "that", "the", "then", "to", "uh", "um", "with", "your"
     "e", "ma", "perché", "che", "di", "con", "il", "la", "un", "una", "und", "aber", "der", "die", "das"
+    "oder", "weil", "mit", "ein", "eine", "y", "o", "pero", "porque", "que", "de", "el", "los", "las", "por", "para", "et", "mais", "ou", "le", "les", "une", "avec", "pour", "dans"
+    "mas", "com", "os", "as", "um", "uma", "nel", "della", "gli"
 ]
 
 /// Whether somebody wants it to end, and says nothing else.
 pub fn is_farewell(words: str) -> bool {
     let bare_ = std.text.join([w.clone() for w in words.lower().replace(".", " ").replace("!", " ").replace(",", " ").split(" ") if w.len() > 0], " ")
-    bare_ is "stop" | "stop it" | "that's all" | "that is all" | "goodbye" | "bye" | "basta" | "ferma" | "fermati" | "stopp" | "halt"
+    bare_ is "stop" | "stop it" | "that's all" | "that is all" | "goodbye" | "bye" | "basta" | "basta così" | "ferma" | "fermati" | "è tutto" | "ciao" | "arrivederci"
+        || bare_ is "stopp" | "halt" | "das ist alles" | "das war's" | "das war’s" | "tschüss" | "auf wiedersehen" | "ya basta" | "para" | "eso es todo" | "adiós"
+        || bare_ is "arrête" | "arrêtez" | "c'est tout" | "c’est tout" | "au revoir" | "pare" | "chega" | "é tudo" | "tchau" | "adeus"
 }
 
 // What is written down
@@ -175,14 +179,14 @@ pub fn fitted_in(before: str, text: str, after: str) -> str {
 
 /// An answer as one would tell it to somebody: without code, tables and addresses, which are for the eye. The marks of Markdown
 /// are taken out by Hermes.
-pub fn aloud(text: str) -> str {
+pub fn aloud(text: str, l: Language = .English) -> str {
     let out: Vec<str> = Vec.new()
     for p in paragraphs(text) {
-        let words = std.text.join([if w.look.code && w.text.len() > 40 { "" } else if w.text.starts_with("https://") || w.text.starts_with("http://") { "a link" } else { w.text.clone() } for w in p.words], "")
+        let words = std.text.join([if w.look.code && w.text.len() > 40 { "" } else if w.text.starts_with("https://") || w.text.starts_with("http://") { l.say("a link") } else { w.text.clone() } for w in p.words], "")
         let said = match p.kind {
-            .Code => if p.code.trim_view().len() == 0 { "" } else { "Here is some code." }
-            .Table => if p.rows.len() == 0 { "" } else { "Here is a table." }
-            .Picture => "Here is a picture."
+            .Code => if p.code.trim_view().len() == 0 { "" } else { l.say("Here is some code.") }
+            .Table => if p.rows.len() == 0 { "" } else { l.say("Here is a table.") }
+            .Picture => l.say("Here is a picture.")
             _ => without_emoji(words).replace("\n", " ").trim()
         }
         // What is said twice in a row is said once.

@@ -8,31 +8,36 @@ more than one. Every agent is a champion, and you see at a glance who is at work
 *The pictures show made-up agents.*
 
 It is written in [Blood](https://github.com/anomalyco/blood) and draws everything itself on the graphics card. There is
-no browser inside: [it is one file of 9 MB](#get-it). It works with the Hermes that is already on the computer, and shares
+no browser inside: [it is one file of 10 MB](#get-it). It works with the Hermes that is already on the computer, and shares
 its agents, chats, skills and settings with every other way you use them.
 
 ## Next to Hermes Desktop
 
 | | khorne | Hermes Desktop | |
 |---|--:|--:|--:|
-| Everything is on the screen after | 0.5 s | 3.0 s | 6 × |
-| Memory | 82 MB | 715 MB | 9 × |
+| Everything is on the screen after | 0.5 s | 3.1 s | 6 × |
+| Memory | 119 MB | 763 MB | 6 × |
 | Processes | 1 | 13 | |
-| Size on the disk | 21 MB | 337 MB | 16 × |
+| Size on the disk | 22 MB | 337 MB | 15 × |
 
 Both had the same Hermes and the same chats, and a window as large as the screen; the numbers are medians of five starts
 each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Its
-loading screen ends with an animation: whoever has asked their computer for less motion waits 1.6 s instead of 3.0. Memory
-is that of all processes, without what is on the graphics card. [`tools/compare.py`](tools/compare.py) measures all of it
-again on yours.
+loading screen ends with an animation: whoever has asked their computer for less motion waits 1.7 s instead of 3.1. Memory
+is that of all processes, without what is on the graphics card. What they share with other programs, such as its driver, is
+divided among all that use it, so both need less when more is open. [`tools/compare.py`](tools/compare.py) measures all of
+it again on yours.
 
 Hermes Desktop also does more. What khorne lacks is [further down](#what-it-does-not-do-yet).
 
-## Quiet or loud
+## Quiet or loud, by night or by day
 
 These are two looks for the same thing. The quiet one is the default, the loud one is in the settings (`Ctrl ,`):
 
 ![The first page in the loud look: a poster for each agent](assets/loud.webp)
+
+Each can be dark or light, or as the computer is:
+
+![The same two looks in the light: a chat on paper, and the posters in print](assets/light.webp)
 
 Whose champion is whose can be set there as well. An agent with a picture of its own can be engraved after that.
 
@@ -45,6 +50,12 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 - **Agents are places.** Step inside, and the others stay at your side, small. The list belongs to the agent you are
   with, so nothing is mixed up.
 - **What was done stands in the margin**, next to the words it led to. A click shows all of it.
+- **What was done can be undone.** Beside the chat stands what each of your messages has changed in your files. Take
+  it back, all or a single file, and what was said since as well if you like.
+- **Helpers are not out of sight.** When an agent sends some out, or leaves a command running, you see what each is doing at
+  this moment. Look over its shoulder, tell it something, or call it back.
+- **Work has a name.** A project is a folder, or several, with everything that is said there. Look at one, and the first page
+  is about nothing else: its chats, its routines and its folders. A chat begins in the folder you choose.
 - **Several at one table.** In a group your agents talk with you and with each other. Each one reads what the others have
   said, adds what is missing, and is silent when there is nothing to add. Name one with `@`, and only that one answers. Who
   is at work, who is next and who needs you stands above it.
@@ -58,20 +69,24 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   and HTML. It follows along while the file changes. The files of the folder and a terminal are there, too.
 - **Everything by its name.** `Ctrl K` finds chats, agents, things to do, and words in everything that was ever said,
   and goes to that very message.
-- **Chats go on anywhere.** What is said on the phone or in a terminal shows up as it happens.
+- **Chats go on anywhere.** What is said on the phone or in a terminal shows up as it happens. Each can be saved as a page, a
+  text or data, and those that were put away come back.
 - **One place for all settings**, `Ctrl ,`. Those of your agents: skills, plugins, tools, MCP servers and routines; models,
-  accounts and keys; what they may do without asking, what they remember, and how they should be. And those of khorne.
-  Whatever you look for is found there by its name, and a click goes from one agent to the next.
+  accounts and keys, and who goes on when a model cannot be reached; what they may do without asking, what they remember,
+  and how they should be. And those of khorne. Whatever you look for is found there by its name, and a click goes from one
+  agent to the next.
 - **What is secret stays secret.** When an agent needs your password, a key or a code, it asks you, and you give it past the
-  agent: the model does not get to read it, and it is not in the chat.
+  agent: the model does not get to read it, and it is not in the chat. Logins, cards and addresses are filled in on pages of
+  the web the same way.
 - **And what keeps them going.** What each agent has used, day by day, and what that costs. Its log, which can be
   searched, and read even when Hermes does not start; with one click the agent is asked about what broke. Updates of
   Hermes, with what is new in them. And backups, which bring everything back to how it was.
 - **Commands, skills and files** with `/` and `@`, files dropped on the window, pictures from the clipboard, another
   model or a longer think for any chat. While an agent is at work `/steer` tells it something, `/btw` asks something beside
-  the conversation, and `/bg` begins another chat.
-- **Every language.** What an input method puts together, as for Chinese or Japanese, stands in the message while you
-  write it.
+  the conversation, and `/bg` begins another chat. What you send meanwhile waits for its turn, and can be changed until then.
+- **Your language.** The window speaks English, Italian, German, Spanish, French or Portuguese, whichever the computer does.
+  You can write in every other one as well: what an input method puts together, as for Chinese or Japanese, stands in the
+  message while you do.
 
 `F1` shows all keys.
 
@@ -84,6 +99,10 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 ![What an agent has used in thirty days, next to what the others have used](assets/usage.webp)
 
 ![A chat, with the report it led to beside it](assets/chat.webp)
+
+![A project: what is new in it, who is at work, its folders and its routines](assets/project.webp)
+
+![What an agent has changed, with a way back, and the same window in Italian](assets/undo.webp)
 
 ## Get it
 
@@ -131,7 +150,7 @@ tools/release.sh               # makes the one file, in a container
 ### What it uses
 
 These programs are used when they are there, each for one thing: `python3` (searching what was said, and the library), `git`
-(changes), `curl` or `wget` (the next khorne), `pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML),
+(changes), `curl` or `wget` (the next khorne; counting installations takes `curl`), `pdftoppm` (PDF), `rsvg-convert` (SVG), Chromium, Chrome, Brave or Edge (HTML),
 `ffmpeg` (what a film or a sound looks like in the library), `zenity` (choosing files), `wl-paste` (pasting pictures),
 `notify-send` (telling you when an agent is done), `setsid` (backups that go on when the window is closed), `xdg-open`. The
 microphone and the loudspeaker are reached through PipeWire or PulseAudio.
@@ -147,8 +166,10 @@ is, and at no other time.
 khorne asks GitHub whether there is a newer one, when it is opened and once a day after that. There is a switch for it in the
 settings, and `KHORNE_NO_UPDATE=1` does the same.
 
-Installations are not counted. They may be one day: [what would be sent](telemetry/README.md) is written down, and khorne
-would say so before it does.
+Installations are counted: once per version khorne tells its maker the version, "linux", and a random number that it made up for
+itself. It says so on the window before anything is sent. To turn it off, press *Turn it off* there, use the switch in the
+settings, or set `KHORNE_NO_PING=1` or `DO_NOT_TRACK=1`. [What is sent and what is kept](telemetry/README.md) is written down, and
+so is the program that counts.
 
 ## What it does not do yet
 
@@ -156,18 +177,17 @@ Hermes Desktop can do these, and khorne cannot:
 
 - Anything but Linux with Wayland, Hermes on another computer, and screen readers.
 - Setting up Telegram and the like. Chats from there are shown.
-- Beginning a chat in a folder of your choice, and projects.
-- Showing the helpers an agent has sent out, and what runs in the background.
-- Taking back what an agent has changed in your files, and bringing back archived chats.
-- Changing messages that wait for their turn.
-- A model to fall back on, and models of their own for helpers.
+- A model of their own for helpers.
 - A browser in the window, and the screen of an agent.
-- The Kanban board, saved passwords, connected apps, webhooks, and chats from other programs.
-- Two chats side by side, an icon in the tray, a light look, and other languages for the window itself.
+- The Kanban board, connected apps, webhooks, and chats from other programs.
+- Two chats side by side, and an icon in the tray.
+- Arabic, Chinese, Japanese and Russian for the window itself.
 
 And of what it does:
 
 - PDF and HTML are shown as pictures: their text cannot be selected.
+- Files can be taken back only when they are in the folder of the chat, and from the first chat on that began after Hermes was
+  told to keep copies.
 - Displays with fractional scaling were not tried.
 
 ## How it is made
@@ -196,10 +216,25 @@ tools/sandbox.py start         # a Hermes with made-up agents and a made-up mode
 tools/sandbox.py stop
 ```
 
-The robot clicks, types, speaks and scrolls through more than eighty scenes in both looks, and compares what is on the window
-with what should be, in about two minutes. It has such a Hermes of its own, and touches neither yours nor your microphone or
+The robot clicks, types, speaks and scrolls through more than a hundred scenes in both looks, and compares what is on the
+window with what should be, in about three minutes. It has such a Hermes of its own, and touches neither yours nor your microphone or
 loudspeaker: a sandbox has its own `hermes` command, an update of it is made up, and what the two say to each other are
 tones, one for each letter.
+
+### In another language
+
+What khorne says stands in the code in English, where it is said. `core/in_italian.blood` and its like have it in the other
+languages, one line for each sentence, and they are looked up right before somebody gets to read them. So a sentence that
+nobody has translated is still there, in English.
+
+```sh
+tools/words.py                 # says what a language lacks, and what cannot be right
+tools/words.py --fits it       # draws every page in it, and says what does not fit
+build/khorne --demo chat:it --shot chat.png        # a picture of a page
+```
+
+If something sounds wrong in your language, change that line. For a new one, copy one of these files; `core/language.blood` and
+`tools/words.py` name them all.
 
 ## Where the champions come from
 

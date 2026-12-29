@@ -34,10 +34,10 @@ test "a menu stays with its chat when the list moves below it" {
     s.on(.Menu { menu: .Some(Menu { about: .Chat { who: of("a") }, x: 0.0, y: 0.0 }) })
     // Another chat comes first now, and the two have changed places.
     s.now_has([some_chat("c", 300), some_chat("b", 250), some_chat("a", 200)])
-    let archive = s.choices(.Chat { who: of("a") }).find_index(|c| c.text == "Archive") ?? 99
-    s.on(.Chosen { msg: archive })
+    let away = s.choices(.Chat { who: of("a") }).find_index(|c| c.text == "Put it away") ?? 99
+    s.on(.Chosen { msg: away })
     assert s.changes() == [("a", hermes.Change.Archive)]
-    assert s.desk.book.at(of("a")).is_none() && s.desk.book.at(of("b")).is_some() && s.desk.book.at(of("c")).is_some()
+    assert [c.id.clone() for c in s.desk.book.shelves[0].chats if c.archived] == ["a"]
 }
 
 test "leave is only given with a button that has stood still for a moment" {
@@ -224,6 +224,8 @@ priv fn set_up() -> State {
     let s = State { desk: hermes.demo("home") }
     for x in s.desk.book.shelves { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) }
     s.arrange()
+    // What is asked of everybody who comes along is of no interest here.
+    s.quests.clear()
     s
 }
 
@@ -494,13 +496,13 @@ test "what an agent thinks with is chosen for good only where it is set up" {
     s.on(.Setup { part: .Some(.Minds) })
     s.arrange()
     let _ = quests(mut s)
-    s.on(.Deed { deed: .Choose })
-    assert s.palette is .Some(p) && p.models && s.lasting
+    s.on(.Deed { deed: .Choose {} })
+    assert s.palette is .Some(p) && p.what is .Models && s.picks_for == "mind"
     s.on(.Leave)
-    assert !s.lasting
-    s.on(.Deed { deed: .Choose })
+    assert s.picks_for == ""
+    s.on(.Deed { deed: .Choose {} })
     s.on(.Fit { fit: hermes.Fit { model: "made-up-2", provider: "attic" } })
-    assert quests(mut s) == [("default", hermes.Chore.MindSet { provider: "attic", model: "made-up-2" })] && !s.lasting
+    assert quests(mut s) == [("default", hermes.Chore.MindSet { provider: "attic", model: "made-up-2" })] && s.picks_for == ""
     s.on(.Setup { part: .None })
     s.on(.Fit { fit: hermes.Fit { model: "made-up-3", provider: "attic" } })
     assert quests(mut s).len() == 0

@@ -1,0 +1,205 @@
+/// Projects and folders: where an agent works, and what somebody looks at. A project is a name for some folders. While it is looked
+/// at, nothing else is on the window: the first page, the lists and new chats are only about that.
+namespace khorne
+
+/// A project as it is to be, while its page is open. One without an `id` is new.
+@derive(std.Eq)
+pub struct Plan {
+    pub id: str = ""
+    pub name: str = ""
+    pub folders: Vec<str> = Vec.new()
+    pub agents: Vec<str> = Vec.new()
+    pub trouble: str = ""
+}
+
+/// The page of a project, or of a new one that begins with `folder`.
+fn State.plan_of(s: State, project: Option<str>, folder: str) -> Plan {
+    if project is .Some(id) && s.desk.book.project(id) is .Some(p) { return Plan { id: p.id, name: p.name, folders: p.folders, agents: p.agents } }
+    // Whoever has worked there knows it, and otherwise the one that is looked at.
+    let host = s.desk.host()
+    let agents: Vec<str> = Vec.new()
+    if folder.len() > 0 { for h in s.desk.book.haunts(s.home) { if hermes.is_within(h.folder, folder) { for a in h.agents { if !agents.contains(a) { agents.push(a.clone()) } } } } }
+    if agents.len() == 0 && s.desk.book.agents() > 0 { agents.push(s.desk.book.shelves[if host < s.desk.book.agents() { host } else { 0 }].agent.name.clone()) }
+    let name = if folder.len() > 0 { hermes.spoken(hermes.leaf_name(folder)) } else if s.palette is .Some(p) && p.what is .Projects { p.query.trim() } else { "" }
+    Plan { name, folders: if folder.len() > 0 { [folder.clone()] } else { Vec.new() }, agents }
+}
+
+/// Keeps what was changed on the page.
+fn State.keep_plan(mut s: State) {
+    let .Some(p) = s.plan else { return }
+    let name = p.name.trim()
+    let why: str = if name.len() == 0 { "It needs a name." } else if p.folders.len() == 0 { "It needs a folder." } else if p.agents.len() == 0 { "Somebody has to know of it." } else { "" }
+    if why.len() > 0 { return s.plan = .Some(Plan { trouble: why, ..p.clone() }) }
+    if p.id.len() == 0 {
+        s.desk.reform(.Found { name, folders: p.folders.clone(), agents: p.agents.clone() })
+        // It is looked at as soon as it is there.
+        s.expects = p.folders[0].clone()
+    } else if s.desk.book.project(p.id) is .Some(old) {
+        if old.name != name { s.desk.reform(.Call { id: p.id.clone(), name }) }
+        for f in p.folders { if !old.folders.contains(f) { s.desk.reform(.AddFolder { id: p.id.clone(), path: f.clone() }) } }
+        for f in old.folders { if !p.folders.contains(f) { s.desk.reform(.DropFolder { id: p.id.clone(), path: f.clone() }) } }
+        if old.folders.len() > 0 && old.folders[0] != p.folders[0] { s.desk.reform(.BeginIn { id: p.id.clone(), path: p.folders[0].clone() }) }
+        if [a.clone() for a in old.agents if !p.agents.contains(a)].len() > 0 || p.agents.len() != old.agents.len() { s.desk.reform(.Share { id: p.id.clone(), agents: p.agents.clone() }) }
+    }
+    s.plan = .None
+    s.aim = s.rest()
+}
+
+/// Looks at one project only, or at everything again.
+fn State.look_at(mut s: State, project: Option<str>) {
+    s.leave_pages()
+    s.palette = .None
+    s.desk.book.lens = project.clone()
+    let _ = s.shelf.scroll_to(0)
+    // Where there is a first page it says how things are in it.
+    if s.desk.book.agents() > 1 { s.on(.Home) } else if s.is_fresh() { s.desk.begin() }
+    s.aim = .Writer
+}
+
+/// A project that was made here is looked at once Hermes knows of it, and one that is gone is not anymore.
+fn State.keep_in_sight(mut s: State) {
+    if s.expects.len() > 0 && s.desk.book.projects().find(|p| p.folders.contains(s.expects) && !p.put_away) is .Some(p) {
+        s.expects = ""
+        s.look_at(.Some(p.id))
+    }
+    let known = s.desk.book.shelves.any(|x| x.read)
+    if s.desk.book.lens is .Some(id) && known && s.projects_known() && !(s.desk.book.project(id) is .Some(p) && !p.put_away) { s.desk.book.lens = .None }
+}
+
+/// Whether every agent that can be reached has said which projects it knows of.
+priv fn State.projects_known(s: State) -> bool { !s.desk.book.shelves.any(|x| !x.is_groups() && x.reach is .Up && !x.counted_projects) }
+
+/// The project that is looked at.
+fn State.in_sight_of(s: State) -> Option<hermes.Project> { if s.desk.book.lens is .Some(id) { s.desk.book.project(id) } else { .None } }
+
+/// Lists the folders the open chat could work in.
+fn State.seek_a_place(mut s: State) {
+    let host = s.desk.host()
+    if host >= s.desk.book.agents() { return }
+    let agent = s.desk.book.shelves[host].agent.clone()
+    // Which there are may have changed since the last time.
+    s.quests.push(hermes.Quest { agent: agent.name.clone(), home: agent.home.clone(), chore: .Places })
+    s.peek = .None
+    s.palette = .Some(Palette { finds: s.finds_for("", .Places, Vec.new()), what: .Places })
+    s.aim = .Palette
+}
+
+/// A folder was chosen: to work in, or for the project whose page is open.
+fn State.hear_folder(mut s: State, path: str) {
+    if s.plan is .Some(p) {
+        let folders = p.folders.clone()
+        if !folders.contains(path) { folders.push(path.clone()) }
+        s.plan = .Some(Plan { folders, name: if p.name.trim().len() > 0 { p.name.clone() } else { hermes.spoken(hermes.leaf_name(path)) }, trouble: "", ..p.clone() })
+    } else { s.on(.WorkIn { folder: path.clone() }) }
+}
+
+fn plan_field() -> ui.Id { ui.key("root").child("frame").child("window").child("plan").child("card").child("box").child("pages").child("in").child("name").child("field") }
+
+const PLAN: f32 = 720.0
+
+/// The page of a project: what it is called, which folders are in it, and who knows of it.
+fn plan_page(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(p) = s.plan else { return }
+    let wide = std.num.min(PLAN, s.inner() - 80.0)
+    let shut: Msg = .Plan { plan: .None }
+    // What it is called is what it is called until something else is kept.
+    page_over(mut v, s, "plan", if p.id.len() > 0 && s.desk.book.project(p.id) is .Some(old) { old.name } else { k.say("A new project") }, wide, shut.clone(), k) { mut v =>
+        v.col("in", ui.Box { gap: 24.0, pad: side(0.0, 0.0, 6.0, 20.0) }) { mut v =>
+            v.col("name", ui.Box { gap: 7.0 }) { mut v =>
+                v.text("title", k.say("What it is called"), v.style(words(PLAINLY, STRONG, k.text)))
+                let had = p.clone()
+                v.field("field", k.say("The new website"), p.name, ui.FieldSpec {
+                    h: .Fixed { pt: 40.0 }
+                    style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY - 0.4, PLAIN, if p.name.len() > 0 { k.bright } else { k.faint.with_alpha(0.7) }) })
+                }) { move t => .Plan { plan: .Some(Plan { name: t, trouble: "", ..had.clone() }) } }
+                v.on_key(.Escape, ui.Mods {}, shut.clone())
+                v.on_key(.Enter, ui.Mods {}, .KeepPlan)
+            }
+            v.col("folders", ui.Box { gap: 7.0 }) { mut v =>
+                v.text("title", k.say(if p.folders.len() > 1 { "Its folders. New chats begin in the first one" } else { "Its folder" }), v.style(words(PLAINLY, STRONG, k.text)))
+                for i in 0..p.folders.len() {
+                    let path = p.folders[i].clone()
+                    v.row("f$i", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 12.0, pad: side(13.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(k.well) }) }) { mut v =>
+                        icon(mut v, "icon", .Folder, 14.0, k.faint)
+                        label(mut v, "path", home_as_tilde(path, s.home), words(CODE, MONO, k.text))
+                        if i > 0 {
+                            let all: Vec<str> = [path.clone()]
+                            for f in p.folders { if f != path { all.push(f.clone()) } }
+                            word_button(mut v, "first", "Begin here", .Plan { plan: .Some(Plan { folders: all, ..p.clone() }) }, k)
+                        }
+                        plain_button(mut v, "drop", .Close, 11.0, k.faint, .Plan { plan: .Some(Plan { folders: [f.clone() for f in p.folders if f != path], ..p.clone() }) }, k)
+                    }
+                }
+                v.row("more", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center }) { mut v => act(mut v, "add", if p.folders.len() == 0 { "Choose a folder" } else { "Add another folder" }, false, .ChooseFolder { plan: true }, k) }
+                v.text_box("about", k.say("Every chat that works in there belongs to it, those there are already as well."), .Fill, .Hug, v.style(words(16.4, FELL, k.faint)))
+            }
+            if s.desk.book.agents() > 1 { v.col("agents", ui.Box { gap: 11.0 }) { mut v =>
+                v.text("title", k.say("Who knows of it"), v.style(words(PLAINLY, STRONG, k.text)))
+                chairs(mut v, s, wide, p.agents, k, 100.0) { a => .Plan { plan: .Some(Plan { agents: with_or_without(p.agents, a), trouble: "", ..p.clone() }) } }
+            } }
+            v.col("end", ui.Box { gap: 8.0 }) { mut v =>
+                if p.trouble.len() > 0 { v.text_box("trouble", k.say(p.trouble), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.trouble))) }
+                v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, align: .End, gap: 8.0 }) { mut v =>
+                    act(mut v, "keep", if p.id.len() == 0 { "Make it" } else { "Keep it like that" }, true, .KeepPlan, k)
+                    act(mut v, "leave", "Cancel", false, shut.clone(), k)
+                    v.space()
+                    if p.id.len() > 0 && s.desk.book.project(p.id) is .Some(old) {
+                        for (key, word, r) in [("away", if old.put_away { "Bring it back" } else { "Put it away" }, hermes.Reform.PutAway { id: p.id.clone(), on: !old.put_away }), ("forget", "Forget it", hermes.Reform.Forget { id: p.id.clone() })] {
+                            v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(6.0, 0.0, 6.0, 0.0) }) }) { mut v =>
+                                v.on_click(.Reform { what: r.clone() })
+                                v.text("text", k.say(word), v.style(ui.Style { hover_color: .Some(if key == "forget" { k.trouble } else { k.bright }), inherit_hover: true, ..words(14.0, MEDIUM, k.faint) }))
+                            }
+                        }
+                    }
+                }
+                if p.id.len() > 0 { v.text_box("about", k.say("To forget it leaves its folders and its chats as they are."), .Fill, .Hug, v.style(words(16.4, FELL, k.faint))) }
+            }
+        }
+    }
+    v.on_input { move e => if e.kind is .Key { key: .Escape, .. } { .Send(.Plan { plan: .None }) } else { .Pass } }
+}
+
+/// `all` with this one, or without it when it is among them.
+priv fn with_or_without(all: Vec<str>, one: str) -> Vec<str> {
+    let out = [a.clone() for a in all if a != one]
+    if out.len() == all.len() { out.push(one.clone()) }
+    out
+}
+
+/// What is looked at stands in the bar, wherever one is, with the way out of it.
+fn sight_chip(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(p) = s.in_sight_of() else { return }
+    v.row("sight", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.picked) }) }) { mut v =>
+        v.row("name", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(10.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.Projects)
+            icon(mut v, "icon", .Folder, 12.0, k.on_picked)
+            v.text("text", hermes.first_line(p.name, 28), v.style(words(SMALL, STRONG, k.on_picked)))
+        }
+        plain_button(mut v, "out", .Close, 10.0, k.on_picked, .LookAt { project: .None }, Ink { hover: k.bg.with_alpha(0.4), ..k })
+    }
+}
+
+/// How wide that is, with the room before it.
+fn sight_wide(mut v: ui.View<Msg>, s: State) -> f32 { if s.in_sight_of() is .Some(p) { v.measure_text(hermes.first_line(p.name, 28), font(SMALL, STRONG)) + 84.0 } else { 0.0 } }
+
+// A chat as a file
+
+/// Lets somebody say where, and then has it written down.
+fn State.write_down(mut s: State, who: hermes.Who, paper: hermes.Paper, clean: bool) {
+    let at = s.desk.book.at(who) ?? return
+    s.writing = .Some((who.clone(), paper, clean))
+    s.bench.errands.push(.ChoosePath { path: "${s.home}/${file_name(s.desk.book.chat(at).title)}.${match paper { .Page => "html", .Text => "md", .Data => "json" }}" })
+}
+
+/// A title as something a file can be called.
+fn file_name(title: str) -> str {
+    let out = ""
+    for c in hermes.without_emoji(title).chars() { if c is '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' || c < 32 { out.push(" ") } else { std.text.push_char(mut out, c) } }
+    let words = [w.clone() for w in out.split(" ") if w.len() > 0]
+    let name = std.text.join(words, " ")
+    let cut = name[0..name.floor_char_boundary(std.num.min(name.len(), 80))].clone().trim()
+    if cut.len() > 0 { cut } else { "chat" }
+}
+
+/// Where it is to be is known, so Hermes is asked for it.
+fn State.hear_path(mut s: State, path: str) { if std.mem.take(mut s.writing) is .Some((who, paper, clean)) { s.desk.write_down(who, paper, clean, path) } }

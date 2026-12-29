@@ -26,10 +26,11 @@ take() { # NAME SCENE WIDTHxHEIGHT of the window, WIDTH:HEIGHT of the recording,
     magick "$box/$name.png" -quality 86 "$out/$name.webp"
     ls -l "$out/$name.mp4" "$out/$name.webp"
 }
-shot() { # NAME SCENE
-    build/khorne-release --demo "$2" --shot "$box/$1.png" --size 1292x827
+shot() { # NAME SCENE WIDTHxHEIGHT of the window, and of the picture
+    w="${3%x*}" h="${3#*x}"
+    build/khorne-release --demo "$2" --shot "$box/$1.png" --size "$((w + 52))x$((h + 52))"
     # Only the window, without the room for its shadow.
-    magick "$box/$1.png" -crop 2480x1550+52+52 +repage -resize 1860x1162! -quality 84 "$out/$1.webp"
+    magick "$box/$1.png" -crop "$((w * 2))x$((h * 2))+52+52" +repage -resize "$4!" -quality 84 "$out/$1.webp"
     ls -l "$out/$1.webp"
 }
 race() { # NAME
@@ -40,7 +41,7 @@ race() { # NAME
     magick "$box/race-$1.png" -quality 84 "$out/race-$1.webp"
     ls -l "$out/race-$1.mp4" "$out/race-$1.webp"
 }
-for what in ${*:-inside find setup group library voice looks race}; do
+for what in ${*:-inside find setup group library voice project undo looks race}; do
     case "$what" in
     inside) take inside home:loud 1240x775 1860:1162 10.5; take inside home:loud 560x840 small840:1260 10.5 ;;
     find) take find question:loud 860x640 1290:960 3; take find question:loud 560x620 small840:930 3 ;;
@@ -48,7 +49,9 @@ for what in ${*:-inside find setup group library voice looks race}; do
     group) take group group/begins:loud 1240x775 1860:1162 11.3; take group group/begins:loud 560x840 small840:1260 11.3 ;;
     library) take library library:loud 860x640 1290:960 7.2; take library library:loud 560x620 small840:930 1.3 ;;
     voice) take voice chat:loud 860x640 1290:960 3.5; take voice chat:loud 560x620 small840:930 3.5 ;;
-    looks) shot loud home:loud; shot quiet home ;;
+    project) shot project project:light 860x640 1290x960 ;;
+    undo) shot undo undo/ask 860x640 1290x960 ;;
+    looks) shot loud home:loud 1240x775 1860x1162; shot quiet home 1240x775 1860x1162 ;;
     race) race khorne; race hermes ;;
     esac
 done

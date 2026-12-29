@@ -124,6 +124,9 @@
     <li><h3>What it did stands in the margin</h3><p>Every step is next to the words it led to. A click shows all of it.</p></li>
     <li><h3>What it made opens beside the chat</h3><p>Changes line by line, Markdown, code, tables, pictures, PDF and HTML. It follows along while the file changes. The folder and a terminal are there, too.</p></li>
     <li><h3>Chats go on anywhere</h3><p>khorne works with the Hermes that is already on your computer. What you say on the phone or in a terminal shows up here as it happens.</p></li>
+    <li><h3>Helpers are not out of sight</h3><p>When an agent sends some out, you see what each is doing. Look over its shoulder, tell it something, or call it back.</p></li>
+    <li><h3>What waits can still change</h3><p>What you say while an agent is at work waits for its turn. Until then you can put it differently, say it right away, or drop it.</p></li>
+    <li><h3>It speaks your language</h3><p>English, Italian, German, Spanish, French or Portuguese, whichever your computer does.</p></li>
   </ul>
 </section>
 
@@ -191,10 +194,27 @@
   </section>
 </div>
 
+<div class="pair">
+  <section class="project" aria-labelledby="project-title">
+    <h2 id="project-title">Give it a name</h2>
+    <p>A project is a folder, or several, with everything that is said there. Look at one with <kbd>Ctrl</kbd> <kbd>P</kbd>, and the first page is about nothing else: who needs you, what is new, who is at work on it, and what comes next. A chat begins in the folder you choose.</p>
+    <figure class="clip">
+      <div class="frame"><img src="clips/project.webp" width="1290" height="960" loading="lazy" alt="In the light look: the first page of the project “The home server”, with one new answer, what Hermes is doing at this moment, and its two folders."></div>
+    </figure>
+  </section>
+  <section class="undo pale" aria-labelledby="undo-title">
+    <h2 id="undo-title">Take it back</h2>
+    <p>Beside the chat stands what each of your messages has changed in your files. Take it back, all or a single file, and what was said since as well if you like. New files go into the trash, so even that can be taken back.</p>
+    <figure class="clip">
+      <div class="frame"><img src="clips/undo.webp" width="1290" height="960" loading="lazy" alt="khorne asks whether two files are to be taken back, names both, and says that this can be taken back as well."></div>
+    </figure>
+  </section>
+</div>
+
 <section class="looks" aria-labelledby="looks-title">
   <header>
     <h2 id="looks-title">Too loud?</h2>
-    <p>It’s just a look. khorne starts with the quieter one, which says all there is to do in words, and the settings have both.</p>
+    <p>It’s just a look. khorne starts with the quieter one, which says all there is to do in words, and the settings have both. Each can be light, too.</p>
   </header>
   <div class="both">
     <img src="clips/loud.webp" width="1860" height="1162" loading="lazy" alt="The first page in the loud look: a poster for each agent, filled with the color of what it is doing.">
@@ -212,41 +232,41 @@
   <div class="race">
     <h3><b>6×</b> as fast</h3>
     <button class="act no again" type="button" hidden>Open both again</button>
-    <figure data-stop="0.50" data-clip="race-khorne">
+    <figure data-stop="0.52" data-clip="race-khorne">
       <div class="screen"><img src="clips/race-khorne.webp" width="1200" height="750" loading="lazy" alt="khorne, open"></div>
-      <figcaption>khorne <output>0.50</output> s</figcaption>
+      <figcaption>khorne <output>0.52</output> s</figcaption>
     </figure>
-    <figure data-stop="3.04" data-clip="race-hermes">
+    <figure data-stop="3.08" data-clip="race-hermes">
       <div class="screen"><img src="clips/race-hermes.webp" width="1200" height="750" loading="lazy" alt="Hermes Desktop, open"></div>
-      <figcaption>Hermes Desktop <output>3.04</output> s</figcaption>
+      <figcaption>Hermes Desktop <output>3.08</output> s</figcaption>
     </figure>
     <p>One start of each, at its real speed, until everything is on the screen.</p>
   </div>
   <div class="measure">
-    <h3><b>9×</b> less memory</h3>
+    <h3><b>6×</b> less memory</h3>
     <dl>
-      <div class="ours" style="--v:82"><dt>khorne</dt><dd>82 MB</dd></div>
-      <div style="--v:715"><dt>Hermes Desktop</dt><dd>715 MB</dd></div>
+      <div class="ours" style="--v:119"><dt>khorne</dt><dd>119 MB</dd></div>
+      <div style="--v:763"><dt>Hermes Desktop</dt><dd>763 MB</dd></div>
     </dl>
   </div>
   <div class="measure">
-    <h3><b>16×</b> smaller</h3>
+    <h3><b>15×</b> smaller</h3>
     <dl>
-      <div class="ours" style="--v:21.0"><dt>khorne</dt><dd>21 MB</dd></div>
+      <div class="ours" style="--v:22.4"><dt>khorne</dt><dd>22 MB</dd></div>
       <div style="--v:336.9"><dt>Hermes Desktop</dt><dd>337 MB</dd></div>
     </dl>
-    <p>One block is 10 MB. Of khorne’s two, one is the program and one a library for the graphics card; packed into the file you get, they are 9 MB. Both apps need Hermes itself, which is not counted.</p>
+    <p>One block is 10 MB. Of khorne’s two, one is the program and one a library for the graphics card; packed into the file you get, they are 10 MB. Both apps need Hermes itself, which is not counted.</p>
   </div>
   <div class="small">
-    <p>Both had the same Hermes and the same chats, and a window as large as the screen. The numbers are medians of five starts each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Memory is that of all processes, one for khorne and thirteen for Hermes Desktop, without what is on the graphics card.</p>
-    <p>Hermes Desktop’s loading screen ends with an animation. Whoever has asked their computer for less motion waits 1.6 s instead of 3.0. <a href="https://github.com/RickyWanga/khorne/blob/main/tools/compare.py">tools/compare.py</a> measures all of it again on yours.</p>
+    <p>Both had the same Hermes and the same chats, and a window as large as the screen. The numbers are medians of five starts each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Memory is that of all processes, one for khorne and thirteen for Hermes Desktop, without what is on the graphics card. What they share with other programs, such as its driver, is divided among all that use it, so both need less when more is open.</p>
+    <p>Hermes Desktop’s loading screen ends with an animation. Whoever has asked their computer for less motion waits 1.7 s instead of 3.1. <a href="https://github.com/RickyWanga/khorne/blob/main/tools/compare.py">tools/compare.py</a> measures all of it again on yours.</p>
   </div>
   <div class="yet">
     <h3>Hermes Desktop does more</h3>
     <p>khorne does not do these yet:</p>
     <ul>
       <li>macOS and Windows</li><li>Hermes on another computer</li><li>Setting up Telegram and the like</li><li>Screen readers</li>
-      <li>Projects, and chats in a folder of your choice</li><li>Helpers an agent has sent out</li><li>Taking back changes to files</li><li>A browser in the window</li><li>The Kanban board</li><li>Two chats side by side</li>
+      <li>A browser in the window</li><li>The Kanban board</li><li>Two chats side by side</li><li>Arabic, Chinese, Japanese and Russian</li>
     </ul>
     <p>The <a href="https://github.com/RickyWanga/khorne#what-it-does-not-do-yet">readme</a> has a longer list.</p>
   </div>
@@ -258,7 +278,7 @@
   <p class="late">That is what khorne is for.</p>
   <div class="how">
     <h3>Get khorne</h3>
-    <p>It is one file of 9 MB, for Linux with Wayland and a graphics card that knows Vulkan. It needs <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> on the same computer.</p>
+    <p>It is one file of 10 MB, for Linux with Wayland and a graphics card that knows Vulkan. It needs <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> on the same computer.</p>
     <p class="go"><a class="act yes" href="https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage">Download khorne</a> <a class="act no" href="https://github.com/RickyWanga/khorne/releases/latest">What is new in it</a></p>
     <p>Then allow it to run and open it. Or let the terminal do all three:</p>
     <div class="code"><pre tabindex="0">curl -fLO https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage

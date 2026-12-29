@@ -9,7 +9,8 @@
     tools/sandbox.py serve     what `start` runs in the background
 
 It shares nothing with your own Hermes: it has its own HOME and HERMES_HOME, an empty environment
-and a model on this machine that answers from a script (see `reply`). Nothing leaves the computer.
+and a model on this machine that answers from a script (see `reply`). Nothing that is said in it leaves the
+computer: only the lists of skills, plugins and models are read from where Hermes has them (see `GUARD`).
 It hears and speaks as robots do (see `robot_voice.py`): Scribe understands while one speaks, Hermes only for show, and Forge
 once one is done. Only its code is yours, so an update that is asked for in here is made up as well (see `GUARD`). It has a `hermes`
 command of its own, build/sandbox/.local/bin/hermes, which reaches nothing but the sandbox (see `COMMAND`).
@@ -170,28 +171,58 @@ def in_a_group(asked):
     return mine[-1] if mine else None, any(f"@{who}" in line for line in lines if not line.startswith("User (user): ")), who
 
 
+# What it can send somebody else to do: the task, what they do for it, and what they come back with.
+ERRANDS = [("Count the boxes in the cellar", "for box in $(seq 1 12); do echo \"box $box\"; sleep 2; done", "There are **12 boxes**, and one of them is empty."),
+           ("Measure the shelf in the attic", "sleep 1; echo 184 cm", "It is 184 cm wide, and 60 cm deep.")]
+
+
 def reply(messages):
     """What the model says to the last thing it was told: (text, tool calls)."""
     last = messages[-1] if messages else {}
     asked = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "") or ""
     if isinstance(asked, list):
         asked = " ".join(p.get("text", "") for p in asked if isinstance(p, dict))
+    # Hermes calls a picture that was sent by three common words, as in open-food-story.png, and nobody has asked for these.
+    asked = re.sub(r"\S+/cache/documents/\S+", "", asked)
     says = ANSWER
+    # What Hermes says before that to somebody who works by a schedule is not what was asked for.
+    if asked.startswith("[IMPORTANT: You are running as a scheduled"):
+        asked = asked.rpartition("\n\n")[2]
+        if "nothing to tell" in asked:
+            return "[SILENT]", []
     if asked.startswith("[Discussion: "):
         asked, called, who = in_a_group(asked)
         if asked is None:
             return "Those with the photos. They must not get damp." if called else "(pass)", []
         says = SAYS.get(who, ANSWER)
+    # What Hermes says by itself when helpers are back or a command is over.
+    if asked.startswith("[ASYNC DELEGATION"):
+        return "Both are back: there are 12 boxes, and the shelf is long enough for them.", []
+    if asked.startswith("[IMPORTANT: Background process"):
+        return "That is over now.", []
+    for goal, command, result in ERRANDS:
+        if goal in asked and "send" not in asked and not asked.startswith("["):
+            return (result, []) if last.get("role") == "tool" else ("I'll go and look.", [("terminal", {"command": command})])
+    if "send" in asked and last.get("role") != "tool":
+        return "I'll send two for that.", [("delegate_task", {"tasks": [{"goal": goal, "context": "Nobody is at home."} for goal, _, _ in ERRANDS]})]
+    if "watch" in asked and last.get("role") != "tool":
+        return "I'll keep an eye on it.", [("terminal", {"command": "for i in $(seq 1 90); do echo \"$i: all quiet\"; sleep 1; done", "background": True})]
     if "show" in asked:
         if last.get("role") == "tool":
             return "There it is, on the right.", []
         # Hermes may have added something of its own to what was written.
         return "", [("desktop_preview", {"action": "open", "url": asked.split("show ", 1)[-1].split()[0]})]
+    if "mend" in asked:
+        # What is there already is only changed by whoever knows it, so this is a patch.
+        work = BOX / "work" / asked.split(" in ", 1)[-1].split()[0]
+        return ("They are mended, and I have written down how.", []) if last.get("role") == "tool" else ("I'll mend them.", [
+            *[("patch", {"mode": "replace", "path": str(work / name), "old_string": "as it was", "new_string": "as it is now"}) for name in ("notes.txt", "list.txt")], ("write_file", {"path": str(work / "how.md"), "content": "# How\n\nWith a needle.\n"})])
     if "make" in asked:
         return make(asked.split(" in ", 1)[-1].split()[0], sum(m.get("role") == "tool" for m in messages[max(i for i, m in enumerate(messages) if m.get("role") == "user"):]))
     if last.get("role") == "tool":
         return "Done. " + ANSWER, []
-    if "story" in asked:
+    # Hermes may speak of the history of a chat, which is another word.
+    if re.search(r"\bstory\b", asked):
         return STORY, []
     if "everything" in asked:
         return EVERYTHING, []
@@ -302,7 +333,9 @@ for line in sys.stdin:
 # Hermes updates the folder its code is in, and that is yours. So in the gateway of the sandbox the command for that is another one,
 # which only says what an update says, and whoever looks for what is new is told of made-up changes. These are only told of when the
 # command is a made-up one: whoever tries the button has to see them first. The gateway runs this as it starts.
-GUARD = """import importlib.util, os, sys, time
+# It also lets nobody out but to where there are lists to look through. An agent may be told to think with a model that is elsewhere, and
+# what it is asked would go there with all that Hermes tells it about this computer.
+GUARD = """import importlib.util, os, socket, sys, time
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NEW = [("feat(gateway): chats that were begun on the phone show who began them", "somebody"), ("fix(cron): a routine that ran over midnight is not run twice", "somebody else"),
@@ -342,6 +375,23 @@ class Guard:
         return spec
 
 sys.meta_path.insert(0, Guard())
+
+LISTS = ("hermes-assets.nousresearch.com", "browse.sh", "models.dev")
+found, look_up = set(), socket.getaddrinfo
+
+def looked_up(host, *rest, **more):
+    name = (host.decode() if isinstance(host, bytes) else host or "").rstrip(".").lower()
+    if name in LISTS:
+        there = look_up(host, *rest, **more)
+        found.update(x[4][0] for x in there)
+        return there
+    if name in ("", "localhost", "::1", "0.0.0.0", "::") or name.startswith("127.") or name in found:
+        return look_up(host, *rest, **more)
+    with open(HERE / "refused", "a") as f:
+        f.write(name + chr(10))
+    raise socket.gaierror(socket.EAI_NONAME, f"nothing goes from the sandbox to {name}")
+
+socket.getaddrinfo = looked_up
 """
 UPDATER = """import os, signal, sys, time
 from pathlib import Path
@@ -500,7 +550,7 @@ def serve():
             "auxiliary:\n  title_generation:\n    enabled: false\n"
             # What is written in JSON is YAML as well.
             f"stt: {json.dumps(hears[name])}\ntts: {json.dumps(speaks)}\n")
-        (home / ".env").write_text("ELEVENLABS_API_KEY=made-up\n")
+        (home / ".env").write_text(f"ELEVENLABS_API_KEY=made-up\nOPENROUTER_BASE_URL={url}\n")
         picture(home / "assets" / "avatar.png", color)
         (home / "memories").mkdir(exist_ok=True)
         (home / "memories" / "MEMORY.md").write_text("The attic is cold in winter.\n§\nThe build needs --jobs 2 here.")

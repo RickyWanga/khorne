@@ -17,6 +17,8 @@ jobs:
         run: |
           test "v$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' core/heir.blood)" = "$GITHUB_REF_NAME"
           tools/release.sh --news | grep -q '^- '
+      - name: Every language has all that khorne says
+        run: python3 tools/words.py && git diff --exit-code core/forms.blood
       - run: tools/release.sh
       - run: tools/release.sh --try
       - uses: actions/upload-artifact@v7

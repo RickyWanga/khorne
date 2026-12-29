@@ -1,0 +1,163 @@
+/// Files as they were: what an agent changed can be taken back, one message after the other, as long as Hermes keeps copies. Beside
+/// the chat, under “Changes”, stands which files each message has led to.
+namespace khorne
+
+/// What is on its way back: files of a chat as they were in a copy, or all of it with what was said since.
+struct GoesBack {
+    chat: str
+    files: Vec<str>
+    /// Those that are thrown away once the others are as they were, as there was nothing like them before.
+    new: Vec<str> = Vec.new()
+    /// Whether something that was taken back comes back.
+    again: bool = false
+    /// The message that is there to be said better after that.
+    text: str = ""
+    /// Until when it is waited for.
+    until: i64
+}
+
+/// What was taken back last, and the copy in which it is as it was before that.
+struct Took { chat: str, files: Vec<str>, copy: str }
+
+/// How long it is waited for, in seconds: that much, and for each file a little more.
+const LONGEST_WAY_BACK: i64 = 40
+const LONGEST_STEP_BACK: i64 = 2
+
+/// Asks for the copies of the open chat when there may be another one.
+fn State.take_note(mut s: State) {
+    if s.desk.taken.is_some() { s.told_of_taking() }
+    // Hermes was restarted meanwhile, and nobody will say what became of it. The files do.
+    if s.going_back is .Some(g) && s.desk.book.shelves.any(|x| x.is_away() && g.chat.starts_with("${x.agent.name}/")) {
+        s.going_back = .None
+        s.copies_of = ""
+        s.bench.refresh()
+    }
+    let .Some(t) = s.desk.thread else { return }
+    if !s.bench.open || !(s.bench.side is .Changes) || t.chat.len() == 0 || t.agent == hermes.GROUPS { return }
+    let now = "${t.agent}/${t.chat}/${t.touched().len()}/${t.running}"
+    if now == s.copies_of { return }
+    s.copies_of = now
+    s.desk.look_for_copies()
+}
+
+/// Takes them back. What was new is thrown away, as there was nothing like it before. With `said` all of it goes back that the agent
+/// has done since, and the message is there to be said better.
+fn State.take_back(mut s: State, copy: str, files: Vec<str>, said: bool) {
+    let .Some(t) = s.desk.thread else { return }
+    if s.is_going_back() { return }
+    let (chat, until) = ("${t.agent}/${t.chat}", s.desk.time + LONGEST_WAY_BACK + LONGEST_STEP_BACK * files.len().to_i64())
+    if said {
+        let turns = t.deeds()
+        let row: u64 = 0
+        let text = ""
+        if turns.find_index(|d| t.copies.before(d) == .Some(copy.clone())) is .Some(i) {
+            text = turns[i].text.clone()
+            row = turns[i].row
+        }
+        s.going_back = .Some(GoesBack { chat, files: Vec.new(), text, until })
+        return s.desk.take_back(copy, Vec.new(), row)
+    }
+    // Whoever takes that back again wants all of them to be there.
+    let again = s.took is .Some(x) && x.chat == chat && x.copy == copy
+    let all = t.touched()
+    let new = [f.clone() for f in files if !again && all.any(|x| x.path == f && x.is_new)]
+    let old = [f.clone() for f in files if !new.contains(f) && t.in_its_folder(f).is_some()]
+    let far = [hermes.leaf_name(f) for f in files if !new.contains(f) && t.in_its_folder(f).is_none()]
+    if far.len() > 0 { s.desk.notice = if far.len() == 1 { "${far[0]} stays as it is: Hermes only keeps copies of what is in the folder of the chat." } else { "${hermes.named_together(far)} stay as they are: Hermes only keeps copies of what is in the folder of the chat." } }
+    if old.len() == 0 { return if new.len() > 0 { s.bench.errands.push(.ThrowAway { paths: new }) } }
+    // Hermes keeps a copy of all of them first. Until it has, nothing is thrown away.
+    s.going_back = .Some(GoesBack { chat, files: files.clone(), new, again, until })
+    s.desk.take_back(copy, old)
+}
+
+/// Whether something is on its way back. Until it is there, nothing else goes.
+fn State.is_going_back(s: State) -> bool { s.going_back is .Some(g) && s.desk.time < g.until }
+
+/// Takes note that these were thrown away.
+fn State.thrown_away(mut s: State, paths: Vec<str>) {
+    s.bench.refresh()
+    s.copies_of = ""
+    s.say_shortly(if paths.len() == 1 { "${hermes.leaf_name(paths[0])} is in the trash" } else { "${paths.len()} new files are in the trash" })
+}
+
+/// Says what came of it.
+priv fn State.told_of_taking(mut s: State) {
+    let .Some(t) = std.mem.take(mut s.desk.taken) else { return }
+    s.copies_of = ""
+    s.bench.refresh()
+    let .Some(g) = std.mem.take(mut s.going_back) else { return }
+    let failed = t.why.len() > 0
+    if t.files.len() > 0 && g.files.len() > 0 && !(g.again && failed) { s.took = if g.again || t.before.len() == 0 { .None } else { .Some(Took { chat: g.chat, files: g.files, copy: t.before }) } }
+    // What was new stays with what could not go back.
+    if failed { return s.desk.notice = if t.files.len() == 0 { "It could not be taken back: ${t.why}" } else { "Could not take back ${hermes.named_together([hermes.leaf_name(f) for f in t.stuck])}: ${t.why}" } }
+    if t.said > 0 && g.text.len() > 0 && s.draft.text.trim().len() == 0 { s.draft.set(g.text) }
+    if t.spared.len() > 0 { s.desk.notice = if t.spared.len() == 1 { "${hermes.leaf_name(t.spared[0])} was left alone: somebody else has changed it since." } else { "${hermes.named_together([hermes.leaf_name(f) for f in t.spared])} were left alone: somebody else has changed them since." } }
+    if g.new.len() > 0 { s.bench.errands.push(.ThrowAway { paths: g.new }) } else { s.say_shortly(if t.files.len() == 1 { "${hermes.leaf_name(t.files[0])} is as it was" } else { "The files are as they were" }) }
+}
+
+/// Has Hermes keep copies for this agent from now on.
+fn State.keep_copies(mut s: State) {
+    let .Some(t) = s.desk.thread else { return }
+    let agent = t.agent.clone()
+    s.chore(agent, .RuleSet { path: "checkpoints.enabled", value: "true" })
+    s.copies_of = ""
+    s.say_shortly("From the next chat on it keeps a copy first")
+}
+
+/// Whether these are all the files that were changed after that copy was made.
+fn State.goes_back_whole(s: State, copy: str, files: Vec<str>) -> bool {
+    let .Some(t) = s.desk.thread else { return true }
+    for d in t.deeds() { if t.copies.before(d) == .Some(copy.clone()) { return d.files.len() == files.len() } }
+    true
+}
+
+/// What stands beside the chat of what the agent changed: each message that led to something, and the files.
+fn State.deed_strips(mut s: State) -> Vec<Strip> {
+    let out: Vec<Strip> = Vec.new()
+    let .Some(t) = s.desk.thread else { return out }
+    let turns = t.deeds()
+    s.wrote = Vec.new()
+    if turns.len() == 0 { return out }
+    // Once the agent has gone on since, there is more to it than that.
+    if t.copies.undone().is_some() && s.took is .Some(x) && x.chat == "${t.agent}/${t.chat}" { out.push(.Undone { copy: x.copy.clone() }) }
+    for n in 0..turns.len() {
+        let copy = t.copies.before(turns[n]) ?? ""
+        out.push(.Turn { n, copy: copy.clone() })
+        for f in turns[n].files {
+            s.wrote.push(f.clone())
+            out.push(.Wrote { n: s.wrote.len() - 1, copy: if turns[n].files.len() > 1 { copy.clone() } else { "" } })
+        }
+    }
+    // This is known only a moment later. Above the files it would push them away from under the pointer.
+    if t.copies is .Off { out.push(.NoCopies) }
+    s.turns_of = turns
+    out
+}
+
+/// A message that has led to changes, and the way back.
+fn turn_strip(mut v: ui.View<Msg>, s: State, n: u64, d: hermes.Deeds, copy: str, k: Ink) {
+    v.row_at("strip", n, ui.Box { h: .Fixed { pt: strip_height(.Turn { n: 0, copy: "" }) }, align: .End, gap: 12.0, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 6.0) }) { mut v =>
+        v.col("words", ui.Box {}) { mut v =>
+            label(mut v, "text", if d.text.len() > 0 { hermes.first_line(hermes.bare(d.text), 120) } else { k.say("By itself") }, words(17.4, FELL, k.muted))
+            label(mut v, "when", "${if d.at > 0 { "${hermes.clock(d.at + s.desk.book.now - s.desk.time)}, " } else { "" }}${k.say(if d.files.len() == 1 { "1 file" } else { "${d.files.len()} files" })}", words(TINY, PLAIN, k.faint))
+        }
+        if copy.len() == 0 || s.desk.thread is .Some(t) && t.running { return }
+        if s.is_going_back() { v.text("wait", k.say("One moment"), v.style(words(SMALL, STRONG, k.faint))) } else { word_button(mut v, "back", "Take it back", .TakeBack { copy: copy.clone(), files: [f.path.clone() for f in d.files], said: false }, k) }
+    }
+}
+
+/// Hermes keeps no copies, so nothing can be taken back.
+fn no_copies_strip(mut v: ui.View<Msg>, n: u64, k: Ink) {
+    v.row_at("strip", n, ui.Box { h: .Fixed { pt: strip_height(.NoCopies) }, align: .Center, gap: 14.0, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v =>
+        v.text_box("text", k.say("Hermes keeps no copy before it changes a file, so nothing of this can be taken back."), .Fill, .Hug, v.style(words(16.4, FELL, k.faint)))
+        act(mut v, "keep", "Keep copies", false, .KeepCopies, k)
+    }
+}
+
+/// Something was taken back, and that can be taken back as well.
+fn undone_strip(mut v: ui.View<Msg>, s: State, n: u64, copy: str, k: Ink) {
+    v.row_at("strip", n, ui.Box { h: .Fixed { pt: strip_height(.Undone { copy: "" }) }, align: .Center, gap: 14.0, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v =>
+        v.text_box("text", k.say("You have taken something back."), .Fill, .Hug, v.style(words(16.4, FELL, k.muted)))
+        if s.is_going_back() { v.text("wait", k.say("One moment"), v.style(words(SMALL, STRONG, k.faint))) } else { word_button(mut v, "again", "As it was before that", .TakeBack { copy: copy.clone(), files: if s.took is .Some(x) { x.files.clone() } else { Vec.new() }, said: false }, k) }
+    }
+}

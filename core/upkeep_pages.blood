@@ -27,9 +27,12 @@ fn Armory.upkeep_line(a: Armory, part: Part) -> str {
             let all: Vec<str> = Vec.new()
             if a.errors > 0 { all.push(counted(a.errors, "error")) }
             if a.warnings > 0 { all.push(counted(a.warnings, "warning")) }
-            "${std.text.join(all, " and ")} within a day"
+            "${std.text.join(all, ", ")} within a day"
         }
-        .Updates => if a.release.version.len() > 0 { "Hermes ${version_in_words(a.release.version)}" } else { "How new Hermes is" }
+        .Updates => {
+            let (v, more) = version_apart(a.release.version)
+            if v.len() == 0 { "How new Hermes is" } else if more == 0 { "Hermes $v" } else { "Hermes $v, and ${counted(more, "change")}" }
+        }
         _ => if a.backups.len() == 0 { "Everything there is, in one file" } else {
             let all: u64 = 0
             for b in a.backups { all += b.bytes }
@@ -98,7 +101,7 @@ fn Armory.usage_rows(a: Armory, w: View_, now: i64) -> Vec<Slat> {
     shared(mut out, "Tools", "How often it has used them", [Lot { key: "tool/${x.0}", title: tool_name(x.0), much: x.1.to_f64() } for x in u.tools])
     shared(mut out, "Skills", "", [Lot { key: "skill/${x.0}", title: x.0.clone(), much: x.1.to_f64() } for x in u.skills])
     if !s.is_empty() {
-        out.push(text_("price", "${if u.kept > 0 { "On top of that ${short_count(u.kept)} tokens were read once more from what is kept of a chat, which is cheaper. " } else { "" }}What it costs is worked out from the prices Hermes knows. Whoever has a subscription pays for that instead."))
+        out.push(text_("price", in_a_row([if u.kept > 0 { "On top of that ${short_count(u.kept)} tokens were read once more from what is kept of a chat, which is cheaper." } else { "" }, "What it costs is worked out from the prices Hermes knows.", "Whoever has a subscription pays for that instead."])))
         out.push(Slat { kind: .Buttons, key: "copy", buttons: [button("Copy the numbers", .Copy { key: "usage", text: u.table() })] })
     }
     out
@@ -223,7 +226,7 @@ priv fn Armory.going(a: Armory, p: Progress) -> Slat {
     let s = Slat { kind: .Going, key: "progress", title: "Hermes is being updated", about: if p.away { "It is not there for a while. Nothing of what you have written is lost." } else { "This takes a few minutes. You can go on until it stops for a moment." }, lines: p.lines.clone() }
     if p.waits {
         s.title = "It waits for its turn"
-        s.about = "${if p.work.len() > 0 { "At work: ${std.text.join([gist(w, 60) for w in p.work], ", ")}." } else { "Somebody is still at work." }}${if p.left > 0 { " It begins in ${if p.left < 100 { counted(p.left, "second") } else { counted((p.left + 30) / 60, "minute") }} at the latest." } else { "" }}"
+        s.about = in_a_row([if p.work.len() > 0 { "At work: ${std.text.join([gist(w, 60) for w in p.work], ", ")}." } else { "Somebody is still at work." }, if p.left > 0 { "It begins in ${if p.left < 100 { counted(p.left, "second") } else { counted((p.left + 30) / 60, "minute") }} at the latest." } else { "" }])
         if p.action.len() > 0 { s.buttons.push(button("Do not wait", .Ask { title: "Do not wait?", text: "Whoever is at work now is interrupted. What was written so far stays.", yes: "Interrupt them", chore: .UpdateNow { action: p.action.clone() } })) }
     }
     if p.can_stop && p.action.len() > 0 { s.buttons.push(button(if p.stopping { "Stopping…" } else { "Stop" }, .Do { chore: .UpdateStop { action: p.action.clone() } })) }

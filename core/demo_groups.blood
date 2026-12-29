@@ -43,7 +43,7 @@ pub fn Desk.demo_groups(mut d: Desk, scene: str) {
     let asks = scene == "group/asks"
     let begins = scene == "group/begins"
     let calm = scene == "group/paused" || scene == "group/table" || begins
-    let seats: Vec<Seat> = if asks { [chair("default", .Done), chair("forge", .Asking, DEMO_NOW - 9), chair("scribe", .Next)] } else if calm { [chair("default", .Done), chair("forge", .Done), chair("scribe", .Done)] } else { [chair("default", .Working, DEMO_NOW - 14, "Web search"), chair("forge", .Next), chair("scribe", .Done)] }
+    let seats: Vec<Seat> = if asks { [chair("default", .Done), chair("forge", .Asking, DEMO_NOW - 9), chair("scribe", .Next)] } else if calm { [chair("default", .Done), chair("forge", .Done), chair("scribe", .Done)] } else { [chair("default", .Working, DEMO_NOW - 14, "Web Search"), chair("forge", .Next), chair("scribe", .Done)] }
     let open = scene.starts_with("group")
     let shelf = Shelf { agent: Agent { name: GROUPS, title: "Groups", home: "" }, reach: .Up, read: true }
     shelf.chats = [made_up_group("moving", "Moving house", if open { 0 } else { 4 }, if open { seats.clone() } else { [chair("default"), chair("forge"), chair("scribe")] }), made_up_group("fair", "The stand at the fair", 26, [chair("forge"), chair("scribe")]), made_up_group("garden", "What the garden needs", 170, [chair("default"), chair("scribe")])]

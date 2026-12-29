@@ -85,6 +85,23 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
                 let said = ran("zenity", ["--file-selection", "--multiple", "--separator=\n", "--title=Files for the message", "--filename=$folder/"], 3600) ?? continue
                 .Chosen { paths: [p.clone() for p in said.split("\n") if p.trim().len() > 0] }
             }
+            .ChooseFolder { folder } => {
+                let said = ran("zenity", ["--file-selection", "--directory", "--title=A folder to work in", "--filename=$folder/"], 3600) ?? continue
+                if said.trim().len() == 0 { continue }
+                .ChosenFolder { path: said.trim() }
+            }
+            .ChoosePath { path } => {
+                let said = ran("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title=Where the chat is to be", "--filename=$path"], 3600) ?? continue
+                if said.trim().len() == 0 { continue }
+                .ChosenPath { path: said.trim() }
+            }
+            .Write { path, text } => if (try std.sys.write_text(path, text)).is_ok() { .Wrote_ { path: path.clone() } } else { .Failed { why: "${leaf_name(path)} could not be written there" } }
+            .ThrowAway { paths } => {
+                let gone: Vec<str> = Vec.new()
+                for p in paths { if ran("gio", ["trash", "--", p.clone()], 10).is_some() { gone.push(p.clone()) } }
+                if gone.len() < paths.len() { .Failed { why: "Not all of it could be put into the trash. It takes “gio” for that." } } else { .ThrownAway { paths: gone } }
+            }
+            .Daylight => .Daylight { light: is_light(ran("dbus-send", ["--session", "--print-reply=literal", "--dest=org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings.Read", "string:org.freedesktop.appearance", "string:color-scheme"], 4) ?? "") }
             .Weigh { paths } => {
                 let there: Vec<str> = Vec.new()
                 for p in paths { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p))).ok() is .Some(s) { there.push(if s.kind is .Dir && !p.ends_with("/") { "$p/" } else { p.clone() }) } }
@@ -143,6 +160,9 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
     }
     if made { let _ = try std.sys.Fs.remove_tree(place.scratch) }
 }
+
+/// What the desktop says of its colors: 1 is dark, 2 is light, and 0 says that it does not matter. Nobody has asked for light then.
+fn is_light(said: str) -> bool { said.trim().ends_with("uint32 2") }
 
 /// When a file was last changed, 0 when it is not there.
 priv fn changed_at(path: str) -> i64 needs { std.sys.Fs } {

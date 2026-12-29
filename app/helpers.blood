@@ -1,0 +1,179 @@
+/// Who does something for the open chat beside the conversation: helpers it has sent for something, and commands that go on in the
+/// background. They stand in a list beside the chat; a helper can be looked over the shoulder, told something, and called back.
+namespace khorne
+
+/// Writes to a helper instead of to the agent.
+fn State.nudge(mut s: State, helper: Option<str>) {
+    s.leave_detour()
+    if helper is .Some(h) { s.set_out(.Nudge { helper: h.clone() }) }
+}
+
+/// What a page is called on which a helper's own conversation stands.
+const OF_HELPER: str = "helper:"
+
+fn State.overhear(mut s: State, helper: Option<str>) {
+    let .Some(h) = helper else {
+        s.desk.overheard = .None
+        return s.bench.close()
+    }
+    s.desk.overhear_helper(h)
+    s.bench.open = true
+    s.bench.side = .Helpers
+    s.show_talk()
+}
+
+/// Puts what is known of that conversation on the page.
+fn State.show_talk(mut s: State) {
+    let .Some((id, items)) = s.desk.overheard else { return }
+    let (goal, text, now) = if s.desk.thread is .Some(t) && t.helpers.find_index(|h| h.id == id) is .Some(i) {
+        let h = t.helpers[i]
+        // What it is at is not written down before it is done.
+        (h.goal.clone(), as_talk(items, h.goal, s.language), if h.end.is_none() && h.about.len() > 0 && !items.any(|x| x is .Tool { about, .. } && about == h.about) { h.about.clone() } else { "" })
+    } else { ("", as_talk(items, "", s.language), "") }
+    s.bench.read_out("$OF_HELPER$id", goal, if now.len() > 0 { "$text\n\n`${hermes.first_line(now, 200)}`  …" } else { text })
+}
+
+/// A conversation as a text that can be read from its beginning to its end.
+fn as_talk(items: Vec<hermes.Item>, goal: str, l: hermes.Language = .English) -> str {
+    let out: Vec<str> = Vec.new()
+    for i in items {
+        match i {
+            // What it was sent for stands above, so only what it was told about that is new.
+            .User { text, .. } => {
+                let told = text.replace("CONTEXT:\n", "").replace("\nTASK:\n", "\n").replace(goal, "").trim()
+                if told.len() > 0 { out.push("> ${std.text.join(told.split("\n"), "\n> ")}") }
+            }
+            .Agent { text, .. } => out.push(text.clone())
+            .Thought { text } => out.push("*${hermes.first_line(text, 300)}*")
+            .Tool { name, about, state, result, .. } => {
+                out.push("`${hermes.step_words(name, about, l)}`${if state is .Failed { "  ${l.say("failed")}" } else if state is .Running { "  …" } else { "" }}")
+                // What came of it is of interest as long as it is short.
+                if result.len() > 0 && result.len() < 700 && result.split("\n").len() < 9 { out.push("```\n$result\n```") }
+            }
+            .Trouble { text, .. } => out.push("**${l.say("It failed")}.** $text")
+            _ => {}
+        }
+    }
+    std.text.join(out, "\n\n")
+}
+
+/// The helpers and the commands of the open chat, those that are at it first.
+fn State.helper_strips(s: State) -> Vec<Strip> {
+    let out: Vec<Strip> = Vec.new()
+    let .Some(t) = s.desk.thread else { return [.Nothing { text: NOBODY_OUT.clone() }] }
+    let (out_, back) = ([n for n in 0..t.helpers.len() if t.helpers[n].end.is_none()], [n for n in 0..t.helpers.len() if t.helpers[n].end.is_some()])
+    let (on, over) = ([n for n in 0..t.processes.len() if t.processes[n].until == 0], [n for n in 0..t.processes.len() if t.processes[n].until > 0])
+    if out_.len() + back.len() + on.len() + over.len() == 0 { return [.Nothing { text: NOBODY_OUT.clone() }] }
+    if out_.len() > 0 {
+        out.push(.Head { text: "Out for something", about: s.language.say("the conversation goes on meanwhile") })
+        for n in out_ { out.push(.Helper { n, out: true }) }
+    }
+    if on.len() > 0 {
+        out.push(.Head { text: "In the background", about: "" })
+        for n in on { out.push(.Process { n, lines: lines_of(t.processes[n]) }) }
+    }
+    if back.len() > 0 {
+        out.push(.Head { text: "Back from it", about: "" })
+        for n in back { out.push(.Helper { n, out: false }) }
+    }
+    if over.len() > 0 {
+        out.push(.Head { text: "Over", about: "" })
+        for n in over { out.push(.Process { n, lines: lines_of(t.processes[n]) }) }
+    }
+    out
+}
+
+const NOBODY_OUT: str = "Nobody is out, and nothing goes on in the background. When the agent sends helpers for something, or leaves a command running, they are here."
+
+/// How many lines of what a command says are shown.
+const MOST_SAID: u64 = 8
+
+priv fn lines_of(p: hermes.Process) -> u64 { if p.says.len() == 0 { 0 } else { std.num.min(p.says.split("\n").len(), MOST_SAID) } }
+
+/// How high these are.
+fn helper_high(out: bool) -> f32 { if out { 138.0 } else { 112.0 } }
+fn process_high(lines: u64) -> f32 { 72.0 + if lines > 0 { lines.to_f32() * 17.0 + 26.0 } else { 0.0 } }
+
+/// A helper: what it was sent for, what it is doing, and what it says.
+fn helper_strip(mut v: ui.View<Msg>, s: State, n: u64, h: hermes.Helper, k: Ink) {
+    let out = h.end.is_none()
+    v.col_at("strip", n, ui.Box { h: .Fixed { pt: helper_high(out) }, gap: 3.0, pad: side(PAGE_EDGE, 9.0, PAGE_EDGE, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), clip_children: true }) }) { mut v =>
+        if h.chat.len() > 0 { v.on_click(.Overhear { helper: .Some(h.id.clone()) }) }
+        v.row("top", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            if out { pulse(mut v, "mark", 7.0, k.red) } else { icon(mut v, "mark", if h.end is .Some(.Done { .. }) { .Done } else { .Close }, 12.0, if h.end is .Some(.Failed { .. }) { k.trouble } else { k.faint }) }
+            label(mut v, "goal", hermes.first_line(h.goal, 160), words(PLAINLY + 0.4, STRONG, k.bright))
+            let time = if out { if h.since > 0 { hermes.ticking(s.desk.time - h.since) } else { "" } } else { hermes.took(h.took) }
+            v.text("time", time, v.style(words(TINY, MONO, if out { k.glow } else { k.faint })))
+        }
+        let (said, color): (str, ui.Color) = match h.end { .Some(.Done { text }) => (hermes.bare(text), k.text), .Some(.Failed { why }) => (why.clone(), k.trouble), .Some(.Stopped) => (k.say("It was called back."), k.faint), .None => (h.words.clone(), k.text) }
+        if out {
+            let doing = k.say(if h.step.len() == 0 { "it has just gone" } else { h.step }).lower()
+            v.row("doing", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                slanted_words(mut v, "step", doing, 17.0, k.muted)
+                label(mut v, "about", h.about, words(TINY, MONO, k.faint))
+            }
+        }
+        v.text_box("said", within_lines(mut v, hermes.first_line(said, 400), font(PLAINLY, PLAIN), s.page_w() - 2.0 * PAGE_EDGE, 2), .Fill, .Fixed { pt: 40.0 }, v.style(words(PLAINLY, PLAIN, color)))
+        v.row("do", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 18.0 }) { mut v =>
+            if h.chat.len() > 0 { word_button(mut v, "look", if out { "Look over its shoulder" } else { "What it did" }, .Overhear { helper: .Some(h.id.clone()) }, k) }
+            if out {
+                word_button(mut v, "tell", "Tell it something", .Nudge { helper: .Some(h.id.clone()) }, k)
+                word_button(mut v, "stop", "Call it back", .Recall { helper: h.id.clone() }, k)
+            } else if h.steps > 0 { v.text("steps", k.say(if h.steps == 1 { "1 step" } else { "${h.steps} steps" }), v.style(words(SMALL, PLAIN, k.faint))) }
+        }
+    }
+}
+
+/// A command in the background, and the end of what it says.
+fn process_strip(mut v: ui.View<Msg>, s: State, n: u64, p: hermes.Process, lines: u64, k: Ink) {
+    let on = p.until == 0
+    v.col_at("strip", n, ui.Box { h: .Fixed { pt: process_high(lines) }, gap: 3.0, pad: side(PAGE_EDGE, 9.0, PAGE_EDGE, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            if on { pulse(mut v, "mark", 7.0, k.red) } else { icon(mut v, "mark", if p.code == 0 { .Done } else { .Close }, 12.0, if p.code != 0 && !p.ended { k.trouble } else { k.faint }) }
+            label(mut v, "command", hermes.first_line(p.command, 200), words(CODE, MONO, k.bright))
+            v.text("time", hermes.ticking((if on { s.desk.time } else { p.until }) - p.since), v.style(words(TINY, MONO, if on { k.glow } else { k.faint })))
+        }
+        v.row("how", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 18.0 }) { mut v =>
+            slanted_words(mut v, "text", k.say(if on { "still running" } else if p.ended { "was ended" } else if p.code == 0 { "went well" } else { "ended with ${p.code}" }), 17.0, if !on && p.code != 0 && !p.ended { k.trouble } else { k.muted })
+            if on { word_button(mut v, "stop", "End it", .Quell { process: p.id.clone() }, k) }
+        }
+        if lines > 0 {
+            let all = p.says.split("\n")
+            v.col("says", ui.Box { pad: side(12.0, 8.0, 12.0, 8.0), style: v.style(ui.Style { bg: .Some(k.well), clip_children: true }) }) { mut v => for i in all.len() - lines..all.len() { v.text_box("l$i", all[i], .Fill, .Fixed { pt: 17.0 }, v.style(words(TINY, MONO, k.muted))) } }
+        }
+    }
+}
+
+/// Who is out for the open chat, in a few words; empty when nobody is.
+fn out_in_words(t: hermes.Thread) -> str {
+    let (h, p) = (t.helpers.count(|x| x.end.is_none()), t.processes.count(|x| x.until == 0))
+    let words: Vec<str> = Vec.new()
+    if h > 0 { words.push("${hermes.helpers_counted(h)} out") }
+    if p > 0 { words.push("${hermes.commands_counted(p)} running") }
+    std.text.join(words, " · ")
+}
+
+/// Says that somebody is still out while the agent itself is at rest: it goes on once they are back.
+fn still_out(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
+    if t.running || t.questions.len() > 0 || !t.helpers.any(|h| h.end.is_none()) { return }
+    let out = [h.clone() for h in t.helpers if h.end.is_none()]
+    v.row("out", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(.Side { to: .Helpers })
+        beat(mut v, "beat", k.red)
+        label(mut v, "text", k.say(if out.len() == 1 { "A helper is still out: ${hermes.first_line(out[0].goal, 90)}" } else { "${out.len()} helpers are still out. It goes on when they are back." }), ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(17.0, FELL, k.muted) })
+    }
+}
+
+/// Above what a helper has said: how it is doing, and what can be done about it.
+fn helper_bar(mut v: ui.View<Msg>, s: State, id: str, k: Ink) {
+    let .Some(t) = s.desk.thread else { return }
+    let i = t.helpers.find_index(|h| h.id == id) ?? return
+    let h = t.helpers[i]
+    let out = h.end.is_none()
+    if out { pulse(mut v, "mark", 7.0, k.red) }
+    label(mut v, "doing", if out { "${k.say(if h.step.len() > 0 { h.step } else { "at it" }).lower()}${if h.since > 0 { ", ${hermes.ticking(s.desk.time - h.since)}" } else { "" }}" } else { k.say("It is back.") }, words(17.0, FELL, k.muted))
+    if out {
+        word_button(mut v, "tell", "Tell it something", .Nudge { helper: .Some(id.clone()) }, k)
+        word_button(mut v, "stop", "Call it back", .Recall { helper: id.clone() }, k)
+    }
+}

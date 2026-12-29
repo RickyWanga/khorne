@@ -5,7 +5,7 @@ namespace khorne
 fn inside() -> ui.Id { ui.key("root").child("frame").child("window").child("page").child("cols") }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
-    let k = s.look.ink()
+    let k = Ink { language: s.language, ..s.look.ink() }
     let f = s.frame
     let m = f.margin()
     let round = if m > 0.0 { CORNER } else { 0.0 }
@@ -23,7 +23,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                             rail(mut v, s, k)
                             if !s.is_slim() { shelf(mut v, s, k) }
                             if s.talk() > 0.0 { if s.library.open { library(mut v, s, k) } else if s.setup is .Some(x) && x.agent.len() > 0 { setup(mut v, s, x, k) } else { chat(mut v, s, k) } }
-                            if s.bench.open { bench(mut v, s, s.look.sheet()) }
+                            if s.bench.open { bench(mut v, s, Ink { language: s.language, ..s.look.sheet() }) }
                         }
                     }
                 }
@@ -42,10 +42,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 menu(mut v, s, k)
                 doubt(mut v, s, k)
                 table_page(mut v, s, k)
+                plan_page(mut v, s, k)
                 carried(mut v, s, k)
                 toast(mut v, s, k)
                 // The frame belongs above whatever reaches the edge.
-                if m > 0.0 { v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if f.active { k.rule.with_alpha(if k.loud { 0.5 } else { 0.8 }) } else { k.line }), border_w: 1.0, radius: round }) }) }
+                if m > 0.0 { v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if f.active { k.rule.with_alpha(if k.loud { 0.5 } else { 0.8 }) } else { k.line }), border_w: 1.0, radius: round }) }) } }
             }
             keys(mut v, s)
         }
@@ -67,62 +68,64 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         // The quiet first page says all of it itself.
         let all = if s.at_home() && !k.loud { hermes.Badge {} } else { b.badge() }
         let n = b.agents()
+        let (new, need, at_work, champions) = (k.say("new"), k.say(if all.waiting == 1 { "needs you" } else { "need you" }), k.say("at work"), k.say("champions"))
         let room = s.inner() - (if k.loud { c.rail + 20.0 } else { 94.0 }) - 104.0 - if s.frame.own { 134.0 } else { 0.0 }
-        if all.news > 0 { room -= counted(mut v, all.news, "new") }
-        if all.waiting > 0 { room -= counted(mut v, all.waiting, "need you ") }
-        let next = s.next_in_words()
+        room -= sight_wide(mut v, s)
+        if all.news > 0 { room -= counted(mut v, all.news, new) }
+        if all.waiting > 0 { room -= counted(mut v, all.waiting, need) + 4.0 }
+        let next = k.say(s.next_in_words())
         let told = next.len() > 0 && room > v.measure_text(next, font(SMALL, STRONG)) + 30.0
         if told { room -= v.measure_text(next, font(SMALL, STRONG)) + 30.0 }
-        let light = s.light_of_groups(false, k)
-        let fits = [false, false, false, false, false, false, false]
-        let spare = [v.measure_text("New agent", font(SMALL, PLAIN)) + 42.0, v.measure_text("Find anything", font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, "at work"), counted(mut v, n, "champions"), v.measure_text("Library", font(SMALL, PLAIN)) + 43.0, v.measure_text("Groups", font(SMALL, PLAIN)) + if light.is_some() { 57.0 } else { 43.0 }, v.measure_text("Settings", font(SMALL, PLAIN)) + 43.0]
-        for i in [6u64, 5, 4, 0, 1, 2, 3] {
-            // Beside a chat these are somewhere else, and in the quiet look always.
-            fits[i] = room >= spare[i] && match i { 0 => s.at_home(), 4 | 6 => s.at_home() && k.loud, 5 => s.at_home() && k.loud && b.groups().is_some(), 2 => all.working > 0, 3 => n > 1 && !(s.at_home() && !k.loud), _ => true }
+        // Beside a chat these are somewhere else, and in the quiet look always.
+        let ways = if s.at_home() && k.loud { s.ways(k) } else { Vec.new() }
+        let there: Vec<str> = Vec.new()
+        for i in 0..ways.len() {
+            let x = ways[ways.len() - 1 - i]
+            let wide = v.measure_text(k.say(x.word), font(SMALL, PLAIN)) + if x.light.is_some() { 57.0 } else { 43.0 }
+            if room >= wide {
+                room -= wide
+                there.push(x.key.clone())
+            }
+        }
+        let fits = [false, false, false, false]
+        let spare = [v.measure_text(k.say("New agent"), font(SMALL, PLAIN)) + 42.0, v.measure_text(k.say("Find anything"), font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, at_work), counted(mut v, n, champions)]
+        for i in 0..4u64 {
+            fits[i] = room >= spare[i] && match i { 0 => s.at_home(), 2 => all.working > 0, 3 => n > 1 && !(s.at_home() && !k.loud), _ => true }
             if fits[i] { room -= spare[i] }
         }
+        sight_chip(mut v, s, k)
         v.row("sum", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 17.0, pad: side(if k.loud { 20.0 } else { 14.0 }, 0.0, 0.0, 0.0) }) { mut v =>
-            if fits[3] { count(mut v, "all", n, "champions", k.muted, .Home, k) }
-            if fits[2] { count(mut v, "work", all.working, "at work", k.muted, .NextFor { cause: .Some(.Work) }, k) }
-            if all.news > 0 { count(mut v, "news", all.news, "new", k.glow, .NextFor { cause: .Some(.News) }, k) }
-            if all.waiting > 0 { count(mut v, "ask", all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }, k.bone, .NextFor { cause: .Some(.Asks) }, k) }
+            if fits[3] { count(mut v, "all", n, champions, k.muted, .Home, k) }
+            if fits[2] { count(mut v, "work", all.working, at_work, k.muted, .NextFor { cause: .Some(.Work) }, k) }
+            if all.news > 0 { count(mut v, "news", all.news, new, k.glow, .NextFor { cause: .Some(.News) }, k) }
+            if all.waiting > 0 { count(mut v, "ask", all.waiting, need, k.bone, .NextFor { cause: .Some(.Asks) }, k) }
         }
         v.space()
         let reads = read_in_words(s)
         if reads.len() > 0 { v.row("reads", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 9.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Silence)
             wave(mut v, "wave", s, 34.0, 16.0, k.red, k.red.with_alpha(0.5))
-            v.text("text", "$reads. Hush", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
+            v.text("text", k.say("$reads. Hush"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
         } }
         if told { v.row("heir", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Setup { part: .Some(.App) })
             v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(6.0) })
             v.text("text", next, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.bone) }))
         } }
-        if fits[5] { v.row("groups", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-            v.on_click(.Groups)
-            icon(mut v, "icon", .Table, 13.0, k.faint)
-            v.text("text", "Groups", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
-            if light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
-        } }
-        if fits[4] { v.row("library", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-            v.on_click(.Library)
-            icon(mut v, "icon", .Books, 13.0, k.faint)
-            v.text("text", "Library", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
-        } }
-        if fits[6] { v.row("settings", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-            v.on_click(.Settings)
-            icon(mut v, "icon", .Gear, 13.0, k.faint)
-            v.text("text", "Settings", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
-        } }
+        for x in ways { if there.contains(x.key) { v.row(x.key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(x.to.clone())
+            icon(mut v, "icon", x.icon, 13.0, k.faint)
+            v.text("text", k.say(x.word), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
+            if x.light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
+        } } }
         if fits[0] { v.row("birth", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Birth)
             icon(mut v, "icon", .Plus, 11.0, k.faint)
-            v.text("text", "New agent", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
+            v.text("text", k.say("New agent"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
         } }
         v.row("find", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 10.0, pad: side(14.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Palette)
-            if fits[1] { v.text("text", "Find anything", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) })) } else { icon(mut v, "icon", .Search, 13.0, k.muted) }
+            if fits[1] { v.text("text", k.say("Find anything"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) })) } else { icon(mut v, "icon", .Search, 13.0, k.muted) }
             keycap(mut v, "keys", "Ctrl K", k)
         }
         window_buttons(mut v, s.frame, k)
@@ -167,6 +170,10 @@ priv fn keys(mut v: ui.View<Msg>, s: State) {
     v.key(.Char { ch: 'l' }, ctrl, .Library)
     v.key(.Char { ch: 'g' }, ctrl, .Groups)
     v.key(.Char { ch: 'm' }, ctrl, .Models)
+    v.key(.Char { ch: 'p' }, ctrl, .Projects)
+    v.key(.Char { ch: 'o' }, ctrl, .Places)
+    v.key(.Char { ch: 'h' }, ctrl, .Side { to: .Helpers })
+    if s.desk.current() is .Some(at) && at.shelf < s.desk.book.agents() { v.key(.Char { ch: 's' }, ctrl, .WriteDown { who: s.desk.book.who(at) }) }
     v.key(.Char { ch: 'c' }, ctrl, .Copy { cut: false })
     v.key(.Char { ch: 'f' }, ctrl, .Seek)
     v.key(.Char { ch: 'b' }, ctrl, .Panel)
@@ -191,6 +198,12 @@ priv fn State.leafed(s: State, part: f32) -> Msg { if s.library.open { .Stroll {
 fn toast(mut v: ui.View<Msg>, s: State, k: Ink) {
     if s.toast.len() == 0 { return }
     v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(if s.at_home() { 0.0 } else { s.left() }, 0.0, s.beside(), 130.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(16.0, 0.0, 16.0, 0.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v => v.text("text", s.toast, v.style(words(PLAINLY, MEDIUM, k.bright))) }
+        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(16.0, 0.0, 16.0, 0.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v =>
+            v.text("text", k.say(s.toast), v.style(words(PLAINLY, MEDIUM, k.bright)))
+            if s.toast_does is .Some((word, m)) { v.row("do", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: side(18.0, 0.0, 0.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.on_click(m.clone())
+                v.text("word", k.say(word), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, STRONG, k.glow) }))
+            } }
+        }
     }
 }

@@ -272,7 +272,7 @@ pub fn Moot.tell(mut m: Moot, o: Order, mut said: Vec<Event>) {
         }
         .Arrange { chat, circle } => m.arrange(chat, circle)
         // A group has none of these.
-        .Knock | .Launch | .Farewell | .Watch { .. } | .Hand { .. } | .Acknowledge { .. } | .Models | .Commands | .Command { .. } | .Pin { .. } | .Portrait { .. } | .Agents => {}
+        _ => {}
     }
 }
 
@@ -665,7 +665,7 @@ fn Room.entries(r: Room) -> Vec<Entry> {
         }
         match e.kind {
             "message.user" => if e.by.starts_with("cron") {
-                put(mut out, e.seq, 63, .Answer { command: "Routine: ${if e.name.len() > 0 { e.name } else { "without a name" }}", text: e.text.clone() })
+                put(mut out, e.seq, 63, .Answer { command: if e.name.len() > 0 { "Routine: ${e.name}" } else { "Routine without a name" }, text: e.text.clone() })
             } else { put(mut out, e.seq, 63, .User { text: with_files(e.text, e.files), at: e.at }) }
             "message.member" => {
                 for x in r.log { if x.kind == "turn.tools" && x.task == e.id { for n in 0..std.num.min(x.tools.len(), 40) {
@@ -687,8 +687,8 @@ fn Room.entries(r: Room) -> Vec<Entry> {
             "room.members_changed" => {
                 let (new, gone) = ([x.clone() for x in e.members if !e.before.contains(x)], [x.clone() for x in e.before if !e.members.contains(x)])
                 let words: Vec<str> = Vec.new()
-                if new.len() > 0 { words.push("${named_together(new)} ${if new.len() == 1 { "sits" } else { "sit" }} down at the table") }
-                if gone.len() > 0 { words.push("${named_together(gone)} ${if gone.len() == 1 { "leaves" } else { "leave" }} it") }
+                if new.len() > 0 { words.push(if new.len() == 1 { "${new[0]} sits down at the table" } else { "${named_together(new)} sit down at the table" }) }
+                if gone.len() > 0 { words.push(if gone.len() == 1 { "${gone[0]} leaves it" } else { "${named_together(gone)} leave it" }) }
                 if words.len() > 0 { put(mut out, e.seq, 1, .Note { text: std.text.join(words, ", and ") }) }
             }
             _ => {}

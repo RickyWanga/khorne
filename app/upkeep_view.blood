@@ -6,7 +6,7 @@ namespace khorne
 fn chip(mut v: ui.View<Msg>, key: str, text: str, on: bool, deed: hermes.Deed, k: Ink) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { k.bg }), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
         v.on_click(.Deed { deed: deed.clone() })
-        v.text("text", text, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
+        v.text("text", k.say(text), v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
     }
 }
 
@@ -133,7 +133,7 @@ fn record_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
             if y.weight > 0 { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(ink) }) }) }
             v.row("in", ui.Box { h: .Fill, align: .Center, gap: 11.0, pad: side(12.0, 0.0, 4.0, 0.0) }) { mut v =>
                 v.text("at", y.note, v.style(words(TINY, MONO, k.faint)))
-                if y.weight > 0 { v.text("kind", if y.weight == 2 { "error" } else { "warning" }, v.style(words(SMALL, STRONG, ink))) }
+                if y.weight > 0 { v.text("kind", k.say(if y.weight == 2 { "error" } else { "warning" }), v.style(words(SMALL, STRONG, ink))) }
                 // Once it is opened all of it stands below.
                 label(mut v, "text", if open { "" } else { y.title }, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY - 0.4, PLAIN, if y.weight > 0 { k.bright } else { k.muted }) })
                 if y.about.len() > 0 && width > 560.0 { v.text("from", y.about, v.style(words(TINY - 0.4, MONO, k.faint))) }

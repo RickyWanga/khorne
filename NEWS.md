@@ -2,6 +2,32 @@
 
 <!-- khorne shows these items before it updates. Each has to be on one line: 0.3 leaves out what comes after the first. -->
 
+## 0.5
+
+Give the work a name, see who is out for you, and take back what went wrong. In your own language, and by day.
+
+- Projects (`Ctrl P`): give a folder a name, and its chats, its routines and who is at work on it stand on a first page of their own.
+- A chat begins in the folder you choose, and can move to another one (`Ctrl O`). It used to be wherever its agent is.
+- What an agent has changed in your files can be taken back, all of it or one file, together with what was said since if you like.
+- Helpers and commands (`Ctrl H`): see what each one is doing, look over its shoulder, tell it something, or call it back.
+- Messages that wait for their turn can be changed, said right away or dropped, and `↑` brings back what you said before.
+- khorne speaks Italian, German, Spanish, French and Portuguese, and begins in the language of your computer.
+- Light: both looks can be bright, always or whenever your computer is.
+- When a model cannot be reached the next one goes on, and small jobs such as naming chats can have a cheaper one.
+- Passwords, cards and addresses: an agent has them filled in on a page of the web, and neither it nor its model gets to read them.
+- Chats that were put away come back, and every chat can be saved as a page, a text or data (`Ctrl S`).
+- What your routines bring is always announced, in its own words. It was only noticed on the first page, and never when khorne had been closed.
+- An answer you give on the first page always arrives. When Hermes was busy it could get lost, and khorne said that Hermes does not allow it.
+- What helpers bring back no longer looks as if you had said it, and `/steer` reaches the agent again.
+- Titles keep their accents. Those above the line were cut off in large letters.
+- With many agents each of them can be given its champion. The page for that did not move, so the last ones were out of reach.
+- A terminal has the keys only when you ask for it. It took them when you went to a chat in another folder, and what you wrote ended up in there.
+- An answer is announced once, and what you have seen stays seen. It could come up as new again a moment later.
+- Installations are counted: once per version khorne sends the version, “linux” and a random number. It says so first, and you can turn it off there or in the settings.
+
+Hermes keeps copies of files only once that is switched on, which khorne offers beside the first change. They begin with the
+next chat, and hold what is in the folder of that chat. `F1` shows all keys.
+
 ## 0.4
 
 Your agents can hear you, sit down together, and show you everything they have ever made.

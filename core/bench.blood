@@ -1,9 +1,9 @@
-/// What stands beside the chat: what was changed, the folder it works in, a terminal, or one file.
+/// What stands beside the chat: what was changed, the folder it works in, a terminal, who does something for it, or one file.
 /// No drawing and no input or output: what the computer is to be asked waits in [[Bench.errands]].
 namespace hermes
 
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Side { Changes, Files, Terminal }
+pub enum Side { Changes, Files, Terminal, Helpers }
 
 /// How a file is shown.
 @derive(std.Copy, std.Eq, std.Show)
@@ -25,6 +25,8 @@ pub enum Kind {
 @derive(std.Eq)
 pub struct Doc {
     pub path: str
+    /// What it is called, when that is not its name.
+    pub title: str = ""
     pub kind: Kind = .Text
     /// What it is written in, by the name `syntax` knows.
     pub lang: str = ""
@@ -74,8 +76,16 @@ pub enum Errand {
     Launch { path: str }
     /// Reads a picture that is to go with a message.
     Enclose { path: str }
-    /// Lets somebody choose files.
+    /// Lets somebody choose files, a folder, or what a new file is to be called and where it is to be.
     Choose { folder: str }
+    ChooseFolder { folder: str }
+    ChoosePath { path: str }
+    /// Writes a file.
+    Write { path: str, text: str }
+    /// Puts files where whoever uses this computer can find them again.
+    ThrowAway { paths: Vec<str> }
+    /// Finds out whether this computer is light or dark right now.
+    Daylight
     /// Finds out which of these are folders. They are given back as if they had been chosen, folders with a `/` at
     /// their end.
     Weigh { paths: Vec<str> }
@@ -122,6 +132,12 @@ pub enum Fetched {
     Enclosed(Enclosed)
     /// Files that were chosen to go with a message.
     Chosen { paths: Vec<str> }
+    ChosenFolder { path: str }
+    ChosenPath { path: str }
+    Wrote_ { path: str }
+    /// These are gone from where they were.
+    ThrownAway { paths: Vec<str> }
+    Daylight { light: bool }
     /// Something did not work that nothing on the screen would tell.
     Failed { why: str }
     /// This installation was counted.
@@ -222,9 +238,12 @@ pub fn Bench.refresh(mut b: Bench) {
             b.errands.push(.List { folder: b.folder.clone() })
             for f in b.unfolded { b.errands.push(.List { folder: f.clone() }) }
         }
-        .Terminal => {}
+        .Terminal | .Helpers => {}
     }
 }
+
+/// The folders in one that was read.
+pub fn Bench.folders_in(b: Bench, folder: str) -> Vec<str> { if b.listed.find_index(|l| l.0 == folder) is .Some(i) { [n.name.clone() for n in b.listed[i].1 if n.is_folder] } else { Vec.new() } }
 
 /// `path` as it is from the root of the computer; `~` is `home`.
 pub fn full_path(path: str, folder: str, home: str) -> str {
@@ -250,6 +269,17 @@ pub fn Bench.look(mut b: Bench, path: str, diff: str) {
     // A picture says more than what was changed in it.
     b.differs = diff.len() > 0 && kind_of(path).0 is .Text | .Markdown | .Table
     b.errands.push(.Read { path: path.clone() })
+}
+
+/// Shows something that is no file: `title` is what it is called, and `path` what it is known by.
+pub fn Bench.read_out(mut b: Bench, path: str, title: str, text: str) {
+    let modified = (if b.doc is .Some(d) && d.path == path { d.modified } else { 0 }) + 1
+    if b.doc is .Some(d) && d.path == path && d.text == text { return }
+    b.reading = ""
+    b.diff = ""
+    b.differs = false
+    b.source = false
+    b.doc = .Some(Doc { path: path.clone(), kind: .Markdown, text: text.clone(), modified, title: title.clone() })
 }
 
 /// Opens a file the repository says is changed.
@@ -325,7 +355,7 @@ pub fn Bench.hear(mut b: Bench, f: Fetched) {
             if d.path == path { d.pages = pages }
             b.doc = .Some(move d)
         }
-        .NotDrawn { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Settled { .. } | .Gathered { .. } | .Glanced(_) => {}
+        .NotDrawn { .. } | .ChosenFolder { .. } | .ChosenPath { .. } | .Wrote_ { .. } | .ThrownAway { .. } | .Daylight { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Settled { .. } | .Gathered { .. } | .Glanced(_) => {}
     }
 }
 
@@ -413,6 +443,58 @@ pub fn Thread.touched(t: Thread) -> Vec<Touched> {
     out.reverse()
     out
 }
+
+/// What one message has led to: the files that were changed until the next one came.
+@derive(std.Eq)
+pub struct Deeds {
+    /// What was said, which message that was, and when; 0 when nobody knows.
+    pub text: str = ""
+    pub row: u64 = 0
+    pub at: i64 = 0
+    /// When the next message came, 0 for the last one.
+    pub until: i64 = 0
+    pub files: Vec<Touched> = Vec.new()
+}
+
+/// What the messages of a chat have led to, the last one first. Those that led to nothing are left out.
+pub fn Thread.deeds(t: Thread) -> Vec<Deeds> {
+    let out: Vec<Deeds> = Vec.new()
+    let d = Deeds {}
+    let part = Thread.new("", "", "")
+    for e in t.entries {
+        if e.item is .User { text, at, row, .. } {
+            d.files = part.touched()
+            d.until = at
+            if d.files.len() > 0 { out.push(d.clone()) }
+            d = Deeds { text: text.clone(), at, row }
+            part = Thread.new("", "", "")
+        } else { part.entries.push(e.clone()) }
+    }
+    d.files = part.touched()
+    d.until = 0
+    if d.files.len() > 0 { out.push(d) }
+    out.reverse()
+    out
+}
+
+/// Where a file is in the folder of the chat; none when it is somewhere else, where Hermes keeps no copies for this chat.
+pub fn Thread.in_its_folder(t: Thread, path: str) -> Option<str> {
+    if !path.starts_with("/") { return .Some(path.clone()) }
+    let folder = if t.folder.len() > 1 && t.folder.ends_with("/") { t.folder[0..t.folder.len() - 1].clone() } else { t.folder.clone() }
+    if folder.len() > 0 && path.starts_with("$folder/") { .Some(path[folder.len() + 1..path.len()].clone()) } else { .None }
+}
+
+/// How things were before a message led to something: of the copies that were made for it the oldest.
+pub fn Copies.before(c: Copies, d: Deeds) -> Option<str> {
+    let .Kept(all) = c else { return .None }
+    let out: Option<str> = .None
+    // The newest come first. When something was said is counted in whole seconds.
+    for x in all { if !x.undo && d.at > 0 && x.at + 1 >= d.at && (d.until == 0 || x.at < d.until) { out = .Some(x.id.clone()) } }
+    out
+}
+
+/// How things were before something was taken back, if nothing has happened since.
+pub fn Copies.undone(c: Copies) -> Option<str> { if c is .Kept(all) && all.len() > 0 && all[0].undo { .Some(all[0].id.clone()) } else { .None } }
 
 // What a name says about a file
 

@@ -40,7 +40,7 @@ priv fn ranks(mut v: ui.View<Msg>, s: State, k: Ink) {
 priv fn card(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, k: Ink) {
     let a = s.desk.book.shelves[i].agent
     let x = s.desk.book.scene(i)
-    let tone = eased(mut v, "tone", light_of(x.mood).1)
+    let tone = eased(mut v, "tone", light_of(x.mood, k.paper).1)
     let name = hermes.short_name(a.title)
     // Large where there is room; with many agents the names come closer to each other.
     let size: f32 = if h > 190.0 { 62.0 } else if h > 128.0 { 46.0 } else if h > 88.0 { 34.0 } else { 27.0 }
@@ -48,11 +48,11 @@ priv fn card(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, k: Ink) {
     v.col("words", ui.Box { h: .Fill, justify: .End, pad: side(edge, 0.0, 14.0, if h > 128.0 { 16.0 } else if h > 88.0 { 10.0 } else { 6.0 }) }) { mut v =>
         headline(mut v, "name", name, fitting(mut v, name, size, w - 2.0 * edge), .Fill, tone)
         v.row("how", ui.Box { h: .Fixed { pt: if h > 128.0 { 27.0 } else { 20.0 } }, align: if h > 128.0 { .End } else { .Center }, gap: 7.0 }) { mut v =>
-            v.text("word", x.word, v.style(words(PLAINLY, STRONG, tone)))
+            v.text("word", k.say(x.word), v.style(words(PLAINLY, STRONG, tone)))
             if x.time.len() > 0 { v.text("time", x.time, v.style(words(PLAINLY, MEDIUM, tone.scale_alpha(0.8)))) }
             if x.mood is .Away { spinner(mut v, "wait", 12.0, tone) }
         }
-        if h > 88.0 { label(mut v, "line", x.line, words(if h > 128.0 { 17.0 } else { 15.6 }, FELL, if x.mood is .Resting | .Away { k.faint } else { k.muted })) }
+        if h > 88.0 { label(mut v, "line", line_of(x, k), words(if h > 128.0 { 17.0 } else { 15.6 }, FELL, if x.mood is .Resting | .Away { k.faint } else { k.muted })) }
         if s.rescue(i).len() > 0 && h > 128.0 { v.row("answers", ui.Box { h: .Fixed { pt: 44.0 }, align: .End }) { mut v => act(mut v, "start", s.rescue(i), true, .Reach { shelf: i }, k) } }
     }
     v.row("quick", ui.Box { h: .Fixed { pt: std.num.min(40.0, h) }, justify: .End, align: .Center, gap: 2.0, pad: side(0.0, 4.0, 10.0, 0.0), style: v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v =>
@@ -60,6 +60,9 @@ priv fn card(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, k: Ink) {
     }
     if i > 0 { v.col("over", ui.Box {}) { mut v => hair(mut v, "line", k.line) } }
 }
+
+/// What stands below that: a title, or what khorne has to say about it.
+fn line_of(x: hermes.Scene, k: Ink) -> str { if x.mood is .Resting | .Away || x.line.starts_with("in ") { k.say(x.line) } else { x.line.clone() } }
 
 /// A small button that is only there while the pointer is near.
 fn quick(mut v: ui.View<Msg>, key: str, what: Icon, move m: Msg, k: Ink) {
@@ -69,22 +72,26 @@ fn quick(mut v: ui.View<Msg>, key: str, what: Icon, move m: Msg, k: Ink) {
     }
 }
 
-/// Where else one can go: the same places as at the foot of the rail.
+/// Where else one can go: the same places as at the foot of the rail, side by side.
 priv fn ways(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
-    let all: Vec<(str, str, Icon, Msg, Option<ui.Color>)> = Vec.new()
-    if s.desk.book.groups().is_some() { all.push(("groups", "Groups", .Table, .Groups, s.light_of_groups(false, k))) }
-    all.push(("library", "Library", .Books, .Library, .None))
-    all.push(("settings", "Settings", .Gear, .Settings, if s.succession.next().is_some() { .Some(k.red) } else { .None }))
+    let all = s.ways(k)
+    let edge: f32 = 10.0
+    // Each gets as much room as its word needs, and the same around it.
+    let wide = [v.measure_text(k.say(x.word), font(SMALL, STRONG)) for x in all]
+    let around = w - 2.0 * edge
+    for x in wide { around -= x }
+    around /= all.len().to_f32()
     v.col("over", ui.Box {}) { mut v => hair(mut v, "line", k.line) }
-    // Where there is no room for the pictures the words are enough.
-    let need = 20.0
-    for (_, word, _, _, light) in all { need += v.measure_text(word, font(SMALL + 0.4, MEDIUM)) + 33.0 + if light.is_some() { 13.0 } else { 0.0 } }
-    v.row("row", ui.Box { h: .Fill, pad: side(10.0, 0.0, 10.0, 0.0) }) { mut v => for (key, word, what, m, light) in all {
-        v.row(key, ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 7.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-            v.on_click(m.clone())
-            if need <= w { icon(mut v, "icon", what, 14.0, k.muted) }
-            v.text("text", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, MEDIUM, k.muted) }))
-            if light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
+    v.row("row", ui.Box { h: .Fill, pad: side(edge, 0.0, edge, 0.0) }) { mut v => for i in 0..all.len() {
+        let x = all[i]
+        let part = wide[i] + around
+        v.stack(x.key, ui.Box { w: .Fixed { pt: part }, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(x.to.clone())
+            v.col("in", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
+                icon(mut v, "icon", x.icon, 17.0, k.muted)
+                v.text("text", k.say(x.word), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.muted) }))
+            }
+            if x.light is .Some(c) { placed(mut v, "light", part / 2.0 + 13.0, 11.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) } }
         }
     } }
 }
@@ -120,6 +127,6 @@ fn act(mut v: ui.View<Msg>, key: str, text: str, first: bool, move m: Msg, k: In
     let color = if first { k.black } else { k.bone }
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if first { k.bone } else { ui.Color.clear() }), hover_bg: .Some(k.red), border: .Some(if first { k.bone } else { k.bone.with_alpha(0.42) }), hover_border: .Some(k.red), border_w: 1.0, pad: side(15.0, 0.0, 15.0, 0.0) }) }) { mut v =>
         v.on_click(move m)
-        v.text("text", text, v.style(ui.Style { hover_color: .Some(rgb(0x070304)), inherit_hover: true, ..words(14.0, STRONG, color) }))
+        v.text("text", k.say(text), v.style(ui.Style { hover_color: .Some(k.black), inherit_hover: true, ..words(14.0, STRONG, color) }))
     }
 }

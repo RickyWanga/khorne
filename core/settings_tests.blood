@@ -4,11 +4,11 @@ namespace hermes
 priv fn pages_for(query: str) -> str { std.text.join([if hint.len() > 0 { "${part.title()}: $hint" } else { part.title() } for (part, hint) in settings_with(query)], " | ") }
 
 test "every page is in the settings once, and belongs to somebody" {
-    assert PARTS.len() == 17
+    assert PARTS.len() == 18
     for (part, key, title) in PARTS {
         assert [x.0 for x in PARTS].count(|p| p == part) == 1 && [x.1.clone() for x in PARTS].count(|k| k == key) == 1 && part.title() == title
     }
-    assert [x.0 for x in PARTS].count(|p| p.whose() is .Agent) == 12 && [x.0 for x in PARTS].count(|p| p.is_common()) == 2 && Part.Look.whose() is .App
+    assert [x.0 for x in PARTS].count(|p| p.whose() is .Agent) == 13 && [x.0 for x in PARTS].count(|p| p.is_common()) == 2 && Part.Look.whose() is .App
     for (_, hint) in HINTS { assert hint.len() < 48 }
 }
 

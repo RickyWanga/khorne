@@ -44,14 +44,14 @@ fn carried(mut v: ui.View<Msg>, s: State, k: Ink) {
     let w: f32 = if shell || home || s.talk() <= 0.0 { s.inner() - left } else { s.talk() }
     let name = hermes.short_name(s.desk.book.shelves[host].agent.title)
     let (ground, ink, soft) = if k.loud { (k.red.with_alpha(0.98), k.black, k.black) } else { (k.bg.with_alpha(0.955), k.bone, k.muted) }
-    let word = "Let go"
+    let word = k.say("Let go")
     let size = fitting(mut v, word, if k.loud { 210.0 } else { 132.0 }, w - 80.0)
     // The rim of the window stays free.
     sized(mut v, "carried", left, s.cut().bar, w - if shell || home || s.beside() <= 0.0 { 1.0 } else { 0.0 }, s.high() - 1.0) { mut v =>
         v.stack("ground", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ground), fade_enter: true }) }) { mut v =>
             v.col("in", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(ink.with_alpha(if k.loud { 1.0 } else { 0.5 })), border_w: if k.loud { 3.0 } else { 1.0 } }) }) { mut v =>
                 headline(mut v, "word", word, size, .Fixed { pt: v.measure_text(word.upper(), font(size, HEAD)) + 2.0 }, ink)
-                v.text("line", if shell { "and the terminal has its name" } else { "and it goes to $name with your message" }, v.style(words(22.0, FELL, soft)))
+                v.text("line", k.say(if shell { "and the terminal has its name" } else { "and it goes to $name with your message" }), v.style(words(22.0, FELL, soft)))
             }
         }
     }

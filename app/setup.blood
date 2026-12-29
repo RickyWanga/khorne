@@ -66,6 +66,28 @@ pub fn State.in_settings(s: State) -> bool { s.setup is .Some(x) && x.agent.len(
 /// The agent they are about, by its place.
 pub fn State.whose(s: State) -> u64 { if s.setup is .Some(x) && x.agent.len() > 0 { s.desk.book.shelf(x.agent) ?? 0 } else { s.desk.host() } }
 
+/// Has what is no request asked over the connection of the agent, and takes in the answers. See [[hermes.Chore.call]].
+fn State.make_calls(mut s: State) {
+    // What comes of one may be a reason to ask for something else, which goes the same way.
+    for (key, failed, text) in std.mem.take(mut s.desk.called) {
+        let i = s.calling.find_index(|c| c.0 == key) ?? continue
+        let q = s.calling[i].1.clone()
+        s.calling.retain(|c| c.0 != key)
+        s.hear_squire(hermes.Brought { agent: q.agent.clone(), chore: q.chore.clone(), outcome: if failed { .Failed { why: text.clone() } } else { q.chore.understood(q.agent, 200, text) } })
+    }
+    let others: Vec<hermes.Quest> = Vec.new()
+    for q in std.mem.take(mut s.quests) {
+        let .Some((method, params)) = q.chore.call() else {
+            others.push(q.clone())
+            continue
+        }
+        s.called += 1
+        s.calling.push((s.called, q.clone()))
+        s.desk.call_for(q.agent, s.called, method, params)
+    }
+    s.quests = others
+}
+
 /// Has something asked or changed about an agent.
 fn State.chore(mut s: State, agent: str, c: hermes.Chore) {
     // What is not an agent yet is made by the first one.
@@ -122,7 +144,7 @@ fn State.find_setting(mut s: State, text: str) {
 /// Goes to the first page on which that is.
 fn State.first_setting(mut s: State) {
     let .Some(x) = s.setup else { return }
-    let all = hermes.settings_with(x.find)
+    let all = hermes.settings_with(x.find, s.language)
     if all.len() == 0 { return }
     s.open_setup(all[0].0)
     s.with_setup { mut x => x.find = "" }
@@ -302,7 +324,7 @@ fn State.deed(mut s: State, d: hermes.Deed) {
         .Open { key } => {
             let known = if s.armory(agent) is .Some(i) { s.armories[i].filled(x.w.part, key) } else { Vec.new() }
             // A key is put in right where it stands, and what stands in a log is unfolded there. Anything else is another page.
-            let here = key.starts_with("key:") || x.w.open.starts_with("key:") || x.w.part is .Logs
+            let here = key.starts_with("key:") || key.starts_with("vault:") || x.w.open.starts_with("key:") || x.w.open.starts_with("vault:") || x.w.part is .Logs
             s.with_setup { mut x =>
                 x.w.open = key.clone()
                 x.w.adding = false
@@ -352,9 +374,9 @@ fn State.deed(mut s: State, d: hermes.Deed) {
             s.on(.CopyText { key: key.clone(), text: text.clone() })
             s.say_shortly("Copied")
         }
-        .Choose => {
+        .Choose { what } => {
             s.desk.relearn(agent, true)
-            s.lasting = true
+            s.picks_for = what.clone()
             s.on(.Models)
         }
         .Turn { part } => s.open_setup(part)
@@ -472,7 +494,7 @@ fn State.arrange_setup(mut s: State) {
         }
     }
     let .Some(x) = s.setup else { return }
-    let slats = if x.agent.len() == 0 { s.birth_slats(x) } else { s.armories[i].page(x.w, s.desk.book.now) }
+    let slats = [y.said(s.language) for y in if x.agent.len() == 0 { s.birth_slats(x) } else { s.armories[i].page(x.w, s.desk.book.now) }]
     let pad = if slats.find_index(|y| y.kind is .Pad) is .Some(n) { slats[n].key.clone() } else { "" }
     let new = slats != x.slats
     s.with_setup { mut x =>
@@ -507,6 +529,19 @@ fn State.arrange_setup(mut s: State) {
 
 /// Takes in what Hermes says about an agent.
 fn State.hear_squire(mut s: State, b: hermes.Brought) {
+    // These are no matter of the settings.
+    match b.outcome {
+        .Away(all) => return s.desk.found_away(b.agent, all)
+        .Places { own, all } => {
+            if s.desk.book.shelf(b.agent) is .Some(n) {
+                s.desk.book.shelves[n].own_folder = own.clone()
+                s.desk.book.shelves[n].repos = all.clone()
+            }
+            if s.palette is .Some(p) && p.what is .Places { s.find_again() }
+            return
+        }
+        _ => {}
+    }
     let .Some(i) = s.armory(b.agent) else { return }
     let next = s.armories[i].end(b.chore, b.outcome, b.over)
     // An agent that was made is somebody from now on.
@@ -553,6 +588,8 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
     // What was filled in is done with.
     let here = s.setup is .Some(x) && x.agent == b.agent
     match b.chore {
+        .VaultAdd { .. } => if here { s.deed(.Add { on: false }) }
+        .VaultChange { .. } | .VaultOpen { .. } => if here { s.deed(.Open { key: "" }) }
         .ServerAdd { .. } | .EndpointAdd { .. } => if here && s.setup is .Some(x) && x.w.adding { s.deed(.Add { on: false }) }
         .RoutineSave { .. } => if here { s.deed(.Open { key: "" }) }
         .KeySet { .. } => if here { s.deed(.Open { key: "" }) }

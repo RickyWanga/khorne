@@ -9,15 +9,23 @@ const MOST_RECORDS: u64 = 5000
 @derive(std.Eq)
 pub enum Strip {
     Head { text: str, about: str }
-    /// A file written in this chat.
-    Wrote { n: u64 }
+    /// A file written in this chat, and the copy it can go back to by itself; empty when it is the only one of its message.
+    Wrote { n: u64, copy: str }
     /// One the repository says is changed.
     Changed { n: u64 }
     Leaf { n: u64 }
     Nothing { text: str }
+    /// A message that has led to changes, and the copy that was made before that.
+    Turn { n: u64, copy: str }
+    /// No copies are kept, or something was taken back.
+    NoCopies
+    Undone { copy: str }
+    /// A helper, and a command with so many lines of what it says.
+    Helper { n: u64, out: bool }
+    Process { n: u64, lines: u64 }
 }
 
-fn strip_height(x: Strip) -> f32 { match x { .Head { .. } => 42.0, .Wrote { .. } => 48.0, .Changed { .. } => 34.0, .Leaf { .. } => 28.0, .Nothing { .. } => 74.0 } }
+fn strip_height(x: Strip) -> f32 { match x { .Head { .. } => 42.0, .Wrote { .. } => 48.0, .Changed { .. } => 34.0, .Leaf { .. } => 28.0, .Nothing { .. } => 92.0, .Turn { .. } => 60.0, .NoCopies => 64.0, .Undone { .. } => 48.0, .Helper { out, .. } => helper_high(out), .Process { lines, .. } => process_high(lines) } }
 
 /// Fills [[State.sheet]] or [[State.strips]] when they are to show something else than before.
 fn State.prepare(mut s: State) {
@@ -55,10 +63,11 @@ priv fn State.make_strips(mut s: State) -> Vec<Strip> {
     let out: Vec<Strip> = Vec.new()
     match s.bench.side {
         .Changes => {
-            s.wrote = if s.desk.thread is .Some(t) { t.touched() } else { Vec.new() }
-            if s.wrote.len() > 0 {
-                out.push(.Head { text: "In this chat", about: if s.wrote.len() == 1 { "1 file" } else { "${s.wrote.len()} files" } })
-                for n in 0..s.wrote.len() { out.push(.Wrote { n }) }
+            let deeds = s.deed_strips()
+            if deeds.len() > 0 {
+                let n = if s.desk.thread is .Some(t) { t.touches() } else { 0 }
+                out.push(.Head { text: "In this chat", about: s.language.say(if n == 1 { "1 file" } else { "$n files" }) })
+                for x in move deeds { out.push(x) }
             }
             if s.bench.root.len() > 0 {
                 out.push(.Head { text: "In ${hermes.leaf_name(s.bench.root)}", about: s.bench.branch.clone() })
@@ -73,6 +82,7 @@ priv fn State.make_strips(mut s: State) -> Vec<Strip> {
             if s.leaves.len() == 0 && s.bench.is_listed() { out.push(.Nothing { text: if s.bench.query.trim().len() > 0 { "No file is called that" } else { "This folder is empty" } }) }
         }
         .Terminal => {}
+        .Helpers => return s.helper_strips()
     }
     out
 }

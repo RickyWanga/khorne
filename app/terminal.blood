@@ -147,7 +147,8 @@ fn pane_id() -> ui.Id { bench_id().child("body").child("pane") }
 /// The terminal of the folder the panel is about.
 pub fn State.term(s: State) -> Option<u64> { s.terms.find_index(|t| t.folder == s.bench.folder) }
 
-/// Starts a shell in the folder, unless one runs there.
+/// Starts a shell in the folder, unless one runs there. When that is only because another chat was opened, which is somewhere else, the
+/// keys stay with the message: whoever writes on must not find that in a shell.
 fn State.want_term(mut s: State) {
     if !s.bench.open || !(s.bench.side is .Terminal) || s.bench.has_doc() || s.bench.folder.len() == 0 || s.cell_w <= 0.0 { return }
     if s.term() is .Some(i) {
@@ -155,7 +156,10 @@ fn State.want_term(mut s: State) {
         // It ended and was looked at; another one takes its place when a key is pressed.
         return
     }
+    let (called, aim) = (s.term_called || s.aim is .Term, s.aim)
     s.start_term()
+    if !called { s.aim = aim }
+    s.term_called = false
 }
 
 fn State.start_term(mut s: State) {
@@ -163,7 +167,7 @@ fn State.start_term(mut s: State) {
     s.terms.retain(|t| t.folder != folder)
     s.begun += 1
     let pane = ui.terminal.PaneState.new(24, 80, .Dark)
-    pane.set_custom_theme(blood_theme(), .Dark)
+    pane.set_custom_theme(term_theme(s.look), if s.look is .Paper { .Light } else { .Dark })
     pane.set_metrics(ui.terminal.CellMetrics { cell_w: s.cell_w, cell_h: CODE_LINE, ascent: 13.0, descent: 4.0, pad_x: 14.0, pad_y: 10.0 }, CODE)
     s.strokes.push(.Begin { id: s.begun, folder: folder.clone(), rows: 24, cols: 80 })
     s.terms.push(Term { id: s.begun, folder, pane })
@@ -223,10 +227,25 @@ priv fn State.follow_target(mut s: State, t: ui.terminal.LinkTarget) {
     }
 }
 
-/// Black, and the sixteen colors of a terminal so that they go with it.
-priv fn blood_theme() -> ui.terminal.Theme {
+/// Gives those that are there the colors of another look.
+fn State.dye_terms(mut s: State) { for i in 0..s.terms.len() { s.terms[i].pane.set_custom_theme(term_theme(s.look), if s.look is .Paper { .Light } else { .Dark }) } }
+
+/// What it is written on: black, but for the quiet look by day.
+fn term_ground(l: Look) -> u32 { if l is .Paper { 0xf8f2e6 } else { 0x0a0607 } }
+
+/// That, and the sixteen colors of a terminal so that they go with it.
+priv fn term_theme(l: Look) -> ui.terminal.Theme {
+    if l is .Paper { return ui.terminal.Theme {
+        fg: srgb(0x2b1c1a), bg: srgb(term_ground(l)), cursor: srgb(0xc4122b), cursor_text: srgb(0xfaf4e8), selection_bg: srgb(0xc4122b), selection_alpha: 0.2
+        match_bg: srgb(0xf0d58c), active_match_bg: srgb(0xdfae55), link_color: srgb(0xb00f26)
+        // What is said to be white is written on black by most programs, so here it is the dark one.
+        ansi: [
+            srgb(0x120809), srgb(0xb00f26), srgb(0x2f6b2a), srgb(0x8a5a00), srgb(0x2f4f9e), srgb(0x8d2f6b), srgb(0x1f6d68), srgb(0x5c4940)
+            srgb(0x77655a), srgb(0xc4122b), srgb(0x3b7f35), srgb(0xa06c08), srgb(0x3d62b8), srgb(0xa53f80), srgb(0x2a817b), srgb(0x2b1c1a)
+        ]
+    } }
     ui.terminal.Theme {
-        fg: srgb(0xe9dedc), bg: srgb(0x0a0607), cursor: srgb(0xff5565), cursor_text: srgb(0x0a0607), selection_bg: srgb(0xd3122e), selection_alpha: 0.4
+        fg: srgb(0xe9dedc), bg: srgb(term_ground(l)), cursor: srgb(0xff5565), cursor_text: srgb(0x0a0607), selection_bg: srgb(0xd3122e), selection_alpha: 0.4
         match_bg: srgb(0x5c4718), active_match_bg: srgb(0xa87b2b), link_color: srgb(0xff7a86)
         ansi: [
             srgb(0x2a1b1d), srgb(0xe5384f), srgb(0x9ccf8f), srgb(0xdfae55), srgb(0x8fa8e0), srgb(0xd98ab5), srgb(0x86c5bd), srgb(0xd8c9c7)
@@ -241,7 +260,7 @@ fn terminal_view(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(i) = s.term() else { return }
     let t = s.terms[i]
     let m = t.pane.metrics
-    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0607, 1.0)), clip_children: true }) }) { mut v =>
+    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(term_ground(s.look))), clip_children: true }) }) { mut v =>
         // It draws its cursor itself. An input method has to know where that is.
         if t.pane.snap.cursor is .Visible { row, col, .. } { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(m.pad_x + col.to_f32() * m.cell_w, m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h), fill: ui.Color.clear(), caret: true }) }
         ui.terminal.view_pane(t.pane, mut v)

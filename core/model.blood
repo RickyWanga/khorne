@@ -38,10 +38,14 @@ pub struct Chat {
     pub pinned: bool = false
     /// The gateway has it loaded, so that it can be followed without changing anything.
     pub live: bool = false
+    /// It was put away. It can be read and brought back, and is no part of anything else.
+    pub archived: bool = false
     pub doing: Doing = .Idle
     /// The first thing asked in it, and the last answer, shortened by Hermes.
     pub ask: str = ""
     pub reply: str = ""
+    /// The last answer before the turn that goes on.
+    pub before: str = ""
     pub folder: str = ""
     pub branch: str = ""
     pub count: u64 = 0
@@ -162,25 +166,141 @@ pub struct Supply { pub slug: str, pub name: str, pub models: Vec<str> }
 @derive(std.Eq)
 pub struct Command { pub name: str, pub about: str, pub is_skill: bool }
 
+/// Something that was said while the agent was at work, and that it has not come to yet.
+@derive(std.Eq, std.Show)
+pub struct Queued {
+    /// Empty until Hermes knows of it.
+    pub id: str = ""
+    pub text: str
+    pub pictures: Vec<str> = Vec.new()
+    /// It can be handed to the agent right away, and it can be said better.
+    pub now: bool = false
+    pub better: bool = false
+}
+
+// What goes on beside the conversation
+
+/// How somebody's errand ended.
+@derive(std.Eq, std.Show)
+pub enum Return { Done { text: str }, Failed { why: str }, Stopped }
+
+/// Somebody the agent has sent to do something for it while the conversation goes on. Hermes calls them subagents.
+@derive(std.Eq, std.Show)
+pub struct Helper {
+    pub id: str
+    /// What it was sent for.
+    pub goal: str
+    /// Where what it says and does is written down.
+    pub chat: str = ""
+    pub since: i64 = 0
+    /// What it is doing right now and what that is about, how much it has done, and the last it said.
+    pub step: str = ""
+    pub about: str = ""
+    pub steps: u64 = 0
+    pub words: str = ""
+    /// None as long as it is at it.
+    pub end: Option<Return> = .None
+    /// In milliseconds.
+    pub took: u64 = 0
+}
+
+/// A command that goes on in the background.
+@derive(std.Eq, std.Show)
+pub struct Process {
+    pub id: str
+    pub command: str
+    pub since: i64 = 0
+    /// When it was over, and how; 0 as long as it is not.
+    pub until: i64 = 0
+    pub code: i64 = 0
+    /// Somebody has ended it.
+    pub ended: bool = false
+    /// The end of what it says.
+    pub says: str = ""
+}
+
+/// How many are at something for a chat, as it is seen from outside: helpers with what they are out for, since when, and commands in
+/// the background.
+@derive(std.Eq, std.Show)
+pub struct Busy { pub chat: str, pub helpers: u64 = 0, pub processes: u64 = 0, pub goals: Vec<str> = Vec.new(), pub since: i64 = 0 }
+
+/// `1 helper`, `3 helpers`.
+pub fn helpers_counted(n: u64) -> str { if n == 1 { "1 helper" } else { "$n helpers" } }
+pub fn commands_counted(n: u64) -> str { if n == 1 { "1 command" } else { "$n commands" } }
+
+/// How the files of a folder were before an agent changed something. Hermes keeps that when it is told to.
+@derive(std.Eq, std.Show)
+pub struct Snapshot {
+    pub id: str
+    /// In seconds since 1970.
+    pub at: i64
+    /// It was made because an older one was brought back, and leads to how things were before that.
+    pub undo: bool = false
+}
+
+/// What is known of these copies: nothing yet, that there are none because nobody wants them, or which there are.
+@derive(std.Eq, std.Show)
+pub enum Copies { Unknown, Off, Kept(Vec<Snapshot>) }
+
+/// Something that has a name and folders of its own. Whatever is said in one of them belongs to it, whoever it is said with.
+@derive(std.Eq, std.Show)
+pub struct Project {
+    pub id: str
+    pub name: str
+    pub about: str = ""
+    /// The first one is where chats begin.
+    pub folders: Vec<str> = Vec.new()
+    /// The agents that know of it.
+    pub agents: Vec<str> = Vec.new()
+    pub put_away: bool = false
+    /// When it was made, in seconds since 1970.
+    pub since: i64 = 0
+}
+
+/// A change to a project.
+@derive(std.Eq, std.Show)
+pub enum Reform {
+    Found { name: str, folders: Vec<str>, agents: Vec<str> }
+    Call { id: str, name: str }
+    AddFolder { id: str, path: str }
+    DropFolder { id: str, path: str }
+    /// Chats begin here from now on.
+    BeginIn { id: str, path: str }
+    Share { id: str, agents: Vec<str> }
+    PutAway { id: str, on: bool }
+    /// Its chats and its folders stay as they are.
+    Forget { id: str }
+}
+
+/// What a chat is written down as.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Paper { Page, Text, Data }
+
 /// A change to a chat as a whole.
 @derive(std.Eq)
 pub enum Change {
     Rename { title: str }
     Archive
+    /// Brings it back from there.
+    Restore
+    /// The agent works in this folder from now on.
+    Move { folder: str }
     Delete
     /// A new chat that begins like this one.
     Branch
     Fit(Fit)
     /// Forgets everything from the message `row` on, and goes on with `text` in its place.
     Rewind { row: u64, text: str }
+    /// Forgets that message and all that came after it, and nothing is said in its place.
+    Forget { row: u64 }
     /// Has what was said so far summarized, to make room.
     Compress
 }
 
-/// What an agent needs and must not read: the password of whoever uses this computer, a key, a code that was sent to them, or what
-/// opens the place where they keep their passwords.
+/// What an agent needs and must not read: the password of whoever uses this computer, a key, a code that was sent to them, what
+/// opens the place where they keep their passwords, or how they sign in somewhere.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Secret { Password, Key, Code, Lock }
+pub enum Secret { Password, Key, Code, Lock, Login }
 
 /// Something the agent waits for.
 @derive(std.Eq)
@@ -221,6 +341,9 @@ pub struct Opening {
     pub provider: str = ""
     pub effort: str = ""
     pub folder: str = ""
+    /// What waits for its turn, and whether it waits until somebody says so.
+    pub waiting: Vec<Queued> = Vec.new()
+    pub held: bool = false
 }
 
 /// A group as it is now. What was said is told as a whole each time; entries that were there keep their keys.
@@ -258,6 +381,10 @@ pub enum Step {
     Ended { text: str, trouble: Option<str>, row: u64 = 0 }
     /// How full the model's memory is, in percent.
     Filled { percent: u64 }
+    /// All that waits for its turn now, and whether it waits until somebody says so.
+    Waits { all: Vec<Queued>, held: bool }
+    /// Somebody was sent for something, or does something for it, or is back. What is empty is not known.
+    Sent { helper: Helper }
     /// Steps were missed; the chat has to be opened again.
     Lost
 }
@@ -292,6 +419,8 @@ pub enum Event {
     /// The chat that was begun with `key` exists now.
     Begun { key: u64, chat: str }
     NotBegun { key: u64, why: str }
+    /// A message that waited could not be changed. Its words are to be kept for whoever has written them.
+    Unsaid { chat: str, text: str, why: str, again: bool = false }
     /// Hermes calls the chat `to` from now on.
     Moved { chat: str, to: str }
     Titled { chat: str, title: str }
@@ -310,6 +439,25 @@ pub enum Event {
     Answered { chat: str, command: str, text: str }
     /// The agent wants this to be seen beside the chat: a file or a page of the web.
     Preview { chat: str, target: str }
+    /// Everybody who is at something for a chat, and every command that goes on for it.
+    Beside { chat: str, helpers: Vec<Helper>, processes: Vec<Process> }
+    /// How many that are, for each chat where there are any.
+    Busy(Vec<Busy>)
+    /// What a helper has said and done so far.
+    Overheard { helper: str, items: Vec<Item> }
+    /// How often the files of a chat were kept, the newest first.
+    Kept { chat: str, copies: Copies }
+    /// What came of taking something back. See [[Taken]].
+    TakenBack { chat: str, taken: Taken }
+    /// What was said since then is gone as well.
+    Forgotten { chat: str }
+    /// What was said to this agent before, the newest first.
+    Past(Vec<str>)
+    Projects(Vec<Project>)
+    /// A chat as something to be put into a file, which is to be called `path`.
+    Written { path: str, text: str }
+    /// The answer to a call that somebody else has made; see [[Order.Call]].
+    Called { key: u64, failed: bool, text: str }
     /// Something that was asked for did not work. `chat` is empty when it is about none.
     Problem { chat: str, text: str }
 }
@@ -329,14 +477,46 @@ pub enum Order {
     /// These are watched from afar, and no others: what is done in them is told, although none of them is open.
     Watch { chats: Vec<str> }
     Say { chat: str, text: str, attached: bool, enclosed: Vec<Enclosed> = Vec.new(), spoken: bool = false }
-    /// A new chat with its first message. A group begins with those who are in it.
-    Begin { key: u64, text: str, fit: Fit = Fit {}, enclosed: Vec<Enclosed> = Vec.new(), spoken: bool = false, seats: Vec<Seat> = Vec.new(), title: str = "" }
+    /// A new chat with its first message. A group begins with those who are in it. Without a folder the agent works where it does
+    /// by itself.
+    Begin { key: u64, text: str, fit: Fit = Fit {}, enclosed: Vec<Enclosed> = Vec.new(), spoken: bool = false, seats: Vec<Seat> = Vec.new(), title: str = "", folder: str = "" }
     Change { chat: str, what: Change }
     Models
     Commands
     /// Runs `text`, which begins with a `/`.
-    Command { chat: str, text: str, attached: bool }
-    Stop { chat: str, generation: u64 }
+    Command { chat: str, text: str, attached: bool, generation: u64 = 0 }
+    /// With `hold` what waits for its turn goes on waiting.
+    Stop { chat: str, generation: u64, hold: bool = false }
+    /// These wait again, with what they say now, behind everything else that waits.
+    Requeue { chat: str, all: Vec<(str, str)> }
+    /// It is not to be said anymore.
+    Unqueue { chat: str, id: str }
+    /// The agent is to read it while it works.
+    Hurry { chat: str, id: str }
+    /// What waits is to have its turn after all.
+    Release { chat: str }
+    /// Asks who is at something for a chat, and again as long as somebody is.
+    Beside { chat: str }
+    /// Tells a helper something, has it stop, or reads what it has done.
+    Nudge { chat: str, helper: str, text: str }
+    Recall { chat: str, helper: str }
+    Overhear { chat: str, helper: str, inner: str }
+    /// Ends a command in the background.
+    Quell { chat: str, process: str }
+    /// Asks how often the files of a chat were kept.
+    Copies { chat: str }
+    /// Has files be as they were in a copy or, when none are named, all that the agent has changed since, and then what was said
+    /// last is forgotten as well.
+    TakeBack { chat: str, copy: str, files: Vec<str>, row: u64 = 0 }
+    /// Asks what was said to this agent before, or adds to that.
+    Past
+    Remember { text: str }
+    Projects
+    Reform(Reform)
+    /// Has a chat written down as something to be put into the file `path`, without keys and passwords when it is to be `clean`.
+    Write { chat: str, paper: Paper, clean: bool, path: str }
+    /// Calls `method` for somebody else. `params` is JSON, and so is the answer.
+    Call { key: u64, method: str, params: str }
     Approve { chat: str, generation: u64, question: str, choice: str, jobs: Vec<u64> = Vec.new() }
     Answer { chat: str, generation: u64, question: str, text: str }
     /// Somebody knows that the answer to a message was cut off. `again` has it answered once more.
@@ -358,6 +538,12 @@ pub enum Order {
 }
 
 /// The first line of `s` that says something, no longer than `most` characters.
+/// What an agent has said, without the mark a planned run begins with when it went wrong. That one is for Hermes.
+fn unmarked(text: str) -> str {
+    let t = text.trim()
+    if t.starts_with("[CRON_FAILURE]") { t["[CRON_FAILURE]".len()..t.len()].trim().clone() } else { t }
+}
+
 pub fn first_line(s: str, most: u64) -> str {
     for line in s.split("\n") {
         let t = line.trim()

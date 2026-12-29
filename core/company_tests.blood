@@ -1,0 +1,544 @@
+/// What goes on beside a conversation: messages that wait, helpers, commands in the background, files as they were, and projects.
+namespace hermes
+
+priv fn at_work(running: bool) -> Desk {
+    let d = Desk { time: 1000 }
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), .Chats([Chat { id: "a", title: "A", live: true, folder: "/w/site/src" }, Chat { id: "b", title: "B", folder: "/w/other" }])] })
+    d.look(At { shelf: 0, chat: 0 })
+    d.hear(Heard { agent: "default", events: [.Opened(Opening { chat: "a", items: [.User { text: "begin", row: 1 }], attached: true, running, generation: 4 })] })
+    let _ = d.take_requests()
+    d
+}
+
+/// The orders since the last call. That what was said is remembered goes without saying.
+priv fn ordered(mut d: Desk) -> Vec<Order> {
+    let out: Vec<Order> = Vec.new()
+    for r in d.take_requests() { if r is .Tell { order, .. } && !(order is .Remember { .. }) { out.push(order.clone()) } }
+    out
+}
+
+priv fn turn(step: Step) -> Heard { Heard { agent: "default", events: [.Turn { chat: "a", generation: 4, step: step.clone() }] } }
+
+
+priv fn answer_to(id: u64, rest: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$rest}}" }
+
+priv fn happened(kind: str, payload: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"$kind\",\"session_id\":\"a\",\"execution_generation\":4,\"payload\":{$payload}}}" }
+
+test "what is said while the agent works waits for its turn, and is on the screen once" {
+    let d = at_work(true)
+    assert d.say("and then this") && d.say("and that")
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.entries.len() == 1 && [q.text.clone() for q in t.waiting] == ["and then this", "and that"]
+    assert ordered(mut d) == [Order.Say { chat: "a", text: "and then this", attached: true }, Order.Say { chat: "a", text: "and that", attached: true }]
+    // Hermes knows of the first one by now, and of one that was said on the phone.
+    d.hear(turn(.Waits { all: [Queued { id: "1", text: "and then this", now: true, better: true }, Queued { id: "9", text: "from the phone" }], held: false }))
+    let .Some(t) = d.thread else { assert false; return }
+    assert [(q.id.clone(), q.text.clone()) for q in t.waiting] == [("1", "and then this"), ("9", "from the phone"), ("", "and that")]
+    // Its turn has come.
+    d.hear(turn(.Heard { text: "and then this", ours: true }))
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.entries.len() == 2 && t.entries[1].item is .User { text: "and then this", .. } && t.waiting.len() == 2
+}
+
+test "what is said to somebody at rest is on the screen at once, and does not wait as well" {
+    let d = at_work(false)
+    assert d.say("hello")
+    d.hear(turn(.Waits { all: [Queued { id: "1", text: "hello" }], held: false }))
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.entries.len() == 2 && t.waiting.len() == 0
+    d.hear(turn(.Heard { text: "hello", ours: true }))
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.entries.len() == 2 && t.attached
+    // The next one is another one, even with the same words.
+    d.hear(turn(.Started))
+    assert d.say("hello")
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.waiting.len() == 1
+}
+
+test "one that waits is said better and keeps its place, or is not said at all" {
+    let d = at_work(true)
+    d.hear(turn(.Waits { all: [Queued { id: "1", text: "one" }, Queued { id: "2", text: "two" }, Queued { id: "3", text: "three" }], held: false }))
+    d.reword("2", "two, better")
+    // Hermes puts what was changed behind the others, so what comes after it goes there as well.
+    assert ordered(mut d) == [Order.Requeue { chat: "a", all: [("2", "two, better"), ("3", "three")] }]
+    d.unsay("1")
+    assert ordered(mut d) == [Order.Unqueue { chat: "a", id: "1" }] && d.thread is .Some(t) && [q.text.clone() for q in t.waiting] == ["two, better", "three"]
+    d.reword("3", " ")
+    assert ordered(mut d) == [Order.Unqueue { chat: "a", id: "3" }]
+    d.hurry("2")
+    assert ordered(mut d) == [Order.Hurry { chat: "a", id: "2" }]
+    // It was faster than whoever has changed it. The words come back.
+    d.hear(Heard { agent: "default", events: [.Unsaid { chat: "a", text: "two, better", why: "It had its turn already.", again: true }] })
+    assert d.returned == .Some((Who { agent: "default", chat: "a" }, "two, better"))
+}
+
+test "whoever stops the agent has what waits go on waiting" {
+    let d = at_work(true)
+    d.stop()
+    assert ordered(mut d) == [Order.Stop { chat: "a", generation: 4 }]
+    d.hear(turn(.Waits { all: [Queued { id: "1", text: "one" }], held: false }))
+    d.stop()
+    assert ordered(mut d) == [Order.Stop { chat: "a", generation: 4, hold: true }]
+    d.hear(turn(.Waits { all: [Queued { id: "1", text: "one" }], held: true }))
+    assert d.thread is .Some(t) && t.held
+    d.release()
+    assert ordered(mut d) == [Order.Release { chat: "a" }] && d.thread is .Some(t) && !t.held
+}
+
+test "waiting messages are read from what the gateway says, without those of automatons" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let row: fn(str, str, str) -> str = { id, status, more => "{\"admission_id\":\"$id\",\"status\":\"$status\",\"text\":\"text $id\"$more}" }
+    l.hear(happened("session.info", "\"queue_held\":true,\"pending\":[${row("1", "started", "")},${row("2", "queued", ",\"controls\":[\"steer\",\"replace\"]")},${row("3", "queued", ",\"automation\":true")},${row("4", "queued", ",\"controls\":[\"replace\"]")}]"), 1, mut said)
+    assert said.any(|e| e == .Turn { chat: "a", generation: 4, step: .Waits { all: [Queued { id: "2", text: "text 2", now: true, better: true }, Queued { id: "4", text: "text 4", better: true }], held: true } })
+    l.tell(.Requeue { chat: "a", all: [("2", "better")] })
+    assert l.out[0].contains("prompt.replace_queued") && l.out[0].contains("\"admission_id\":\"2\"") && l.out[0].contains("\"text\":\"better\"")
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":${l.next},\"error\":{\"code\":4001,\"message\":\"admission_started\"}}", 1, mut said)
+    assert said[said.len() - 1] is .Unsaid { text: "better", again: true, .. }
+}
+
+test "helpers are known by what they do, and asked for as long as somebody is out" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Open { chat: "a", live: true })
+    l.hear(answer_to(1, "\"session_id\":\"a\",\"subscription_id\":\"s\""), 1, mut said)
+    assert l.out.len() == 1 && l.tick(SECOND) && l.out[1].contains("subagent.list") && l.out[2].contains("process.list")
+    l.hear(answer_to(2, "\"subagents\":[{\"subagent_id\":\"h\",\"goal\":\"Count\",\"started_at\":5.5,\"tool_count\":1,\"last_tool\":\"terminal\",\"child_session_id\":\"c\"}]"), SECOND, mut said)
+    l.hear(answer_to(3, "\"processes\":[{\"session_id\":\"p\",\"command\":\"sleep 9\",\"status\":\"exited\",\"exit_code\":-15,\"completion_reason\":\"killed\",\"started_epoch\":4.5,\"exited_at\":9.5,\"output_tail\":\"one\\ntwo\\n\"}]"), SECOND, mut said)
+    let .Beside { helpers: h, processes: p, .. } = said[said.len() - 1] else { assert false; return }
+    let (helpers, processes) = (h.clone(), p.clone())
+    assert helpers == [Helper { id: "h", goal: "Count", chat: "c", since: 5, step: "Terminal", steps: 1 }]
+    assert processes == [Process { id: "p", command: "sleep 9", since: 4, until: 9, code: -15, ended: true, says: "one\ntwo" }]
+    // Somebody is out, so it is asked again before long.
+    let n = l.out.len()
+    assert l.tick(SECOND + BESIDE_NS) && l.out.len() > n && l.out.any(|o| o.contains("\"id\":4") && o.contains("subagent.list"))
+    // What it says while it has nothing to say is not told.
+    said.clear()
+    l.hear(happened("subagent.thinking", "\"subagent_id\":\"h\",\"goal\":\"Count\",\"text\":\"(°ロ°) analyzing...\""), 1, mut said)
+    l.hear(happened("subagent.tool", "\"subagent_id\":\"h\",\"goal\":\"Count\",\"tool_name\":\"read_file\",\"tool_preview\":\"boxes.txt\",\"tool_count\":2"), 1, mut said)
+    l.hear(happened("subagent.complete", "\"subagent_id\":\"h\",\"goal\":\"Count\",\"status\":\"completed\",\"summary\":\"Twelve.\",\"duration_seconds\":12.5"), 1, mut said)
+    let d = at_work(false)
+    d.hear(Heard { agent: "default", events: [.Beside { chat: "a", helpers, processes: Vec.new() }] })
+    assert d.thread is .Some(t) && t.has_company() && !t.running
+    for e in said { d.hear(Heard { agent: "default", events: [e.clone()] }) }
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.helpers == [Helper { id: "h", goal: "Count", chat: "c", since: 5, steps: 2, end: .Some(.Done { text: "Twelve." }), took: 12_500 }] && !t.has_company()
+    // One that is back stays there, although Hermes has forgotten it.
+    d.hear(Heard { agent: "default", events: [.Beside { chat: "a", helpers: Vec.new(), processes: Vec.new() }] })
+    assert d.thread is .Some(t) && t.helpers.len() == 1
+}
+
+const BROUGHT_BACK: str = "[ASYNC DELEGATION BATCH COMPLETE — deleg_1]\\nA background unit has finished.\\n\\nRole: leaf\\n\\n--- ✓ TASK 1/2: Count the boxes  (status=completed, api_calls=2, 12.8s) ---\\nTwelve.\\n\\n--- ✓ TASK 2/2: Measure the shelf  (status=completed, 1.7s) ---\\nIt is 184 cm wide."
+
+test "what helpers bring back is no message of a person" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Open { chat: "a", live: false })
+    l.hear(answer_to(1, "\"rows\":[{\"role\":\"user\",\"text\":\"send two\",\"row_id\":1},{\"role\":\"user\",\"text\":\"$BROUGHT_BACK\",\"row_id\":2,\"display_kind\":\"async_delegation_complete\",\"display_metadata\":{\"display_text\":\"Subagent Tasks Completed: Count the boxes; Measure the shelf (2 tasks)\"}},{\"role\":\"assistant\",\"text\":\"Both are back.\",\"row_id\":3}]"), 1, mut said)
+    let .Opened(o) = said[0] else { assert false; return }
+    let .Tool { name, about, state, result, .. } = o.items[1] else { assert false; return }
+    assert name == HELPERS_BACK && about == "Count the boxes; Measure the shelf" && state is .Done && result == "**Count the boxes**\n\nTwelve.\n\n\n**Measure the shelf**\n\nIt is 184 cm wide."
+    // The same while it happens.
+    said.clear()
+    l.hear(happened("message.start", "\"display_kind\":\"async_delegation_complete\",\"text\":\"$BROUGHT_BACK\""), 1, mut said)
+    assert said.len() == 2 && said[0] == .Turn { chat: "a", generation: 4, step: .Started } && said[1] is .Turn { step: .ToolEnded { name: n, .. }, .. } && n == HELPERS_BACK
+    assert told_back("[IMPORTANT: Background process p completed normally (exit code 0).\nCommand: make\nOutput:\nall is well]") == "all is well"
+}
+
+test "files as they were are looked for and brought back in a chat that is loaded for that" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Copies { chat: "a" })
+    assert l.out[0].contains("session.resume")
+    l.hear(answer_to(1, "\"session_id\":\"a\",\"subscription_id\":\"s\""), 1, mut said)
+    assert l.out[1].contains("rollback.list") && l.out.len() == 2
+    l.hear(answer_to(2, "\"enabled\":true,\"checkpoints\":[{\"hash\":\"h2\",\"timestamp\":\"1970-01-01T00:01:00+00:00\",\"message\":\"pre-rollback snapshot (restoring to h1)\"},{\"hash\":\"h1\",\"timestamp\":\"1970-01-01T00:00:40+00:00\",\"message\":\"before patch\"}]"), 1, mut said)
+    assert l.out[2].contains("session.detach")
+    assert said[said.len() - 1] == Event.Kept { chat: "a", copies: .Kept([Snapshot { id: "h2", at: 60, undo: true }, Snapshot { id: "h1", at: 40 }]) }
+    l.tell(.TakeBack { chat: "a", copy: "h1", files: Vec.new() })
+    l.hear(answer_to(l.next, "\"session_id\":\"a\""), 1, mut said)
+    l.hear(answer_to(l.next, "\"success\":true,\"restored_files\":[\"a.py\"],\"skipped_user_edits\":[\"b.md\"],\"history_removed\":9"), 1, mut said)
+    assert said[said.len() - 1] == Event.TakenBack { chat: "a", taken: Taken { files: ["a.py"], spared: ["b.md"], said: 9 } }
+    // What was said is gone as well, so the chat is read again.
+    let d = at_work(false)
+    d.hear(Heard { agent: "default", events: [said[said.len() - 1].clone()] })
+    assert d.taken is .Some(t) && t.files == ["a.py"] && ordered(mut d).any(|o| o == .Open { chat: "a", live: true })
+}
+
+priv fn copy(id: str, message: str) -> str { "{\"hash\":\"$id\",\"timestamp\":\"1970-01-01T00:01:00+00:00\",\"message\":\"$message\"}" }
+
+/// What the link has sent since frame `n`, by the names of the calls.
+priv fn calls_since(l: Link, n: u64) -> Vec<str> { [between(l.out[i], "\"method\":\"", "\"") for i in n..l.out.len()] }
+
+priv fn between(s: str, a: str, b: str) -> str {
+    let i = (try s.find(a)).ok() ?? return ""
+    let rest = s[i + a.len()..s.len()]
+    rest[0..(try rest.find(b)).ok() ?? 0].clone()
+}
+
+test "several files go back one after the other, and all of them can come back" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.TakeBack { chat: "a", copy: "h1", files: ["a.py", "gone.py", "b.py"] })
+    // Something else is to go back while that goes on. It has to wait.
+    l.tell(.TakeBack { chat: "a", copy: "h0", files: ["c.py"] })
+    assert calls_since(l, 0) == ["session.resume"]
+    l.hear(answer_to(l.next, "\"session_id\":\"a\""), 1, mut said)
+    assert calls_since(l, 1) == ["rollback.restore"] && l.out[1].contains("\"file_path\":\"a.py\"")
+    l.hear(answer_to(l.next, "\"success\":true"), 1, mut said)
+    // How it was before that is looked up now, as there is another copy with the next file.
+    assert calls_since(l, 2) == ["rollback.list"]
+    l.hear(answer_to(l.next, "\"enabled\":true,\"checkpoints\":[${copy("p1", "pre-rollback snapshot (restoring to h1)")},${copy("h1", "before patch")}]"), 1, mut said)
+    assert calls_since(l, 3) == ["rollback.restore"] && l.out[3].contains("\"file_path\":\"gone.py\"")
+    // One that cannot go back does not keep the others.
+    l.hear(answer_to(l.next, "\"success\":false,\"error\":\"Restore failed: no such file\""), 1, mut said)
+    assert calls_since(l, 4) == ["rollback.restore"] && l.out[4].contains("\"file_path\":\"b.py\"") && said.len() == 0
+    l.hear(answer_to(l.next, "\"success\":true"), 1, mut said)
+    assert said == [Event.TakenBack { chat: "a", taken: Taken { files: ["a.py", "b.py"], stuck: ["gone.py"], why: "Restore failed: no such file", before: "p1" } }]
+    // Now for what was to go back after that.
+    assert calls_since(l, 5) == ["session.resume"]
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":${l.next},\"error\":{\"code\":4001,\"message\":\"not_found\"}}", 1, mut said)
+    assert said[1] == Event.TakenBack { chat: "a", taken: Taken { stuck: ["c.py"], why: "it is not there anymore" } }
+}
+
+test "whoever is turned away from the copies of Hermes comes again, and gives up after a while" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let busy = "\"success\":false,\"error\":\"checkpoint store is busy: /h/checkpoints\""
+    l.hear("{}", SECOND, mut said)
+    l.tell(.TakeBack { chat: "a", copy: "h1", files: ["a.py"] })
+    l.hear(answer_to(l.next, "\"session_id\":\"a\""), SECOND, mut said)
+    l.hear(answer_to(l.next, busy), SECOND, mut said)
+    let n = l.out.len()
+    assert said.len() == 0 && l.due() == SECOND + TURNED_AWAY_NS
+    assert l.tick(SECOND + TURNED_AWAY_NS) && calls_since(l, n) == ["rollback.restore"] && l.out[n].contains("a.py")
+    l.hear(answer_to(l.next, "\"success\":true"), SECOND + TURNED_AWAY_NS, mut said)
+    l.hear(answer_to(l.next, "\"enabled\":true,\"checkpoints\":[${copy("p1", "pre-rollback snapshot (restoring to h1)")}]"), SECOND + TURNED_AWAY_NS, mut said)
+    assert said == [Event.TakenBack { chat: "a", taken: Taken { files: ["a.py"], before: "p1" } }]
+    // Hermes clears its copies out, and that takes long.
+    said.clear()
+    let now = 2 * SECOND
+    l.tell(.TakeBack { chat: "a", copy: "h1", files: ["a.py"] })
+    l.hear(answer_to(l.next, "\"session_id\":\"a\""), now, mut said)
+    let tries: u64 = 0
+    while said.len() == 0 && tries < 200 {
+        l.hear(answer_to(l.next, busy), now, mut said)
+        now += TURNED_AWAY_NS
+        if said.len() == 0 { l.next_back() }
+        tries += 1
+    }
+    assert now > 2 * SECOND + MOST_TURNED_AWAY_NS && now < 3 * SECOND + MOST_TURNED_AWAY_NS
+    assert said[0] is .TakenBack { taken, .. } && taken.stuck == ["a.py"] && taken.why.starts_with("Hermes is busy with its copies")
+}
+
+test "a chat belongs to the project whose folder it is in, and one can look at only that" {
+    let d = at_work(false)
+    let site = Project { id: "p1", name: "Site", folders: ["/w/site"], agents: ["default"], since: 2 }
+    let inner = Project { id: "p2", name: "Pictures", folders: ["/w/site/src/pictures", "/w/more"], agents: ["default"], since: 1 }
+    d.hear(Heard { agent: "default", events: [.Projects([site.clone(), inner.clone()])] })
+    assert [p.name.clone() for p in d.book.projects()] == ["Pictures", "Site"]
+    assert d.book.belongs_to(At { shelf: 0, chat: 0 }) == .Some("p1") && d.book.belongs_to(At { shelf: 0, chat: 1 }).is_none()
+    assert is_within("/w/site", "/w/site") && is_within("/w/site/a", "/w/site/") && !is_within("/w/sites", "/w/site")
+    d.book.lens = .Some("p1")
+    let rows: Vec<str> = Vec.new()
+    for l in d.book.lines() { if l is .Row { at, .. } { rows.push(d.book.chat(at).id.clone()) } }
+    assert rows == ["a"]
+    // What is begun now is begun there.
+    d.begin()
+    assert d.thread is .Some(t) && t.place == "/w/site" && d.say("hello")
+    let all = ordered(mut d)
+    let .Begin { folder, .. } = all[all.len() - 1] else { assert false; return }
+    assert folder == "/w/site"
+    d.reform(.PutAway { id: "p1", on: true })
+    assert ordered(mut d) == [Order.Reform(.PutAway { id: "p1", on: true })]
+}
+
+test "a chat moves to another folder, and what was said before is known" {
+    let d = at_work(false)
+    d.work_in("/w/other")
+    assert ordered(mut d) == [Order.Change { chat: "a", what: .Move { folder: "/w/other" } }]
+    d.hear(Heard { agent: "default", events: [.Fitted { chat: "a", fit: Fit {}, folder: "/w/other" }, .Past(["once", "begin", "twice"])] })
+    assert d.thread is .Some(t) && t.folder == "/w/other" && d.book.shelves[0].chats[0].folder == "/w/other"
+    assert d.said_before() == ["begin", "once", "twice"]
+    assert d.say("now this") && d.said_before()[0] == "now this" && d.book.shelves[0].past[0] == "now this"
+}
+
+/// Has the desk hear what the link makes of a frame.
+priv fn passed_on(mut l: Link, mut d: Desk, frame: str, now: u64) {
+    let said: Vec<Event> = Vec.new()
+    l.hear(frame, now, mut said)
+    d.hear(Heard { agent: "default", events: said })
+}
+
+priv fn in_b(kind: str, payload: str) -> str { happened(kind, payload).replace("\"session_id\":\"a\"", "\"session_id\":\"b\"") }
+
+priv fn b_is(what: str) -> str { "\"sessions\":[{\"id\":\"b\",\"status\":\"$what\",\"turn_started_at\":7.5}]" }
+
+priv fn doing_of_b(d: Desk) -> Doing { if d.book.shelves[0].chats.find_index(|c| c.id == "b") is .Some(i) { d.book.shelves[0].chats[i].doing } else { .Idle } }
+
+test "an answer is new once, although the lists of Hermes know only later that it is there" {
+    let d = at_work(false)
+    let l = Link.new("test", false)
+    l.greet(1)
+    // describe 1, live 2, doings 3, stored 4, jobs 5, projects 6
+    passed_on(mut l, mut d, answer_to(2, "\"sessions\":[{\"session_id\":\"b\",\"title\":\"B\",\"running\":true}]"), 1)
+    passed_on(mut l, mut d, answer_to(3, b_is("working")), 1)
+    assert doing_of_b(d) is .Working { .. }
+    passed_on(mut l, mut d, in_b("message.complete", "\"text\":\"Twelve.\""), 1)
+    assert d.book.shelves[0].news == ["b"] && d.calls.len() == 1 && doing_of_b(d) is .Idle
+    // Somebody says that it was seen. What comes now was on its way before that, or Hermes is still putting the turn away.
+    d.seen(At { shelf: 0, chat: d.book.shelves[0].chats.find_index(|c| c.id == "b") ?? 0 })
+    passed_on(mut l, mut d, answer_to(4, "\"sessions\":[]"), 1)
+    assert doing_of_b(d) is .Idle
+    l.glance(SECOND)
+    passed_on(mut l, mut d, answer_to(l.next, b_is("working")), SECOND)
+    assert doing_of_b(d) is .Idle
+    l.glance(2 * SECOND)
+    passed_on(mut l, mut d, answer_to(l.next, b_is("idle")), 2 * SECOND)
+    // Hermes knows it by now, and has more to tell of it.
+    assert l.out[l.out.len() - 1].contains("\"scope\":\"live\"")
+    assert d.book.shelves[0].news.len() == 0 && d.calls.len() == 1
+    // The next turn is another one.
+    passed_on(mut l, mut d, in_b("message.start", ""), 3 * SECOND)
+    l.glance(3 * SECOND)
+    passed_on(mut l, mut d, answer_to(l.next, b_is("working")), 3 * SECOND)
+    assert doing_of_b(d) is .Working { .. }
+    passed_on(mut l, mut d, in_b("message.complete", "\"text\":\"Thirteen.\""), 4 * SECOND)
+    assert d.book.shelves[0].news == ["b"] && d.calls.len() == 2
+    // One that is still at it much later has begun again, and nobody has heard of that.
+    l.glance(20 * SECOND)
+    passed_on(mut l, mut d, answer_to(l.next, b_is("working")), 20 * SECOND)
+    assert doing_of_b(d) is .Working { .. }
+}
+
+test "a list that was asked for before a chat was done does not have it go on" {
+    let d = at_work(false)
+    let l = Link.new("test", false)
+    l.greet(1)
+    passed_on(mut l, mut d, answer_to(2, "\"sessions\":[{\"session_id\":\"b\",\"title\":\"B\",\"running\":true}]"), 1)
+    passed_on(mut l, mut d, answer_to(3, b_is("working")), 1)
+    // Both are asked at once, and the one that was looked up first comes last.
+    let _ = l.tick(LOOK_NS + 1)
+    let id = l.next
+    passed_on(mut l, mut d, answer_to(id, b_is("idle")), LOOK_NS)
+    // That it is done is said again and again, and does not make every list one from before.
+    l.glance(LOOK_NS + 1)
+    passed_on(mut l, mut d, answer_to(l.next, b_is("idle")), LOOK_NS + 1)
+    passed_on(mut l, mut d, answer_to(id - 1, "\"sessions\":[{\"session_id\":\"b\",\"title\":\"B\",\"running\":true}]"), LOOK_NS)
+    assert l.out[l.out.len() - 1].contains("\"scope\":\"live\"") && d.calls.len() == 0
+    let again = l.next
+    l.glance(LOOK_NS + 2)
+    passed_on(mut l, mut d, answer_to(l.next, b_is("idle")), LOOK_NS + 2)
+    let done = "\"sessions\":[{\"session_id\":\"b\",\"title\":\"B\",\"running\":false,\"last_active_at\":999,\"last_reply\":\"Twelve.\"}]"
+    passed_on(mut l, mut d, answer_to(again, done), LOOK_NS)
+    assert doing_of_b(d) is .Idle && d.book.shelves[0].news == ["b"] && [c.text.clone() for c in d.calls] == ["Twelve."]
+    d.seen(At { shelf: 0, chat: d.book.shelves[0].chats.find_index(|c| c.id == "b") ?? 0 })
+    l.glance(2 * LOOK_NS)
+    passed_on(mut l, mut d, answer_to(l.next, b_is("idle")), 2 * LOOK_NS)
+    l.ask_live()
+    passed_on(mut l, mut d, answer_to(l.next, done), 2 * LOOK_NS)
+    assert d.book.shelves[0].news.len() == 0 && d.calls.len() == 1
+}
+
+/// One chat as a list of Hermes has it.
+priv fn row(id: str, source: str, running: bool, at: i64, reply: str) -> str { "{\"session_id\":\"$id\",\"title\":\"Chat $id\",\"source\":\"$source\",\"running\":$running,\"message_count\":2,\"last_active_at\":$at.4,\"last_reply\":\"$reply\"}" }
+
+priv fn rows(all: Vec<str>) -> str { "\"sessions\":[${std.text.join(all, ",")}]" }
+
+/// A desk without an open chat that has just greeted Hermes at 1000, and read a list with only the chat "a" in it, which was over at 900.
+priv fn just_there(mut l: Link, left: i64) -> Desk {
+    let d = Desk { time: 1000, left }
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }])] })
+    l.greet(1)
+    // describe 1, live 2, doings 3, stored 4, jobs 5, projects 6
+    passed_on(mut l, mut d, answer_to(2, rows(Vec.new())), 1)
+    passed_on(mut l, mut d, answer_to(3, "\"sessions\":[]"), 1)
+    d
+}
+
+/// What was asked last with a call, by the id it was asked with; 0 when it was not.
+priv fn asked_with(l: Link, words: str) -> u64 {
+    let id: u64 = 0
+    for o in l.out { if o.contains(words) { id = (try between(o, "\"id\":", ",").parse_u64()).ok() ?? 0 } }
+    id
+}
+
+const LIVE: str = "\"scope\":\"live\""
+const STORED: str = "\"scope\":\"stored\""
+
+test "what a routine brings is new, also when Hermes has put it away as soon as it was done" {
+    for silent in [false, true] {
+        let l = Link.new("test", false)
+        let d = just_there(mut l, 0)
+        passed_on(mut l, mut d, answer_to(4, rows([row("a", "gui", false, 900, "old")])), 1)
+        d.time = 1010
+        l.glance(SECOND)
+        passed_on(mut l, mut d, answer_to(l.next, "\"sessions\":[{\"id\":\"r\",\"status\":\"working\",\"turn_started_at\":1009.5}]"), SECOND)
+        passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows([row("r", "cron", true, 1009, "")])), SECOND)
+        assert d.book.shelves[0].chats.any(|c| c.id == "r" && c.doing is .Working { .. })
+        // What it says is in the list a moment before it is done.
+        l.ask_live()
+        passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows([row("r", "cron", true, 1019, if silent { "[SILENT] all is well" } else { "The cellar is dry." })])), SECOND)
+        assert d.calls.len() == 0
+        // It is over. For an instant Hermes says so while it is still loaded, and then it is in neither list.
+        d.time = 1020
+        l.glance(2 * SECOND)
+        passed_on(mut l, mut d, answer_to(l.next, "\"sessions\":[{\"id\":\"r\",\"status\":\"idle\"}]"), 2 * SECOND)
+        assert d.calls.len() == 0
+        l.glance(2 * SECOND)
+        passed_on(mut l, mut d, answer_to(l.next, "\"sessions\":[]"), 2 * SECOND)
+        passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows(Vec.new())), 2 * SECOND)
+        assert d.book.shelves[0].chats.any(|c| c.id == "r" && c.doing is .Working { .. }) && d.calls.len() == 0
+        passed_on(mut l, mut d, answer_to(asked_with(l, STORED), rows([row("r", "cron", false, 1019, if silent { "[SILENT] all is well" } else { "The cellar is dry." }), row("a", "gui", false, 900, "old")])), 2 * SECOND)
+        assert d.book.shelves[0].chats.len() == 2
+        if silent { assert d.calls.len() == 0 && d.book.shelves[0].news.len() == 0 } else { assert d.book.shelves[0].news == ["r"] && d.calls == [Call { agent: "Hermes", title: "Chat r", waits: false, text: "The cellar is dry." }] }
+    }
+}
+
+priv fn has_changed(id: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"sessions.changed\",\"payload\":{\"profiles\":[\"default\"],\"changes\":[{\"profile\":\"default\",\"seq\":7,\"session_ids\":[\"$id\"]}]}}}" }
+
+test "what has changed while the answer was on its way is asked for once more" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    let changed = "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"cron.changed\",\"payload\":{}}}"
+    l.tell(.Projects)
+    l.hear(changed, 1, mut said)
+    assert calls_since(l, 0) == ["projects.list", "cron.manage"]
+    // Both change again, and more than once.
+    for _ in 0..3 {
+        l.tell(.Projects)
+        l.hear(changed, 1, mut said)
+    }
+    assert l.out.len() == 2
+    l.hear(answer_to(1, "\"projects\":[]"), 1, mut said)
+    l.hear(answer_to(2, "\"jobs\":[]"), 1, mut said)
+    assert calls_since(l, 2) == ["projects.list", "cron.manage"]
+    l.hear(answer_to(3, "\"projects\":[]"), 1, mut said)
+    l.hear(answer_to(4, "\"jobs\":[]"), 1, mut said)
+    assert l.out.len() == 4
+}
+
+test "a chat that was named and is in no list is looked for at once, and not again and again" {
+    let l = Link.new("test", false)
+    let d = just_there(mut l, 0)
+    let old = row("a", "gui", false, 900, "old")
+    passed_on(mut l, mut d, answer_to(4, rows([old.clone()])), 1)
+    // A routine that was over before anybody looked.
+    d.time = 1020
+    passed_on(mut l, mut d, has_changed("r"), SECOND)
+    passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows(Vec.new())), SECOND)
+    let id = asked_with(l, STORED)
+    assert id > 4
+    passed_on(mut l, mut d, answer_to(id, rows([row("r", "cron", false, 1019, "Dry."), old.clone()])), SECOND)
+    assert d.book.shelves[0].news == ["r"] && d.calls.len() == 1
+    // What a helper says to itself is in no list. One that is known is not worth the long one either.
+    for (name, more) in [("inner", true), ("inner", false), ("r", false)] {
+        let before = asked_with(l, STORED)
+        passed_on(mut l, mut d, has_changed(name), 2 * SECOND)
+        passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows(Vec.new())), 2 * SECOND)
+        assert (asked_with(l, STORED) > before) == more
+        if more { passed_on(mut l, mut d, answer_to(asked_with(l, STORED), rows([row("r", "cron", false, 1019, "Dry."), old.clone()])), 2 * SECOND) }
+    }
+}
+
+test "a routine that went wrong is told of in its own words" {
+    let l = Link.new("test", false)
+    let d = just_there(mut l, 0)
+    d.time = 1020
+    passed_on(mut l, mut d, answer_to(4, rows([row("r", "cron", false, 1019, "[CRON_FAILURE] The helper did not come back.")])), 1)
+    assert d.calls.len() == 1 && d.calls[0].text == "The helper did not come back." && d.book.shelves[0].chats[0].reply == "The helper did not come back."
+}
+
+test "an answer that was there before anybody looked is new all the same, and only once" {
+    let l = Link.new("test", false)
+    let d = just_there(mut l, 0)
+    passed_on(mut l, mut d, answer_to(4, rows([row("a", "gui", false, 900, "old")])), 1)
+    assert d.book.shelves[0].news.len() == 0
+    // Somebody has begun a chat on the phone, and said something in another one. Both were done at once.
+    d.time = 1010
+    let _ = l.tick(REST_NS + 1)
+    l.list(REST_NS + 1)
+    let _ = l.ask_live()
+    let (live, stored) = (rows([row("b", "gui", false, 1008, "Twelve.")]), rows([row("a", "gui", false, 1007, "Yes.")]))
+    passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), live), REST_NS + 2)
+    passed_on(mut l, mut d, answer_to(asked_with(l, STORED), stored), REST_NS + 2)
+    assert d.book.shelves[0].news == ["b", "a"] && [c.text.clone() for c in d.calls] == ["Twelve.", "Yes."]
+    // One that was listed before anything was said in it has its answer within the same second.
+    l.list(REST_NS + 3)
+    passed_on(mut l, mut d, answer_to(asked_with(l, STORED), rows([row("a", "gui", false, 1007, "Yes."), row("c", "gui", false, 1010, "")])), REST_NS + 3)
+    assert d.calls.len() == 2
+    l.list(REST_NS + 4)
+    passed_on(mut l, mut d, answer_to(asked_with(l, STORED), rows([row("a", "gui", false, 1007, "Yes."), row("c", "gui", false, 1010, "At once.")])), REST_NS + 4)
+    assert d.calls.len() == 3 && d.calls[2].text == "At once."
+    d.calls.clear()
+    // All of them were seen. The lists go on saying the same, also after Hermes was away and they come in parts.
+    d.book.shelves[0].news.clear()
+    let l = Link.new("again", false)
+    l.greet(1)
+    passed_on(mut l, mut d, answer_to(2, live), 1)
+    assert d.book.shelves[0].chats.len() == 1
+    passed_on(mut l, mut d, answer_to(4, stored), 1)
+    assert d.book.shelves[0].chats.len() == 2 && d.book.shelves[0].news.len() == 0 && d.calls.len() == 0
+}
+
+test "an answer that came while the connection was lost is new, also within the same second" {
+    let l = Link.new("test", false)
+    let d = just_there(mut l, 0)
+    let old = row("a", "gui", false, 900, "old")
+    passed_on(mut l, mut d, answer_to(4, rows([old.clone()])), 1)
+    d.time = 1010
+    l.ask_live()
+    passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows([row("b", "gui", true, 1010, "Let me look.")])), SECOND)
+    assert doing_of_b(d) is .Working { .. } && d.calls.len() == 0
+    // Hermes comes back, and has put the chat away meanwhile. Its lists come one after the other.
+    d.hear(Heard { agent: "default", events: [.Down { why: "", absent: false }, .Up] })
+    let l = Link.new("again", false)
+    l.greet(1)
+    passed_on(mut l, mut d, answer_to(2, rows(Vec.new())), 1)
+    passed_on(mut l, mut d, answer_to(4, rows([row("b", "gui", false, 1010, "Twelve."), old])), 1)
+    assert d.book.shelves[0].news == ["b"] && [c.text.clone() for c in d.calls] == ["Twelve."]
+}
+
+test "what somebody has read in a chat is not new once they have left it" {
+    let l = Link.new("test", false)
+    let d = just_there(mut l, 0)
+    passed_on(mut l, mut d, answer_to(4, rows([row("a", "gui", false, 900, "old"), row("b", "gui", false, 800, "older")])), 1)
+    d.look(At { shelf: 0, chat: 0 })
+    d.hear(Heard { agent: "default", events: [.Opened(Opening { chat: "a", items: Vec.new(), attached: true, running: false, generation: 4 })] })
+    d.time = 1010
+    d.hear(turn(.Started))
+    d.time = 1020
+    d.hear(turn(.Ended { text: "Done.", trouble: .None, row: 0 }))
+    d.look(At { shelf: 0, chat: 1 })
+    l.list(SECOND)
+    passed_on(mut l, mut d, answer_to(l.next, rows([row("a", "gui", false, 1020, "Done."), row("b", "gui", false, 800, "older")])), SECOND)
+    assert d.book.shelves[0].news.len() == 0
+}
+
+test "what routines have brought while khorne was closed is new, whichever list comes first" {
+    let l = Link.new("test", false)
+    let d = just_there(mut l, 500)
+    passed_on(mut l, mut d, answer_to(4, rows([row("r", "cron", false, 700, "The cellar is dry."), row("s", "cron", false, 710, "[SILENT]"), row("p", "telegram", false, 720, "Yes."), row("o", "cron", false, 400, "old")])), 1)
+    assert d.book.shelves[0].news == ["r"] && d.calls.len() == 0
+}
+
+test "a chat that is put away while the other list is on its way is looked for once more" {
+    let l = Link.new("test", false)
+    let d = just_there(mut l, 0)
+    // The other list was asked for before the routine was done.
+    l.glance(SECOND)
+    passed_on(mut l, mut d, answer_to(l.next, "\"sessions\":[{\"id\":\"r\",\"status\":\"working\",\"turn_started_at\":1009.5}]"), SECOND)
+    passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows([row("r", "cron", true, 1009, "")])), SECOND)
+    l.ask_live()
+    passed_on(mut l, mut d, answer_to(asked_with(l, LIVE), rows(Vec.new())), SECOND)
+    assert asked_with(l, STORED) == 4
+    passed_on(mut l, mut d, answer_to(4, rows([row("a", "gui", false, 900, "old")])), SECOND)
+    let id = asked_with(l, STORED)
+    assert id > 4 && d.book.shelves[0].chats.any(|c| c.id == "r")
+    d.time = 1020
+    passed_on(mut l, mut d, answer_to(id, rows([row("r", "cron", false, 1019, "Dry."), row("a", "gui", false, 900, "old")])), SECOND)
+    assert d.book.shelves[0].news == ["r"]
+}

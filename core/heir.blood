@@ -4,7 +4,7 @@
 namespace hermes
 
 /// Which khorne this is. A release has the same number, with a `v` before it.
-pub const VERSION: str = "0.4"
+pub const VERSION: str = "0.5"
 
 /// Where the newest one is told of. Nobody is asked while this is empty.
 pub const HEIR_URL: str = "https://api.github.com/repos/RickyWanga/khorne/releases/latest"
@@ -140,11 +140,12 @@ fn crowning_of(log: str) -> Option<str> {
     let lines = [l.trim() for l in log.split("\n") if l.trim_view().len() > 0]
     if lines.len() == 0 || !lines[lines.len() - 1].starts_with("=== over ") { return .None }
     // What was said before that, if it was not about where it is.
-    let said = if lines.len() > 1 && !lines[lines.len() - 2].starts_with("=== ") { ": ${first_line(printable(lines[lines.len() - 2]), 160)}" } else { "" }
-    .Some(match lines[lines.len() - 1][9..lines[lines.len() - 1].len()] {
-        "fine" => "", "fetch" => "It could not be fetched$said", "sum" => "What came is not what was published, so it was thrown away", "unfit" => "It does not run on this computer$said"
-        "place" => "Its file could not be changed$said", _ => "It did not work$said"
-    })
+    let said = if lines.len() > 1 && !lines[lines.len() - 2].starts_with("=== ") { first_line(printable(lines[lines.len() - 2]), 160) } else { "" }
+    let how = match lines[lines.len() - 1][9..lines[lines.len() - 1].len()] {
+        "fine" => return .Some(""), "sum" => return .Some("What came is not what was published, so it was thrown away")
+        "fetch" => "It could not be fetched", "unfit" => "It does not run on this computer", "place" => "Its file could not be changed", _ => "It did not work"
+    }
+    .Some(if said.len() > 0 { "$how: $said" } else { how })
 }
 
 /// How long nothing may come before nobody waits for it anymore.

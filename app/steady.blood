@@ -14,7 +14,7 @@ fn State.deciding(s: State) -> Vec<(str, str, ui.Id)> {
     let b = s.desk.book
     let out: Vec<(str, str, ui.Id)> = Vec.new()
     let window = ui.key("root").child("frame").child("window")
-    if s.at_home() && s.look is .Loud {
+    if s.at_home() && s.look.is_loud() {
         for i in 0..b.agents() {
             let .Some(q) = b.scene(i).asks else { continue }
             let foot = window.child("wall").child("captions").child("words$i").child("in").child("words").child("foot")
@@ -25,7 +25,7 @@ fn State.deciding(s: State) -> Vec<(str, str, ui.Id)> {
         }
     }
     // On the quiet first page all choices are there, and an agent may ask for more than one thing.
-    if s.at_home() && s.look is .Quiet { for p in s.brief.asks {
+    if s.at_home() && !s.look.is_loud() { for p in s.brief.asks {
         let .Some(q) = p.q else { continue }
         let card = p.note.who
         let (events, first) = (brief_id(), !out.any(|o| p.note.shelf is .Some(n) && o.0 == "yes:${b.shelves[n].agent.name}"))

@@ -15,7 +15,7 @@ fn brief_id() -> ui.Id { ui.key("root").child("frame").child("window").child("ho
 /// Brings what is told there in line with what is known. To be called before drawing. What is worked on is watched only while
 /// somebody can see it.
 fn State.arrange_brief(mut s: State) {
-    let on = s.at_home() && s.look is .Quiet
+    let on = s.at_home() && !s.look.is_loud()
     s.desk.watch(on)
     if on { s.brief = s.desk.book.brief() }
 }
@@ -30,18 +30,21 @@ fn briefing(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.col("brief", ui.Box { h: .Fill, pad: side(left, top, 0.0, s.cut().say) }) { mut v =>
         v.scroll("page", ui.Box { h: .Fill }) { mut v =>
             v.col("in", ui.Box { pad: side(edge, std.num.clamp(s.h * 0.038, 14.0, 32.0), edge, 34.0) }) { mut v =>
-                headline(mut v, "head", b.head, fitting(mut v, b.head, 76.0, room), .Fill, if b.asks.len() > 0 { k.bone } else if b.news.len() + b.work.len() > 0 { k.bone } else { k.muted })
-                v.text_box("line", b.line, .Fill, .Fixed { pt: 28.0 }, v.style(words(18.4, FELL, k.muted)))
+                // Of a project it is the name that is said there.
+                let head = if b.project.is_some() { b.head } else { k.say(b.head) }
+                headline(mut v, "head", head, fitting(mut v, head, 76.0, room), .Fill, if b.asks.len() + b.news.len() + b.work.len() > 0 || b.project.is_some() { k.bone } else { k.muted })
+                v.text_box("line", k.say(b.line), .Fill, .Fixed { pt: 28.0 }, v.style(words(18.4, FELL, k.muted)))
                 if two {
                     let main = (room - BRIEF_GAP) * 0.64
                     v.row("columns", ui.Box { gap: BRIEF_GAP }) { mut v =>
                         // As long as nothing happens there is room for what could be gone on with, and for how that ended.
-                        let calm = b.asks.len() + b.news.len() + b.work.len() == 0
+                        let calm = b.asks.len() + b.news.len() + b.work.len() + b.still.len() == 0
                         v.col("main", ui.Box { w: .Fixed { pt: main } }) { mut v =>
                             events(mut v, s, b, main, k)
                             if calm { gone_on(mut v, s, b, true, k) }
                         }
                         v.col("side", ui.Box {}) { mut v =>
+                            if b.project is .Some(p) { of_project(mut v, s, p, k) }
                             ahead(mut v, s, b, k)
                             if !calm { gone_on(mut v, s, b, false, k) }
                         }
@@ -49,6 +52,7 @@ fn briefing(mut v: ui.View<Msg>, s: State, k: Ink) {
                 } else {
                     v.col("main", ui.Box {}) { mut v => events(mut v, s, b, room, k) }
                     v.col("side", ui.Box {}) { mut v =>
+                        if b.project is .Some(p) { of_project(mut v, s, p, k) }
                         ahead(mut v, s, b, k)
                         gone_on(mut v, s, b, true, k)
                     }
@@ -61,10 +65,13 @@ fn briefing(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// What the lines below it have in common.
 priv fn brief_head(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, k: Ink, high: f32 = 43.0) {
     v.row(key, ui.Box { h: .Fixed { pt: high }, align: .End, gap: 11.0, pad: side(0.0, 0.0, 0.0, 9.0) }) { mut v =>
-        v.text("text", text, v.style(words(SMALL + 0.4, STRONG, color)))
+        v.text("text", k.say(text), v.style(words(SMALL + 0.4, STRONG, color)))
         v.row("line", ui.Box { h: .Fixed { pt: 9.0 } }) { mut v => hair(mut v, "line", k.line) }
     }
 }
+
+/// How high the first heading at the side is, so that it stands level with what is beside it: another heading, or a question.
+priv fn side_high(b: hermes.Brief) -> f32 { if b.asks.len() > 0 { 38.0 } else { 43.0 } }
 
 /// What has happened, and what happens now.
 priv fn events(mut v: ui.View<Msg>, s: State, b: hermes.Brief, w: f32, k: Ink) {
@@ -75,11 +82,15 @@ priv fn events(mut v: ui.View<Msg>, s: State, b: hermes.Brief, w: f32, k: Ink) {
     if b.news.len() > 0 {
         brief_head(mut v, "h-news", "New", k.glow, k)
         for i in 0..std.num.min(b.news.len(), MOST_NEWS) { note(mut v, s, b.news[i], .Done, true, k) }
-        if b.news.len() > MOST_NEWS { v.text("more", "and ${b.news.len() - MOST_NEWS} more, with their agents", v.style(ui.Style { pad: side(42.0, 6.0, 0.0, 6.0), ..words(16.0, FELL, k.faint) })) }
+        if b.news.len() > MOST_NEWS { v.text("more", k.say("and ${b.news.len() - MOST_NEWS} more, with their agents"), v.style(ui.Style { pad: side(42.0, 6.0, 0.0, 6.0), ..words(16.0, FELL, k.faint) })) }
     }
     if b.work.len() > 0 {
         brief_head(mut v, "h-work", "At work", k.glow, k)
         for n in b.work { note(mut v, s, n, .Working, false, k) }
+    }
+    if b.still.len() > 0 {
+        brief_head(mut v, "h-still", "In the background", k.faint, k)
+        for n in b.still { note(mut v, s, n, .Resting, false, k) }
     }
 }
 
@@ -97,7 +108,7 @@ priv fn gone_on(mut v: ui.View<Msg>, s: State, b: hermes.Brief, wide: bool, k: I
             v.row("row", ui.Box { h: .Fill, align: .Center, gap: 11.0 }) { mut v =>
                 whose_face(mut v, s, n, 20.0, 24.0, .Resting, k)
                 label(mut v, "title", n.title, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, PLAIN, k.text) })
-                v.text("time", n.time, v.style(words(SMALL, PLAIN, k.faint)))
+                v.text("time", k.say_time(n.time), v.style(words(SMALL, PLAIN, k.faint)))
             }
         }
     }
@@ -106,7 +117,7 @@ priv fn gone_on(mut v: ui.View<Msg>, s: State, b: hermes.Brief, wide: bool, k: I
 /// Whose it is, small: the face of an agent, or the sign of the groups.
 priv fn whose_face(mut v: ui.View<Msg>, s: State, n: hermes.Note, w: f32, h: f32, mood: hermes.Mood, k: Ink) {
     let .Some(i) = n.shelf else {
-        v.row("face", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(0x160a0d)) }) }) { mut v => icon(mut v, "icon", .Table, w * 0.56, k.muted) }
+        v.row("face", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.tile) }) }) { mut v => icon(mut v, "icon", .Table, w * 0.56, k.muted) }
         return
     }
     let a = s.desk.book.shelves[i].agent
@@ -115,9 +126,10 @@ priv fn whose_face(mut v: ui.View<Msg>, s: State, n: hermes.Note, w: f32, h: f32
 
 /// When that was. What is new can be laid aside there, unread, once the pointer is near.
 priv fn when(mut v: ui.View<Msg>, n: hermes.Note, color: ui.Color, new: bool, k: Ink) {
-    let wide = std.num.max(v.measure_text(n.time, font(SMALL, MEDIUM)) + 2.0, if new { 26.0 } else { 0.0 })
+    let time = k.say_time(n.time)
+    let wide = std.num.max(v.measure_text(time, font(SMALL, MEDIUM)) + 2.0, if new { 26.0 } else { 0.0 })
     v.stack("when", ui.Box { w: .Fixed { pt: wide }, h: .Fill }) { mut v =>
-        v.row("time", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v => v.text("text", n.time, v.style(ui.Style { hover_opacity: if new { .Some(0.0) } else { .None }, inherit_hover: true, ..words(SMALL, MEDIUM, color) })) }
+        v.row("time", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v => v.text("text", time, v.style(ui.Style { hover_opacity: if new { .Some(0.0) } else { .None }, inherit_hover: true, ..words(SMALL, MEDIUM, color) })) }
         if new { v.row("seen", ui.Box { h: .Fill, align: .Center, justify: .End, style: v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v => quick(mut v, "button", .Done, .Seen { who: n.who.clone() }, k) } }
     }
 }
@@ -135,9 +147,10 @@ priv fn note(mut v: ui.View<Msg>, s: State, n: hermes.Note, mood: hermes.Mood, n
                     if at_work { beat(mut v, "beat", k.red) }
                     when(mut v, n, if at_work { k.glow } else { k.faint }, new, k)
                 }
-                if n.text.len() > 0 { v.text_box("text", n.text, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, if new { k.text } else if at_work { k.muted } else { k.faint }))) }
+                // In a group it is khorne that says who is at it.
+                if n.text.len() > 0 { v.text_box("text", if n.is_group && at_work { k.say(n.text) } else { n.text }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, if new { k.text } else if at_work { k.muted } else { k.faint }))) }
                 if n.step.len() > 0 { v.row("step", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, gap: 9.0 }) { mut v =>
-                    v.text("doing", n.step, v.style(words(SMALL, STRONG, k.glow)))
+                    v.text("doing", k.say(n.step), v.style(words(SMALL, STRONG, if at_work { k.glow } else { k.muted })))
                     if n.about.len() > 0 { label(mut v, "about", n.about, words(TINY, MONO, k.muted)) }
                 } }
             }
@@ -150,33 +163,52 @@ priv fn note(mut v: ui.View<Msg>, s: State, n: hermes.Note, mood: hermes.Mood, n
 priv fn petition(mut v: ui.View<Msg>, s: State, p: hermes.Petition, w: f32, k: Ink) {
     let n = p.note
     let inner = w - 36.0
-    v.stack("a-${n.who.agent}/${n.who.chat}", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(0x120a0a)), border: .Some(k.bone), border_w: 1.5, fade_enter: true }) }) { mut v =>
+    v.stack("a-${n.who.agent}/${n.who.chat}", ui.Box { style: v.style(ui.Style { bg: .Some(k.card), border: .Some(k.bone), border_w: 1.5, fade_enter: true }) }) { mut v =>
         v.on_click(.Look { who: n.who.clone() })
         v.col("in", ui.Box { gap: 11.0, pad: side(18.0, 15.0, 18.0, 17.0) }) { mut v =>
             v.row("top", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
                 whose_face(mut v, s, n, 38.0, 45.0, .Asking, k)
                 v.col("words", ui.Box { gap: 1.0 }) { mut v =>
-                    let what = if p.q is .Some(q) { if q.secret is .Some(x) { "${p.name} needs ${match x { .Password => "your password", .Key => "a key", .Code => "a code", .Lock => "one of your passwords" }}" } else if !q.approval { "${p.name} wants to know" } else if q.command.len() > 0 { "${p.name} wants to run this" } else { "${p.name} asks for leave" } } else { "${p.name} needs you" }
-                    label(mut v, "what", what, words(15.6, STRONG, k.bright))
-                    label(mut v, "where", "in ${n.title}", words(16.8, FELL, k.muted))
+                    let what = if p.q is .Some(q) { if q.secret is .Some(x) { match x { .Password => "${p.name} needs your password", .Key => "${p.name} needs a key", .Code => "${p.name} needs a code", .Lock => "${p.name} needs one of your passwords", .Login => "${p.name} needs to know how to sign in" } } else if !q.approval { "${p.name} wants to know" } else if q.command.len() > 0 { "${p.name} wants to run this" } else { "${p.name} asks for leave" } } else { "${p.name} needs you" }
+                    label(mut v, "what", k.say(what), words(15.6, STRONG, k.bright))
+                    label(mut v, "where", k.say("in ${n.title}"), words(16.8, FELL, k.muted))
                 }
                 if n.time.len() > 0 { v.text("time", n.time, v.style(words(SMALL, MEDIUM, k.bone))) }
             }
             let .Some(q) = p.q else { return }
-            if q.text.len() > 0 { v.text_box("text", if q.approval { as_sentence(q.text) } else { hermes.bare(q.text) }, .Fill, .Hug, v.style(words(BODY, PLAIN, if q.approval { k.muted } else { k.text }))) }
+            if q.text.len() > 0 { v.text_box("text", if q.approval { as_sentence(k.say_maybe(q.text)) } else { k.say_maybe(hermes.bare(q.text)) }, .Fill, .Hug, v.style(words(BODY, PLAIN, if q.approval { k.muted } else { k.text }))) }
             if q.command.len() > 0 { v.row("command", ui.Box { style: v.style(ui.Style { bg: .Some(k.well), pad: side(13.0, 9.0, 13.0, 9.0), clip_children: true }) }) { mut v => v.text_box("text", hermes.curtailed(q.command, 5, 420), .Fill, .Hug, v.style(words(CODE, MONO, k.bone))) } }
             let names = [choice_name(c) for c in q.choices]
             if q.secret.is_some() { names.push("Type it in") } else if !q.approval { names.push("Answer in words") }
-            let widths = [v.measure_text(c, font(14.0, STRONG)) + 31.0 for c in names]
+            let widths = [v.measure_text(k.say(c), font(14.0, STRONG)) + 31.0 for c in names]
             flowing(mut v, "choices", widths, inner, 36.0) { mut v, i => act(mut v, "c$i", names[i], i == 0, if i < q.choices.len() { .Settle { who: n.who.clone(), question: q.id.clone(), choice: q.choices[i].clone() } } else { .Look { who: n.who.clone() } }, k) }
         }
+    }
+}
+
+/// The folders of the project that is looked at. The message below begins in the one that is lit, and that can be another one.
+priv fn of_project(mut v: ui.View<Msg>, s: State, p: hermes.Project, k: Ink) {
+    let now = s.desk.place_now(s.desk.host())
+    brief_head(mut v, "h-project", if p.folders.len() == 1 { "Its folder" } else { "Its folders" }, k.faint, k, side_high(s.brief))
+    for i in 0..p.folders.len() {
+        let on = p.folders[i] == now
+        v.row("p-f$i", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+            v.on_click(.WorkIn { folder: p.folders[i].clone() })
+            icon(mut v, "icon", .Folder, 14.0, if on { k.glow } else { k.faint })
+            label(mut v, "path", home_as_tilde(p.folders[i], s.home), ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(CODE, MONO, if on { k.bright } else { k.muted }) })
+            if on && p.folders.len() > 1 { slanted_words(mut v, "on", k.say("begins here"), 16.0, k.faint) }
+        }
+    }
+    v.row("p-change", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(.Plan { plan: .Some(s.plan_of(.Some(p.id.clone()), "")) })
+        v.text("text", k.say("Change this project"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.muted) }))
     }
 }
 
 /// What comes next by itself.
 priv fn ahead(mut v: ui.View<Msg>, s: State, b: hermes.Brief, k: Ink) {
     if b.next.len() == 0 { return }
-    brief_head(mut v, "h-next", "Next", k.faint, k, 38.0)
+    brief_head(mut v, "h-next", "Next", k.faint, k, if b.project.is_some() { 43.0 } else { side_high(b) })
     for x in b.next {
         v.stack("j-${x.id}", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
             v.on_click(.Routine { shelf: x.shelf })
@@ -185,8 +217,8 @@ priv fn ahead(mut v: ui.View<Msg>, s: State, b: hermes.Brief, k: Ink) {
                     label(mut v, "name", x.name, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(14.4, MEDIUM, k.text) })
                     v.text("whose", hermes.short_name(s.desk.book.shelves[x.shelf].agent.title), v.style(words(SMALL, PLAIN, k.faint)))
                 }
-                if x.trouble.len() > 0 { label(mut v, "trouble", "went wrong the last time", words(SMALL, MEDIUM, k.trouble)) }
-                v.text("when", x.when, v.style(words(SMALL, PLAIN, k.muted)))
+                if x.trouble.len() > 0 { label(mut v, "trouble", k.say("went wrong the last time"), words(SMALL, MEDIUM, k.trouble)) }
+                v.text("when", k.say_time(x.when), v.style(words(SMALL, PLAIN, k.muted)))
             }
             v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => hair(mut v, "line", k.line.with_alpha(0.55)) }
         }

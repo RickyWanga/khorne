@@ -55,6 +55,7 @@ priv fn attended(q: Quest, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought
             return until_in(q, s, mut slot, place)
         }
         .Memory { wishes, .. } => return .Memory { work: memories(text_at("${q.home}/memories/MEMORY.md")), you: memories(text_at("${q.home}/memories/USER.md")), wishes: wishes.clone() }
+        .Away(all) => return .Away([Chat { local: local_time(c.at), ..c.clone() } for c in all])
         // When it is due is told as the clock on the wall shows it.
         .Routines(all) => return .Routines([Routine { next: if r.next > 0 { local_time(r.next) } else { 0 }, last: if r.last > 0 { local_time(r.last) } else { 0 }, ..r.clone() } for r in all])
         // It is looked at like any other file, so it becomes one for a while.

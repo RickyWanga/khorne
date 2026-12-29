@@ -32,8 +32,8 @@ test "names are spoken, long titles cut between characters" {
 test "the first questions, and a merged list of chats" {
     let l = Link.new("test", true)
     l.greet(1)
-    // describe 1, agents 2, live 3, doings 4, stored 5
-    assert l.out.len() == 6
+    // describe 1, agents 2, live 3, doings 4, stored 5, jobs 6, projects 7
+    assert l.out.len() == 7
     let said: Vec<Event> = Vec.new()
     l.hear("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessions\":[{\"session_id\":\"a\",\"title\":\"\",\"preview\":\"Why is\\nit\",\"source\":\"local\",\"running\":true,\"last_active_at\":20.5}],\"scope\":\"live\"}}", 2, mut said)
     l.hear("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"sessions\":[{\"session_id\":\"a\",\"title\":\"old\"},{\"session_id\":\"b\",\"title\":\"Backup\",\"source\":\"cron\",\"started_at\":10,\"pinned\":true}],\"next_cursor\":null}}", 2, mut said)
@@ -69,8 +69,8 @@ test "a gateway that says nothing is asked, then given up" {
     l.hear("{}", 0, mut Vec.new<Event>())
     assert l.tick(REST_NS - 1) && l.out.len() == 0 && l.due() == REST_NS
     assert l.tick(REST_NS) && l.out.len() == 1 && l.out[0].contains("session.active_list")
-    // It is not asked twice for the same.
-    assert l.tick(2 * REST_NS) && l.out.len() == 1
+    // It is not asked twice for the same. Now and then it is asked who does something for its chats.
+    assert l.tick(2 * REST_NS) && l.out.len() == 2 && l.out[1].contains("subagent.roster")
     assert !l.tick(SILENCE_NS)
 }
 
@@ -116,8 +116,10 @@ test "a waiting chat is asked once what it waits for, and answered with the righ
     let id = l.next
     l.hear("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"session_id\":\"b\",\"subscription_id\":\"s1\",\"execution_generation\":4,\"prompts\":[{\"kind\":\"approval\",\"prompt_id\":\"q\",\"execution_generation\":4,\"choices\":[]}]}}", 1, mut said)
     let n = l.out.len()
-    assert l.out[n - 2].contains("approval.respond") && l.out[n - 2].contains("\"execution_generation\":4") && l.out[n - 2].contains("\"choice\":\"deny\"")
-    assert l.out[n - 1].contains("session.detach") && l.out[n - 1].contains("\"subscription_id\":\"s1\"")
+    assert l.out[n - 1].contains("approval.respond") && l.out[n - 1].contains("\"execution_generation\":4") && l.out[n - 1].contains("\"choice\":\"deny\"")
+    // Whoever leaves before the answer has arrived is not heard anymore.
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":${l.next},\"result\":{}}", 1, mut said)
+    assert l.out.len() == n + 1 && l.out[n].contains("session.detach") && l.out[n].contains("\"subscription_id\":\"s1\"")
 }
 
 priv fn reply(id: u64, rest: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$rest}}" }

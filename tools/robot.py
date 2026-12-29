@@ -236,7 +236,46 @@ center-new-windows=true
             time.sleep(0.08)
         raise SystemExit(f"  NO  there is no {name}, but {' '.join(sorted(self.told().get('at', {})))}")
 
+    def is_in_sight(self, name):
+        at = self.told().get("at", {})
+        return name in at and ("writer" not in at or 110 < at[name][1] - at[name][3] / 2 and at[name][1] + at[name][3] / 2 < at["writer"][1] - at["writer"][3])
+
+    def press_there(self, name):
+        """Presses something on the first page. That one moves when something happens elsewhere: what comes in pushes the rest down,
+        out of sight or from under the pointer. A person sees that and tries again."""
+        for n in range(9):
+            # It is gone once it was pressed.
+            if n and name not in self.told().get("at", {}):
+                return
+            self.place(name)
+            for _ in range(40):
+                at = self.told().get("at", {})
+                if name not in at or self.is_in_sight(name):
+                    break
+                self.move(self.corner[0] + at[name][0], self.corner[1] + at["writer"][1] / 2)
+                self.wheel(1 if at[name][1] > at["writer"][1] / 2 else -1)
+            at = self.place(name)
+            if not self.is_in_sight(name):
+                continue
+            self.click(*at)
+            end = time.time() + 0.6
+            while name in self.told().get("at", {}) and time.time() < end:
+                time.sleep(0.05)
+            now = self.told()
+            if name in now.get("at", {}):
+                print(f"      {name[:40]} is still there, once more")
+            elif name.startswith(("work:", "still:", "came:")) and not now.get("home") and now.get("chat") != name.partition(":")[2]:
+                print(f"      another chat was there instead of {name[:40]}, once more")
+                self.key("Ctrl", "0")
+                self.sees("the first page again", home=True)
+                self.place(name)
+            else:
+                return
+        raise SystemExit(f"  NO  {name} was pressed, and nothing happened")
+
     def press(self, name, times=1, button=0x110):
+        if name.startswith(("work:", "still:", "came:", "seen:", "next:")) or name.startswith("pick:") and "/" in name:
+            return self.press_there(name)
         at, before = self.place(name), self.told().get("deeds")
         self.click(*at, times, button)
         # A dozen windows at once can keep the graphics card so busy that a click is lost before khorne gets it. A person would
@@ -249,6 +288,14 @@ center-new-windows=true
         if now is not None and now == before and self.told()["at"].get(name):
             print(f"      the click on {name[:40]} did not arrive, once more")
             self.click(*self.place(name), times, button)
+        if name.startswith("chat:") and times == 1 and button == 0x110:
+            # The list moves when somebody begins to work, and then it was another one. A person sees that.
+            end = time.time() + 1.5
+            while (now := self.told()).get("chat") != name[5:] and time.time() < end:
+                time.sleep(0.05)
+            if now.get("chat") != name[5:] and name in now.get("at", {}):
+                print(f"      another chat was there instead of {name[:40]}, once more")
+                self.press(name)
         if name.startswith(("yes:", "no:")) and "/" in name:
             # A card is gone once it is answered. While it moves it does not count, and a person would press again.
             time.sleep(0.8)
@@ -342,12 +389,12 @@ center-new-windows=true
         return path
 
     @contextlib.contextmanager
-    def khorne(self, *args, size=None, **more):
-        """The program, on this screen, `size` large. It is an error when it ends by itself."""
+    def khorne(self, *args, size=None, by_day=False, **more):
+        """The program, on this screen, `size` large. It is an error when it ends by itself. `by_day` says that it is to be light."""
         env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
         # Its home is the sandbox's, so that no picture shows what is in yours. Without the address of a bus programs would
         # find that of your desktop, and tell you there what made-up agents have done.
-        env.update({"WAYLAND_DISPLAY": DISPLAY, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1", "KHORNE_NO_UPDATE": "1"} | {k: v for k, v in more.items() if k != "remember"})
+        env.update({"WAYLAND_DISPLAY": DISPLAY, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1", "KHORNE_NO_UPDATE": "1", "LC_ALL": "C.UTF-8"} | {k: v for k, v in more.items() if k != "remember"})
         log = OUT / f"{self.name}.log"
         self.tell_file = OUT / f"{self.name}.told"
         self.tell_file.unlink(missing_ok=True)
@@ -366,9 +413,9 @@ center-new-windows=true
         env.update({"KHORNE_PULSE": str(OUT / "libpulse.so"), "KHORNE_ROBOT_MIC": str(self.mic), "KHORNE_ROBOT_SPEAKER": str(self.speaker)})
         app = subprocess.Popen([os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne")), "--tell", str(self.tell_file), *args], env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT)
         try:
-            # The bar is as good as black, and nothing else on this screen is.
+            # The bar is as good as black, or by day as paper, and nothing else on this screen is.
             began = time.time()
-            while sum(self.pixel(740, 97)) > 40:
+            while not (sum(self.pixel(740, 97)) > 640 if by_day else sum(self.pixel(740, 97)) <= 40):
                 if time.time() - began > 15 or app.poll() is not None:
                     raise SystemExit(f"  NO  no window: {log.read_text()[-2000:]}")
             print(f"  ok  the window is there after {time.time() - began:.2f} s")
@@ -589,7 +636,14 @@ def main(names):
     rest = [n for n in names if n not in alone]
     if whole:
         # More of them at once would not be much sooner either, and some would find the computer too busy.
-        parts = [*((rest[n::2], 6) for n in range(2)), *((alone[n::2], 1) for n in range(2))]
+        # Fewer in each sandbox get less in each other's way: what one of them has an agent say is new to all others.
+        four = [rest[n::4] for n in range(4)]
+        for n, these in enumerate(four):
+            if {*robot_scenarios.APART} <= {*these}:
+                these.remove(robot_scenarios.APART[1])
+                four[n - 1].append(robot_scenarios.APART[1])
+                break
+        parts = [*((these, 3) for these in four), *((alone[n::2], 1) for n in range(2))]
         with ThreadPoolExecutor(len(parts)) as pool:
             list(pool.map(lambda n: on_its_own(f"sandbox-{n + 1}", *parts[n]), range(len(parts))))
     else:

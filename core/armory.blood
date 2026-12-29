@@ -179,6 +179,9 @@ pub struct Rules {
     pub tongue: str = "en"
     pub streams: bool = false
     pub speaks: str = ""
+    /// Who steps in when what it thinks with cannot be reached, in this order; and whether they do that when a plan is used up as well.
+    pub spares: Vec<Fit> = Vec.new()
+    pub spares_for_plan: bool = false
 }
 
 /// Something the agent would like to remember, and is not sure whether it may.
@@ -296,6 +299,26 @@ pub enum Chore {
     BackupDrop { path: str }
     /// Everything becomes as it was then. What is there now is put into a backup before.
     BackupRestore { path: str }
+
+    /// The chats that were put away.
+    Away
+    /// The folders it could work in: the one it is in by itself, and those with something in them that is looked after with git.
+    Places
+    /// Who does the small jobs around the conversation, such as naming a chat; and somebody else for one of them. Nobody is
+    /// whoever the agent thinks with.
+    SmallJobs
+    SmallJobSet { job: str, provider: str, model: str }
+
+    /// The passwords that are kept for it, and where else some are kept. None of them is ever told; see [[Chore.call]].
+    Vault
+    VaultPlaces
+    VaultAdd { kind: str, name: str, site: str, secret: Vec<(str, str)> }
+    /// What is empty stays as it is.
+    VaultChange { id: str, revision: u64, name: str, site: str, secret: Vec<(str, str)> }
+    VaultDrop { id: str }
+    VaultSwitch { place: str, on: bool }
+    VaultOpen { place: str, password: str }
+    VaultShut { place: str }
 }
 
 /// Whether it is about Hermes itself, and so the same for all agents.
@@ -305,7 +328,7 @@ pub fn Chore.is_common(c: Chore) -> bool { c is .Release { .. } | .Watch | .Upda
 pub fn Chore.changes(c: Chore) -> bool {
     !(c is .Skills | .SkillShop | .SkillSearch { .. } | .SkillSample { .. } | .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate | .Plugins | .PluginShop | .PluginAdd { .. } | .PluginUpdate { .. }
         | .Tools | .Makers { .. } | .MakerSetup { .. } | .Servers | .ServerTry { .. } | .ServerSignIn { .. } | .Routines | .Targets | .RoutineRun { .. } | .Accounts | .SignIn { .. } | .Keys | .Endpoints | .Rules | .Memory | .Soul | .About
-        | .Usage { .. } | .Logs { .. } | .Ills | .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Backups | .BackupMake | .BackupRestore { .. })
+        | .Usage { .. } | .Away | .Places | .SmallJobs | .Vault | .VaultPlaces | .Logs { .. } | .Ills | .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Backups | .BackupMake | .BackupRestore { .. })
 }
 
 /// Whether Hermes only starts it, and has to be asked how far it has come.
@@ -349,6 +372,11 @@ pub fn Chore.row(c: Chore) -> str {
         .UpdateNow { .. } | .UpdateStop { .. } => "progress"
         .Channel { .. } => "channel"
         .BackupMake => "backup"
+        .SmallJobSet { job, .. } => "job:$job"
+        .VaultAdd { .. } => "form:login"
+        .VaultChange { .. } => "form:login"
+        .VaultDrop { id } => "login:$id"
+        .VaultSwitch { place, .. } | .VaultOpen { place, .. } | .VaultShut { place } => "vault:$place"
         .BackupDrop { path } | .BackupRestore { path } => "backup:$path"
         _ => ""
     }
@@ -370,6 +398,9 @@ pub fn Chore.then(c: Chore) -> Vec<Chore> {
         .AboutSet { .. } => [.About]
         .Update | .Watch => [.Release { again: true }]
         .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } => [.Backups]
+        .SmallJobSet { .. } => [.SmallJobs]
+        .VaultAdd { .. } | .VaultChange { .. } | .VaultDrop { .. } => [.Vault]
+        .VaultSwitch { .. } | .VaultOpen { .. } | .VaultShut { .. } => [.VaultPlaces, .Vault]
         _ => Vec.new()
     }
 }
@@ -426,6 +457,8 @@ priv struct NewEndpoint { name: str, base_url: str, model: str, @std.Json(omit_e
 @derive(std.Json)
 priv struct Assigned { scope: str = "main", provider: str, model: str, confirm_expensive_model: bool = true }
 @derive(std.Json)
+priv struct AssignedJob { scope: str = "auxiliary", task: str, provider: str, model: str, confirm_expensive_model: bool = true }
+@derive(std.Json)
 priv struct Reset_ { target: str }
 @derive(std.Json)
 priv struct Content { content: str }
@@ -464,6 +497,34 @@ pub fn nested(path: str, value: str) -> str {
     let parts = path.split(".")
     for i in 0..parts.len() { out = "{${std.json.encode(parts[parts.len() - 1 - i].clone())}:$out}" }
     out
+}
+
+/// What Hermes has a call for, and no address: how that is called, and with what. It goes over the connection of the agent.
+pub fn Chore.call(c: Chore) -> Option<(str, str)> {
+    .Some(match c {
+        .Vault => ("vault.list", "{}")
+        .VaultPlaces => ("vault.sources", "{}")
+        .VaultAdd { kind, name, site, secret } => ("vault.add", "{\"kind\":${std.json.encode(kind.clone())},\"label\":${std.json.encode(name.trim())}${if site.trim().len() > 0 { ",\"origin\":${std.json.encode(as_origin(site))}" } else { "" }},\"secret\":${as_object(secret)}}")
+        .VaultChange { id, revision, name, site, secret } => ("vault.update", "{\"id\":${std.json.encode(id.clone())},\"expected_revision\":$revision,\"label\":${std.json.encode(name.trim())}${if site.trim().len() > 0 { ",\"origin\":${std.json.encode(as_origin(site))}" } else { "" }},\"secret\":${as_object(secret)}}")
+        .VaultDrop { id } => ("vault.remove", "{\"id\":${std.json.encode(id.clone())}}")
+        .VaultSwitch { place, on } => ("vault.source.set", "{\"name\":${std.json.encode(place.clone())},\"enabled\":$on}")
+        .VaultOpen { place, password } => ("vault.unlock", "{\"name\":${std.json.encode(place.clone())},\"password\":${std.json.encode(password.clone())}}")
+        .VaultShut { place } => ("vault.lock", "{\"name\":${std.json.encode(place.clone())}}")
+        _ => return .None
+    })
+}
+
+/// What is filled in of these, as JSON.
+priv fn as_object(all: Vec<(str, str)>) -> str { "{${std.text.join(["${std.json.encode(x.0.clone())}:${std.json.encode(x.1.clone())}" for x in all if x.1.len() > 0], ",")}}" }
+
+/// A site as it is written down there: `example.org` is `https://example.org`.
+pub fn as_origin(site: str) -> str {
+    let s = site.trim()
+    let whole = if s.contains("://") { s } else { "https://$s" }
+    let from = (try whole.find("://")).ok() ?? return whole
+    let end = whole.len()
+    for i in from + 3..whole.len() { if whole.byte(i) is '/' | '?' | '#' { end = i; break } }
+    whole[0..end].clone()
 }
 
 /// How it is asked of the gateway of `agent`; none for what is no single request.
@@ -557,6 +618,12 @@ pub fn Chore.plea(c: Chore, agent: str) -> Plea {
         .Channel { name } => Plea { patience: 90, ..change_at("POST", "/api/hermes/update/channel", std.json.encode(Followed { channel: name.clone() })) }
         // For these nobody is asked; see squire.blood.
         .Logs { .. } | .Ills | .Backups | .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } => look_at("")
+        .Away => look_at("/api/sessions?archived=only&order=recent&limit=100")
+        .Places => look_at("/api/chat/workspaces")
+        .SmallJobs => look_at("/api/model/auxiliary")
+        .SmallJobSet { job, provider, model } => change_at("POST", "/api/model/set", std.json.encode(AssignedJob { task: job.clone(), provider: if provider.len() > 0 { provider.clone() } else { "auto" }, model: model.clone() }))
+        // These have no address; see [[Chore.call]].
+        .Vault | .VaultPlaces | .VaultAdd { .. } | .VaultChange { .. } | .VaultDrop { .. } | .VaultSwitch { .. } | .VaultOpen { .. } | .VaultShut { .. } => look_at("")
     }
 }
 
@@ -631,7 +698,31 @@ pub enum Outcome {
     Release(Release)
     Course(Course)
     Backups(Vec<Backup>)
+    Away(Vec<Chat>)
+    Places { own: str, all: Vec<str> }
+    SmallJobs(Vec<SmallJob>)
+    Vault(Vec<Login>)
+    VaultPlaces(Vec<Vault_>)
 }
+
+/// A job around the conversation: what Hermes calls it, what it is, and who does it; nobody in particular when that is empty.
+@derive(std.Eq)
+pub struct SmallJob { pub id: str, pub name: str, pub about: str = "", pub provider: str = "", pub model: str = "" }
+
+/// Something that is kept for the agent to fill in and not to read: how to sign in somewhere, a card, or an address.
+@derive(std.Eq)
+pub struct Login { pub id: str, pub kind: str, pub name: str, pub site: str = "", pub who: str = "", pub place: str = "local", pub revision: u64 = 0 }
+
+/// Somewhere else passwords are kept.
+@derive(std.Eq)
+pub struct Vault_ { pub id: str, pub name: str, pub on: bool, pub open: bool, pub there: bool }
+
+/// What the small jobs are, in words. Those nobody has words for are called what Hermes calls them.
+const JOBS_IN_WORDS: [(str, str, str); 11] = [
+    ("title_generation", "Names the chats", ""), ("compression", "Summarizes what gets too long", ""), ("vision", "Looks at pictures", "for a model that cannot"), ("approval", "Decides what is harmless", "when a model is to say what may be done without asking")
+    ("review", "Reviews what was done", ""), ("voice_chat", "Speaks while you talk", ""), ("curator", "Tends the skills", ""), ("mcp", "Helps connections think", ""), ("profile_describer", "Says what an agent is for", "")
+    ("triage_specifier", "Sorts the tasks on a board", ""), ("kanban_decomposer", "Takes big tasks apart", "")
+]
 
 /// What Hermes says to a chore about `agent`: `status` is that of HTTP.
 pub fn Chore.understood(c: Chore, agent: str, status: u64, text: str) -> Outcome {
@@ -773,6 +864,7 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
             .Rules(Rules {
                 asks: a.str_or("mode", "manual")?, patience: a.u64_or("timeout", 300)?, allowed: strings_of(j, "command_allowlist")?, hides_secrets: s.bool_or("redact_secrets", true)?, goes_home: s.bool_or("allow_private_urls", false)?
                 keeps_copies: k.bool_or("enabled", false)?, remembers: m.bool_or("memory_enabled", true)?, knows_you: m.bool_or("user_profile_enabled", true)?, asks_to_remember: m.bool_or("write_approval", false)?, saves
+                spares: all_of<Fit>(j, "fallback_providers") { x => Fit { model: x.str_or("model", "")?, provider: x.str_or("provider", "")? } }?, spares_for_plan: part_of(j, "fallback")?.bool_or("on_usage_window", false)?
                 hears: ears.str_or("provider", "")?, tongue: ears.str_or("language", "en")?, streams: ears.bool_or("streaming", false)?, speaks: mouth.str_or("provider", "")?
             })
         }
@@ -788,6 +880,23 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
             .About { text: "" }
         }
         .Create { name, .. } => .Created { name: j.str_or("name", name)? }
+        .Away => .Away(all_of<Chat>(j, "sessions") { x => {
+            let title = gist(x.str_or("title", "")?, 120)
+            if title.len() == 0 { title = gist(x.str_or("preview", "")?, 120) }
+            Chat {
+                id: x.str_or("id", "")?, title: if title.len() > 0 { title } else { UNNAMED }, source: x.str_or("source", "")?, model: x.str_or("model", "")?, archived: true, folder: x.str_or("cwd", "")?, branch: x.str_or("git_branch", "")?
+                at: (x.opt_f64("last_activity_at")? ?? x.opt_f64("started_at")? ?? 0.0).to_i64(), ask: gist(x.str_or("preview", "")?, 160), count: x.u64_or("message_count", 0)?
+            }
+        } }?)
+        .Places => .Places { own: j.str_or("default_cwd", "")?, all: all_of<str>(j, "repos") { x => x.str_or("root", "")? }? }
+        .SmallJobs => .SmallJobs(all_of<SmallJob>(j, "tasks") { x => {
+            let (id, provider) = (x.str_or("task", "")?, x.str_or("provider", "auto")?)
+            let (name, about) = (spoken(x.str_or("label", id)?), x.str_or("hint", "")?)
+            for (y, words, more) in JOBS_IN_WORDS { if y == id { name = words.clone(); about = more.clone() } }
+            SmallJob { id, name, about, model: x.str_or("model", "")?, provider: if provider == "auto" { "" } else { provider } }
+        } }?)
+        .Vault => .Vault(all_of<Login>(j, "items") { x => { let name = x.str_or("label", "")?; Login { id: x.str_or("id", "")?, kind: x.str_or("kind", "login")?, name, site: x.str_or("origin", "")?, who: x.str_or("identifier", "")?, place: x.str_or("backend", "local")?, revision: x.u64_or("revision", 0)? } } }?)
+        .VaultPlaces => .VaultPlaces(all_of<Vault_>(j, "sources") { x => { let id = x.str_or("name", "")?; Vault_ { name: x.str_or("display_name", id)?, id, on: x.bool_or("enabled", false)?, open: x.bool_or("unlocked", false)?, there: x.bool_or("installed", false)? } } }?)
         .Usage { days } => .Usage(usage_of(j, days)?)
         .Release { .. } | .Channel { .. } => .Release(release_of(j)?)
         .Watch => .Course(course_of(text) ?? .Still)

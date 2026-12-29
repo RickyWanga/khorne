@@ -16,10 +16,10 @@ priv fn desk() -> Desk {
     d
 }
 
-/// The orders since the last call, by agent.
+/// The orders since the last call, by agent. That what was said is remembered goes without saying.
 priv fn asked(mut d: Desk) -> Vec<(str, Order)> {
     let out: Vec<(str, Order)> = Vec.new()
-    for r in d.take_requests() { if r is .Tell { agent, order } { out.push((agent.clone(), order.clone())) } }
+    for r in d.take_requests() { if r is .Tell { agent, order } && !(order is .Remember { .. }) { out.push((agent.clone(), order.clone())) } }
     out
 }
 
@@ -79,7 +79,10 @@ test "a chat that finishes unseen is news until it is looked at" {
     let d = desk()
     let busy = Chat { doing: .Working { since: 1 }, ..chat_of_id("b", true) }
     d.hear(Heard { agent: "default", events: [.Chats([busy])] })
+    // What came of it is in the list, which comes a moment later.
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Idle)])] })
+    assert d.book.shelves[0].news.len() == 0 && d.book.shelves[0].chats[0].doing == .Working { since: 1 }
+    d.hear(Heard { agent: "default", events: [.Chats([Chat { reply: "Twelve.", ..chat_of_id("b", true) }])] })
     assert d.book.shelves[0].news == ["b"] && d.book.shelves[0].chats[0].doing is .Idle
     d.look(At { shelf: 0, chat: 0 })
     assert d.book.shelves[0].news.len() == 0
@@ -175,7 +178,7 @@ test "the list follows the open chat without being asked" {
     assert d.book.chat(at).doing is .Idle && d.book.shelves[0].news.len() == 0
 }
 
-test "a chat is renamed at once, and gone when it is archived" {
+test "a chat is renamed at once, and put away when it is archived" {
     let d = desk()
     d.look(At { shelf: 0, chat: 1 })
     let _ = asked(mut d)
@@ -184,7 +187,20 @@ test "a chat is renamed at once, and gone when it is archived" {
     assert d.book.shelves[0].chats[1].title == "Better" && t.title == "Better"
     assert asked(mut d) == [("default", Order.Change { chat: "b", what: .Rename { title: "Better" } })]
     d.change(At { shelf: 0, chat: 1 }, .Archive)
-    assert d.thread.is_none() && d.book.find("default", "b").is_none() && d.book.shelves[0].chats.len() == 1
+    assert d.thread.is_none() && d.book.shelves[0].chats[1].archived && d.put_away == .Some(Who { agent: "default", chat: "b" })
+    // It is listed among those, once somebody wants to see them, and nowhere else.
+    d.book.spot = .One { shelf: 0 }
+    let rows: fn(Desk) -> Vec<str> = { d => [match l { .Head { text, count, .. } => "$text $count", .Row { at, .. } => d.book.chat(at).id.clone() } for l in d.book.lines()] }
+    assert rows(d) == ["Earlier in January 0", "a", "Put away 1"] || rows(d)[rows(d).len() - 1] == "Put away 1"
+    d.book.away = true
+    let all = rows(d)
+    assert all[all.len() - 1] == "b" && d.book.shelves[0].count() == 1
+    // Hermes does not name it anymore, and it stays there all the same.
+    d.hear(Heard { agent: "default", events: [.Chats([chat_of_id("a", false)])] })
+    let _ = asked(mut d)
+    let .Some(at) = d.book.find("default", "b") else { assert false; return }
+    d.change(at, .Restore)
+    assert !d.book.chat(at).archived && d.put_away.is_none() && asked(mut d) == [("default", Order.Change { chat: "b", what: .Restore })]
 }
 
 test "a model picked before the first message goes with it, later it is changed" {
@@ -230,14 +246,21 @@ test "commands are run, skills are said, and the rest is a message" {
 
 test "whoever is elsewhere is called when an agent waits or is done" {
     let d = desk()
+    // Hermes also says that of a chat in which messages are held. Without a time it is no news, neither that it begins nor that it is over.
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 0 })])] })
+    assert d.book.shelves[0].chats.find(|c| c.id == "b") is .Some(b) && b.doing is .Idle && d.book.shelves[0].news.len() == 0
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 1 })])] })
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 0 })])] })
+    assert d.book.shelves[0].chats.find(|c| c.id == "b") is .Some(b) && b.doing == .Working { since: 1 }
     assert d.calls.len() == 0
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 1 })])] })
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 1 })])] })
     assert d.calls == [Call { agent: "Hermes", title: "Chat b", waits: true, text: "" }]
     d.calls.clear()
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Idle)])] })
-    assert d.calls == [Call { agent: "Hermes", title: "Chat b", waits: false, text: "" }]
+    assert d.calls.len() == 0
+    d.hear(Heard { agent: "default", events: [.Chats([Chat { reply: "**Twelve** of them.", ..chat_of_id("b", true) }])] })
+    assert d.calls == [Call { agent: "Hermes", title: "Chat b", waits: false, text: "Twelve of them." }]
 }
 
 test "a question that was seen in the chat is still there in the list" {
@@ -376,6 +399,20 @@ test "what came in while khorne was closed is new, but not what was typed elsewh
     d.book.shelves[0].news.clear()
     d.hear(Heard { agent: "default", events: [.Chats([run("second", 700, "Morning report")])] })
     assert d.book.shelves[0].news.len() == 0
+}
+
+test "of a routine only the last run is new, although each is called by when it was" {
+    let d = Desk { time: 1000, left: 500 }
+    d.start("/h")
+    let run: fn(str, i64, str) -> Chat = { id, at, title => Chat { id: id.clone(), title: title.clone(), source: "cron", at, local: at, reply: "words" } }
+    let all: Vec<Chat> = [run("one", 600, "Backup · Dec 29 01:00"), run("two", 700, "Backup · Dec 29 02:00"), run("other", 650, "Mail · from all · Dec 29 01:30"), run("odd", 660, "Mail · from some")]
+    d.hear(Heard { agent: "default", events: [.Up, .Chats(all.clone())] })
+    assert d.book.shelves[0].news == ["two", "other", "odd"]
+    // The next one takes its place, and is told of.
+    d.time = 1100
+    all.push(run("three", 1090, "Backup · Dec 29 03:00"))
+    d.hear(Heard { agent: "default", events: [.Chats(all)] })
+    assert d.book.shelves[0].news == ["other", "odd", "three"] && d.calls.len() == 1
 }
 
 test "why Hermes could not be started stays on the screen until it is tried again" {

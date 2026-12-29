@@ -85,7 +85,7 @@ fn code_block(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str, lan
             }
         }
     }
-    if lines.len() > n { v.text("more", "${lines.len() - n} more lines", v.style(ui.Style { pad: side(14.0, 4.0, 0.0, 0.0), ..words(SMALL, PLAIN, k.faint) })) }
+    if lines.len() > n { v.text("more", k.say("${lines.len() - n} more lines"), v.style(ui.Style { pad: side(14.0, 4.0, 0.0, 0.0), ..words(SMALL, PLAIN, k.faint) })) }
 }
 
 /// Where code starts in its box, from the left and from what is above it.
@@ -104,7 +104,7 @@ fn copy_button(mut v: ui.View<Msg>, s: State, name: str, text: str, left: f32, k
     let done = s.copied == name
     v.row("copy", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(left, 0.0, 8.0, 0.0) }) }) { mut v =>
         v.on_click(.CopyText { key: name.clone(), text: text.clone() })
-        v.text("text", if done { "Copied" } else { "Copy" }, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY + 0.4, MEDIUM, if done { k.bone } else { k.faint }) }))
+        v.text("text", k.say(if done { "Copied" } else { "Copy" }), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY + 0.4, MEDIUM, if done { k.bone } else { k.faint }) }))
     }
 }
 
@@ -164,10 +164,10 @@ fn prose(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str, width: f
 fn callout_color(kind: str, k: Ink) -> ui.Color {
     match kind {
         "tip" => k.good
-        "important" => ui.Color.from_rgb(0xd9a5f0, 1.0)
+        "important" => if k.paper { rgb(0x7a3fa0) } else { rgb(0xd9a5f0) }
         "warning" => k.bone
         "caution" => k.trouble
-        _ => ui.Color.from_rgb(0x8fb8e8, 1.0)
+        _ => if k.paper { rgb(0x2a5f9e) } else { rgb(0x8fb8e8) }
     }
 }
 

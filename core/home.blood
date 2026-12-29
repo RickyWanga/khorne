@@ -12,6 +12,8 @@ pub struct Job {
     pub local: i64
     /// What went wrong with it the last time.
     pub trouble: str = ""
+    /// The folder it works in; empty for that of its agent.
+    pub folder: str = ""
 }
 
 @derive(std.Copy, std.Eq, std.Show)
@@ -63,10 +65,12 @@ pub fn Book.scene(b: Book, shelf: u64) -> Scene {
         return Scene { mood: .Asking, word: if n.waiting == 1 { "Needs you" } else { "Needs you ${n.waiting} times" }, line, who: .Some(b.who(At { shelf, chat: all[i] })), asks: want }
     }
     if n.working > 0 {
-        let i = all.find_index(|c| x.chats[c].doing is .Working { .. }) ?? 0
+        let i = all.find_index(|c| x.is_at_work(x.chats[c])) ?? 0
         let c = x.chats[all[i]]
-        let since = if c.doing is .Working { since } { since } else { 0 }
-        return Scene { mood: .Working, word: if n.working == 1 { "At work" } else { "At work on ${n.working} things" }, time: if since > 0 && n.working == 1 { ticking(b.real_now(c) - since) } else { "" }, line: c.title.clone(), who: .Some(b.who(At { shelf, chat: all[i] })) }
+        // It may only wait for those it has sent.
+        let out = x.busy_with(c.id)
+        let since = if c.doing is .Working { since } { since } else { out.since }
+        return Scene { mood: .Working, word: if n.working > 1 { "At work on ${n.working} things" } else if c.doing is .Working { .. } { "At work" } else { "${helpers_counted(out.helpers)} out" }, time: if since > 0 && n.working == 1 { ticking(b.real_now(c) - since) } else { "" }, line: c.title.clone(), who: .Some(b.who(At { shelf, chat: all[i] })) }
     }
     if n.news > 0 {
         let i = all.find_index(|c| x.news.contains(x.chats[c].id)) ?? return Scene { mood: .Done, word: "New" }

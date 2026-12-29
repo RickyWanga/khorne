@@ -8,7 +8,9 @@ is in `app/`; where the two differ, the app is right. `banner.html` makes the ba
 Every agent is a champion from an engraving, and its **state is its color**: dark at rest, blood at work, bone
 when it needs you. You can tell from across the room who is waiting.
 
-It comes in two looks. They share the rooms, the keys and the words; only the volume differs.
+It comes in two looks. They share the rooms, the keys and the words; only the volume differs. Each can be dark or light. In
+the light the ground is paper, the figures are printed in black and in blood, and nothing is grey that says what there is to
+do.
 
 | | Loud | Quiet |
 |---|---|---|
@@ -31,6 +33,11 @@ What both keep:
 - A button that decides something never moves while the pointer is on its way to it.
 - There is one place for settings, where the list of chats is otherwise: those of an agent, those of all agents, and those of
   khorne, with one field to find any of them.
+- A project is not a level in the list. It is something one looks at, and then the first page and every list are about nothing
+  else until one looks at everything again. Its name stands in the bar for as long.
+- What can be taken back has its way back beside it, where the change is seen, and says what will become of new files.
+- Everything has a word in every language, and the words decide how wide something is. Nothing is said by a picture alone,
+  and no sentence is put together from pieces.
 - What is secret is typed on the card that asks for it, as dots, and nowhere else.
 - Tool steps stand small in the margin, beside the text they led to. In a group everybody has their face there, and the steps
   are counted.

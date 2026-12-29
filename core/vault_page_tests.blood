@@ -1,0 +1,47 @@
+/// The page about what is kept for an agent, and who steps in for a model.
+namespace hermes
+
+priv fn known_with(all: Vec<Chore>) -> Armory { Armory { agent: "scribe", title: "Scribe", known: all.clone() } }
+
+test "a login is asked for in words, and handed over in those of Hermes" {
+    let a = known_with([.Vault, .VaultPlaces])
+    let w = View_ { part: .Vault, adding: true }
+    assert a.handed("login", w) == .Err("Say where that is.")
+    w.fill("login.site", "library.example/sign-in?x=1")
+    assert a.handed("login", w) == .Err("“Who you are there” is still missing.")
+    w.fill("login.identifier", "me@example.org")
+    w.fill("login.password", "made-up")
+    let .Ok(c) = a.handed("login", w) else { assert false; return }
+    assert c == .VaultAdd { kind: "login", name: "library.example", site: "library.example/sign-in?x=1", secret: [("identifier_type", "email"), ("identifier", "me@example.org"), ("password", "made-up")] }
+    assert c.call() == .Some(("vault.add", "{\"kind\":\"login\",\"label\":\"library.example\",\"origin\":\"https://library.example\",\"secret\":{\"identifier_type\":\"email\",\"identifier\":\"me@example.org\",\"password\":\"made-up\"}}"))
+    assert kind_of_name("+39 333 1234567") == "phone" && kind_of_name("ricky") == "username" && kind_of_name("4711") == "username"
+}
+
+test "a card has a day it ends on, and what is not filled in of a change stays as it is" {
+    let a = known_with([.Vault, .VaultPlaces])
+    let w = View_ { part: .Vault, adding: true, fields: [("login.kind", "payment"), ("login.name", "The card"), ("login.card_number", "4242"), ("login.cvc", "123"), ("login.expires", "soon")] }
+    assert a.handed("login", w) == .Err("Say until when it is good, like 12/30.")
+    w.fill("login.expires", "12/30")
+    assert a.handed("login", w) is .Ok(.VaultAdd { secret, .. }) && secret == [("card_number", "4242"), ("exp_month", "12"), ("exp_year", "2030"), ("cvc", "123")]
+    a.logins = [Login { id: "v1", kind: "login", name: "Library", site: "https://library.example", who: "me", revision: 3 }]
+    let open = View_ { part: .Vault, open: "form:login/v1", fields: a.filled(.Vault, "form:login/v1") }
+    open.fill("login.name", "The old library")
+    assert a.handed("login/v1", open) == .Ok(.VaultChange { id: "v1", revision: 3, name: "The old library", site: "library.example", secret: [("identifier_type", "username"), ("identifier", "me")] })
+    // It is told by its name, and never by what is secret of it.
+    let page = std.text.join(["${s.title}|${s.about}|${s.note}" for s in a.page(View_ { part: .Vault }, 0)], "\n")
+    assert page.contains("Library|library.example · me|")
+}
+
+test "whoever steps in has a place in the line" {
+    let a = known_with([.Rules, .SmallJobs])
+    a.rules.spares = [Fit { model: "one", provider: "p" }, Fit { model: "two", provider: "p" }]
+    let page = a.page(View_ { part: .Minds }, 0)
+    let .Some(i) = page.find_index(|s| s.key == "spare:1") else { assert false; return }
+    let .Do { chore } = page[i].buttons[0].deed else { assert false; return }
+    assert chore == spares_are([Fit { model: "two", provider: "p" }, Fit { model: "one", provider: "p" }])
+    let _ = a.begin(chore)
+    assert [s.model.clone() for s in a.rules.spares] == ["two", "one"]
+    assert a.with_spare(Fit { model: "two", provider: "p" }) == spares_are([Fit { model: "one", provider: "p" }, Fit { model: "two", provider: "p" }])
+    let c: Chore = .SmallJobSet { job: "vision", provider: "", model: "" }
+    assert c.plea("x").body.contains("\"provider\":\"auto\"") && c.plea("x").body.contains("\"scope\":\"auxiliary\"")
+}

@@ -95,7 +95,7 @@ tell();
 /* ------------------------------------------------ recordings
    They are fetched when they are about to be seen, and move only while they are. */
 const film = name => make('video', { muted: true, playsInline: true, preload: 'auto', src: `clips/${name}.mp4` });
-for (const f of $$('.clip')) {
+for (const f of $$('.clip[data-clip]')) {
   const frame = $('.frame', f), says = make('figcaption', { innerHTML: '<span>The app, recorded at its real speed</span>' }), button = make('button', { type: 'button' });
   let v, wanted = !still.matches, seen = false;
   const name = () => f.dataset.clip + (narrow.matches ? '-small' : '');

@@ -206,7 +206,7 @@ fn until_updated(q: Quest, action: str, mut slot: std.sync.IoSlot, out: std.sync
                 let lines = since(text_at("${place.root}/logs/hermes-update.log"), action)
                 if answer.is_some() {
                     if unknown == 0 { unknown = std.sync.wait_clock_ns() }
-                    if std.sync.wait_clock_ns() - unknown > MOST_UNKNOWN_NS { return .Course(.Broken { why: "Nobody knows how it ended.${if lines.len() > 0 { " The last it said was: ${lines[lines.len() - 1]}" } else { "" }}" }) }
+                    if std.sync.wait_clock_ns() - unknown > MOST_UNKNOWN_NS { return .Course(.Broken { why: in_a_row(["Nobody knows how it ended.", if lines.len() > 0 { "The last it said was: ${lines[lines.len() - 1]}" } else { "" }]) }) }
                 }
                 .Going(Progress { action: action.clone(), lines, away: true })
             }

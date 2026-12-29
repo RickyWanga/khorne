@@ -17,8 +17,14 @@ pub struct Habits {
     /// When khorne was last open, in seconds since 1970, and what was being worked on then: `agent/chat`.
     pub left: i64 = 0
     pub undone: Vec<str> = Vec.new()
-    /// How it looks: `quiet` or `loud`.
+    /// How it looks: `quiet` or `loud`; and `dark`, `light`, or `along` with the computer.
     pub look: str = "quiet"
+    pub light: str = "dark"
+    /// The language it speaks, as a computer calls it: `it`. `like` is that of the computer, and nothing the same, as long as nobody
+    /// has been told so.
+    pub language: str = ""
+    /// The project that was looked at.
+    pub project: str = ""
     /// Which figure stands for which agent, where that was chosen: `agent/figure`.
     pub figures: Vec<str> = Vec.new()
     /// Whether its maker is told that khorne was installed, and whether somebody has read that this is so.
@@ -37,7 +43,7 @@ pub struct Habits {
 }
 
 /// Where installations are counted, see telemetry/README.md. Nothing is sent, nor asked, while this is empty.
-pub const PING_URL: str = ""
+pub const PING_URL: str = "https://khorne-ping.ricky-wanga.workers.dev/ping"
 
 /// All that is sent there.
 pub fn ping_body(install: str, version: str) -> str { "{\"id\":\"$install\",\"version\":\"$version\",\"os\":\"linux\"}" }
@@ -65,6 +71,7 @@ pub fn habits_of(text: str) -> Habits {
     for z in ZOOMS { if z == h.zoom { known = true } }
     if !known { h.zoom = 100 }
     if h.look != "loud" { h.look = "quiet" }
+    if !(h.light is "light" | "along") { h.light = "dark" }
     h
 }
 

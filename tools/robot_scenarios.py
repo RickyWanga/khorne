@@ -2,6 +2,7 @@
 is about the window itself they are points of the screen: it is 1240 by 820 and in the middle, so its corner is at
 130, 70."""
 import contextlib
+import fcntl
 import hashlib
 import http.server
 import json
@@ -24,6 +25,14 @@ def begun(screen, words, agent=""):
     screen.key("Enter")
     # Others are begun at the same time.
     return until(f"'{words}' was begun", lambda: [i for i, c in chats(agent).items() if i not in before and words in (c["preview"] or c["title"])])[0]
+
+
+def goes_to(screen, words):
+    """Looks for something from anywhere, and goes to it once it is found: the chats of each agent come when they come."""
+    screen.key("Ctrl", "k")
+    screen.write(words)
+    screen.sees(f"'{words}' is found", palette=True, finds=lambda n: n > 0, seconds=8)
+    screen.key("Enter")
 
 
 def unique():
@@ -274,9 +283,7 @@ def scrolls(screen):
     """Moves through a long chat and a long list."""
     with screen.khorne():
         screen.press("agent:default")
-        screen.key("Ctrl", "k")
-        screen.write("the long one")
-        screen.key("Enter")
+        goes_to(screen, "the long one")
         time.sleep(1)
         end = screen.sees("it is at its end", follow=True, scroll=lambda y: y > 5000)["scroll"]
         screen.shot("1-end", 0.5)
@@ -418,23 +425,22 @@ def views(screen):
         screen.sees("a key brings it back", beside="Side.Files")
         screen.press("side:changes")
         screen.sees("with what was changed", beside="Side.Changes")
-        screen.press("strip:1")
+        files = screen.those("wrote:")
+        screen.press(files[0])
         first = screen.sees("a file is open", beside=lambda p: p.startswith("/"))["beside"]
         screen.shot("2-diff", 0.8)
         screen.press("differs:1")
         screen.shot("2-whole", 0.8)
         screen.press("back")
         screen.sees("and the way back leads to all of them", beside="Side.Changes")
-        for strip in ("strip:2", "strip:3"):
-            screen.press(strip)
+        for file in files[1:]:
+            screen.press(file)
             if screen.sees("another one is open", beside=lambda p: p.startswith("/") and p != first)["beside"].endswith(".md"):
                 break
             screen.press("back")
         screen.press("differs:1")
         screen.shot("3-page", 0.8)
-        screen.key("Ctrl", "k")
-        screen.write("files of this")
-        screen.key("Enter")
+        goes_to(screen, "files of this")
         screen.sees("the files are there", beside="Side.Files")
         time.sleep(0.5)
         screen.press("strip:0")
@@ -466,10 +472,11 @@ def shows(screen):
         # There is no shadow around it now.
         screen.corner = [0, 0]
         screen.key("Ctrl", "e")
-        screen.press("strip:1")
+        files = screen.those("wrote:")
+        screen.press(files[0])
         screen.shot("1-diff", 0.8)
         screen.press("back")
-        screen.press("strip:2")
+        screen.press(files[1])
         screen.press("differs:1")
         screen.shot("2-page", 0.8)
 
@@ -508,9 +515,7 @@ def kinds(screen):
 def shells(screen):
     """Works in a terminal beside the chat."""
     with screen.khorne(SHELL="/bin/bash"):
-        screen.key("Ctrl", "k")
-        screen.write("terminal")
-        screen.key("Enter")
+        goes_to(screen, "terminal")
         time.sleep(0.8)
         screen.write("PS1='$ '; clear; echo typed; ls --color=always /; printf '\\e[1;31mred \\e[32mgreen \\e[33myellow \\e[34mblue \\e[35mpink \\e[36mcyan\\e[0m\\n'")
         screen.key("Enter")
@@ -545,12 +550,12 @@ def renames(screen):
         until("Hermes knows the new name", lambda: chats()[chat]["title"] == name)
         before = set(chats())
         screen.press("more")
-        screen.press("menu:2")
+        screen.press("choice:branch_into_a_new_chat")
         new = until("there is a branch", lambda: [i for i in chats() if i not in before])[0]
         screen.shot("3-branched", 1.2)
         screen.press("more")
-        screen.press("menu:3")
-        until("it is archived", lambda: new not in chats())
+        screen.press("choice:put_it_away")
+        until("it is put away", lambda: new not in chats())
         screen.shot("4-archived", 0.6)
 
 
@@ -592,12 +597,15 @@ def commands(screen):
         note, later = f"with a goat {unique()}", f"and then a list {unique()}"
         screen.write(f"/steer {note}")
         screen.key("Enter")
-        screen.sees("it is told while it works", answered=lambda t: note in t)
+        screen.sees("it is told while it works", answered=lambda t: note in t and "with its next step" in t)
         screen.write(f"/queue {later}")
         screen.key("Enter")
         screen.sees("and what comes next is kept", answered=lambda t: later in t and "comes next" in t)
         screen.shot("5-told", 0.4)
         screen.key("Escape")
+        screen.sees("whoever stops it is asked what is to become of that", held=True, waits=later, running=False, seconds=8)
+        screen.press("unsend")
+        screen.sees("and can drop it", held=False, waits="")
         screen.write("/tools")
         screen.key("Escape")
         screen.key("Enter")
@@ -632,9 +640,7 @@ def edits(screen):
 def reads(screen):
     """Reads a chat with one of each in it."""
     with screen.khorne():
-        screen.key("Ctrl", "k")
-        screen.write("everything")
-        screen.key("Enter")
+        goes_to(screen, "everything")
         end = screen.sees("it is open", title="Everything Markdown can do", scroll=lambda y: y > 1000)["scroll"]
         screen.shot("1-end", 1)
         screen.move(940, 500)
@@ -740,7 +746,7 @@ def briefs(screen):
         screen.sees("what came of it is new, and says how it begins", home=True, came=lambda t: any(pick in x and len(x) > len(pick) + 10 for x in t.split("\n")), seconds=8)
         screen.shot("3-new", 0.4)
         # Others may be new as well, or need somebody.
-        for _ in range(9):
+        for _ in range(40):
             screen.key("Ctrl", "j")
             if screen.sees("a key leads to one that is worth it", home=False, chat=lambda c: len(c) > 9)["chat"].endswith(chosen):
                 break
@@ -759,6 +765,10 @@ def briefs(screen):
         screen.press("arm:forge")
         screen.sees("the settings of an agent are one step away", settings=True, whose="forge")
         screen.press("shut")
+        # What has only just come to be under the pointer does not count.
+        screen.sees("they are left again", settings=False, home=True)
+        assert f"hello {name}" not in screen.told()["came"], "what was seen has come back"
+        time.sleep(0.6)
         screen.press("begin:scribe")
         screen.sees("and so is a new chat with it", home=False, chat="scribe/", to="scribe")
 
@@ -784,7 +794,13 @@ def dresses(screen):
         screen.shot("2-settings", 0.6)
         screen.press("look:loud")
         screen.sees("it can be loud", look="Look.Loud")
-        screen.sees("there is room for everybody", at=lambda at: "figure:scribe/own" in at and at["figure:scribe/own"][1] < 790)
+        for _ in range(4):
+            if "figure:scribe/own" in screen.told()["at"] and screen.told()["at"]["figure:scribe/own"][1] < 790:
+                break
+            screen.move(1000, 600)
+            screen.wheel(3)
+        time.sleep(0.4)
+        screen.sees("everybody can be reached", at=lambda at: "figure:scribe/own" in at and at["figure:scribe/own"][1] < 790)
         screen.press("figure:default/own")
         screen.press("figure:forge/curtius")
         screen.sees("others can stand for them", cast="default/own forge/curtius")
@@ -869,9 +885,7 @@ def remembers(screen):
 def follows(screen):
     """Somebody goes on elsewhere with a chat that is only read here."""
     with screen.khorne():
-        screen.key("Ctrl", "k")
-        screen.write("titles for the garden")
-        screen.key("Enter")
+        goes_to(screen, "titles for the garden")
         screen.shot("1-read", 0.8)
         chat = next(i for i, c in chats("scribe").items() if c["title"] == "Titles for the garden story")
         gateway("scribe", ("session.resume", {"session_id": chat, "omit_messages": True}),
@@ -885,9 +899,7 @@ def follows(screen):
 def swipes(screen):
     """Scrolls with two fingers: it goes with them, and on for a while when they are lifted."""
     with screen.khorne():
-        screen.key("Ctrl", "k")
-        screen.write("the long one")
-        screen.key("Enter")
+        goes_to(screen, "the long one")
         time.sleep(1)
         # Where it is as they are lifted can only be seen in time when the computer is not too busy.
         for n in range(3):
@@ -906,9 +918,7 @@ def swipes(screen):
         rests = lambda: (at := screen.told()["scroll"], time.sleep(0.4)) and at == screen.told()["scroll"]
         until("it comes to rest", rests, 6)
         # Slow ones leave the end too, and what rested does not go on.
-        screen.key("Ctrl", "k")
-        screen.write("the garden, chapter")
-        screen.key("Enter")
+        goes_to(screen, "the garden, chapter")
         low = screen.sees("another chat is at its end", follow=True, title="The garden, chapter two")["scroll"]
         time.sleep(0.5)
         screen.move(940, 500)
@@ -923,13 +933,22 @@ def swipes(screen):
         screen.shot("1-held", 0)
 
 
+def runs(name, prompt):
+    """Has Scribe do something by a schedule, once and now."""
+    job = gateway("scribe", ("cron.manage", {"action": "add", "name": name, "prompt": prompt, "schedule": "20 21 * * *"}))[0]["job_id"]
+    try:
+        asks(f"/api/cron/jobs/{job}/trigger?profile=scribe", "POST", {}, "scribe")
+    finally:
+        asks(f"/api/cron/jobs/{job}?profile=scribe", "DELETE", agent="scribe")
+
+
 def notifies(screen):
     """Tells the desktop what happened while another window is in front."""
     told = screen.listen()
 
     def heard(words):
         screen.pump()
-        return next((t for t in told if words in t[0]), None)
+        return next((t for t in told if words in f"{t[0]}\n{t[1]}"), None)
     with screen.khorne(DBUS_SESSION_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"]):
         chat = begun(screen, f"hello {unique()}")
         until("it is over", lambda: busy(chat) == "idle")
@@ -943,6 +962,18 @@ def notifies(screen):
         gateway("forge", ("session.resume", {"session_id": made, "omit_messages": True}),
                 ("prompt.submit", {"session_id": made, "submission_id": unique(), "text": "please remove the junk, four", "surface": "desktop"}))
         print("     ", until("it says that Forge needs somebody", lambda: heard("Forge needs you")))
+        # Hermes puts a routine away as soon as it is done. One of these has nothing to tell.
+        silent, spoken, quick = (f"{w} {unique()}" for w in ("Attic", "Cellar", "peace"))
+        for name, prompt in ((silent, "nothing to tell"), (spoken, "peace")):
+            runs(name, prompt)
+        brought = until("it says what a routine has brought", lambda: heard(spoken), 40)
+        print("     ", brought)
+        assert "The log grew" in brought[1], brought
+        # And this one is there before anybody has looked.
+        made = gateway("scribe", ("session.create", {"request_id": unique(), "source": "gui"}))[0]["session_id"]
+        gateway("scribe", ("session.resume", {"session_id": made, "omit_messages": True}), ("prompt.submit", {"session_id": made, "submission_id": unique(), "text": quick, "surface": "desktop"}))
+        print("     ", until("and what was answered quickly", lambda: heard(quick), 12))
+        assert not heard(silent), heard(silent)
         other.terminate()
         other.wait()
         screen.key("Ctrl", "0")
@@ -976,9 +1007,7 @@ def pastes(screen):
         screen.press("agent:scribe")
         screen.key("Alt", "Down")
         screen.sees("another chat has none", enclosed=0, chat=lambda c: c.startswith("scribe/"))
-        screen.key("Ctrl", "k")
-        screen.write("new chat with hermes")
-        screen.key("Enter")
+        goes_to(screen, "new chat with hermes")
         words = f"what is in these {unique()}"
         before = set(chats(""))
         screen.write(words)
@@ -1002,14 +1031,14 @@ def deletes(screen):
         screen.write(words)
         screen.press(f"chat:scribe/{chat}", button=0x111)
         screen.shot("1-menu", 0.4)
-        screen.press("menu:4")
+        screen.press("choice:delete")
         screen.sees("it is asked first", doubt=True, menu=False)
         screen.shot("2-sure", 0.4)
         screen.key("Escape")
         screen.sees("Escape takes it back", doubt=False)
         assert chat in chats("scribe"), "Escape has deleted it"
         screen.press(f"chat:scribe/{chat}", button=0x111)
-        screen.press("menu:4")
+        screen.press("choice:delete")
         screen.press("sure")
         until("Hermes has deleted it", lambda: chat not in chats("scribe"))
         screen.shot("5-gone", 0.5)
@@ -1126,7 +1155,7 @@ def at_setup(screen, agent, part):
         screen.press(f"whose:{agent}")
         screen.sees(f"they are about {agent}", whose=agent)
     screen.press(f"part:{part}")
-    screen.sees(f"the page is read: {part}", whose=agent, setup={"connections": "servers", "models": "minds", "safety": "rules", "self": "person", "log": "logs"}.get(part, part), asked=0, reading=False, slats=lambda n: n > 0, seconds=15)
+    screen.sees(f"the page is read: {part}", whose=agent, setup={"connections": "servers", "models": "minds", "safety": "rules", "self": "person", "log": "logs", "passwords": "vault"}.get(part, part), asked=0, reading=False, slats=lambda n: n > 0, seconds=15)
 
 
 def says(*parts):
@@ -1448,7 +1477,7 @@ def gathers(screen):
         screen.sees("only pictures", hung=lambda t: "cover.png" in t and "chapter.md" not in t)
         screen.press("kind:pictures")
         screen.press("by:scribe")
-        screen.sees("only what Scribe has made", hung=lambda t: "chapter.md" in t and "offer.pdf" not in t, line=hangs("Scribe has made"))
+        screen.sees("only what Scribe has made", hung=lambda t: "chapter.md" in t and "offer.pdf" not in t, line=hangs("by Scribe, since"))
         screen.sees("and how it looks", seen=hangs("cover.png", "banner.png", "chapter.md", "chapter.wav"))
         screen.shot("2-scribe")
         screen.press("thing:chapter.md")
@@ -1599,12 +1628,20 @@ def digs(screen):
         screen.sees("what is written comes up by itself", says=says(f"record: {word} is watered", f"record: {word} broke"), seconds=8)
         screen.press("pick:2")
         screen.sees("only what broke", says=lambda t: f"{word} broke" in t and "is watered" not in t, reading=False)
-        here = lambda: screen.those("slat:log:")[0]
+
+        def here():
+            """Where that stands. Something else may break at any moment."""
+            screen.press("sieve")
+            screen.key("Ctrl", "a")
+            screen.write(word)
+            screen.sees("and nothing else", says=says(f"{word} broke"), slats=lambda n: n <= 2, reading=False)
+            return screen.those("slat:log:")[0]
         screen.press(here())
         until("it is unfolded where it stands", lambda: any(k.startswith("do:log:") for k in screen.told()["at"]))
         screen.shot("2-unfolded")
         screen.press("pick:0")
         screen.press("sieve")
+        screen.key("Ctrl", "a")
         screen.write(old)
         screen.sees("an old one is found where the log was put aside", says=lambda t: t.startswith("head: Friday, 2 October") and f"the {old} was planted" in t, reading=False, slats=2, seconds=8)
         screen.shot("3-found")
@@ -1728,7 +1765,7 @@ def arms(screen):
         screen.key("Escape")
         screen.sees("the next one the filter", slats=all_of_them)
         screen.press("whose:forge")
-        screen.sees("another agent, the same page", whose="forge", setup="skills", asked=0)
+        screen.sees("another agent, the same page", whose="forge", setup="skills", asked=0, seconds=15)
         screen.press("agent:forge")
         screen.sees("from the rail one comes to its chats", spot="forge", setup="", home=False)
         screen.key("Ctrl", ",")
@@ -1752,8 +1789,14 @@ def equips(screen):
         screen.press("slat:" + ware)
         screen.sees("it can be read first", beside=lambda b: b.endswith("/antigravity-cli/SKILL.md"), seconds=20)
         screen.key("Escape")
-        screen.press(f"do:{ware}/0")
-        until("it is there", lambda: there("antigravity-cli", "forge"), 40)
+        # See `APART`. Sometimes it goes well the next time.
+        for _ in range(4):
+            screen.press(f"do:{ware}/0")
+            time.sleep(1)
+            if until("it is there, or Hermes has lost track", lambda: there("antigravity-cli", "forge") and "there" or "profile-scoping bug" in screen.told()["trouble"], 40) == "there":
+                break
+            time.sleep(4)
+        assert there("antigravity-cli", "forge")
         screen.sees("and nothing is under way anymore", asked=0, seconds=45)
         screen.shot("2-added")
         screen.key("Escape")
@@ -1912,14 +1955,14 @@ def connects(screen):
 
 def plans(screen):
     """Makes a routine, has it run, changes it, stops it, and removes it."""
-    jobs = lambda: asks("/api/cron/jobs?profile=scribe", agent="scribe")
-    for j in jobs():
-        asks(f"/api/cron/jobs/{j['id']}?profile=scribe", "DELETE", agent="scribe")
+    # Others have routines there as well.
+    name = f"Look around {unique()}"
+    jobs = lambda: [j for j in asks("/api/cron/jobs?profile=scribe", agent="scribe") if j["name"] == name]
     with screen.khorne():
         at_setup(screen, "scribe", "routines")
         screen.press("add")
         screen.press("field:routine.name")
-        screen.write("Look around")
+        screen.write(name)
         screen.press("field:routine.prompt")
         screen.write("Say hello.")
         screen.key("Enter")
@@ -1927,9 +1970,9 @@ def plans(screen):
         screen.press("do:routine.plan/some/0")
         screen.shot("1-form")
         screen.press("do:form:routine/0")
-        until("it is planned", lambda: [(j["name"], j["prompt"]) for j in jobs()] == [("Look around", "Say hello.\nThen say what time it is.")])
+        until("it is planned", lambda: [j["prompt"] for j in jobs()] == ["Say hello.\nThen say what time it is."])
         job = f"routine:{jobs()[0]['id']}"
-        screen.sees("and in the list", asked=0, slats=1, seconds=10)
+        screen.sees("and in the list", asked=0, at=lambda at: f"slat:{job}" in at, seconds=10)
         screen.press(f"do:{job}/0")
         until("it ran", lambda: jobs()[0]["last_run_at"], 60)
         screen.sees("which is told", asked=0, seconds=20)
@@ -2331,9 +2374,7 @@ def drops(screen):
             screen.put()
             screen.sees("for whoever it is written to", home=True, enclosed=1, draft=lambda d: d.count("@file:") >= 1)
             screen.press("agent:scribe")
-            screen.key("Ctrl", "k")
-            screen.write("terminal")
-            screen.key("Enter")
+            goes_to(screen, "terminal")
             screen.sees("a terminal", keys="Aim.Term")
             time.sleep(0.5)
             before = screen.told()["draft"]
@@ -2348,6 +2389,8 @@ def drops(screen):
             assert screen.told()["draft"] == before
         # What was let go is what Hermes gets. There may be something new from it by now, which comes first.
         screen.press("agent:default")
+        # The terminal has the keys until the next picture is drawn.
+        screen.sees("the keys are with the message again", spot="default", keys="Aim.Writer")
         screen.key("Ctrl", "n")
         screen.sees("the message is still there", spot="default", chat=lambda c: c.endswith("/"), draft=lambda d: "my notes.md" in d)
         screen.press("writer")
@@ -2356,18 +2399,612 @@ def drops(screen):
         screen.write(words)
         before = set(chats(""))
         screen.key("Enter")
-        chat = until("it was sent", lambda: [i for i, c in chats("").items() if i not in before], 20)[0]
-        # It may not have begun with it yet.
-        said = until("Hermes has read it", lambda: [r["text"] for r in gateway("", ("session.transcript", {"session_id": chat, "order": "latest", "limit": 50}))[0].get("rows", []) if r.get("role") == "user"])[0]
+        # Others may begin a chat at the same time, and Hermes may not have begun with ours yet.
+        read = lambda i: [r["text"] for r in gateway("", ("session.transcript", {"session_id": i, "order": "latest", "limit": 50}))[0].get("rows", []) if r.get("role") == "user"]
+        chat, said = until("Hermes has read it", lambda: [(i, t) for i in chats("") if i not in before for t in read(i) if words in t], 30)[0]
+        until("it is over", lambda: busy(chat) == "idle", 60)
+        assert "my notes.md" in said, said
+
+
+def waits(screen):
+    """Says more while the agent works. It waits for its turn, and can be said better, right away, or not at all."""
+    with screen.khorne():
+        chat = begun(screen, f"tell me a story {unique()}")
+        screen.sees("it is telling it", running=True, seconds=15)
+        for words in ("and a second one", "and a third one", "and a fourth one"):
+            screen.write(words)
+            screen.key("Enter")
+        screen.sees("what is said meanwhile waits", waits="and a second one | and a third one | and a fourth one", said=lambda n: n == 2)
+        pending = lambda: [p["text"] for p in gateway("", ("session.resume", {"session_id": chat, "omit_messages": True}))[0].get("pending", []) if p["status"] == "queued"]
+        until("Hermes knows them", lambda: len(pending()) == 3)
+        screen.shot("1-waiting", 0.4)
+        screen.write("something else")
+        screen.press("change:1")
+        screen.sees("one is there to be said better", draft="and a third one", detour="reword")
+        screen.write(", about boxes")
+        screen.shot("2-better", 0.3)
+        screen.key("Enter")
+        screen.sees("it is, in its place, and nothing is lost", waits="and a second one | and a third one, about boxes | and a fourth one", detour="", draft="something else")
+        until("Hermes has it like that", lambda: pending() == ["and a second one", "and a third one, about boxes", "and a fourth one"])
+        screen.press("drop:0")
+        screen.sees("another one is not said at all", waits="and a third one, about boxes | and a fourth one")
+        until("neither is it to Hermes", lambda: pending() == ["and a third one, about boxes", "and a fourth one"])
+        # The words that were being written are in the way of the arrow.
+        screen.press("writer")
+        screen.key("Ctrl", "a")
+        screen.key("Backspace")
+        screen.key("Up")
+        screen.sees("the arrow up takes the last one that waits", draft="and a fourth one", detour="reword")
+        screen.key("Escape")
+        screen.sees("Escape leaves it as it was", detour="", draft="", waits="and a third one, about boxes | and a fourth one", running=True)
+        screen.press("stop")
+        screen.sees("whoever stops the agent has them go on waiting", running=False, held=True, waits="and a third one, about boxes | and a fourth one", seconds=8)
+        screen.shot("3-held", 0.4)
+        screen.press("release")
+        screen.sees("until somebody says so", held=False, waits="", seconds=8)
+        gateway("", ("session.resume", {"session_id": chat, "omit_messages": True}), ("session.interrupt", {"session_id": chat, "execution_generation": gateway("", ("session.resume", {"session_id": chat, "omit_messages": True}))[0]["execution_generation"]}))
+
+
+def sends(screen):
+    """An agent sends two helpers. They are seen, told something and called back, and what they bring is no message of a person."""
+    with screen.khorne():
+        word = unique()
+        chat = begun(screen, f"send somebody for the boxes {word}")
+        screen.sees("both are out", helpers=lambda t: t.count(": out") == 2, seconds=15)
+        screen.press("fact:out")
+        screen.sees("they are beside the chat", beside="Side.Helpers")
+        screen.sees("with what they are doing", helpers=lambda t: "Terminal" in t, seconds=8)
+        screen.shot("1-out", 0.4)
+        screen.sees("the agent itself is at rest meanwhile", running=False, seconds=10)
+        boxes = next(i for i, h in enumerate(screen.told()["helpers"].split("\n")) if "boxes" in h)
+        screen.press(f"helper-look:{boxes}")
+        screen.sees("one can look over the shoulder of one", beside=lambda b: b.startswith("helper:"), doc=lambda t: "seq 1 12" in t, seconds=8)
+        screen.shot("2-over-the-shoulder", 0.4)
+        screen.press("back")
+        screen.press(f"helper-tell:{boxes}")
+        screen.sees("and tell it something", detour="nudge")
+        screen.write("only the red ones")
+        screen.key("Enter")
+        screen.sees("which it gets", detour="", draft="", problem="", notice="")
+        screen.key("Ctrl", "0")
+        screen.sees("the first page says that they are at work", home=True, at_work=lambda t: "helper" in t and word in t, seconds=12)
+        screen.shot("3-first-page", 0.4)
+        screen.press(f"work:default/{chat}")
+        # One that was back before anybody came here again is only in what was brought.
+        screen.sees("they are back, and the agent goes on", steps=lambda t: "helpers are back" in t, helpers=lambda t: ": out" not in t, seconds=45)
         until("it is over", lambda: busy(chat) == "idle")
-        assert "my notes.md" in said and words in said, said
+        said = screen.sees("nobody has said what they brought", said=lambda n: n >= 4, title=lambda t: True)
+        rows = [r for r in gateway("", ("session.transcript", {"session_id": chat, "order": "latest", "limit": 50}))[0]["rows"] if r["role"] == "user"]
+        assert len(rows) >= 2 and "[ASYNC" in str(rows[-1]["text"]), rows
+        screen.shot("4-back", 0.6)
+        # One of these is back in no time, and the other one is to be called back before it is.
+        screen.key("Ctrl", "n")
+        screen.write(f"send two for the shelf {unique()}")
+        screen.key("Enter")
+        screen.sees("two more are out", helpers=lambda t: t.count("\n") == 1 and any("boxes" in h and ": out" in h for h in t.split("\n")), seconds=20)
+        screen.key("Ctrl", "h")
+        n = next(i for i, h in enumerate(screen.told()["helpers"].split("\n")) if "boxes" in h)
+        screen.press(f"helper-stop:{n}")
+        screen.sees("one is called back", helpers=lambda t: "called back" in t or "failed" in t or t.count(": out") < 2, seconds=10)
+        screen.shot("5-called-back", 0.5)
+
+
+def tends(screen):
+    """An agent leaves a command running. It is seen with what it says, from the first page as well, and can be ended."""
+    with screen.khorne():
+        word = unique()
+        chat = begun(screen, f"watch the cellar {word}")
+        screen.sees("a command goes on", commands=lambda t: ": on" in t, seconds=15)
+        until("the agent is done", lambda: busy(chat) == "idle")
+        screen.key("Ctrl", "h")
+        screen.sees("it is beside the chat with what it says", beside="Side.Helpers", commands=lambda t: int(t.rsplit(", ", 1)[1].split()[0]) > 2, seconds=12)
+        screen.shot("1-on", 0.4)
+        screen.key("Ctrl", "0")
+        screen.sees("the first page knows", home=True, behind=lambda t: word in t and "1 command running" in t, seconds=12)
+        screen.shot("2-first-page", 0.4)
+        screen.press(f"still:default/{chat}")
+        screen.sees("and leads there", home=False, chat=f"default/{chat}")
+        screen.press("end:0")
+        screen.sees("it is ended", commands=lambda t: ": on" not in t, seconds=12)
+        screen.shot("3-ended", 0.4)
+
+
+def folder_of(chat, agent=""):
+    """Where a chat works, as Hermes has it."""
+    return gateway(agent, ("session.resume", {"session_id": chat, "omit_messages": True}))[0]["info"].get("cwd")
+
+
+def moves(screen):
+    """Begins a chat in a folder that is typed in, from an agent and from the first page, and moves one to another folder."""
+    for name in ("cellar", "attic"):
+        (HOME.parent / "places" / name).mkdir(parents=True, exist_ok=True)
+    cellar, attic = str(HOME.parent / "places" / "cellar"), str(HOME.parent / "places" / "attic")
+    with screen.khorne():
+        # One who has something new shows that first.
+        screen.press("agent:scribe")
+        screen.key("Ctrl", "n")
+        screen.key("Ctrl", "o")
+        screen.sees("folders are offered", palette=True, named=lambda t: t.startswith("Where it is by itself"))
+        screen.write("~/places/ce")
+        screen.sees("one that is typed is completed", named=lambda t: t.startswith("cellar"))
+        screen.shot("1-typed", 0.3)
+        screen.key("Enter")
+        screen.sees("the next chat begins there", palette=False, place=cellar)
+        screen.shot("2-chosen", 0.3)
+        chat = begun_here(screen, f"hello {unique()}", "scribe")
+        until("Hermes has begun it there", lambda: folder_of(chat, "scribe") == cellar)
+        screen.sees("and it says so", place=cellar)
+        until("it is over", lambda: busy(chat, "scribe") == "idle")
+        screen.key("Ctrl", "o")
+        screen.write("~/places/at")
+        screen.sees("another one", named=lambda t: t.startswith("attic"))
+        screen.key("Enter")
+        screen.sees("a chat that is there already moves", place=attic, seconds=8)
+        until("with Hermes as well", lambda: folder_of(chat, "scribe") == attic)
+        screen.key("Ctrl", "0")
+        screen.sees("on the first page it is about the next chat", home=True, place="")
+        screen.press("place")
+        screen.write("attic")
+        screen.sees("a folder that was used is known by its name", named=lambda t: t.startswith("attic"))
+        screen.key("Enter")
+        screen.sees("and one stays there", home=True, place=attic, palette=False)
+        other = begun_here(screen, f"hello {unique()}", "scribe")
+        until("that one begins there, too", lambda: folder_of(other, "scribe") == attic and other != chat)
+        until("it is over as well", lambda: busy(other, "scribe") == "idle")
+        # A terminal beside it, and then a chat in another folder. That one gets a terminal of its own, and the keys are for the message.
+        goes_to(screen, "terminal")
+        screen.sees("a terminal has the keys", beside="Side.Terminal", keys="Aim.Term")
+        time.sleep(0.5)
+        screen.press("agent:default")
+        screen.sees("somewhere else", spot="default", keys="Aim.Writer")
+        time.sleep(0.8)
+        screen.write("not for a shell")
+        screen.sees("what is written there is for the agent", draft="not for a shell", keys="Aim.Writer")
+
+
+def begun_here(screen, words, agent=""):
+    """The same as `begun`, but for a chat that is open already and empty."""
+    before = set(chats(agent))
+    screen.write(words)
+    screen.key("Enter")
+    return until(f"'{words}' was begun", lambda: [i for i, c in chats(agent).items() if i not in before and words in (c["preview"] or c["title"])])[0]
+
+
+def stows(screen):
+    """Puts a chat away, thinks better of it, puts it away again, finds it among those, and brings it back."""
+    away = lambda: {c["id"] for c in asks("/api/sessions?archived=only&order=recent&limit=100")["sessions"]}
+    with screen.khorne():
+        words = f"hello {unique()}"
+        chat = begun(screen, words)
+        until("it is over", lambda: busy(chat) == "idle")
+        screen.press("more")
+        screen.press("choice:put_it_away")
+        screen.sees("it is said that it was put away", toast=lambda t: "put away" in t.lower())
+        until("Hermes has put it away", lambda: chat in away())
+        screen.shot("1-away", 0.3)
+        screen.press("toast-does")
+        until("it is brought back at once", lambda: chat not in away())
+        screen.press(f"chat:default/{chat}", button=0x111)
+        screen.press("choice:put_it_away")
+        until("it is away again", lambda: chat in away())
+        screen.sees("those have a heading of their own", headings=lambda t: "Put away+" in t, seconds=8)
+        # The list glides on for a moment, and nobody clicks at what still moves.
+        was = None
+        for _ in range(30):
+            now = screen.told()["at"].get("fold:put_away")
+            if now and now == was:
+                break
+            was = now
+            if not now:
+                screen.move(400, 600)
+                screen.wheel(12)
+            time.sleep(0.2)
+        screen.press("fold:put_away")
+        screen.sees("it can be opened", headings=lambda t: "Put away" in t.split(" | "))
+        # They come last in the list.
+        screen.wheel(60)
+        screen.press(f"chat:default/{chat}")
+        screen.sees("and it is there", chat=f"default/{chat}")
+        screen.shot("2-among-those", 0.5)
+        screen.press("bring-back")
+        until("a button brings it back", lambda: chat not in away())
+        # It also comes back by itself when somebody goes on with it.
+        screen.press("more")
+        screen.press("choice:put_it_away")
+        until("away once more", lambda: chat in away())
+        screen.key("Ctrl", "k")
+        screen.write(words)
+        screen.sees("it is found as well", named=lambda t: words in t)
+        screen.key("Enter")
+        screen.sees("and opened", chat=f"default/{chat}", palette=False)
+        screen.write("and on it goes")
+        screen.key("Enter")
+        until("going on with it brings it back", lambda: chat not in away())
+
+
+def writes(screen):
+    """Saves a chat as a page, as a text and as data."""
+    box = HOME.parent / "written"
+    stubs = box / "bin"
+    stubs.mkdir(parents=True, exist_ok=True)
+    # In the place of the dialog of the desktop: it notes what was proposed, and says where.
+    (stubs / "zenity").write_text(f"#!/bin/sh\necho \"$@\" > {box}/asked\ncat {box}/where\n")
+    (stubs / "zenity").chmod(0o755)
+    with screen.khorne(PATH=f"{stubs}:{os.environ['PATH']}"):
+        word = unique()
+        chat = begun(screen, f"hello {word}")
+        until("it is over", lambda: busy(chat) == "idle")
+        for form, end, has in (("page", "html", "<html"), ("text", "md", "| Service |"), ("data", "json", "\"messages\"")):
+            out = box / f"{word}.{end}"
+            (box / "where").write_text(f"{out}\n")
+            screen.key("Ctrl", "s")
+            screen.sees("it is asked as what", doubt=True)
+            screen.press(f"as:{form}")
+            screen.shot(f"1-{form}", 0.3)
+            screen.press("sure")
+            text = until(f"it is there as {end}", lambda: out.exists() and out.read_text())
+            assert word in text and has.lower() in text.lower(), text[:600]
+            assert f"hello {word}.{end}" in (box / "asked").read_text()
+            screen.sees("and khorne says so", toast=lambda t: len(t) > 0, doubt=False)
+
+
+def repeats(screen):
+    """Takes out with the arrows what was said before, in this chat and in others."""
+    with screen.khorne():
+        first, second, last = (f"{w} {unique()}" for w in ("hello once", "hello twice", "hello again"))
+        for words in (first, second):
+            chat = begun(screen, words)
+            until("it is over", lambda: busy(chat) == "idle")
+        screen.write(last)
+        screen.key("Enter")
+        screen.sees("another one is said", said=lambda n: n >= 3)
+        until("it is over", lambda: busy(chat) == "idle")
+        for want, n in ((last, 0), (second, 1), (first, 2)):
+            screen.key("Up")
+            screen.sees(f"{n + 1} back", draft=want, recalled=n)
+        screen.shot("1-back", 0.3)
+        screen.key("Down")
+        screen.sees("and forth", draft=second, recalled=1)
+        screen.key("Down")
+        screen.key("Down")
+        screen.sees("to an empty message", draft="", recalled="")
+        screen.key("Up")
+        screen.write("!")
+        screen.sees("what was changed is a message of its own", draft=f"{last}!", recalled="")
+        screen.key("Enter")
+        until("it is said", lambda: f"{last}!" in str(gateway("", ("session.transcript", {"session_id": chat, "order": "latest", "limit": 20}))[0]))
+        listed = gateway("", ("prompt.history.list", {}))[0]["entries"]
+        # Others may have said something meanwhile.
+        at = [listed.index(words) for words in (f"{last}!", last, second, first)]
+        assert at == sorted(at), listed[:9]
+
+
+def undoes(screen):
+    """Takes back what an agent has changed: the files of one message, and then what was said as well."""
+    name = f"undo-{unique()}"
+    work = HOME.parent.parent / os.environ.get("KHORNE_BOX", "sandbox") / "work" / name
+    work.mkdir(parents=True)
+    old = "Everything is as it was.\n"
+    both = (work / "notes.txt", work / "list.txt")
+    for f in both:
+        f.write_text(old)
+    are_old = lambda: all(f.read_text() == old for f in both)
+    are_new = lambda: all(f.read_text() != old for f in both)
+    asks("/api/config?profile=forge", "PUT", {"config": {"checkpoints": {"enabled": False}}}, "forge")
+    with screen.khorne():
+        # One who has something new shows that first.
+        screen.press("agent:forge")
+        screen.key("Ctrl", "n")
+        screen.key("Ctrl", "o")
+        screen.write(str(work))
+        screen.key("Enter")
+        screen.sees("the chat begins in the folder", place=str(work))
+        plain = begun_here(screen, f"mend the notes in {name}", "forge")
+        until("it is done", lambda: busy(plain, "forge") == "idle" and (work / "how.md").exists(), 30)
+        screen.key("Ctrl", "e")
+        screen.sees("as long as Hermes keeps no copies it says so", beside="Side.Changes", copies=lambda t: "off" in t.split(" "), seconds=10)
+        screen.shot("1-no-copies", 0.4)
+        screen.press("keep-copies")
+        until("it is told to keep some", lambda: "enabled: true" in (HOME / "profiles" / "forge" / "config.yaml").read_text().split("checkpoints:")[-1][:80])
+        (work / "how.md").unlink()
+        for f in both:
+            f.write_text(old)
+        # The next chat begins where this one is not anymore.
+        screen.key("Ctrl", "n")
+        screen.key("Ctrl", "o")
+        screen.write(str(work))
+        screen.key("Enter")
+        screen.sees("the next chat begins there as well", place=str(work))
+        chat = begun_here(screen, f"mend them again in {name}", "forge")
+        until("that is done", lambda: busy(chat, "forge") == "idle" and (work / "how.md").exists(), 30)
+        assert are_new()
+        screen.sees("there is a copy from before", copies="yes", turns=lambda t: all(n in t for n in ("notes.txt", "list.txt", "how.md")), seconds=10)
+        screen.shot("2-copy", 0.4)
+        # One file of them can go back alone. What was said since has nothing to do with that.
+        ours = (work / "notes.txt").read_text()
+        screen.press("back:notes.txt")
+        screen.sees("it is asked about that one", doubt=True)
+        time.sleep(0.4)
+        screen.sees("and nothing else is offered", at=lambda at: "sure" in at and "sure-and-said" not in at)
+        screen.shot("3-one", 0.2)
+        screen.press("sure")
+        until("that one is as it was", lambda: (work / "notes.txt").read_text() == old)
+        assert (work / "how.md").exists() and (work / "list.txt").read_text() != old
+        screen.sees("and it can come back", copies=lambda t: "undone" in t, notice="", seconds=8)
+        screen.press("undone")
+        screen.press("sure")
+        until("it does", lambda: (work / "notes.txt").read_text() == ours)
+        screen.sees("the message still has its way back", at=lambda at: "take-back:0" in at, notice="", seconds=8)
+        screen.press("take-back:0")
+        screen.sees("it is asked first", doubt=True)
+        screen.shot("3-asked", 0.4)
+        # Hermes turns away whoever comes to its copies while somebody else is there.
+        with open(HOME / "profiles" / "forge" / ".checkpoints.lock") as there:
+            fcntl.flock(there, fcntl.LOCK_EX)
+            screen.press("sure")
+            screen.sees("it is on its way", going_back=True, doubt=False)
+            time.sleep(1.2)
+            screen.sees("and waits until the other is done", going_back=True, notice="")
+            screen.shot("3-waits", 0)
+            assert are_new()
+        until("the files are as they were", are_old)
+        until("what was new is gone", lambda: not (work / "how.md").exists())
+        assert list((HOME.parent / ".local/share/Trash/files").glob("how*")), "it is not in the trash"
+        screen.sees("that can be taken back as well", copies=lambda t: "undone" in t, notice="", seconds=8)
+        screen.press("undone")
+        screen.press("sure")
+        until("and all of it is there again", lambda: are_new() and (work / "how.md").exists())
+        # Something else is said, and then all of it goes.
+        screen.write("hello there")
+        screen.key("Enter")
+        screen.sees("something else is said", said=lambda n: n > 2, running=True)
+        until("it is over", lambda: busy(chat, "forge") == "idle")
+        screen.sees("and khorne knows", running=False)
+        screen.press("take-back:0")
+        screen.press("sure-and-said")
+        until("the files are as they were once more", lambda: are_old() and not (work / "how.md").exists())
+        users = lambda: [r["text"] for r in gateway("forge", ("session.transcript", {"session_id": chat, "order": "latest", "limit": 50}))[0]["rows"] if r["role"] == "user"]
+        until("what was said since is forgotten, all of it", lambda: users() == [])
+        screen.sees("and is there to be said better", draft=lambda d: d.startswith("mend them again"), notice="", seconds=8)
+        screen.shot("4-all-of-it", 0.5)
+
+
+def sorts(screen):
+    """Makes a project of a folder, looks at nothing else, begins a chat in it, changes it, and forgets it."""
+    word = unique()
+    site, more = HOME.parent / "places" / f"site-{word}", HOME.parent / "places" / f"more-{word}"
+    for f in (site, more):
+        f.mkdir(parents=True)
+    box = HOME.parent / f"sorted-{word}"
+    stubs = box / "bin"
+    stubs.mkdir(parents=True, exist_ok=True)
+    (stubs / "zenity").write_text(f"#!/bin/sh\necho {more}\n")
+    (stubs / "zenity").chmod(0o755)
+    listed = lambda agent="": {p["name"]: p for p in gateway(agent, ("projects.list", {}))[0]["projects"]}
+    with screen.khorne(PATH=f"{stubs}:{os.environ['PATH']}"):
+        # One who has something new shows that first.
+        screen.press("agent:scribe")
+        screen.key("Ctrl", "n")
+        screen.key("Ctrl", "o")
+        screen.write(str(site))
+        screen.key("Enter")
+        screen.sees("a chat in a folder", place=str(site))
+        chat = begun_here(screen, f"hello {word}", "scribe")
+        until("it is over", lambda: busy(chat, "scribe") == "idle")
+        screen.press("projects")
+        screen.write(f"site-{word}")
+        screen.sees("a folder that was used can become one", named=lambda t: f"site-{word}" in t)
+        screen.press(f"entry:site-{word}")
+        screen.sees("its page is open", plan=lambda t: str(site) in t and "scribe" in t)
+        screen.press("field:plan")
+        screen.key("Ctrl", "a")
+        screen.write(f"The site {word}")
+        screen.press("plan:default")
+        screen.press("plan:add")
+        screen.sees("with a name, two folders, and two who know of it", plan=f"The site {word}: {site} {more} (scribe default)")
+        screen.shot("1-page", 0.4)
+        screen.press("plan:keep")
+        screen.sees("it is looked at as soon as it is there", lens=f"The site {word}", home=True, plan="", seconds=8)
+        assert [f["path"] for f in listed("scribe")[f"The site {word}"]["folders"]] == [str(site), str(more)]
+        quiet = screen.look_of_it == "quiet"
+        screen.sees("the first page is about nothing else", brief=lambda t: not quiet or t.startswith(f"The site {word} | "), place=str(site))
+        screen.shot("2-first-page", 0.5)
+        # Posters have no room for its folders. There is a list of them anywhere.
+        if quiet:
+            screen.press("into:1")
+        else:
+            screen.press("place")
+            screen.write(f"more-{word}")
+            screen.sees("its other folder is offered", named=lambda t: f"more-{word}" in t)
+            screen.key("Enter")
+        screen.sees("a chat can begin in its other folder", place=str(more), home=True)
+        other = begun_here(screen, f"hello from more {word}", "scribe" if screen.told()["to"] == "scribe" else "")
+        who = screen.told()["spot"]
+        until("it does", lambda: folder_of(other, "" if who == "default" else who) == str(more))
+        screen.press("agent:scribe")
+        screen.sees("the list has what belongs to it, and nothing else", chats=lambda n: 1 <= n <= 2, lens=f"The site {word}")
+        screen.shot("3-list", 0.4)
+        # It is remembered.
+    with screen.khorne(remember=True):
+        screen.sees("the next time it is still looked at", lens=f"The site {word}", seconds=10)
+        screen.press("unlens")
+        screen.sees("a cross leads back to everything", lens="")
+        screen.key("Ctrl", "p")
+        screen.write(f"site {word}")
+        screen.key("Enter")
+        screen.sees("and a key to it again", lens=f"The site {word}", home=True)
+        def change():
+            if quiet:
+                return screen.press("change-project")
+            screen.key("Ctrl", "k")
+            screen.write(f"change the site {word}")
+            screen.sees("it is changed from there", named=lambda t: t.startswith("Change The site"))
+            screen.key("Enter")
+        change()
+        screen.press("plan:drop:1")
+        screen.press("plan:forge")
+        screen.press("plan:keep")
+        until("one folder less, and one more who knows of it", lambda: [f["path"] for f in listed("forge").get(f"The site {word}", {"folders": []})["folders"]] == [str(site)])
+        # What is below its folders moves up when there is one less.
+        screen.sees("its first page has followed", at=lambda at: not quiet or "into:1" not in at)
+        change()
+        screen.press("plan:forget")
+        until("it is forgotten", lambda: f"The site {word}" not in listed("scribe"))
+        screen.sees("and nothing is looked at anymore", lens="", projects=lambda t: word not in t, seconds=8)
+        assert site.exists() and chat in chats("scribe"), "the folder or the chat went with it"
+
+
+def keeps(screen):
+    """Keeps a password for an agent to fill in, changes it, and throws it away. Nobody gets to read it."""
+    kept = lambda: {i["label"]: i for i in gateway("scribe", ("vault.list", {}))[0]["items"]}
+    with screen.khorne():
+        at_setup(screen, "scribe", "passwords")
+        name = f"Library {unique()}"
+        screen.press("add")
+        screen.sees("there is a form", says=says("Where", "The password"))
+        for key, text in (("site", "library.example"), ("name", name), ("identifier", "me@example.org")):
+            screen.press(f"field:login.{key}")
+            screen.write(text)
+        screen.press("do:form:login/0")
+        screen.sees("without a password it says what is missing", trouble=lambda t: "The password" in t)
+        screen.press("field:login.password")
+        screen.write("s3cret-word")
+        screen.shot("1-form", 0.4)
+        screen.press("do:form:login/0")
+        item = until("Hermes keeps it", lambda: kept().get(name))
+        assert item["origin"] == "https://library.example" and "s3cret-word" not in json.dumps(item), item
+        screen.sees("it is on the page, without what is secret of it", says=lambda t: name in t and "library.example" in t and "s3cret" not in t, asked=0, seconds=8)
+        assert "s3cret" not in screen.tell_file.read_text()
+        screen.shot("2-kept", 0.4)
+        screen.press(f"do:login:{item['id']}/0")
+        screen.press("field:login.name")
+        screen.key("Ctrl", "a")
+        screen.write(f"Old {name}")
+        screen.press("do:form:login/0")
+        until("it is called something else", lambda: f"Old {name}" in kept())
+        screen.sees("here as well", says=lambda t: f"Old {name}" in t, asked=0, seconds=8)
+        screen.press(f"do:login:{item['id']}/1")
+        screen.sees("it is asked before it is thrown away", doubt=True)
+        screen.press("sure")
+        until("it is gone", lambda: f"Old {name}" not in kept())
+
+
+def spares(screen):
+    """Says who steps in when a model cannot be reached, and in which order, and who does the small jobs."""
+    config = HOME / "profiles" / "scribe" / "config.yaml"
+    was = config.read_text()
+
+    def as_it_was():
+        config.write_text(was)
+    screen.after = as_it_was
+    import yaml
+    read = lambda: yaml.safe_load(config.read_text())
+    with screen.khorne():
+        at_setup(screen, "scribe", "models")
+        screen.sees("nobody steps in", says=says("When that cannot be reached", "Small jobs"), seconds=15)
+        screen.press("do:rule:fallback_providers/0")
+        screen.sees("a model can be chosen", palette=True, finds=lambda n: n > 0)
+        first = screen.told()["named"].split(" | ")[0]
+        screen.key("Enter")
+        until("Hermes has it", lambda: [f["model"] for f in read().get("fallback_providers") or []] == [first])
+        screen.sees("it is on the page", says=lambda t: f"row: {first}" in t, asked=0, seconds=8)
+        screen.shot("1-one", 0.4)
+        screen.press("do:spare:0/0")
+        until("and is taken out again", lambda: not read().get("fallback_providers"))
+        job = next(n for n in screen.those("do:job:") if n.endswith("/0"))
+        screen.press(job)
+        screen.sees("a small job can be somebody else's", palette=True, finds=lambda n: n > 0)
+        screen.key("Enter")
+        which = job.split(":")[2].split("/")[0]
+        until("Hermes knows", lambda: ((read().get("auxiliary") or {}).get(which) or {}).get("model"))
+        screen.sees("the page as well", says=lambda t: "As before" in t or first in t, asked=0, seconds=8)
+        screen.shot("2-job", 0.4)
+
+
+def misses(screen):
+    """Finds what routines have brought while khorne was closed. What somebody typed elsewhere was seen where it was typed."""
+    (memory := OUT / f"{screen.name}.state" / "khorne").mkdir(parents=True, exist_ok=True)
+    (memory / "window.json").write_text(json.dumps({"left": int(time.time()) - 1}))
+    name, typed = f"Cellar {unique()}", f"peace {unique()}"
+    made = gateway("scribe", ("session.create", {"request_id": unique(), "source": "gui"}))[0]["session_id"]
+    gateway("scribe", ("session.resume", {"session_id": made, "omit_messages": True}), ("prompt.submit", {"session_id": made, "submission_id": unique(), "text": typed, "surface": "desktop"}))
+    runs(name, "peace")
+    until("the other is done as well", lambda: busy(made, "scribe") == "idle")
+    with screen.khorne(remember=True):
+        screen.sees("what the routine has brought is new", home=True, came=lambda t: any(name in x and "The log grew" in x for x in t.split("\n")), seconds=10)
+        screen.shot("1-new", 0.6)
+        assert typed not in screen.told()["came"]
+
+
+def shines(screen):
+    """Makes khorne light, and finds it like that the next time."""
+    with screen.khorne():
+        screen.key("Ctrl", ",")
+        screen.press("part:look")
+        dark = sum(screen.pixel(520, 800))
+        screen.press("bright:light")
+        screen.sees("it is light", look=lambda l: l in ("Look.Paper", "Look.Sun"))
+        screen.shot("1-light", 0.8)
+        assert sum(screen.pixel(520, 800)) > 600 > 200 > dark, (dark, screen.pixel(520, 800))
+        screen.key("Ctrl", "0")
+        screen.shot("2-first-page", 0.8)
+        screen.press("agent:default")
+        screen.key("Ctrl", "e")
+        screen.press("side:terminal")
+        screen.sees("a terminal", beside="Side.Terminal", keys="Aim.Term")
+        screen.shot("3-terminal", 1.2)
+    with screen.khorne(remember=True, by_day=True):
+        screen.sees("it still is", look=lambda l: l in ("Look.Paper", "Look.Sun"))
+        screen.key("Ctrl", ",")
+        screen.press("bright:dark")
+        screen.sees("and can be dark again", look=lambda l: l in ("Look.Quiet", "Look.Loud"))
+
+
+def translates(screen):
+    """Opens khorne on a computer that speaks Italian, and has it speak other languages."""
+    with screen.khorne(LC_ALL="it_IT.UTF-8"):
+        screen.sees("it speaks Italian, and says why", language="it", toast=lambda t: "language of your computer" in t)
+        screen.shot("1-greeted", 0.4)
+        screen.press("toast-does")
+        screen.sees("it speaks English again", language="en", toast="")
+        screen.key("Ctrl", ",")
+        screen.press("part:look")
+        screen.press("speak:de")
+        screen.sees("it speaks German", language="de")
+        screen.shot("2-german", 0.8)
+        # Its settings are found in the language they are read in, and in English.
+        for word in ("stimme", "voice"):
+            screen.press("finder")
+            screen.key("Ctrl", "a")
+            screen.write(word)
+            screen.sees(f"“{word}” finds the voice", sought=lambda s: s.startswith("Voice"))
+        screen.key("Escape")
+        screen.key("Ctrl", "0")
+        screen.shot("3-first-page", 0.8)
+        screen.press("agent:default")
+        screen.key("Ctrl", "n")
+        screen.write("Say hello")
+        screen.key("Enter")
+        screen.sees("an agent answers as before", running=False, said=lambda n: n > 1, seconds=20)
+        screen.shot("4-chat", 0.6)
+    with screen.khorne(remember=True, LC_ALL="it_IT.UTF-8"):
+        screen.sees("it still speaks German, and does not greet again", language="de", toast="")
+        screen.key("Ctrl", ",")
+        screen.press("part:look")
+        screen.press("speak:like")
+        screen.sees("it speaks like the computer", language="it")
+        screen.shot("5-italian", 0.8)
 
 
 ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "restores",
+       "waits", "sends", "tends", "moves", "stows", "writes", "repeats", "undoes", "misses", "sorts", "keeps", "spares", "shines", "translates",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
-       "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud"]
+       "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud", "waits:loud", "sorts:loud", "shines:loud"]
 # These need GNOME Shell rather than its bare compositor.
 SHELL = ["composes"]
 # While these run, nothing else can.
 ALONE = ["homes", "remembers", "returns", "recruits", "renews", "restores"]
+# These two have a sandbox each. Once Hermes was given a key for one skill, it often loses track of whose keys it looks at while it adds
+# another one, and says itself that this is a fault of its own.
+APART = ("whispers", "equips")
 

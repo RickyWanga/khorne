@@ -76,8 +76,29 @@ pub fn demo(scene: str) -> Desk {
     }
     if scene == "one" { let _ = d.book.meet([d.book.shelves[0].agent.clone()]) } else { d.demo_groups(scene) }
     if scene.starts_with("group") { return d }
+    if scene.starts_with("project") || scene is "places" | "plan" { d.demo_projects() }
+    if scene == "project" {
+        d.book.lens = .Some("p1")
+        d.demo_day()
+    }
+    if scene == "project/list" { d.book.lens = .Some("p2") }
     match scene {
-        "home" | "settings" | "help" | "many" | "many-settings" | "birth" => {}
+        "home" | "settings" | "help" | "many" | "many-settings" | "birth" | "project" | "projects" | "plan" => {}
+        "project/list" => {
+            d.look(d.book.find("forge", "chat-101") ?? At { shelf: 1, chat: 0 })
+            d.with { mut t => t.open(Opening { chat: "chat-101", items: [.User { text: "Write the release notes for the next version of the parser.", at: DEMO_NOW - 18000 }, .Agent { text: "Written, in the tone of the last ones. The change to the grammar stands first, since it breaks something.", row: 2 }], attached: true, folder: "/home/me/code/parser" }, DEMO_NOW) }
+        }
+        "away-list" => {
+            for i in [2u64, 5, 11] { d.book.shelves[0].chats[i].archived = true }
+            d.book.away = true
+            d.book.pins = false
+            d.look(d.book.find("default", "chat-3") ?? At { shelf: 0, chat: 0 })
+            d.with { mut t => t.open(Opening { chat: "chat-3", items: [.User { text: "Our landlord wants to raise the rent from March. Draft a polite reply that asks for the numbers behind it.", at: DEMO_NOW - 25200 }, .Agent { text: "Here is a draft. It thanks them, asks for the statement of costs, and names the notice period.", row: 2 }], attached: true }, DEMO_NOW) }
+        }
+        "places" => {
+            d.go(.One { shelf: 1 })
+            d.begin()
+        }
         "question" => {
             d.look(d.book.find("forge", "chat-100") ?? At { shelf: 1, chat: 0 })
             d.demo_question()
@@ -115,6 +136,7 @@ pub fn demo(scene: str) -> Desk {
         _ => {
             d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })
             d.demo_talk(99)
+            d.demo_aside(if scene.starts_with("waits") { "waits" } else if scene.starts_with("undo") { "undo" } else if scene == "overhear" { "helpers" } else { scene })
         }
     }
     d
@@ -236,7 +258,7 @@ priv fn Armory.keep_going(mut a: Armory) {
 /// How a made-up agent is set up.
 pub fn demo_armory(agent: str, title: str) -> Armory {
     let a = Armory { agent: agent.clone(), title: title.clone(), mind: Fit { model: "made-up-1", provider: "attic" } }
-    a.known = [.Skills, .SkillShop, .Plugins, .PluginShop, .Tools, .Makers { tool: "web" }, .Servers, .Routines, .Targets, .Accounts, .Keys, .Endpoints, .Rules, .Memory, .Soul, .About, .Ills, .Release { again: false }, .Backups]
+    a.known = [.Skills, .SkillShop, .Plugins, .PluginShop, .Tools, .Makers { tool: "web" }, .Servers, .Routines, .Targets, .Accounts, .Keys, .Endpoints, .Rules, .Memory, .Soul, .About, .Ills, .Release { again: false }, .Backups, .SmallJobs, .Vault, .VaultPlaces]
     a.keep_going()
     let skills: [(str, str, str, str, u64, bool); 17] = [
         ("our-house-style", "How letters and pages of ours are to look: one idea a sentence, no headings without need.", "", "agent", 41, true)
@@ -298,7 +320,17 @@ pub fn demo_armory(agent: str, title: str) -> Armory {
     a.accounts = [Account { id: "portal", name: "Hermes Portal", flow: "device_code" }, Account { id: "studio", name: "Model Studio", flow: "device_code", is_in: true, who: "you@example.org" }]
     a.keys = [Key { name: "LANTERN_API_KEY", owner: "Lantern", first: true, is_set: true, shown: "lk-4…81c2", group: "provider" }, Key { name: "OPEN_ROUTE_KEY", owner: "Open Route", first: true, group: "provider", url: "https://example.org" }, Key { name: "NORTHWIND_KEY", owner: "Northwind", first: true, group: "provider", url: "https://example.org" }]
     a.endpoints = [Endpoint_ { id: "attic", name: "Attic", url: "http://attic.local:8080/v1", model: "made-up-1", used: true }]
-    a.rules = Rules { allowed: ["git status", "blood test"], patience: 300 }
+    a.rules = Rules { allowed: ["git status", "blood test"], patience: 300, spares: [Fit { model: "made-up-2", provider: "attic" }, Fit { model: "somebody-elses-large", provider: "open-route" }] }
+    a.jobs = [
+        SmallJob { id: "title_generation", name: "Names the chats", model: "made-up-mini", provider: "attic" }, SmallJob { id: "compression", name: "Summarizes what gets too long" }
+        SmallJob { id: "vision", name: "Looks at pictures", about: "for a model that cannot" }, SmallJob { id: "approval", name: "Decides what is harmless", about: "when a model is to say what may be done without asking" }, SmallJob { id: "curator", name: "Tends the skills" }
+    ]
+    a.logins = [
+        Login { id: "l1", kind: "login", name: "The library", site: "https://library.example.org", who: "4711-0815" }, Login { id: "l2", kind: "login", name: "The power company", site: "https://power.example.com", who: "you@example.org" }
+        Login { id: "l3", kind: "login", name: "Trains", site: "https://trains.example.net", who: "you@example.org", place: "bitwarden" }
+        Login { id: "l4", kind: "payment", name: "The card for the house", who: "ends in 4242" }, Login { id: "l5", kind: "address", name: "At home" }
+    ]
+    a.vaults = [Vault_ { id: "local", name: "Hermes", on: true, open: true, there: true }, Vault_ { id: "bitwarden", name: "Bitwarden", on: true, open: true, there: true }, Vault_ { id: "onepassword", name: "1Password", on: false, open: false, there: false }]
     a.work = ["The photo server writes thumbnails to /srv/thumbnails. They can be made again at any time.", "Backups run at two in the morning and take twenty minutes. Anything over an hour is worth a word.", "The build on the old laptop needs --jobs 2, or it runs out of memory."]
     a.you = ["Likes answers short, with the numbers that led to them.", "Works from Tuesday to Friday. Weekends are for the garden."]
     a.wishes = [Wishful { id: "w1", text: "The printer in the hallway only takes paper from the lower tray." }]

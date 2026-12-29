@@ -1,0 +1,54 @@
+/// The part of the page about models that says who steps in when what the agent thinks with cannot be reached, and who does the small
+/// jobs around a conversation.
+namespace hermes
+
+/// How many of the small jobs are shown before somebody wants to see all of them.
+const FEW_JOBS: u64 = 4
+
+fn Armory.spare_rows(a: Armory, w: View_) -> Vec<Slat> {
+    let out: Vec<Slat> = [head("When that cannot be reached", "It goes on with the first of these that can be")]
+    if !a.is_known(.Rules) { return a.not_yet("spares") }
+    let all = a.rules.spares
+    let row = "rule:$SPARES"
+    for i in 0..all.len() {
+        let x = all[i]
+        let buttons: Vec<Button> = Vec.new()
+        if i > 0 {
+            let up = [all[if n == i { i - 1 } else if n == i - 1 { i } else { n }].clone() for n in 0..all.len()]
+            buttons.push(button("Before the one above", .Do { chore: spares_are(up) }))
+        }
+        buttons.push(Button { bad: true, ..button("Remove", .Do { chore: spares_are([all[n].clone() for n in 0..all.len() if n != i]) }) })
+        out.push(Slat { key: "spare:$i", title: x.model.clone(), note: x.provider.clone(), buttons })
+    }
+    out.push(a.dressed(Slat { kind: .Buttons, key: row, buttons: [button(if all.len() == 0 { "Choose one" } else { "Add another" }, .Choose { what: "spare" })] }))
+    if all.len() > 0 { out.push(a.switch_("fallback.on_usage_window", "Also when your plan is used up", "It then goes on with these until your plan counts anew.", a.rules.spares_for_plan)) }
+    if !a.is_known(.SmallJobs) { return out }
+    out.push(head("Small jobs", "What is done around a conversation. Something cheaper is often good enough for that"))
+    let shown: u64 = 0
+    for j in a.jobs {
+        let own = j.provider.len() == 0 && j.model.len() == 0
+        if !w.all && shown >= FEW_JOBS && own { continue }
+        shown += 1
+        let buttons = [button(if own { "Choose somebody else" } else { "Another" }, .Choose { what: "job:${j.id}" })]
+        let all: Vec<Button> = [b.clone() for b in buttons]
+        if !own { all.push(button("As before", .Do { chore: .SmallJobSet { job: j.id.clone(), provider: "", model: "" } })) }
+        out.push(a.dressed(Slat { key: "job:${j.id}", title: j.name.clone(), about: j.about.clone(), note: if own { "whoever it thinks with" } else if j.model.len() > 0 { j.model.clone() } else { j.provider.clone() }, buttons: all }))
+    }
+    if shown < a.jobs.len() { out.push(Slat { kind: .Buttons, key: "jobs", buttons: [button("Show all ${a.jobs.len()}", .All)] }) }
+    out
+}
+
+const SPARES: str = "fallback_providers"
+
+@derive(std.Json)
+priv struct Spare { provider: str, model: str }
+
+/// Has these step in, in this order.
+pub fn spares_are(all: Vec<Fit>) -> Chore { .RuleSet { path: SPARES.clone(), value: std.json.encode([Spare { provider: x.provider.clone(), model: x.model.clone() } for x in all]) } }
+
+/// The same with one more behind the others.
+pub fn Armory.with_spare(a: Armory, f: Fit) -> Chore {
+    let all = [x.clone() for x in a.rules.spares if !(x.model == f.model && x.provider == f.provider)]
+    all.push(Fit { model: f.model.clone(), provider: f.provider.clone() })
+    spares_are(all)
+}

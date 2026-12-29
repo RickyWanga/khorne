@@ -156,7 +156,7 @@ priv fn State.blocks_of(s: State, n: u64, i: u64, measure: (str, ui.Font) -> f32
     let ps = hermes.paragraphs(text)
     for k in 0..ps.len() {
         let left = ps[k].depth.to_f32() * 20.0 + if ps[k].quoted { 14.0 } else { 0.0 }
-        if block_of(ps[k], id.index(k), Place { block: i, para: k }, wide - left, s.look is .Loud, measure) is .Some(b) { out.push(b) }
+        if block_of(ps[k], id.index(k), Place { block: i, para: k }, wide - left, s.look.is_loud(), measure) is .Some(b) { out.push(b) }
     }
     out
 }
@@ -176,7 +176,7 @@ priv fn State.blocks_beside(s: State, from: u64, to: u64, measure: (str, ui.Font
         } else if n < x.paras.len() {
             let p = x.paras[n]
             let left = p.depth.to_f32() * 20.0 + if p.quoted { 14.0 } else { 0.0 }
-            if block_of(p, row, Place { block: n }, width - 2.0 * PAGE_EDGE - left, s.look is .Loud, measure) is .Some(b) { out.push(b) }
+            if block_of(p, row, Place { block: n }, width - 2.0 * PAGE_EDGE - left, s.look.is_loud(), measure) is .Some(b) { out.push(b) }
         }
     }
     out

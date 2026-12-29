@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the pictures of the readme anew, with made-up agents: assets/{home,loud,chat,group,library,setup,usage,banner}.webp and
+# Makes the pictures of the readme anew, with made-up agents: assets/{home,loud,light,chat,group,library,project,undo,setup,usage,banner}.webp and
 # assets/social.jpg, which is for the settings of the repository on GitHub. Needs build/khorne (tools/build.sh --dev), ImageMagick, and
 # Chrome or Chromium for the banner.
 #     tools/pictures.sh [NAME...]
@@ -13,17 +13,28 @@ shot() {
     magick "$box/$2.png" -crop 2880x1800+52+52 +repage \( -size 2880x1800 xc:black -fill white -draw "roundrectangle 0,0 2879,1799 24,24" \) \
         -alpha off -compose CopyOpacity -composite -resize 2000x -quality 88 -define webp:alpha-quality=95 "assets/$2.webp"
 }
+# Two of them in one: the second behind a slanted cut.
+split() {
+    shot "$1" "$3"
+    shot "$2" "$3-right"
+    magick "assets/$3.webp" \( "assets/$3-right.webp" \( -size 2000x1250 xc:none -fill white -draw "polygon 1040,0 2000,0 2000,1250 960,1250" \) -compose DstIn -composite \) \
+        -compose Over -composite -fill none -stroke '#070304' -strokewidth 7 -draw "line 1040,0 960,1250" -quality 88 -define webp:alpha-quality=95 "assets/$3.webp"
+    rm "assets/$3-right.webp"
+}
 banner() {
     "$browser" --headless=new --hide-scrollbars --allow-file-access-from-files --user-data-dir="$box/browser" --force-device-scale-factor=2 --window-size="$1" \
         --virtual-time-budget=2500 --run-all-compositor-stages-before-draw --screenshot="$box/banner.png" "file://$PWD/design/banner.html$2" >/dev/null 2>&1
 }
-for what in ${*:-home loud chat group library setup usage banner}; do
+for what in ${*:-home loud light chat group library project undo setup usage banner}; do
     case "$what" in
     home) shot home home ;;
     loud) shot home:loud loud ;;
+    light) split chat:light home:loud:light light ;;
     chat) shot beside:loud chat ;;
     group) shot group/asks group ;;
     library) shot library library ;;
+    project) shot project project ;;
+    undo) shot undo:it undo ;;
     setup) shot setup-skills setup ;;
     usage) shot setup-usage usage ;;
     banner)

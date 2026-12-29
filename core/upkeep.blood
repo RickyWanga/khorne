@@ -132,7 +132,7 @@ pub fn Usage.chart(u: Usage, what: Measure, now: i64) -> Chart {
     let where_: str = if span == 7 { "from $when" } else if when is "Today" | "Yesterday" { when.lower() } else { "on $when" }
     Chart {
         bars: [(span_name(d.day, span, now), d.sum.much(what), amount(d.sum.much(what), what)) for d in days], top, ticks, marks
-        said: if most <= 0.0 { "" } else { "$usual a ${if span == 7 { "week" } else { "day" }}, most $where_" }
+        said: if most <= 0.0 { "" } else { if span == 7 { "$usual a week, most $where_" } else { "$usual a day, most $where_" } }
     }
 }
 
@@ -380,11 +380,10 @@ fn commit_of(summary: str) -> Commit {
 
 priv fn capital(s: str) -> str { if s.len() > 0 && s.byte(0) >= 'a' && s.byte(0) <= 'z' { "${s[0..1].clone().upper()}${s[1..s.len()]}" } else { s.clone() } }
 
-/// `1.1.1+419.g589490d` as `1.1.1 and 419 changes`.
-pub fn version_in_words(v: str) -> str {
-    let at = (try v.find("+")).ok() ?? return v.clone()
-    let n = (try v[at + 1..v.len()].clone().split(".")[0].parse_u64()).ok() ?? 0
-    if n > 0 { "${v[0..at]} and ${counted(n, "change")}" } else { v[0..at].clone() }
+/// `1.1.1+419.g589490d` as `1.1.1`, and how many changes there are since.
+pub fn version_apart(v: str) -> (str, u64) {
+    let at = (try v.find("+")).ok() ?? return (v.clone(), 0)
+    (v[0..at].clone(), (try v[at + 1..v.len()].clone().split(".")[0].parse_u64()).ok() ?? 0)
 }
 
 /// How far an update has come.
@@ -510,8 +509,8 @@ fn stage_of(text: str) -> (str, Option<Outcome>) {
         return ("", .Some(.Failed { why: if steps[broke].0 == "save" && steps.len() > 2 { "What is there now could not be put away, so nothing was changed. $why" } else { why } }))
     }
     let files = files_of(steps[steps.len() - 1].1)
-    let much = if files.len() > 0 { ": $files" } else { "" }
-    (match now { "stop" => "Stopping Hermes…", "save" => if steps.len() > 1 { "Putting away what is there now$much" } else if files.len() > 0 { files } else { "Looking for what there is…" }, "bring" => "Bringing back what was then$much", _ => "Starting Hermes…" }, .None)
+    let much = files.len() > 0
+    (match now { "stop" => "Stopping Hermes…", "save" => if steps.len() > 1 { if much { "Putting away what is there now: $files" } else { "Putting away what is there now" } } else if files.len() > 0 { files } else { "Looking for what there is…" }, "bring" => if much { "Bringing back what was then: $files" } else { "Bringing back what was then" }, _ => "Starting Hermes…" }, .None)
 }
 
 /// `  500/1204 files ...` in words, the last one of them.

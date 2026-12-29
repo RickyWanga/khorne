@@ -5,7 +5,7 @@ namespace hermes
 
 /// The pages of the settings.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Part { Skills, Plugins, Tools, Servers, Routines, Minds, Voice, Rules, Memory, Person, Usage, Logs, Updates, Backups, Look, Keys, App }
+pub enum Part { Skills, Plugins, Tools, Servers, Routines, Minds, Voice, Rules, Vault, Memory, Person, Usage, Logs, Updates, Backups, Look, Keys, App }
 
 /// Whose a page is: that of one agent, of all of them together, or of khorne.
 @derive(std.Copy, std.Eq, std.Show)
@@ -13,11 +13,11 @@ pub enum Whose { Agent, All, App }
 
 /// All of them in their order: what each is called in a word, and as a title. What an agent can do comes first, then what it
 /// may and who it is, and what it has done.
-pub const PARTS: [(Part, str, str); 17] = [
+pub const PARTS: [(Part, str, str); 18] = [
     (Part.Skills, "skills", "Skills"), (Part.Plugins, "plugins", "Plugins"), (Part.Tools, "tools", "Tools"), (Part.Servers, "connections", "Connections"), (Part.Routines, "routines", "Routines")
-    (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Rules, "safety", "Safety"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Who it is")
+    (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Rules, "safety", "Safety"), (Part.Vault, "passwords", "Passwords"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Who it is")
     (Part.Usage, "usage", "Usage"), (Part.Logs, "log", "Log"), (Part.Updates, "updates", "Updates"), (Part.Backups, "backups", "Backups")
-    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Keys"), (Part.App, "app", "This app")
+    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Shortcuts"), (Part.App, "app", "This app")
 ]
 
 pub fn Part.title(p: Part) -> str {
@@ -31,12 +31,16 @@ pub fn Part.whose(p: Part) -> Whose { match p { .Updates | .Backups => .All, .Lo
 pub fn Part.is_common(p: Part) -> bool { p.whose() is .All }
 
 /// What can be set on them, in the words people look for it with. The names of the pages are found anyway.
-const HINTS: [(Part, str); 52] = [
+const HINTS: [(Part, str); 67] = [
+    (Part.Look, "Language, English, Italiano, Deutsch"), (Part.Look, "Language, Español, Français, Português")
     (Part.Look, "Quiet or loud"), (Part.Look, "Size of the text, zoom"), (Part.Look, "Which champion stands for whom"), (Part.Look, "Theme, colors")
     (Part.App, "Updates of khorne"), (Part.App, "Put khorne among your programs"), (Part.App, "Version, license, source"), (Part.Keys, "Shortcuts, keyboard")
     (Part.Skills, "Add a skill, or switch one off"), (Part.Plugins, "Add a plugin, or switch one off"), (Part.Tools, "Browser, search, files, terminal"), (Part.Tools, "Who draws pictures, who searches the web")
     (Part.Servers, "MCP servers"), (Part.Servers, "Sign in to a service"), (Part.Routines, "Schedule, cron, reminders"), (Part.Routines, "What it does by itself")
     (Part.Minds, "Model, what it thinks with"), (Part.Minds, "API keys"), (Part.Minds, "Subscription, account, sign in"), (Part.Minds, "Models on this computer, Ollama"), (Part.Minds, "Provider, address of a model")
+    (Part.Minds, "When a model cannot be reached, fallback"), (Part.Minds, "Small jobs, auxiliary models"), (Part.Minds, "Who names the chats"), (Part.Minds, "Who looks at pictures")
+    (Part.Vault, "Login, sign in to a site"), (Part.Vault, "Credit card, payment"), (Part.Vault, "Address"), (Part.Vault, "1Password, Bitwarden"), (Part.Vault, "Two factor codes, one-time codes"), (Part.Vault, "Secrets, vault")
+    (Part.Rules, "Keep copies of files, checkpoints"), (Part.Rules, "Take back changes, undo, rollback"), (Part.Look, "Light, bright, day")
     (Part.Voice, "Microphone, dictation"), (Part.Voice, "Language you speak"), (Part.Voice, "Whose voice reads aloud"), (Part.Voice, "Whisper, speech to text")
     (Part.Rules, "Approvals, permissions"), (Part.Rules, "How long it waits for your answer"), (Part.Rules, "Commands that are always allowed"), (Part.Rules, "Do everything without asking")
     (Part.Memory, "What it remembers about you"), (Part.Memory, "What it remembers about its work"), (Part.Memory, "Forget something")
@@ -47,7 +51,7 @@ const HINTS: [(Part, str); 52] = [
 ]
 
 /// The pages on which there is something `query` is about, each once: by its name first, then with what was found there.
-pub fn settings_with(query: str) -> Vec<(Part, str)> {
+pub fn settings_with(query: str, l: Language = .English) -> Vec<(Part, str)> {
     let words = [w.clone() for w in folded(query).split(" ") if w.len() > 0]
     let out: Vec<(Part, str)> = Vec.new()
     if words.len() == 0 { return out }
@@ -55,7 +59,8 @@ pub fn settings_with(query: str) -> Vec<(Part, str)> {
         let t = folded(text)
         all.all(|w| t.starts_with(w) || t.contains(" $w"))
     }
-    for (part, _, title) in PARTS { if fits(words, title) { out.push((part, "")) } }
-    for (part, hint) in HINTS { if fits(words, hint) && !out.any(|o| o.0 == part) { out.push((part, hint.clone())) } }
+    // Whoever reads it in another language may look for it in that, or in English all the same.
+    for (part, _, title) in PARTS { if fits(words, title) || fits(words, l.say(title)) { out.push((part, "")) } }
+    for (part, hint) in HINTS { if (fits(words, hint) || fits(words, l.say(hint))) && !out.any(|o| o.0 == part) { out.push((part, hint.clone())) } }
     out
 }

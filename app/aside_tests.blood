@@ -1,0 +1,306 @@
+/// What goes on beside a conversation, tried without a window: messages that wait, helpers, files as they were, folders and projects,
+/// and chats that become files.
+namespace khorne
+
+/// The chat `a` of one agent, open, with the agent at work in it or at rest.
+priv fn talking(running: bool) -> State {
+    let s = State { home: "/me" }
+    s.desk.time = 1000
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [
+        .Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }, hermes.Agent { name: "forge", title: "Forge", home: "/f" }])
+        .Chats([hermes.Chat { id: "a", title: "A/B: the test", source: "gui", at: 200, local: 200, live: true, folder: "/me/site" }, hermes.Chat { id: "b", title: "B", source: "gui", at: 100, local: 100, folder: "/me/other" }])
+    ] })
+    s.desk.hear(hermes.Heard { agent: "forge", events: [.Up, .Chats(Vec.new())] })
+    s.on(.Look { who: hermes.Who { agent: "default", chat: "a" } })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items: [.User { text: "the first thing", row: 1 }, .Agent { text: "Done.", row: 2 }], attached: true, running, generation: 4, folder: "/me/site" })] })
+    s.arrange()
+    let _ = s.asked_for()
+    s
+}
+
+/// What Hermes was told since the last time, without what goes without saying.
+priv fn State.asked_for(mut s: State) -> Vec<hermes.Order> {
+    let out: Vec<hermes.Order> = Vec.new()
+    for r in s.desk.take_requests() { if r is .Tell { order, .. } && !(order is .Remember { .. } | .Past | .Models | .Commands | .Watch { .. } | .Copies { .. }) { out.push(order.clone()) } }
+    out
+}
+
+priv fn State.happens(mut s: State, step: hermes.Step) {
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Turn { chat: "a", generation: 4, step: step.clone() }] })
+    s.arrange()
+}
+
+priv fn waits(id: str, text: str) -> hermes.Queued { hermes.Queued { id: id.clone(), text: text.clone(), now: true, better: true } }
+
+test "a message that waits is written anew, and what was being written is there again" {
+    let s = talking(true)
+    s.happens(.Waits { all: [waits("1", "one"), waits("2", "two")], held: false })
+    s.on(.Write { text: "something new" })
+    s.on(.Reword { id: .Some("1") })
+    assert s.draft.text == "one" && s.detour == .Some(Detour.Reword { id: "1" })
+    s.on(.Write { text: ", better" })
+    s.on(.Submit)
+    assert s.asked_for() == [hermes.Order.Requeue { chat: "a", all: [("1", "one, better"), ("2", "two")] }]
+    assert s.detour.is_none() && s.draft.text == "something new"
+    // Whoever leaves it as it was loses nothing either.
+    s.on(.Reword { id: .Some("2") })
+    s.on(.Write { text: "!" })
+    s.on(.Reword { id: .None })
+    assert s.draft.text == "something new" && s.asked_for().len() == 0
+    // It had its turn before it was changed: the words come back below the ones that were being written.
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Unsaid { chat: "a", text: "one, better", why: "It had its turn already.", again: true }] })
+    s.arrange()
+    assert s.draft.text == "one, better\n\nsomething new" && s.desk.notice == "It had its turn already."
+}
+
+test "the arrows go through what was said before, beginning with what still waits" {
+    let s = talking(false)
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Past(["the first thing", "long ago"])] })
+    s.on(.Past { by: 1 })
+    assert s.draft.text == "the first thing" && s.recalled == .Some(0)
+    s.on(.Past { by: 1 })
+    assert s.draft.text == "long ago"
+    s.on(.Past { by: 1 })
+    assert s.draft.text == "long ago"
+    s.on(.Past { by: -1 })
+    s.on(.Past { by: -1 })
+    assert s.draft.text == "" && s.recalled.is_none()
+    // Once it is changed it is somebody's own message.
+    s.on(.Past { by: 1 })
+    s.on(.Write { text: "?" })
+    assert s.recalled.is_none() && s.draft.text == "the first thing?"
+    s.on(.SelectAll)
+    s.on(.Erase { back: .Left })
+    s.happens(.Started)
+    s.happens(.Waits { all: [waits("7", "this waits")], held: false })
+    s.on(.Past { by: 1 })
+    assert s.detour == .Some(Detour.Reword { id: "7" }) && s.draft.text == "this waits"
+}
+
+test "a helper gets what is written to it, and what it does is read beside the chat" {
+    let s = talking(false)
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Beside { chat: "a", helpers: [hermes.Helper { id: "h", goal: "Count the boxes", chat: "c", since: 990 }], processes: [hermes.Process { id: "p", command: "make", since: 900 }] }] })
+    s.arrange()
+    assert out_in_words(s.desk.thread ?? hermes.Thread.new("", "", "")) == "1 helper out · 1 command running"
+    s.on(.Side { to: .Helpers })
+    s.arrange()
+    assert s.strips.count(|x| x is .Helper { .. } | .Process { .. }) == 2
+    s.on(.Nudge { helper: .Some("h") })
+    s.on(.Write { text: "only the red ones" })
+    s.on(.Submit)
+    assert s.asked_for() == [hermes.Order.Nudge { chat: "a", helper: "h", text: "only the red ones" }] && s.detour.is_none() && s.draft.text == ""
+    s.on(.Overhear { helper: .Some("h") })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Overheard { helper: "h", items: [.User { text: "CONTEXT:\nIn the cellar.\nTASK:\nCount the boxes" }, .Agent { text: "I go and look." }, .Tool { id: "1", name: "terminal", about: "ls", state: .Done, millis: 5, result: "twelve" }] }] })
+    s.arrange()
+    assert s.bench.has_doc() && s.bench.doc is .Some(d) && d.text == "> In the cellar.\n\nI go and look.\n\n`ls`\n\n```\ntwelve\n```"
+    s.on(.Recall { helper: "h" })
+    s.on(.Quell { process: "p" })
+    assert [o.clone() for o in s.asked_for() if !(o is .Overhear { .. })] == [hermes.Order.Recall { chat: "a", helper: "h" }, hermes.Order.Quell { chat: "a", process: "p" }]
+}
+
+test "a folder is chosen for the chat that is open, or on the first page for the next one" {
+    let s = talking(false)
+    s.on(.Places)
+    assert s.palette is .Some(p) && p.what is .Places
+    s.on(.Leave)
+    s.on(.WorkIn { folder: "/me/other" })
+    assert s.asked_for() == [hermes.Order.Change { chat: "a", what: .Move { folder: "/me/other" } }]
+    s.on(.Home)
+    let _ = s.asked_for()
+    s.on(.WorkIn { folder: "/me/third" })
+    // No chat that is there already is moved by that, and one stays where one is.
+    assert s.at_home() && s.asked_for().len() == 0
+    s.on(.Write { text: "begin" })
+    s.on(.Submit)
+    let all = s.asked_for()
+    assert all.len() == 1 && all[0] is .Begin { folder: "/me/third", text: "begin", .. } && !s.at_home()
+}
+
+test "a project is made of a folder, looked at once it is there, changed, and left" {
+    let s = talking(false)
+    s.on(.Projects)
+    s.on(.Finding { text: "other" })
+    let p = s.palette ?? Palette {}
+    let i = p.finds.find_index(|f| f.act == .Plan { project: .None, folder: "/me/other" }) ?? 99
+    s.on(.Take { n: i })
+    assert s.plan is .Some(x) && x.id == "" && x.name == "Other" && x.folders == ["/me/other"] && x.agents == ["default"]
+    s.on(.Plan { plan: .Some(Plan { name: " ", ..s.plan ?? Plan {} }) })
+    s.on(.KeepPlan)
+    assert s.plan is .Some(x) && x.trouble == "It needs a name."
+    s.on(.Plan { plan: .Some(Plan { name: "Odds and ends", ..s.plan ?? Plan {} }) })
+    s.hear_folder("/me/more")
+    s.on(.KeepPlan)
+    assert s.plan.is_none() && s.asked_for() == [hermes.Order.Reform(.Found { name: "Odds and ends", folders: ["/me/other", "/me/more"], agents: ["default"] })]
+    let there = hermes.Project { id: "p", name: "Odds and ends", folders: ["/me/other", "/me/more"], agents: ["default"], since: 5 }
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Projects([there.clone()])] })
+    s.desk.hear(hermes.Heard { agent: "forge", events: [.Projects(Vec.new())] })
+    s.arrange()
+    s.arrange_brief()
+    assert s.desk.book.lens == .Some("p") && s.at_home() && s.brief.head == "Odds and ends"
+    // Only what was changed is asked for.
+    s.on(.Plan { plan: .Some(s.plan_of(.Some("p"), "")) })
+    s.on(.Plan { plan: .Some(Plan { folders: ["/me/more"], agents: ["default", "forge"], ..s.plan ?? Plan {} }) })
+    let _ = s.asked_for()
+    s.on(.KeepPlan)
+    assert s.asked_for() == [hermes.Order.Reform(.DropFolder { id: "p", path: "/me/other" }), hermes.Order.Reform(.BeginIn { id: "p", path: "/me/more" }), hermes.Order.Reform(.Share { id: "p", agents: ["default", "forge"] })]
+    // It is remembered what was looked at, and forgotten when it is gone.
+    assert s.habits().project == "p"
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Projects(Vec.new())] })
+    s.arrange()
+    assert s.desk.book.lens.is_none()
+}
+
+test "a chat is put away with a way back, and written down where somebody says" {
+    let s = talking(false)
+    let who = hermes.Who { agent: "default", chat: "b" }
+    s.on(.Change { who: who.clone(), what: .Archive })
+    assert s.toast_does is .Some((_, m)) && m == .BringBack { who: who.clone() } && !s.desk.book.lines().any(|l| l is .Row { at, .. } && s.desk.book.chat(at).id == "b")
+    s.on(.BringBack { who: who.clone() })
+    assert s.asked_for() == [hermes.Order.Change { chat: "b", what: .Archive }, hermes.Order.Change { chat: "b", what: .Restore }] && s.desk.book.lines().any(|l| l is .Row { at, .. } && s.desk.book.chat(at).id == "b")
+    let a = hermes.Who { agent: "default", chat: "a" }
+    s.bench.errands.clear()
+    s.on(.WriteDown { who: a.clone() })
+    assert s.doubt == .Some(Doubt.Write { who: a.clone(), paper: .Page, clean: true })
+    s.on(.Doubt { what: .Some(.Write { who: a.clone(), paper: .Text, clean: true }) })
+    s.on(.Sure)
+    // A title is no path.
+    assert s.bench.errands.any(|e| e == .ChoosePath { path: "/me/A B the test.md" }) && s.asked_for().len() == 0
+    s.hear_path("/me/there.md")
+    assert s.asked_for() == [hermes.Order.Write { chat: "a", paper: .Text, clean: true, path: "/me/there.md" }]
+    assert file_name("  ..?? ") == ".." || file_name("  ..?? ").len() > 0
+    assert file_name("???") == "chat" && file_name("a/b\\c") == "a b c"
+}
+
+/// The same chat after the agent has changed one file and made another.
+priv fn having_changed() -> State {
+    let s = talking(false)
+    let changed: fn(str, str, str) -> hermes.Item = { id, name, path => hermes.Item.Tool { id: id.clone(), name: name.clone(), about: path.clone(), state: .Done, millis: 1, result: "", files: [path.clone()], diff: if name == "write_file" { "@@ -0,0 +1 @@\n+x" } else { "@@ -1 +1 @@\n-y\n+x" } } }
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items: [.User { text: "tidy up", row: 1, at: 900 }, changed("1", "patch", "/me/site/old.txt"), changed("2", "write_file", "/me/site/new.txt"), .Agent { text: "Done.", row: 4 }], attached: true, generation: 4, folder: "/me/site" })] })
+    s.on(.Side { to: .Changes })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Kept { chat: "a", copies: .Kept([hermes.Snapshot { id: "c", at: 950 }]) }] })
+    s.arrange()
+    let _ = s.asked_for()
+    s.bench.errands.clear()
+    s
+}
+
+test "what an agent has changed is taken back, and what was new goes into the trash" {
+    let s = having_changed()
+    let turn = s.strips.find(|x| x is .Turn { .. })
+    assert turn is .Some(.Turn { copy: "c", .. })
+    s.on(.TakeBack { copy: "c", files: ["/me/site/old.txt", "/me/site/new.txt"], said: false })
+    assert s.asked_for().len() == 0 && s.doubt.is_some()
+    s.on(.Sure)
+    assert s.asked_for() == [hermes.Order.TakeBack { chat: "a", copy: "c", files: ["old.txt"] }]
+    // Nothing is thrown away before Hermes has made a copy of all of it, and nothing else goes back meanwhile.
+    assert !s.bench.errands.any(|e| e is .ThrowAway { .. }) && s.is_going_back()
+    s.desk.hear(hermes.Heard { agent: "default", events: [.TakenBack { chat: "a", taken: hermes.Taken { files: ["old.txt"], before: "p1" } }] })
+    s.arrange()
+    assert s.bench.errands.any(|e| e == .ThrowAway { paths: ["/me/site/new.txt"] }) && !s.is_going_back()
+    // Hermes has made another copy for each file. The way back leads to the one from before the first.
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Kept { chat: "a", copies: .Kept([hermes.Snapshot { id: "p2", at: 961, undo: true }, hermes.Snapshot { id: "p1", at: 960, undo: true }, hermes.Snapshot { id: "c", at: 950 }]) }] })
+    s.arrange()
+    assert s.strips.any(|x| x == .Undone { copy: "p1" })
+    let _ = s.asked_for()
+    s.on(.TakeBack { copy: "p1", files: ["/me/site/old.txt", "/me/site/new.txt"], said: false })
+    s.on(.Sure)
+    assert s.asked_for() == [hermes.Order.TakeBack { chat: "a", copy: "p1", files: ["old.txt", "new.txt"] }]
+    // One of them does not come back. The way there is still open.
+    s.desk.hear(hermes.Heard { agent: "default", events: [.TakenBack { chat: "a", taken: hermes.Taken { files: ["old.txt"], stuck: ["new.txt"], why: "it is locked", before: "p3" } }] })
+    s.arrange()
+    assert s.desk.notice == "Could not take back new.txt: it is locked" && s.strips.any(|x| x == .Undone { copy: "p1" })
+    s.on(.TakeBack { copy: "p1", files: ["/me/site/old.txt", "/me/site/new.txt"], said: false })
+    s.on(.Sure)
+    s.desk.hear(hermes.Heard { agent: "default", events: [.TakenBack { chat: "a", taken: hermes.Taken { files: ["old.txt", "new.txt"], before: "p4" } }] })
+    s.arrange()
+    assert !s.strips.any(|x| x is .Undone { .. })
+    // It did not work: everything stays, and it is said why.
+    let t = having_changed()
+    t.on(.TakeBack { copy: "c", files: ["/me/site/old.txt", "/me/site/new.txt"], said: false })
+    t.on(.Sure)
+    t.desk.hear(hermes.Heard { agent: "default", events: [.TakenBack { chat: "a", taken: hermes.Taken { stuck: ["old.txt"], why: "no such copy" } }] })
+    t.arrange()
+    assert t.desk.notice == "It could not be taken back: no such copy" && !t.bench.errands.any(|e| e is .ThrowAway { .. })
+    // Nobody answers, or Hermes is gone: that does not hold it up for good.
+    for gone in [false, true] {
+        t.on(.TakeBack { copy: "c", files: ["/me/site/old.txt"], said: false })
+        t.on(.Sure)
+        assert t.is_going_back()
+        if gone { t.desk.hear(hermes.Heard { agent: "default", events: [.Down { why: "it was restarted", absent: false }] }) } else { t.desk.time += LONGEST_WAY_BACK + LONGEST_STEP_BACK }
+        t.arrange()
+        assert !t.is_going_back()
+    }
+}
+
+test "a terminal takes the keys when it was asked for, and not because another chat is somewhere else" {
+    let s = talking(false)
+    s.cell_w = 8.0
+    s.on(.Side { to: .Terminal })
+    s.bench.folder = "/me/site"
+    s.want_term()
+    assert s.terms.len() == 1 && s.aim is .Term
+    // It has them now. Then somebody goes to a chat in another folder, and writes there.
+    s.aim = .Writer
+    s.bench.folder = "/me/other"
+    s.want_term()
+    assert s.terms.len() == 2 && s.aim is .Writer
+    // One that is asked for before its folder is known takes them as soon as it is there.
+    s.on(.Side { to: .Terminal })
+    s.aim = .Stay
+    s.bench.folder = "/me/third"
+    s.want_term()
+    assert s.terms.len() == 3 && s.aim is .Term && !s.term_called
+}
+
+test "one of several files can go back alone" {
+    let s = having_changed()
+    assert [copy.clone() for x in s.strips if x is .Wrote { copy, .. }] == ["c", "c"]
+    // What was said since belongs to all of them.
+    assert s.goes_back_whole("c", ["/me/site/old.txt", "/me/site/new.txt"]) && !s.goes_back_whole("c", ["/me/site/old.txt"])
+    s.on(.TakeBack { copy: "c", files: ["/me/site/old.txt"], said: false })
+    s.on(.Sure)
+    assert s.asked_for() == [hermes.Order.TakeBack { chat: "a", copy: "c", files: ["old.txt"] }]
+    s.desk.hear(hermes.Heard { agent: "default", events: [.TakenBack { chat: "a", taken: hermes.Taken { files: ["old.txt"] } }] })
+    s.arrange()
+    assert s.toast == "old.txt is as it was" && !s.bench.errands.any(|e| e is .ThrowAway { .. })
+}
+
+test "khorne is as bright as it was told to be, or as the computer is" {
+    let s = talking(false)
+    assert s.look is .Quiet
+    s.on(.Shine { as_it_is: false, light: true })
+    assert s.look is .Paper && s.habits().light == "light"
+    s.on(.Dress { look: .Loud })
+    assert s.look is .Sun && s.habits().look == "loud"
+    s.on(.Shine { as_it_is: true, light: false })
+    assert s.look is .Loud && s.bench.errands.any(|e| e is .Daylight) && s.habits().light == "along"
+}
+
+test "khorne speaks the language of the computer, says so once, and speaks another one when told to" {
+    let s = talking(false)
+    s.system = .Italian
+    s.remember(hermes.Habits {})
+    assert s.language is .Italian && s.desk.book.language is .Italian
+    s.greet_in_own_language()
+    assert s.toast == "khorne speaks the language of your computer" && s.habits().language == "like"
+    let (word, does): (str, Msg) = if s.toast_does is .Some(x) { (x.0.clone(), x.1.clone()) } else { ("", .Nothing) }
+    assert word == "In English"
+    s.on(does)
+    assert s.language is .English && s.habits().language == "en"
+    // The next time nobody asks again.
+    let t = talking(false)
+    t.system = .Italian
+    t.remember(s.habits())
+    t.greet_in_own_language()
+    assert t.language is .English && t.toast == ""
+    t.on(.SpeakIn { code: "de" })
+    assert t.language is .German && t.habits().language == "de"
+    t.on(.SpeakIn { code: "like" })
+    assert t.language is .Italian && t.habits().language == "like"
+    // Whose computer speaks English has nothing to be told.
+    let u = talking(false)
+    u.remember(hermes.Habits {})
+    u.greet_in_own_language()
+    assert u.language is .English && u.toast == "" && u.habits().language == "like"
+}

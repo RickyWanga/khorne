@@ -142,7 +142,7 @@ test "a log on the screen: by days, unfolded where somebody looks closer" {
     let _ = hear(mut a, .Logs { level: "", query: "nowhere" }, .Logs { all: Vec.new(), more: false })
     assert page_of(a, w) == "Text: Nothing like that stands in it."
     let _ = hear(mut a, .Ills, .Ills { errors: 1, warnings: 12 })
-    assert a.line(w, NOON) == "1 error and 12 warnings within a day"
+    assert a.line(w, NOON) == "1 error, 12 warnings within a day"
 }
 
 test "a piece of a log begins somewhere in a line" {
@@ -210,7 +210,7 @@ test "what is new, taken apart" {
     assert commit_of("fix!: it is spelled right") == Commit { what: "It is spelled right", kind: "fix" }
     assert commit_of("Merge branch 'main' into: x") == Commit { what: "Merge branch 'main' into: x" }
     assert commit_of("Perché no") == Commit { what: "Perché no" }
-    assert version_in_words("1.1.1+419.g589490d") == "1.1.1 and 419 changes" && version_in_words("1.1.1") == "1.1.1" && version_in_words("1.2.0+canary.20261228T010203Z") == "1.2.0"
+    assert version_apart("1.1.1+419.g589490d") == ("1.1.1", 419) && version_apart("1.1.1") == ("1.1.1", 0) && version_apart("1.2.0+canary.20261228T010203Z") == ("1.2.0", 0)
     provide { std.sys.Host } {
         let a = the_first()
         let w = View_ { part: .Updates }
@@ -220,7 +220,7 @@ test "what is new, taken apart" {
         let page = page_of(a, w)
         assert page.starts_with("Banner: 7 changes to get [Update now, Look again]\nHead: New\nRow: Chats that were begun on the phone show who began them\nRow: A table is read as one, however wide it is\nHead: Repaired\nRow: A routine that ran over midnight is not run twice\nRow: The attic is spelled right\nHead: Other changes\nRow: How to keep a garden\nText: And 2 others before that.")
         assert page.contains("\nHead: How it is updated\nChips: Which versions it gets (main) [Finished ones, Every night, Every change]")
-        assert a.line(w, NOON) == "Hermes 1.1.1 and 419 changes"
+        assert a.line(w, NOON) == "Hermes 1.1.1, and 419 changes"
         // One is asked before anything happens.
         assert a.page(w, NOON)[0].buttons[0].deed is .Ask { chore: .Update, .. }
         a.release = Release { version: "1.2.0", behind: 0 }
@@ -361,6 +361,6 @@ test "what is saved before an update is Hermes' own setting" {
 test "what is about Hermes itself is there once, however many agents there are" {
     let d = demo("chat")
     let all = [f.title.clone() for f in d.find("updates", false)]
-    assert all.count(|t| t == "Updates") == 1 && d.find("usage of", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.agents()
+    assert all.count(|t| t == "Updates") == 1 && d.find("usage for", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.agents()
     assert Part.Updates.is_common() && Part.Backups.is_common() && !Part.Usage.is_common() && !Part.Logs.is_common()
 }

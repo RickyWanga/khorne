@@ -36,10 +36,10 @@ test "everything hangs there, and each agent is asked once" {
     assert s.did("Gather") == ["Gather default /h 0", "Gather forge /h/forge 0"]
     // Nothing has happened since, so nobody looks again.
     s.arrange()
-    assert s.did("Gather").len() == 0 && s.library_line() == "6 things your agents have made since October 2024"
+    assert s.did("Gather").len() == 0 && s.library_line() == "6 things by your agents, since October 2024"
     s.on(.SortByMaker { agent: "forge" })
     s.arrange()
-    assert s.is_about(1) && s.library_line() == "3 things Forge has made since October 2024" && s.on_the_wall()[1] == "c.py+2"
+    assert s.is_about(1) && s.library_line() == "3 things by Forge, since October 2024" && s.on_the_wall()[1] == "c.py+2"
     s.on(.SortOut { stuff: .Some(.Link) })
     s.arrange()
     assert s.on_the_wall().len() == 0

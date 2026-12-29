@@ -207,7 +207,7 @@ test "accounts, keys and places" {
         let a = stocked()
         a.mind = Fit { model: "made-up-1", provider: "custom" }
         let all = shown_on(a, View_ { part: .Minds })
-        assert all.starts_with("Head: It thinks with\nRow: made-up-1 (custom) [Choose another]\nHead: Accounts\nRow: Nous Portal [Sign in]\nRow: ChatGPT or Codex Subscription (signed in, OpenAI Codex) [Sign out]")
+        assert all.starts_with("Head: It thinks with\nRow: made-up-1 (custom) [Choose another]\nHead: When that cannot be reached\nButtons:  [Choose one]\nHead: Accounts\nRow: Nous Portal [Sign in]\nRow: ChatGPT or Codex Subscription (signed in, OpenAI Codex) [Sign out]")
         // The keys of messengers belong elsewhere, and what is rarely needed is not shown at first.
         assert all.contains("Row: OpenRouter [Add]") && !all.contains("TELEGRAM") && !all.contains("NOUS_BASE_URL")
         assert shown_on(a, View_ { part: .Minds, all: true }).contains("NOUS_BASE_URL")

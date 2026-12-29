@@ -7,8 +7,16 @@ namespace khorne
 @derive(std.Copy)
 struct Paint { ground: ui.Color, body: ui.Color, name: ui.Color, sky: ui.Color, text: ui.Color, soft: ui.Color }
 
-fn paint_of(mood: hermes.Mood) -> Paint {
+fn paint_of(mood: hermes.Mood, bright: bool) -> Paint {
     let (red, bone, black) = (rgb(0xda1530), rgb(0xefe4d2), rgb(0x070304))
+    // By day whoever rests is pale, and whoever needs somebody is the dark one.
+    if bright { return match mood {
+        .Working => Paint { ground: red, body: red, name: bone, sky: black.with_alpha(0.86), text: black, soft: rgb(0x2b0509) }
+        .Asking => Paint { ground: rgb(0x120809), body: bone, name: red, sky: bone.with_alpha(0.5), text: bone, soft: rgb(0xcbb9a6) }
+        .Done => Paint { ground: rgb(0xe9bdb2), body: rgb(0xd4495c), name: rgb(0xc4273f), sky: rgb(0xc56a72), text: black, soft: rgb(0x5a2a2c) }
+        .Resting => Paint { ground: rgb(0xe3d5bd), body: rgb(0xcdb797), name: rgb(0xb9a07d), sky: rgb(0xb7a083), text: black, soft: rgb(0x5f4c40) }
+        .Away => Paint { ground: rgb(0xeae0cd), body: rgb(0xdccfb8), name: rgb(0xcfc0a6), sky: rgb(0xcdbfa6), text: rgb(0x6d5b50), soft: rgb(0x85735f) }
+    } }
     match mood {
         .Working => Paint { ground: red, body: red, name: bone, sky: black.with_alpha(0.86), text: black, soft: rgb(0x2b0509) }
         .Asking => Paint { ground: bone, body: bone, name: red, sky: black.with_alpha(0.72), text: black, soft: rgb(0x5b4a43) }
@@ -195,7 +203,7 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
     let scenes = [b.scene(i) for i in 0..n]
     let paints: Vec<Paint> = Vec.new()
     for i in 0..n {
-        let p = paint_of(scenes[i].mood)
+        let p = paint_of(scenes[i].mood, s.look.is_bright())
         paints.push(Paint { ground: eased(mut v, "g$i", p.ground), body: eased(mut v, "b$i", p.body), name: eased(mut v, "n$i", p.name), sky: eased(mut v, "s$i", p.sky), text: eased(mut v, "t$i", p.text), soft: eased(mut v, "o$i", p.soft) })
     }
     let (wide, high) = (s.inner(), s.high() - s.cut().say)
@@ -228,7 +236,7 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
                 placed(mut v, "name$i", x, q.y + y) { mut v => v.image_inked("letters", ui.Size { w: want, h: tall }, l.id, ui.Inked { ink: p.name.scale_alpha(there), slope: q.slope(), left: q.left(y) - x, right: q.reach() - q.slope() * y - x }) }
             }
             if s.print("$key/body") is .Some(body) { on_paper(mut v, "body$i", body.id, t, q, p.body) }
-            if s.print("$key/ink") is .Some(ink) { on_paper(mut v, "ink$i", ink.id, t, q, k.black) }
+            if s.print("$key/ink") is .Some(ink) { on_paper(mut v, "ink$i", ink.id, t, q, k.press) }
             placed(mut v, "foot$i", 0.0, q.y) { mut v =>
                 v.canvas("foot", ui.Size { w: wide, h: q.h }) { mut c, _t =>
                     let foot = between(100.0, std.num.min(if s.poised == .Some(i) { 390.0 } else { 270.0 }, q.h * 0.55), far)
@@ -267,7 +275,7 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
             let x0 = q.right(y1) - 8.0
             if x0 <= t.left || y1 <= y0 { continue }
             let room = t.left + w - x0
-            for (name, ink) in [("body", paints[i].body), ("ink", k.black)] {
+            for (name, ink) in [("body", paints[i].body), ("ink", k.press)] {
                 if s.print("$key/$name") is .Some(p) {
                     placed(mut v, "over$i$name", x0, q.y + y0) { mut v =>
                         v.image_inked("figure", ui.Size { w: room, h: y1 - y0 }, p.id, ui.Inked { ink, u0: (x0 - t.left) / w, v0: (y0 - t.top) / h, u1: 1.0, v1: (y1 - t.top) / h, slope: q.slope(), left: q.right(y0) - 7.0 - x0, right: 4000.0 })
@@ -299,7 +307,8 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
         // The other button of the mouse says what else can be done with it.
         _ => what_with(e, i)
     } }
-    let size = state_size(q)
+    let word = k.say(x.word)
+    let size = fitting(mut v, word, state_size(q), w - if x.time.len() > 0 && w > 230.0 { w * 0.34 } else { 0.0 })
     let tall: f32 = 210.0
     sized(mut v, "words$i", left, q.y + q.h - tall - 22.0, w, tall) { mut v =>
         v.col("words", ui.Box { h: .Fill, justify: .End }) { mut v =>
@@ -312,7 +321,7 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
                             hair(mut v, "line", p.text.scale_alpha(0.3))
                             v.row("row", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
                                 label(mut v, "title", c.title, words(PLAINLY, STRONG, p.text))
-                                v.text("note", note, v.style(words(SMALL, MEDIUM, p.soft)))
+                                v.text("note", k.say_time(note), v.style(words(SMALL, MEDIUM, p.soft)))
                             }
                         }
                     }
@@ -322,19 +331,19 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
             v.row("foot", ui.Box { align: .End, gap: 20.0 }) { mut v =>
                 v.col("how", ui.Box {}) { mut v =>
                     v.row("state", ui.Box { h: .Fixed { pt: head_high(size) }, align: .Center, gap: 14.0 }) { mut v =>
-                        v.text_box("word", x.word.upper(), .Hug, .Fixed { pt: head_high(size) }, v.style(words(size, HEAD, p.text)))
+                        head_text(mut v, "word", word.upper(), size, .Hug, words(size, HEAD, p.text))
                         if x.time.len() > 0 && w > 230.0 { v.text_box("time", x.time, .Hug, .Fixed { pt: head_high(size) }, v.style(words(size, HEAD, p.text.scale_alpha(0.42)))) }
                     }
                     v.row("about", ui.Box { h: .Fixed { pt: 28.0 }, align: .End, gap: 8.0 }) { mut v =>
                         if x.asks is .Some(q) && q.command.len() > 0 {
-                            v.text("wants", "wants to run", v.style(words(19.0, FELL, p.soft)))
+                            v.text("wants", k.say("wants to run"), v.style(words(19.0, FELL, p.soft)))
                             label(mut v, "command", hermes.first_line(q.command, 90), words(13.0, MONO, p.text))
-                        } else { label(mut v, "line", x.line, words(19.0, FELL, p.soft)) }
+                        } else { label(mut v, "line", line_of(x, k), words(19.0, FELL, p.soft)) }
                     }
                     if x.asks is .Some(q) && !beside && x.who is .Some(who) { v.row("answers", ui.Box { pad: side(0.0, 12.0, 0.0, 0.0) }) { mut v => slabs(mut v, who, q, k) } }
                 }
                 if x.asks is .Some(q) && beside && x.who is .Some(who) { v.row("answers", ui.Box { w: .Hug }) { mut v => slabs(mut v, who, q, k) } }
-                if s.rescue(i).len() > 0 { v.row("answers", ui.Box { w: .Hug }) { mut v => v.row("slabs", ui.Box { w: .Hug }) { mut v => slab(mut v, "start", s.rescue(i), true, .Reach { shelf: i }, k.bone, k.black) } } }
+                if s.rescue(i).len() > 0 { v.row("answers", ui.Box { w: .Hug }) { mut v => v.row("slabs", ui.Box { w: .Hug }) { mut v => slab(mut v, "start", k.say(s.rescue(i)), true, .Reach { shelf: i }, k.bone, k.black) } } }
             }
         }
     }
@@ -345,7 +354,7 @@ priv fn slabs(mut v: ui.View<Msg>, who: hermes.Who, q: hermes.Question, k: Ink) 
     v.row("slabs", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
         let yes = q.choices.find(|x| x == "once") ?? "once"
         let all: Vec<(str, str, bool, Msg)> = if q.approval { [("yes", "Allow", true, .Settle { who: who.clone(), question: q.id.clone(), choice: yes }), ("no", "Refuse", false, .Settle { who: who.clone(), question: q.id.clone(), choice: "deny" })] } else { [("answer", "Answer", true, .Look { who: who.clone() })] }
-        for (key, text, first, m) in all { slab(mut v, key, text, first, m.clone(), k.black, k.bone) }
+        for (key, text, first, m) in all { slab(mut v, key, k.say(text), first, m.clone(), k.black, k.bone) }
     }
 }
 
@@ -371,19 +380,19 @@ priv fn plates(mut v: ui.View<Msg>, s: State, k: Ink) {
 priv fn plate(mut v: ui.View<Msg>, s: State, i: u64, on: bool, k: Ink) {
     let t = s.at_plate(i)
     let x = s.desk.book.scene(i)
-    let p = paint_of(x.mood)
+    let p = paint_of(x.mood, k.paper)
     let (ground, body, text) = (eased(mut v, "ground$i", p.ground), eased(mut v, "body$i", p.body), eased(mut v, "text$i", p.text))
     let w = v.spring("wide$i", if on { t.w + 10.0 } else { t.w }, ui.motion.SETTLE)
     let key = s.print_of(i, "loud")
     sized(mut v, "p$i", t.x, t.y, w, t.h + 1.0) { mut v =>
         v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ground) }) })
-        for (name, ink) in [("body", body), ("ink", k.black)] { if s.print("$key/rail/$name") is .Some(q) { v.image_inked(name, ui.Size { w: t.w, h: t.h }, q.id, ui.Inked { ink }) } }
+        for (name, ink) in [("body", body), ("ink", k.press)] { if s.print("$key/rail/$name") is .Some(q) { v.image_inked(name, ui.Size { w: t.w, h: t.h }, q.id, ui.Inked { ink }) } }
         v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v =>
             v.rect("fade", ui.Box { h: .Fixed { pt: std.num.min(44.0, t.h * 0.3) }, style: v.style(ui.Style { gradient: fade(ground.with_alpha(0.0), ground, true) }) })
             v.col("words", ui.Box { style: v.style(ui.Style { bg: .Some(ground) }), pad: side(11.0, 0.0, 6.0, 9.0) }) { mut v =>
                 let name = hermes.short_name(s.desk.book.shelves[i].agent.title)
                 headline(mut v, "name", name, fitting(mut v, name, 35.0, t.w - 20.0), .Fill, text)
-                label(mut v, "how", if x.time.len() > 0 { x.time } else { shortly(x) }, words(TINY, STRONG, text))
+                label(mut v, "how", if x.time.len() > 0 { x.time } else { k.say(shortly(x)) }, words(TINY, STRONG, text))
             }
         }
     }

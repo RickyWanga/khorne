@@ -192,7 +192,12 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
                     let (chat, ago) = split(rest)
                     let since = s.desk.time - number(ago).to_i64()
                     let doing: hermes.Doing = if c.what == "works" { .Working { since } } else if c.what == "waits" { .Waiting { since } } else { .Idle }
-                    if s.desk.book.shelf(a) is .Some(i) { s.desk.hear(hermes.Heard { agent: a, events: [.Doings([(x.id.clone(), if x.id == chat { doing } else { x.doing }) for x in s.desk.book.shelves[i].chats])] }) }
+                    // That one is done is known once it is known what came of it, and that is in the list.
+                    if s.desk.book.shelf(a) is .Some(i) {
+                        let all = s.desk.book.shelves[i].chats.clone()
+                        let event: hermes.Event = if doing is .Idle { .Chats([hermes.Chat { doing: if x.id == chat { doing } else { x.doing }, ..x.clone() } for x in all]) } else { .Doings([(x.id.clone(), if x.id == chat { doing } else { x.doing }) for x in all]) }
+                        s.desk.hear(hermes.Heard { agent: a, events: [event] })
+                    }
                 }
                 "seat" => {
                     let (how, tool) = split(rest)
@@ -205,7 +210,13 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
                     s.hear_herald(.Writing)
                     s.hear_herald(.Heard { text: c.with.clone() })
                 }
-                "look" => s.look = if a == "loud" { .Loud } else { .Quiet }
+                "look" => match a {
+                    "light" | "dark" => {
+                        s.bright = a == "light"
+                        s.dress(s.look.is_loud())
+                    }
+                    _ => s.dress(a == "loud")
+                }
                 "settings" => s.on(.Settings)
                 _ => {}
             }

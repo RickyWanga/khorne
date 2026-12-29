@@ -27,14 +27,24 @@ pub struct Thread {
     /// When the turn started, in seconds since 1970.
     pub since: i64 = 0
     pub questions: Vec<Question> = Vec.new()
+    /// What was said while the agent was at work and waits for its turn, and whether it does so until somebody says so.
+    pub waiting: Vec<Queued> = Vec.new()
+    pub held: bool = false
+    /// Who does something for it beside the conversation, and what goes on in the background. That goes on when nobody says anything.
+    pub helpers: Vec<Helper> = Vec.new()
+    pub processes: Vec<Process> = Vec.new()
+    /// How its files were before the agent changed something.
+    pub copies: Copies = .Unknown
     /// Who is in it, if it is a group.
     pub circle: Option<Circle> = .None
     pub model: str = ""
     pub provider: str = ""
     /// How long it is to think, in Hermes' words; empty when that is up to the agent.
     pub effort: str = ""
-    /// What was picked for a chat that does not exist yet.
+    /// What was picked for a chat that does not exist yet: how it is to think, and in which folder it is to begin. When that is
+    /// empty it begins where the agent works by itself.
     pub wish: Fit = Fit {}
+    pub place: str = ""
     pub folder: str = ""
     /// How full the model's memory is, in percent.
     pub filled: u64 = 0
@@ -51,6 +61,8 @@ pub struct Thread {
     priv sent: Vec<(u64, str, Vec<str>)> = Vec.new()
     /// The last entry is a reply that still grows.
     priv growing: bool = false
+    /// What was said last is on the screen, and Hermes has not come to it yet.
+    priv awaited: str = ""
 }
 
 pub fn Thread.new(agent: str, chat: str, title: str) -> Thread { Thread { agent: agent.clone(), chat: chat.clone(), title: title.clone() } }
@@ -106,6 +118,7 @@ pub fn Thread.open(mut t: Thread, o: Opening, now: i64) {
     t.running = o.running
     t.generation = std.num.max(t.generation, o.generation)
     t.questions = o.questions.clone()
+    if o.attached { t.wait(o.waiting, o.held) }
     if o.model.len() > 0 { t.fit(Fit { model: o.model.clone(), provider: o.provider.clone(), effort: o.effort.clone() }) }
     if o.folder.len() > 0 { t.folder = o.folder.clone() }
     t.doing = if o.running { "Working" } else { "" }
@@ -203,8 +216,41 @@ pub fn Thread.earlier(mut t: Thread, items: Vec<Item>, older: Option<str>) {
     t.rev += 1
 }
 
+/// Takes what waits for its turn now. What Hermes has not heard of yet waits as well, and what is on the screen already does not.
+priv fn Thread.wait(mut t: Thread, all: Vec<Queued>, held: bool) {
+    let had = std.mem.take(mut t.waiting)
+    let shown = t.awaited.trim().len() > 0
+    for q in all {
+        if shown && q.text.trim() == t.awaited.trim() {
+            shown = false
+            continue
+        }
+        // Hermes only tells of the words.
+        let pictures = if q.pictures.len() == 0 && had.find_index(|h| h.text.trim() == q.text.trim()) is .Some(i) { had[i].pictures.clone() } else { q.pictures.clone() }
+        t.waiting.push(Queued { pictures, ..q.clone() })
+    }
+    for h in had { if h.id.len() == 0 && !all.any(|q| q.text.trim() == h.text.trim()) { t.waiting.push(h.clone()) } }
+    t.held = held
+}
+
+/// What waits and has these words does not wait anymore. Says which pictures go with it.
+priv fn Thread.stop_waiting(mut t: Thread, text: str) -> Option<Vec<str>> {
+    let i = t.waiting.find_index(|q| q.text.trim() == text.trim()) ?? return .None
+    let pictures = t.waiting[i].pictures.clone()
+    let _ = (try t.waiting.remove(i)).ok()
+    .Some(pictures)
+}
+
+/// Whether what is said now has to wait for its turn.
+pub fn Thread.is_busy(t: Thread) -> bool { t.circle.is_none() && t.chat.len() > 0 && (t.running && t.doing != "Sending" || t.waiting.len() > 0) }
+
+/// Whether somebody is still at something for it.
+pub fn Thread.has_company(t: Thread) -> bool { t.helpers.any(|h| h.end.is_none()) || t.processes.any(|p| p.until == 0) }
+
 /// Shows what was typed here, before Hermes has said anything to it.
 pub fn Thread.say(mut t: Thread, text: str, now: i64, pictures: Vec<str> = Vec.new()) {
+    if t.is_busy() { return t.waiting.push(Queued { text: text.clone(), pictures: pictures.clone() }) }
+    t.awaited = text.clone()
     t.push(.User { text: text.clone(), at: now, pictures: pictures.clone() })
     t.problem = ""
     if !t.running {
@@ -234,11 +280,19 @@ pub fn Thread.step(mut t: Thread, generation: u64, s: Step, now: i64) {
             t.doing = "Thinking"
         }
         .Heard { text, ours } => {
-            if ours { t.attached = true } else if text.trim().len() > 0 {
-                let (words, pictures) = as_written(text)
-                t.push(.User { text: words, at: now, pictures })
+            if ours { t.attached = true }
+            if text.trim().len() == 0 { return }
+            let (words, pictures) = as_written(text)
+            let waited = t.stop_waiting(words)
+            // It is on the screen since it was typed.
+            if ours && waited.is_none() && t.awaited.len() > 0 {
+                t.awaited = ""
+                return
             }
+            t.push(.User { text: words, at: now, pictures: if waited is .Some(p) && p.len() > 0 { p.clone() } else { pictures } })
         }
+        .Waits { all, held } => t.wait(all, held)
+        .Sent { helper } => if t.helpers.find_index(|h| h.id == helper.id) is .Some(i) { t.helpers[i].hear(helper) } else if helper.id.len() > 0 { t.helpers.push(Helper { since: if helper.since > 0 { helper.since } else { now }, ..helper.clone() }) }
         .More { text } => {
             t.running = true
             t.doing = ""
@@ -288,6 +342,7 @@ pub fn Thread.step(mut t: Thread, generation: u64, s: Step, now: i64) {
             t.number(row)
             t.growing = false
             t.running = false
+            t.awaited = ""
             t.doing = ""
             t.questions.clear()
             for i in 0..t.entries.len() {
@@ -421,20 +476,15 @@ pub fn Thread.rows(t: Thread) -> Vec<Row> {
 }
 
 /// A step in as few words as say what it was: the command itself, or what was done with which file.
-pub fn step_words(name: str, about: str) -> str {
+pub fn step_words(name: str, about: str, l: Language = .English) -> str {
     let what = first_line(about, 80)
     let verb: str = match name {
-        "terminal" | "process" | "execute_code" => return if what.len() > 0 { what } else { spoken(name).lower() }
-        "read_file" => "read"
-        "write_file" => "write"
-        "patch" => "edit"
-        "search_files" => "find"
-        "web_search" => "search"
-        _ => spoken(name).lower()
+        "terminal" | "process" | "execute_code" => return if what.len() > 0 { what } else { l.say_tool(spoken(name)) }
+        "read_file" => "read", "write_file" => "write", "patch" => "edit", "search_files" => "find", "web_search" => "search", _ => ""
     }
-    if what.len() == 0 { return verb }
     // Of a path the last part is enough.
-    "$verb ${if what.contains("/") && !what.contains(" ") && !what.contains("://") { leaf_name(what) } else { what }}"
+    let short = if what.contains("/") && !what.contains(" ") && !what.contains("://") { leaf_name(what) } else { what }
+    if verb.len() > 0 && what.len() > 0 { l.say_with("$verb {}", [short]) } else { "${l.say_tool(spoken(name))} $short".trim() }
 }
 
 /// The steps of a row in a few words.

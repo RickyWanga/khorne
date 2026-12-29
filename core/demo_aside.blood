@@ -1,0 +1,85 @@
+/// Made-up things that go on beside a conversation, for pictures: messages that wait, helpers, files as they were, and projects.
+namespace hermes
+
+/// Projects of the made-up agents, and where their chats are.
+pub fn Desk.demo_projects(mut d: Desk) {
+    let all: Vec<Project> = [
+        Project { id: "p1", name: "The home server", folders: ["/home/me/server", "/home/me/scripts"], agents: ["default", "forge"], since: 1 }
+        Project { id: "p2", name: "Parser", folders: ["/home/me/code/parser"], agents: ["forge", "scribe"], since: 2 }
+        Project { id: "p3", name: "The garden", folders: ["/home/me/writing/garden"], agents: ["scribe"], since: 3 }
+    ]
+    for i in 0..d.book.agents() {
+        let name = d.book.shelves[i].agent.name.clone()
+        d.book.shelves[i].projects = [p.clone() for p in all if p.agents.contains(name)]
+        d.book.shelves[i].counted_projects = true
+        d.book.shelves[i].own_folder = "/home/me"
+    }
+    let places: [(str, str, str); 13] = [
+        ("default", "chat-1", "/home/me/server/backup"), ("default", "chat-2", "/home/me/pictures/lisbon"), ("default", "chat-4", "/home/me/documents/heat-pump"), ("default", "chat-5", "/home/me/server/network"), ("default", "chat-13", "/home/me/server")
+        ("forge", "chat-100", "/home/me/code/parser"), ("forge", "chat-101", "/home/me/code/parser"), ("forge", "chat-102", "/home/me/code/parser"), ("forge", "chat-103", "/home/me/code/parser/lexer"), ("forge", "chat-104", "/home/me/code/gallery"), ("forge", "chat-106", "/home/me/scripts")
+        ("scribe", "chat-200", "/home/me/writing/garden"), ("scribe", "chat-202", "/home/me/writing/garden")
+    ]
+    for (agent, chat, folder) in places { if d.book.find(agent, chat) is .Some(at) { d.book.shelves[at.shelf].chats[at.chat].folder = folder.clone() } }
+}
+
+/// Something new in the first of these projects, and what comes next in it.
+fn Desk.demo_day(mut d: Desk) {
+    if d.book.find("default", "chat-5") is .Some(at) {
+        d.book.shelves[at.shelf].chats[at.chat].reply = "The neighbours are on the same channel. I have moved the guest network to 44, and since noon nobody was thrown out."
+        d.book.shelves[at.shelf].news.push("chat-5")
+    }
+    d.book.shelves[0].jobs.push(Job { id: "backups", name: "Check the backups", at: DEMO_NOW + 11 * 3600 + 2400, local: DEMO_NOW + 11 * 3600 + 2400, folder: "/home/me/server" })
+    d.book.shelves[1].jobs.push(Job { id: "certificates", name: "Renew the certificates", at: DEMO_NOW + 64 * 3600 + 2400, local: DEMO_NOW + 64 * 3600 + 2400, folder: "/home/me/scripts" })
+}
+
+/// What goes on beside the open chat, as `scene` wants it: `waits`, `held`, `helpers`, `out` or `undo`.
+pub fn Desk.demo_aside(mut d: Desk, scene: str) {
+    let now = DEMO_NOW
+    match scene {
+        "waits" | "held" => d.with { mut t =>
+            t.waiting = [
+                Queued { id: "1", text: "And tell me how much room the snapshots before that take.", now: true, better: true }
+                Queued { id: "2", text: "When that is done, look at the backup of the laptop as well. It is the one that has been red since Tuesday.", now: true, better: true }
+            ]
+            if scene == "held" {
+                t.held = true
+                t.running = false
+                t.doing = ""
+            }
+        }
+        "helpers" | "out" => d.with { mut t =>
+            t.helpers = [
+                Helper { id: "h1", goal: "Find out which program writes the thumbnails, and since when", chat: "c1", since: now - 94, step: "Terminal", about: "journalctl -u photos --since thursday", steps: 7, words: "It is the photo server itself. Since its update on Thursday it makes three sizes of every picture, and I am looking for the setting that says so." }
+                Helper { id: "h2", goal: "Look whether the thumbnails can be made again without the originals being read twice", chat: "c2", since: now - 91, step: "Read File", about: "/srv/photos/.config/server.toml", steps: 4, words: "There is a cache for that." }
+                Helper { id: "h3", goal: "Count the files of every folder below /srv", chat: "c3", steps: 3, end: .Some(.Done { text: "There are 1 349 656 files, and 1 301 446 of them are thumbnails. No other folder has grown since last month." }), took: 41_200 }
+            ]
+            t.processes = [
+                Process { id: "p1", command: "rsync -a --delete /srv/photos/ backup:/photos/", since: now - 412, says: "sending incremental file list\n2026/lisbon/IMG_4410.jpg\n2026/lisbon/IMG_4411.jpg\n2026/lisbon/IMG_4412.jpg\n     38 210  78%   41.20MB/s    0:01:52" }
+                Process { id: "p2", command: "make -C /home/me/server check", since: now - 700, until: now - 640, says: "all 41 checks passed" }
+            ]
+            if scene == "out" {
+                t.running = false
+                t.doing = ""
+                t.entries[t.entries.len() - 1].item = .Agent { text: "I have sent two helpers for that. They find out which program writes the thumbnails, and whether they can be made again. I go on as soon as they are back.", row: 9 }
+            }
+        }
+        "undo" => d.with { mut t =>
+            t.running = false
+            t.doing = ""
+            t.copies = .Kept([Snapshot { id: "b", at: now - 160 }, Snapshot { id: "a", at: now - 165 }])
+        }
+        _ => {}
+    }
+}
+
+/// What a made-up helper has said and done.
+pub fn demo_overheard() -> Vec<Item> {
+    [
+        .User { text: "CONTEXT:\nThe backup of the home server takes four hours since Thursday. The photos are in /srv/photos.\n\nTASK:\nFind out which program writes the thumbnails, and since when" }
+        .Agent { text: "I look at who has written into that folder last." }
+        .Tool { id: "1", name: "terminal", about: "find /srv/thumbnails -newermt thursday | head -3", state: .Done, millis: 900, result: "/srv/thumbnails/a4/a4f1.webp\n/srv/thumbnails/a4/a4f2.webp\n/srv/thumbnails/b0/b01c.webp" }
+        .Agent { text: "They belong to the user **photos**, so it is the photo server itself. Its journal says when it began." }
+        .Tool { id: "2", name: "terminal", about: "journalctl -u photos --since thursday", state: .Running, millis: 0, result: "" }
+        .Agent { text: "It is the photo server itself. Since its update on Thursday it makes three sizes of every picture, and I am looking for the setting that says so." }
+    ]
+}

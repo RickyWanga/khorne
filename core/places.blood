@@ -1,0 +1,141 @@
+/// Where agents work: in folders, some of which have a name and belong to somebody, and then they are a project. This finds the one
+/// somebody means, whether they want to look at it, begin something there, or make a project of it.
+namespace hermes
+
+/// A folder in which something was said, how often, and with whom.
+@derive(std.Eq, std.Show)
+pub struct Haunt { pub folder: str, pub chats: u64, pub agents: Vec<str>, pub at: i64 }
+
+/// Whether nobody would call it a place to work in: the home of whoever uses this computer, of Hermes, or something that is only
+/// there for a moment.
+priv fn Book.is_no_place(b: Book, folder: str, home: str) -> bool {
+    folder.len() < 2 || folder == home || folder.starts_with("/tmp/") || folder == "/tmp" || b.shelves.any(|s| s.agent.home.len() > 0 && is_within(folder, s.agent.home)) || is_within(folder, "$home/.hermes")
+}
+
+/// The folders somebody has worked in, the last one first.
+pub fn Book.haunts(b: Book, home: str) -> Vec<Haunt> {
+    let out: Vec<Haunt> = Vec.new()
+    for s in 0..b.agents() { for c in b.shelves[s].chats {
+        if c.archived || c.is_scheduled() || b.is_no_place(c.folder, home) { continue }
+        let name = b.shelves[s].agent.name
+        if out.find_index(|h| h.folder == c.folder) is .Some(i) {
+            out[i].chats += 1
+            out[i].at = std.num.max(out[i].at, c.at)
+            if !out[i].agents.contains(name) { out[i].agents.push(name.clone()) }
+        } else { out.push(Haunt { folder: c.folder.clone(), chats: 1, agents: [name.clone()], at: c.at }) }
+    } }
+    out.sort_by { (x: Haunt, y: Haunt) -> Ordering => y.at.cmp(x.at) }
+    out
+}
+
+/// How many chats there are in a project, when the last thing was said in one, and how many agents are at work in it or need somebody.
+@derive(std.Eq, std.Show)
+pub struct Extent { pub chats: u64 = 0, pub at: i64 = 0, pub working: u64 = 0, pub waiting: u64 = 0 }
+
+pub fn Book.extent(b: Book, project: str) -> Extent {
+    let out = Extent {}
+    for s in 0..b.agents() {
+        if !b.shelves[s].projects.any(|p| p.id == project) { continue }
+        for c in 0..b.shelves[s].chats.len() {
+            let x = b.shelves[s].chats[c]
+            if x.archived || b.belongs_to(At { shelf: s, chat: c }) != .Some(project.clone()) { continue }
+            out.chats += 1
+            out.at = std.num.max(out.at, x.at)
+            match x.doing { .Working { .. } => out.working += 1, .Waiting { .. } => out.waiting += 1, .Idle => {} }
+        }
+    }
+    out
+}
+
+/// `/home/me/site` as `~/site`.
+pub fn from_home(path: str, home: str) -> str { if home.len() > 1 && is_within(path, home) { "~${path[home.len()..path.len()]}" } else { path.clone() } }
+
+/// What a project is, in a line: its folder, who knows it, and how many chats there are.
+fn Book.project_in_words(b: Book, p: Project, home: str) -> str {
+    let n = b.extent(p.id).chats
+    let who = [short_name(b.shelves[i].agent.title) for a in p.agents if b.shelf(a) is .Some(i)]
+    let words: Vec<str> = Vec.new()
+    if p.folders.len() > 0 { words.push(if p.folders.len() > 1 { b.language.say("${from_home(p.folders[0], home)} and ${p.folders.len() - 1} more") } else { from_home(p.folders[0], home) }) }
+    if who.len() > 0 && b.agents() > 1 { words.push(b.language.say_names(named_together(who))) }
+    words.push(b.language.say(if n == 1 { "1 chat" } else { "$n chats" }))
+    std.text.join(words, "  ·  ")
+}
+
+/// The projects `query` finds, and what could be one.
+pub fn Desk.find_projects(d: Desk, query: str, home: str) -> Vec<Find> {
+    let words = [w.clone() for w in folded(query).split(" ") if w.len() > 0]
+    let out: Vec<Find> = Vec.new()
+    if d.book.lens.is_some() && words.len() == 0 { out.push(Find { act: .LookAt { project: .None }, sort: .Project, title: "Everything again", about: d.book.language.say("All chats of all agents") }) }
+    let all = d.book.projects()
+    for p in all { if !p.put_away && worth(words, "${p.name} ${std.text.join([leaf_name(f) for f in p.folders], " ")}", std.text.join(p.folders, " ")) > 0 {
+        out.push(Find { act: .LookAt { project: .Some(p.id.clone()) }, sort: .Project, title: p.name.clone(), about: d.book.project_in_words(p, home), keys: if d.book.lens == .Some(p.id.clone()) { IN_USE.clone() } else { "" } })
+    } }
+    out.push(Find { act: .Plan { project: .None, folder: "" }, sort: .Action, title: if query.trim().len() > 0 && out.len() == 0 { "New project “${query.trim()}”" } else { "New project" }, about: d.book.language.say("A name for a folder, and everything that is said there") })
+    let loose: u64 = 0
+    for h in d.book.haunts(home) {
+        if loose == 6 { break }
+        if all.any(|p| p.folders.any(|f| is_within(h.folder, f))) || worth(words, h.folder, "") == 0 { continue }
+        loose += 1
+        out.push(Find { act: .Plan { project: .None, folder: h.folder.clone() }, sort: .Place, title: leaf_name(h.folder), about: "${from_home(h.folder, home)}  ·  ${d.book.language.say(if h.chats == 1 { "1 chat" } else { "${h.chats} chats" })}" })
+    }
+    for p in all { if p.put_away && worth(words, p.name, "") > 0 { out.push(Find { act: .Plan { project: .Some(p.id.clone()), folder: "" }, sort: .Away, title: p.name.clone(), about: d.book.language.say("It can be brought back") }) } }
+    out
+}
+
+/// Where the open chat works, or where the next one with the agent of `shelf` will; empty for where that agent is by itself.
+pub fn Desk.place_now(d: Desk, shelf: u64) -> str {
+    if d.thread is .Some(t) { return if t.chat.len() > 0 { t.folder.clone() } else { t.place.clone() } }
+    if shelf < d.book.agents() && d.book.lens_of(shelf) is .Some(p) && p.folders.len() > 0 { p.folders[0].clone() } else { "" }
+}
+
+/// What is marked like this is what is used already.
+pub const IN_USE: str = "In use"
+
+/// A folder to work in; `now` is the one that is worked in.
+priv fn place(path: str, home: str, now: str) -> Find { Find { act: .WorkIn { folder: path.clone() }, sort: .Place, title: leaf_name(path), about: from_home(path, home), keys: if path == now && now.len() > 0 { IN_USE.clone() } else { "" } } }
+
+/// The folders `query` finds for the agent of `shelf` to work in. `near` are the folders in the one that is being typed.
+pub fn Desk.find_places(d: Desk, query: str, shelf: u64, home: str, near: Vec<str>) -> Vec<Find> {
+    let out: Vec<Find> = Vec.new()
+    let now = d.place_now(shelf)
+    let q = query.trim()
+    // Somebody who writes down a path knows where it is.
+    if q.starts_with("/") || q.starts_with("~") {
+        let whole = full_path(q, home, home)
+        let (above_, begun) = if whole.ends_with("/") { (whole[0..whole.len() - 1].clone(), "") } else { (above(whole), folded(leaf_name(whole))) }
+        if whole.ends_with("/") && near.len() > 0 { out.push(place(if above_.len() > 0 { above_ } else { "/" }, home, now)) }
+        for n in near { if begun.len() == 0 && !n.starts_with(".") || begun.len() > 0 && folded(n).starts_with(begun) { out.push(place("$above_/$n", home, now)) } }
+        out.push(Find { act: .ChooseFolder, sort: .Action, title: "Choose another folder", about: "" })
+        return out
+    }
+    let words = [w.clone() for w in folded(q).split(" ") if w.len() > 0]
+    let there = d.thread is .Some(t) && t.chat.len() > 0
+    let own = if shelf < d.book.agents() { d.book.shelves[shelf].own_folder.clone() } else { "" }
+    if words.len() == 0 && !there { out.push(Find { act: .WorkIn { folder: "" }, sort: .Place, title: "Where it is by itself", about: from_home(own, home), keys: if now.len() == 0 { IN_USE.clone() } else { "" } }) }
+    let seen: Vec<str> = [own]
+    for p in d.book.projects() { if !p.put_away { for f in p.folders { if !seen.contains(f) && worth(words, "${p.name} ${leaf_name(f)}", f) > 0 {
+        seen.push(f.clone())
+        out.push(Find { act: .WorkIn { folder: f.clone() }, sort: .Project, title: if p.folders.len() > 1 { "${p.name}, ${leaf_name(f)}" } else { p.name.clone() }, about: from_home(f, home), keys: if f == now { IN_USE.clone() } else { "" } })
+    } } } }
+    let most: u64 = if words.len() == 0 { 9 } else { 30 }
+    let n: u64 = 0
+    let others = [h.folder.clone() for h in d.book.haunts(home)]
+    if shelf < d.book.agents() { for r in d.book.shelves[shelf].repos { others.push(r.clone()) } }
+    for f in others {
+        if n == most { break }
+        if seen.contains(f) || worth(words, leaf_name(f), f) == 0 { continue }
+        seen.push(f.clone())
+        n += 1
+        out.push(place(f, home, now))
+    }
+    out.push(Find { act: .ChooseFolder, sort: .Action, title: "Choose another folder", about: "" })
+    out
+}
+
+/// The folder whose folders are wanted while `query` is typed; empty when it is no path.
+pub fn typed_folder(query: str, home: str) -> str {
+    let q = query.trim()
+    if !(q.starts_with("/") || q.starts_with("~")) { return "" }
+    let whole = full_path(q, home, home)
+    if whole == "/" { "/" } else if whole.ends_with("/") { whole[0..whole.len() - 1].clone() } else { let a = above(whole); if a.len() == 0 { "/" } else { a } }
+}

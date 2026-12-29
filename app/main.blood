@@ -182,7 +182,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             s.bench.errands.push(.Reopen { file: s.file.clone() })
         }
         handed = s.reopening
-        for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } | .SeekHeir { .. } | .Crown { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } | .Ping { .. } { slow.send(move e) } else if e is .Gather { .. } | .Glance { .. } { glances.send(move e) } else { errands.send(move e) } }
+        for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } | .ChooseFolder { .. } | .ChoosePath { .. } | .SeekHeir { .. } | .Crown { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } | .Ping { .. } { slow.send(move e) } else if e is .Gather { .. } | .Glance { .. } { glances.send(move e) } else { errands.send(move e) } }
         for x in std.mem.take(mut s.strokes) { let _ = strokes.send(x.clone()) }
         for b in std.mem.take(mut s.bids) { if real { let _ = bids.send(b.clone()) } }
         // What changes something keeps its order; what is only asked may overtake.
@@ -296,6 +296,14 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             if f is .Failed { why } { s.desk.notice = why.clone() }
             if f is .Enclosed(x) { s.enclose(x) }
             if f is .Chosen { paths } { s.take_files(paths) }
+            if f is .ChosenFolder { path } { s.hear_folder(path) }
+            if f is .ChosenPath { path } { s.hear_path(path) }
+            if f is .Wrote_ { path } { s.say_and_offer("Saved as ${hermes.leaf_name(path)}", "Show it", .Reveal { path: path.clone() }) }
+            if f is .ThrownAway { paths } { s.thrown_away(paths) }
+            if f is .Daylight { light } && light != s.daylight {
+                s.daylight = light
+                if s.shines_along { s.dress(s.look.is_loud()) }
+            }
             if f is .Sought { query, paths, .. } { s.hear_files(query, paths) }
             if f is .Sifted { query, hits } { s.hear_hits(query, hits) }
             if f is .Gathered { haul, whole } { s.hear_haul(haul, whole) }
@@ -307,6 +315,8 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             }
             if f is .Engraved { key, w: pw, h: ph, pixels } { let _ = r.with_window(.Main) { mut sh => hang(mut s, mut sh, key, pw, ph, pixels) } }
             s.bench.hear(f)
+            // What is in a folder is of use to whoever types its path.
+            if f is .Listed { .. } && s.palette is .Some(p) && p.what is .Places { s.find_again() }
             news = true
         }
         while echoes.try_recv() is .Ok(e) {
@@ -368,6 +378,8 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             if missed > 12 { s.aim = if s.setup.is_some() || s.library.open { .Stay } else { .Writer } }
             r.restore_slot(ix, move slot)
             if there && !(s.aim is .Stay) {
+                // Whoever has gone elsewhere in the meantime does not wait for a terminal anymore.
+                if !(s.aim is .Term) { s.term_called = false }
                 s.aim = .Stay
                 let _ = r.send(mut s, .Main, .Nothing) { mut _st, move _m, mut cmds => cmds.focus(to) }
                 news = true
@@ -388,6 +400,19 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
     }
 }
 
+/// The language this computer is set to. It is in the first of these that says something.
+priv fn spoken_here() -> hermes.Language needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let x = std.sys.Env.var(name) ?? ""
+        if x.len() == 0 { continue }
+        // One that speaks to machines means none. Otherwise there may be a list of those somebody likes best.
+        if x == "C" || x.starts_with("C.") || x == "POSIX" { return .English }
+        for l in (std.sys.Env.var("LANGUAGE") ?? "").split(":") { if hermes.language_of(l) is .Some(found) { return found } }
+        return hermes.language_of(x) ?? .English
+    }
+    .English
+}
+
 priv fn run(o: Options) -> u8
     needs {
         std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix
@@ -404,7 +429,9 @@ priv fn run(o: Options) -> u8
     let memory = std.path.join(p.own, "window.json")
     let habits = if real { hermes.habits_at(memory) } else { hermes.Habits {} }
     if real {
+        s.system = spoken_here()
         s.remember(habits)
+        s.greet_in_own_language()
         if !o.sized {
             s.w = habits.w.to_f32()
             s.h = habits.h.to_f32()

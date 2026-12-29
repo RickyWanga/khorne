@@ -1,11 +1,21 @@
 /// The made-up desks of `hermes.demo` as pictures of the window, drawn without opening one.
 namespace khorne
 
-/// `scene`, and how it looks: `chat`, or `chat:loud`.
+/// `scene`, and how it looks and speaks: `chat`, `chat:loud`, `chat:light`, `chat:it`, or all of them, `chat:loud:light:it`.
 fn demo(scene: str) -> State {
-    let loud = scene.ends_with(":loud")
-    let name = if loud { scene[0..scene.len() - 5].clone() } else { scene.clone() }
-    let s = State { desk: hermes.demo(name), focused: name != "search", look: if loud { .Loud } else { .Quiet } }
+    let worn = scene.split(":")
+    let (name, loud, bright) = (worn[0].clone(), worn.contains("loud"), worn.contains("light"))
+    let s = State { desk: hermes.demo(name), focused: name != "search", look: look_of(loud, bright), bright, home: "/home/me" }
+    for x in worn { if x != name && hermes.language_of(x).is_some() { s.speak_in(x) } }
+    match name {
+        "waits/changing" => s.on(.Reword { id: .Some("2") })
+        "helpers" => s.on(.Side { to: .Helpers })
+        "undo" => s.on(.Side { to: .Changes })
+        "project/list" => s.on(.Side { to: .Files })
+        "save" => if s.desk.current() is .Some(at) { s.on(.WriteDown { who: s.desk.book.who(at) }) }
+        _ => {}
+    }
+    if name == "project/list" { s.bench.open = false }
     if name == "narrow" { s.narrow = true }
     if name == "settings" || name == "many-settings" { s.demo_setup("setup-look") }
     if name == "help" { s.demo_setup("setup-keys") }
@@ -17,7 +27,28 @@ fn demo(scene: str) -> State {
     if name == "group/new" { s.seat_everybody() }
     if name == "group/table" { s.on(.Table) }
     if name.starts_with("heir/") { s.demo_heir(name[5..name.len()].clone()) }
+    if name.starts_with("menu/") || name.starts_with("doubt/") || name.starts_with("secret/") { s.demo_choice(name) }
     s
+}
+
+/// Something is to be chosen, answered or said in secret beside the conversation: `menu/effort`, `doubt/delete` or `secret/code`.
+priv fn State.demo_choice(mut s: State, scene: str) {
+    let who = hermes.Who { agent: "default", chat: "chat-1" }
+    let group = if s.desk.book.groups() is .Some(i) && s.desk.book.shelves[i].chats.len() > 0 { hermes.Who { agent: hermes.GROUPS.clone(), chat: s.desk.book.shelves[i].chats[0].id.clone() } } else { who.clone() }
+    let about: Option<About> = match scene {
+        "menu/chat" => .Some(.Chat { who: who.clone() }), "menu/group" => .Some(.Chat { who: group.clone() }), "menu/memory" => .Some(.Memory { who: who.clone() }), "menu/effort" => .Some(.Effort), "menu/agents" => .Some(.Agents)
+        "menu/agent" => .Some(.Agent { shelf: 0 }), "menu/thing" => .Some(.Thing { agent: "default", path: "/home/me/work/why-so-long.md" }), "menu/answers" => .Some(.Answers), _ => .None
+    }
+    if scene == "menu/thing" { s.demo_library() }
+    if about is .Some(a) { s.on(.Menu { menu: .Some(Menu { about: a, x: 560.0, y: 260.0 }) }) }
+    match scene {
+        "doubt/rename" => s.on(.Doubt { what: .Some(.Rename { who: who.clone(), title: "Why did the backup take four hours" }) })
+        "doubt/delete" => s.on(.Doubt { what: .Some(.Delete { who: who.clone() }) })
+        "doubt/end" => s.on(.EndGroup { who: group.clone() })
+        _ => {}
+    }
+    let kind: Option<hermes.Secret> = match scene { "secret/key" => .Some(.Key), "secret/code" => .Some(.Code), "secret/lock" => .Some(.Lock), "secret/login" => .Some(.Login), _ => .None }
+    if kind is .Some(x) { s.desk.with { mut t => t.questions = [hermes.Question { id: "s", generation: 0, approval: false, text: "", command: "", secret: .Some(x) }] } }
 }
 
 /// How loud somebody is who speaks: syllables, words, and a breath now and then.
@@ -151,7 +182,7 @@ fn engrave_all(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Shell } {
 }
 
 /// Draws `scene` without a window and writes it to `path`. The file is a PNG.
-fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost, Shell, std.sys.Clock } {
+fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost, Shell, std.sys.Clock, std.sys.Fs } {
     let s = demo(scene)
     s.w = w
     s.h = h
@@ -164,6 +195,15 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
     let view = ui.Scene.open<Msg>(4096, w, h)
     defer view.close()
     if scene.starts_with("palette") { s.on(.Palette) }
+    if scene.starts_with("projects") { s.on(.Projects) }
+    if scene.starts_with("places") { s.on(.Places) }
+    if scene.starts_with("plan") { s.on(.Plan { plan: .Some(s.plan_of(.Some("p1"), "")) }) }
+    if scene.starts_with("undo/ask") { s.on(.TakeBack { copy: "a", files: ["/etc/backup/exclude.txt", "/home/me/server/backup/report.md"], said: false }) }
+    if scene.starts_with("overhear") {
+        s.on(.Side { to: .Helpers })
+        s.on(.Overhear { helper: .Some("h1") })
+        s.desk.overheard = .Some(("h1", hermes.demo_overheard()))
+    }
     if scene.starts_with("jump") {
         s.on(.Palette)
         s.on(.Finding { text: "the li" })
@@ -174,7 +214,7 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
         s.arrange()
         s.bench.hear(.Read(hermes.Doc { path: s.bench.path(), kind: .Markdown, lang: "", text: REPORT, size: 700, modified: 1 }))
     }
-    if scene.starts_with("library/") { look_closely(mut s, mut sh, scene[8..scene.len()].clone().replace(":loud", "")) }
+    if scene.starts_with("library/") { look_closely(mut s, mut sh, scene.split(":")[0].replace("library/", "")) }
     if scene.starts_with("carried") { s.carried = .Some((w / 2.0, h / 2.0)) }
     if scene.starts_with("composing") {
         s.on(.Typed { text: "Tell them that we meet on  at the station" })
@@ -183,11 +223,12 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
     }
     if scene.starts_with("peek") { s.peek = .Some(hermes.Who { agent: "default", chat: "chat-3" }) }
     // Heights are known only once drawn, and then the rows move. What fades or walks in has to arrive.
-    for n in 0..160u64 {
+    let only_words = path.ends_with(".txt")
+    for n in 0..if only_words { 40u64 } else { 160 } {
         s.arrange()
         // Nothing glides to where it belongs: it is there.
         s.eased_list = 0.0
-        engrave_all(mut s, mut sh)
+        if !only_words { engrave_all(mut s, mut sh) }
         if s.library.open { glance_all(mut s, mut sh) }
         view.invalidate()
         let kind = view.step_host_with(s, mut sh, draw)
@@ -195,5 +236,31 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
         if !s.settle(view) && n > 5 && !view.wants_frame() { break }
         std.sys.Clock.sleep(std.time.millis(12))
     }
+    if only_words { return (try std.sys.write_text(path, written_in(view))).is_ok() }
     sh.screenshot(path)
+}
+
+/// What stands on a picture instead of the picture, a line for each text: where it begins, how wide and high its place is, how wide
+/// and high it would be in one line, how far it stands out of what it is in, and what it says. With that `tools/words.py --fits it`
+/// finds what is cut off in another language and was not in English.
+priv fn written_in(view: ui.Scene<Msg>) -> str {
+    let d = view.slab.v.decl
+    let out: Vec<str> = Vec.new()
+    for i in 0..d.id.len() {
+        if d.text_len[i] == 0 || i >= view.slab.laid.target.len() { continue }
+        let at = d.text_at[i].to_u64()
+        let text = std.text.from_utf8(d.bytes[at..at + d.text_len[i].to_u64()].to_vec()) ?? continue
+        let (r, n) = (view.slab.laid.target[i], view.slab.laid.nat[i])
+        // How far it stands out of what it is in.
+        let out_of: f32 = 0.0
+        let up = d.parent[i]
+        while up.to_u64() < i {
+            let p = view.slab.laid.target[up.to_u64()]
+            out_of = std.num.max(out_of, r.x + r.w - p.x - p.w)
+            if d.parent[up.to_u64()] >= up { break }
+            up = d.parent[up.to_u64()]
+        }
+        out.push("${r.x.to_i64()}\t${r.y.to_i64()}\t${(r.w * 10.0).to_i64()}\t${(r.h * 10.0).to_i64()}\t${(n.w * 10.0).to_i64()}\t${(n.h * 10.0).to_i64()}\t${(out_of * 10.0).to_i64()}\t${std.json.encode(text.clone())}")
+    }
+    "${std.text.join(out, "\n")}\n"
 }

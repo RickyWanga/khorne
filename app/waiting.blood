@@ -1,0 +1,127 @@
+/// What waits for its turn, and what was said before: messages that are not in the chat yet, or not anymore, and can still be
+/// changed. They are written where every message is written; a line above it says what it is for.
+namespace khorne
+
+/// Puts a message that waits back to be written anew, or leaves it as it was.
+fn State.reword(mut s: State, id: Option<str>) {
+    s.leave_detour()
+    let .Some(which) = id else { return }
+    let .Some(t) = s.desk.thread else { return }
+    let i = t.waiting.find_index(|q| q.id == which) ?? return
+    let text = t.waiting[i].text.clone()
+    s.set_out(.Reword { id: which.clone() })
+    s.draft.set(text)
+}
+
+/// What is written next is for something else than the next message.
+fn State.set_out(mut s: State, d: Detour) {
+    s.on(.Edit { key: .None })
+    s.set_aside = s.draft.text.clone()
+    let _ = s.draft.take()
+    s.detour = .Some(d.clone())
+    s.recalled = .None
+    s.aim = .Writer
+}
+
+/// It is not; what was being written before is there again.
+fn State.leave_detour(mut s: State) {
+    if s.detour.is_none() { return }
+    s.detour = .None
+    s.draft.set(std.mem.replace(mut s.set_aside, ""))
+    s.aim = .Writer
+}
+
+/// Takes out what was said before, `by` further back.
+fn State.recall(mut s: State, by: i64) {
+    // What still waits was said last, and can be said better.
+    if by > 0 && s.recalled.is_none() && s.desk.thread is .Some(t) && t.waiting.len() > 0 {
+        let last = t.waiting[t.waiting.len() - 1].clone()
+        if last.better { return s.reword(.Some(last.id)) }
+    }
+    let all = s.desk.said_before()
+    let to = std.num.min((if s.recalled is .Some(n) { n.to_i64() } else { -1 }) + by, all.len().to_i64() - 1)
+    if to < 0 {
+        s.recalled = .None
+        return s.draft.set("")
+    }
+    s.draft.set(all[to.to_u64()])
+    s.recalled = .Some(to.to_u64())
+    s.aim = .Writer
+}
+
+/// Takes words back that could not be sent, once their chat is open. Nothing that was written meanwhile is lost.
+fn State.take_returned(mut s: State) {
+    let .Some((who, text)) = s.desk.returned else { return }
+    if s.addressee() != "${who.agent}/${who.chat}" { return }
+    let back = text.clone()
+    s.desk.returned = .None
+    if s.draft.text.trim().len() > 0 { back = "$back\n\n${s.draft.text}" }
+    s.draft.set(back)
+}
+
+/// How many of them are seen, before one has to know that there are more.
+const MOST_WAITING: u64 = 4
+
+/// What waits, above the message.
+fn queue(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
+    let n = t.waiting.len()
+    if n == 0 { return }
+    v.col("queue", ui.Box { pad: side(0.0, 2.0, 0.0, 8.0) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: if t.held { 44.0 } else { 26.0 } }, align: .Center, gap: 10.0 }) { mut v =>
+            if t.held {
+                label(mut v, "text", k.say(if n == 1 { "You have stopped it. This still waits:" } else { "You have stopped it. These still wait:" }), words(17.4, FELL, k.bone))
+                act(mut v, "go-on", "Go on", true, .Release, k)
+                act(mut v, "unsend", if n == 1 { "Drop it" } else { "Drop them" }, false, .Unsend, k)
+            } else { label(mut v, "text", k.say(if n == 1 { "Next" } else { "Next, one after the other" }), words(SMALL, STRONG, k.muted)) }
+        }
+        for i in 0..std.num.min(n, MOST_WAITING) { waiting_line(mut v, s, t, t.waiting[i], i, k) }
+        if n > MOST_WAITING { label(mut v, "more", k.say("and ${n - MOST_WAITING} more"), words(16.4, FELL, k.faint)) }
+    }
+}
+
+priv fn waiting_line(mut v: ui.View<Msg>, s: State, t: hermes.Thread, q: hermes.Queued, i: u64, k: Ink) {
+    let on = s.detour is .Some(.Reword { id }) && id == q.id
+    v.row("w$i", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+        if q.better && !on { v.on_click(.Reword { id: .Some(q.id.clone()) }) } else { v.on_click(.Nothing) }
+        v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { k.red }) }) })
+        let text = hermes.first_line(hermes.bare(q.text), 200)
+        label(mut v, "text", if text.len() > 0 { text } else { k.say(if q.pictures.len() == 1 { "A picture" } else { "${q.pictures.len()} pictures" }) }, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, PLAIN, if on { k.bone } else { k.text }) })
+        if on { slanted_words(mut v, "on", k.say("you are changing it"), 16.0, k.bone) } else {
+            // The agent can only read it while it works.
+            if q.now && t.running && t.questions.len() == 0 { word_button(mut v, "now", "Say it now", .Hurry { id: q.id.clone() }, k) }
+            if q.better { word_button(mut v, "change", "Change", .Reword { id: .Some(q.id.clone()) }, k) }
+            if q.id.len() > 0 { plain_button(mut v, "drop", .Close, 11.0, k.faint, .Unsay { id: q.id.clone() }, k) }
+        }
+    }
+}
+
+/// A word that can be pressed, among others that cannot.
+fn word_button(mut v: ui.View<Msg>, key: str, word: str, move m: Msg, k: Ink) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(move m)
+        v.text("word", k.say(word), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.muted) }))
+    }
+}
+
+/// Says what the message is for, when it is not simply the next one.
+fn purpose(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(t) = s.desk.thread else { return }
+    let (text, no, m): (str, str, Msg) = if s.detour is .Some(.Reword { .. }) { ("You change a message that still waits.", "Leave it", .Reword { id: .None }) } else if s.detour is .Some(.Nudge { helper }) {
+        let goal = if t.helpers.find_index(|h| h.id == helper) is .Some(i) { t.helpers[i].goal.clone() } else { "" }
+        ("Only the helper reads this: ${hermes.first_line(goal, 90)}", "Leave it", .Nudge { helper: .None })
+    } else if s.recalled is .Some(n) { ("${if n == 0 { "What you said last." } else { "You said this before." }} ↑ and ↓ go through all of it.", "", .Nothing) } else { return }
+    v.row("purpose", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0 }) { mut v =>
+        label(mut v, "text", k.say(text), words(17.0, FELL, k.bone))
+        if no.len() > 0 { small_button(mut v, "no", .Close, no, m.clone(), k) }
+    }
+}
+
+/// Says of a chat that it was put away, for as long as somebody looks at it.
+fn away_line(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(at) = s.desk.current() else { return }
+    if !s.desk.book.chat(at).archived { return }
+    v.row("away-line", ui.Box { h: .Fixed { pt: 50.0 }, align: .Center, gap: 12.0 }) { mut v =>
+        label(mut v, "text", k.say("This chat was put away. It comes back when you go on with it."), words(17.4, FELL, k.muted))
+        act(mut v, "back", "Bring it back", false, .BringBack { who: s.desk.book.who(at) }, k)
+    }
+}

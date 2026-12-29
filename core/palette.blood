@@ -34,10 +34,22 @@ pub enum Act {
     /// Shows everything the agents have made, or one thing of it.
     Library
     Made { agent: str, path: str }
+    /// Lists the projects, looks at one of them only, or at everything again; and opens the page of one, or of a new one.
+    Projects
+    LookAt { project: Option<str> }
+    Plan { project: Option<str>, folder: str }
+    /// Lists folders the open chat could work in, has it work in one, or lets somebody look for one.
+    Places
+    WorkIn { folder: str }
+    ChooseFolder
+    /// Puts a chat into a file.
+    Write { who: Who }
+    /// Shows the chats that were put away, or folds them.
+    PutAway
 }
 
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Sort { Chat, Agent, Action, Said, Made }
+pub enum Sort { Chat, Agent, Action, Said, Made, Project, Place, Away }
 
 @derive(std.Eq, std.Show)
 pub struct Find {
@@ -47,6 +59,20 @@ pub struct Find {
     pub about: str
     /// The keys that do the same.
     pub keys: str = ""
+}
+
+/// Whether it is called by khorne what it is called, and not by whoever has made it.
+pub fn Find.is_ours(f: Find) -> bool { f.sort is .Action | .Agent || f.act is .LookAt { project: .None } || f.act is .WorkIn { folder } && folder.len() == 0 }
+
+/// What it is called in another language. What has a name of its own keeps it.
+pub fn Find.said(f: Find, l: Language) -> str {
+    if f.sort is .Agent { return l.say_maybe(f.title) }
+    if !f.is_ours() { return f.title.clone() }
+    if f.act is .Setup { part, .. } {
+        let begin = "${part.title()} for "
+        if f.title.starts_with(begin) { return l.say_with("{} for {}", [l.say(part.title()), f.title[begin.len()..f.title.len()].clone()]) }
+    }
+    l.say(f.title)
 }
 
 /// Of each sort all together, in the order in which the best of each comes: one heading for one thing.
@@ -73,24 +99,28 @@ pub fn Desk.find(d: Desk, query: str, narrow: bool) -> Vec<Find> {
     let recent: u64 = 0
     for at in chats {
         let c = d.book.chat(at)
-        if words.len() == 0 && (recent == 6 || c.is_scheduled() || open == .Some(at)) { continue }
+        if words.len() == 0 && (recent == 6 || c.is_scheduled() || c.archived || open == .Some(at)) { continue }
         let agent = d.book.shelves[at.shelf].agent.title.clone()
         let score = worth(words, c.title, agent)
         if score == 0 { continue }
         recent += 1
-        // Runs nobody typed are seldom what is looked for.
-        out.push((score * 4 + if c.is_scheduled() { 0 } else { 2 }, Find { act: .Look { who: d.book.who(at) }, sort: .Chat, title: c.title.clone(), about: agent }))
+        // Runs nobody typed are seldom what is looked for, and neither is what was put away.
+        out.push((score * 4 + if c.is_scheduled() || c.archived { 0 } else { 2 }, Find { act: .Look { who: d.book.who(at) }, sort: .Chat, title: c.title.clone(), about: agent, keys: if c.archived { "put away" } else { "" } }))
     }
+    if words.len() > 0 { for p in d.book.projects() {
+        let score = if p.put_away { 0 } else { worth(words, p.name, "") }
+        if score > 0 { out.push((score * 4 + 3, Find { act: .LookAt { project: .Some(p.id.clone()) }, sort: .Project, title: p.name.clone(), about: "Look at nothing else" })) }
+    } }
     let doings = d.doings(narrow)
     let host = d.host()
     for f in move doings {
         // The pages of all agents are many. They are there for whoever types what they are about.
         if words.len() == 0 && f.act is .Setup { part, .. } && !(part is .Keys && f.keys.len() > 0) { continue }
-        let score = worth(words, f.title, f.about)
+        let score = std.num.max(worth(words, f.title, f.about), if d.book.language is .English { 0 } else { worth(words, f.said(d.book.language), d.book.language.say(f.about)) })
         if score > 0 { out.push((score * 4 + 1, move f)) }
     }
     // What can be set is found by more than the name of its page.
-    for (part, hint) in move settings_with(query) { if hint.len() > 0 { out.push((worth(words, hint, "") * 4, Find { act: .Setup { shelf: if host < d.book.agents() { host } else { 0 }, part }, sort: .Action, title: hint, about: "Settings, ${part.title()}" })) } }
+    for (part, hint) in move settings_with(query, d.book.language) { if hint.len() > 0 { out.push((std.num.max(worth(words, hint, ""), worth(words, d.book.language.say(hint), "")) * 4, Find { act: .Setup { shelf: if host < d.book.agents() { host } else { 0 }, part }, sort: .Action, title: hint, about: "Settings, ${part.title()}" })) } }
     // Sorting keeps the order of what is worth the same, which is by time.
     if words.len() > 0 { out.sort_by { (x: (u64, Find), y: (u64, Find)) -> Ordering => y.0.cmp(x.0) } }
     if out.len() > MOST_FOUND { out.truncate(MOST_FOUND) }
@@ -191,17 +221,25 @@ priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
     if d.book.agents() > 1 { out.push(Find { act: .Go { spot: .All }, sort: .Agent, title: "All agents", about: "The first page", keys: "Ctrl 0" }) }
     out.push(Find { act: .Library, sort: .Action, title: "The library", about: "Everything your agents have made: pictures, documents, code and links", keys: "Ctrl L" })
     if d.book.shelves.any(|s| s.chats.any(|c| c.is_scheduled())) { out.push(Find { act: .Scheduled, sort: .Action, title: if d.book.scheduled { "Fold the scheduled runs" } else { "Show the scheduled runs" }, about: "" }) }
+    out.push(Find { act: .Projects, sort: .Action, title: "Projects", about: "Look at one of them only, or make a new one", keys: "Ctrl P" })
+    if d.book.lens is .Some(id) && d.book.project(id) is .Some(p) {
+        out.push(Find { act: .LookAt { project: .None }, sort: .Action, title: "Look at everything again", about: "Not only at ${p.name}" })
+        out.push(Find { act: .Plan { project: .Some(id.clone()), folder: "" }, sort: .Action, title: "Change ${p.name}", about: "Its name, its folders, and who knows it" })
+    }
+    if here && host < d.book.agents() { out.push(Find { act: .Places, sort: .Action, title: if d.current().is_some() { "Work in another folder" } else { "Choose the folder to work in" }, about: "", keys: "Ctrl O" }) }
+    if d.current() is .Some(at) && here { out.push(Find { act: .Write { who: d.book.who(at) }, sort: .Action, title: "Save this chat as a file", about: "A page, a text, or data", keys: "Ctrl S" }) }
+    if d.book.shelves.any(|s| s.chats.any(|c| c.archived)) { out.push(Find { act: .PutAway, sort: .Action, title: if d.book.away { "Fold the chats that were put away" } else { "Show the chats that were put away" }, about: "" }) }
     if here && host < d.book.agents() { out.push(Find { act: .Models, sort: .Action, title: "Choose another model", about: d.in_use(host).0, keys: "Ctrl M" }) }
     out.push(Find { act: .Speak, sort: .Action, title: "Speak instead of writing", about: "", keys: "Ctrl T" })
     if here && host < d.book.agents() { out.push(Find { act: .Talk, sort: .Action, title: "Talk with ${short_name(d.book.shelves[host].agent.title)}", about: "", keys: "Ctrl Shift T" }) }
     if d.thread is .Some(t) && t.entries.any(|e| e.item is .Agent { .. }) { out.push(Find { act: .Aloud, sort: .Action, title: "Read the last answer aloud", about: "" }) }
-    for (side, title) in [(Side.Changes, "Show what was changed"), (Side.Files, "Show the files of this folder"), (Side.Terminal, "Open a terminal here")] { out.push(Find { act: .Beside { side }, sort: .Action, title: title.clone(), about: "" }) }
+    for (side, title) in [(Side.Changes, "Show what was changed"), (Side.Files, "Show the files of this folder"), (Side.Terminal, "Open a terminal here"), (Side.Helpers, "Show helpers and commands in the background")] { out.push(Find { act: .Beside { side }, sort: .Action, title: title.clone(), about: "" }) }
     // Those of the agent one is with first.
     let shelves: Vec<u64> = [host]
     for i in 0..d.book.agents() { if i != host { shelves.push(i) } }
     for i in shelves { if i < d.book.agents() { for (part, _, title) in PARTS { if part.whose() is .Agent {
         let name = short_name(d.book.shelves[i].agent.title)
-        out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who $name is" } else { "$title of $name" }, about: "Settings" })
+        out.push(Find { act: .Setup { shelf: i, part }, sort: .Action, title: if part is .Person { "Who $name is" } else { "$title for $name" }, about: "Settings" })
     } } } }
     out.push(Find { act: .Birth, sort: .Action, title: "New agent", about: "" })
     out.push(Find { act: .Settings, sort: .Action, title: "Settings", about: "Of your agents, of Hermes, and of khorne", keys: "Ctrl ," })
@@ -213,7 +251,7 @@ priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
 }
 
 /// How well `words` fit: 0 when one of them is nowhere. A word counts most where a word starts.
-priv fn worth(words: Vec<str>, title: str, about: str) -> u64 {
+fn worth(words: Vec<str>, title: str, about: str) -> u64 {
     if words.len() == 0 { return 1 }
     let t = folded(title)
     let a = folded(about)

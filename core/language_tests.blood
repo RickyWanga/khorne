@@ -1,0 +1,92 @@
+/// khorne in other languages: what is found, and what is left alone.
+namespace hermes
+
+/// The same in all of them, each behind its name.
+priv fn in_all(text: str) -> str { std.text.join(["${l.code()}: ${l.say(text)}" for (l, _, _) in LANGUAGES], " | ") }
+
+test "what khorne says is there in every language, and what it does not know stays in English" {
+    assert in_all("Settings") == "en: Settings | it: Impostazioni | de: Einstellungen | es: Ajustes | fr: Réglages | pt: Ajustes"
+    assert in_all("Nobody has ever said this") == "en: Nobody has ever said this | it: Nobody has ever said this | de: Nobody has ever said this | es: Nobody has ever said this | fr: Nobody has ever said this | pt: Nobody has ever said this"
+    for (l, _, _) in LANGUAGES { assert l.say("") == "" && l.say_maybe("") == "" && l.say_time("") == "" }
+    // All sentences into which something is put have to be there as well.
+    for (form, kinds, _) in FORMS { for (l, code, _) in LANGUAGES {
+        if l is .English { continue }
+        assert l.known(form).len() > 0 && kinds.len() == form.split("{}").len() - 1
+    } }
+}
+
+test "a sentence is found by its form, whatever stands in it" {
+    assert Language.Italian.say("3 files changed") == "3 file modificati" && Language.German.say("1 204 files changed") == "1 204 Dateien geändert"
+    // A number is one, so this is about something else.
+    assert Language.Italian.say_maybe("No files changed") == "No files changed"
+    // The name of a chat stays what it is, and so does what is in it.
+    assert Language.French.say("“Settings” is put away") == "« Settings » est rangée"
+    // What khorne has said itself is said again within it.
+    assert Language.German.say("Preparing Web Search") == "Bereitet Websuche vor"
+    assert Language.Spanish.say("What is there now could not be put away, so nothing was changed. It did not say why") == "Lo que hay ahora no se pudo apartar, así que no se cambió nada. No dijo por qué"
+    // The order may be another one.
+    assert put_into("{2} by {1}", ["a", "b"]) == "b by a" && put_into("{} and {}", ["a", "b"]) == "a and b" && put_into("{}", ["{1}"]) == "{1}"
+    assert parts_of("{} of {}", "3 of 12") is .Some(two) && two.len() == 2 && parts_of("{} of {}", "of 12") is .None && parts_of("{} days", "3 day") is .None && parts_of("in “{}”", "in “é”") is .Some(one) && one == ["é"]
+}
+
+test "several sentences, and what is only said now and then" {
+    assert Language.Italian.say("It did not work. Try again") == "Non ha funzionato. Riprova"
+    assert Language.Italian.say("2 new answers, and Hermes is at work") == "2 nuove risposte e Hermes è al lavoro"
+    assert Language.German.say("4 backups, 3.2 GB") == "4 Backups, 3.2 GB" && Language.German.say("17 skills, 2 switched off. It picks one when it fits.") == "17 Fähigkeiten, 2 ausgeschaltet. Er nimmt eine, wenn sie passt."
+    assert Language.French.say_steps("Terminal ×3, Linear Create Issue, Read File") == "Terminal ×3, Linear Create Issue, Lire fichier"
+}
+
+test "days are said as they are said there" {
+    assert Language.Italian.say_time("tomorrow 02:00") == "domani 02:00" && Language.German.say_time("19 Dec") == "19. Dez" && Language.French.say_time("Mon") == "lun."
+    // The month of May is as short as it is long.
+    assert Language.Italian.say_time("3 May") == "3 mag" && Language.Italian.say_time("May 2026") == "maggio 2026" && Language.German.say_time("Tuesday, 15 December, 04:20") == "Dienstag, 15. Dezember, 04:20"
+    assert Language.Spanish.say_time("Tuesday, 15 December") == "martes, 15 de diciembre" && Language.Portuguese.say_time("March 2026") == "março de 2026" && Language.Spanish.say_time("15 Dec") == "15 dic"
+    // At the beginning of a line it is large where it was.
+    assert Language.Italian.say("Thursday, 24 December, 03:20") == "Giovedì, 24 dicembre, 03:20" && Language.Italian.say("yesterday") == "ieri" && Language.Italian.say("every Monday at 09:00, next Mon 09:00") == "ogni lunedì alle 09:00, la prossima lun 09:00"
+    assert is_time("14:20") && is_time("3 December") && is_time("today, 04:20") && !is_time("soon") && !is_time("") && !is_time("3 files")
+}
+
+test "names are strung together with the word for and" {
+    assert Language.Italian.say("Hermes, Forge and Scribe are at work") == "Hermes, Forge e Scribe sono al lavoro" && Language.German.say("2 of them need you") == "2 von ihnen brauchen dich"
+    assert Language.Italian.say("Hermes uses ${Language.Italian.say_tool("Web Search")}") == "Hermes usa: ricerca web" && Language.German.say_tool("Web Search") == "Websuche" && Language.English.say_tool("Web Search") == "web search"
+    assert Language.German.say_with("read {}", ["notes.md"]) == "liest notes.md" && Language.English.say_with("read {}", ["notes.md"]) == "read notes.md"
+}
+
+test "what others have said is left alone" {
+    let it = Language.Italian
+    // A skill about itself, a commit, a reason of Hermes'.
+    for text in ["Reads an invoice, checks the sums and files it by date and sender.", "Forget it by tomorrow", "search", "Write a letter for the landlord", "Find out what is new. Then tell me.", "Look at pictures of cats, and more"] { assert it.say_maybe(text) == text }
+    // Its own sentences are still found there, and a time at the end.
+    assert it.say_maybe("It did not work") == "Non ha funzionato" && it.say_maybe("gateway, yesterday 17:20") == "gateway, ieri 17:20" && it.say_maybe("gateway, 14:20") == "gateway, 14:20"
+    // Names, and what an agent has written down, are never touched, not even when khorne says the same somewhere.
+    for (key, title) in [("note:about/0", "Works from Tuesday to Friday. Weekends are for the garden."), ("wish:1", "Memory"), ("routine:1", "Updates"), ("login:1", "Home"), ("skill:email", "Email"), ("share:agent/forge", "Settings for Forge")] { assert Slat { key: key.clone(), title: title.clone() }.said(it).title == title }
+    let r = Slat { key: "routine:1", title: "Updates", about: "every Monday at 09:00, paused" }.said(it)
+    assert r.about == "ogni lunedì alle 09:00, in pausa" && Slat { kind: .Head, key: "head:Skills", title: "Skills" }.said(it).title == "Abilità"
+    assert Slat { key: "x", lines: ["Waiting up to 600s for in-flight turns", "Putting away what is there now"] }.said(it).lines == ["Waiting up to 600s for in-flight turns", "Metto via ciò che c’è adesso"]
+    // What Hermes says when it asks for leave is said so that it can be understood.
+    assert it.say_maybe("recursive delete") == "elimina una cartella con tutto ciò che contiene"
+}
+
+test "a computer says which language it means" {
+    assert language_of("it_IT.UTF-8") == .Some(.Italian) && language_of("de") == .Some(.German) && language_of("pt_BR.UTF-8") == .Some(.Portuguese) && language_of("fr_FR@euro") == .Some(.French) && language_of("EN_US") == .Some(.English)
+    for other in ["", "C", "C.UTF-8", "POSIX", "nl_NL", "item", "like"] { assert language_of(other) is .None }
+    assert Language.Italian.code() == "it" && Language.English.code() == "en" && language_of("marked") == .Some(.Marked)
+}
+
+test "whoever translates sees what is known and what is not" {
+    let l = Language.Marked
+    assert l.say("Settings") == "‹Settings›" && l.say("Nobody has ever said this") == "¿Nobody has ever said this?" && l.say("3 files changed") == "‹3 files changed›" && l.say("~/server") == "~/server"
+}
+
+test "what can be set is found in the language one reads it in, and in English" {
+    let found: fn(str, Language) -> str = { q, l => std.text.join([p.title() for (p, _) in settings_with(q, l)], " | ") }
+    assert found("password", .Italian) == "Passwords" && found("impostazioni", .Italian) == "" && found("abilità", .Italian) == "Skills" && found("skills", .Italian) == "Skills" && found("abilità", .English) == ""
+    assert found("deutsch", .English) == "Look" && found("português", .German) == "Look"
+    // Everywhere else it is the same.
+    let d = demo("chat")
+    d.book.language = .Italian
+    let all = [f.said(.Italian) for f in d.find("abilità", false)]
+    assert all.contains("Abilità di Forge") && all.contains("Abilità di Hermes") && [f.said(.Italian) for f in d.find("skills for forge", false)].contains("Abilità di Forge")
+    // A chat keeps its name, whatever that is.
+    assert Find { act: .Look { who: Who { agent: "default", chat: "a" } }, sort: .Chat, title: "Settings", about: "" }.said(.Italian) == "Settings"
+}

@@ -1,11 +1,11 @@
 # Counting installations
 
-*Not in use: khorne has no address to send this to, so it sends nothing and does not ask. This is how it would be.*
+*In use since 0.5. Earlier versions send nothing.*
 
 khorne tells its maker that it was installed: once, and once more for each new version. This is all of it:
 
 ```json
-{"id": "8f0c…32 letters", "version": "0.2", "os": "linux"}
+{"id": "8f0c…32 letters", "version": "0.5", "os": "linux"}
 ```
 
 - `id` is a random number that khorne makes up for itself. It is there so that nobody is counted twice, and is not derived
@@ -34,4 +34,5 @@ npx wrangler deploy
 ./stats.sh                                                # how many there are
 ```
 
-With the variables `UMAMI_URL` and `UMAMI_WEBSITE` it also passes on that something was counted, and the version, to Umami.
+With the secrets `UMAMI_URL` and `UMAMI_WEBSITE` (`npx wrangler secret put NAME`) it also passes on that something was counted,
+and the version, to an Umami of its maker's own. It gets neither the random number nor an address.

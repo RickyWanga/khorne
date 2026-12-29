@@ -20,6 +20,10 @@ pub enum Doubt {
     Delete { who: hermes.Who }
     /// Something about an agent that is not to be done by mistake.
     Chore { title: str, text: str, yes: str, agent: str, chore: hermes.Chore }
+    /// As what a chat is to be written down, and whether without keys and passwords.
+    Write { who: hermes.Who, paper: hermes.Paper, clean: bool }
+    /// Files are to be as they were, and maybe what was said since is to go as well.
+    TakeBack { copy: str, files: Vec<str>, said: bool }
 }
 
 /// How long an agent may think, in Hermes' words and in ours.
@@ -45,7 +49,9 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
                 Choice { text: "Rename…", icon: .Some(.Pen), msg: .Doubt { what: .Some(.Rename { who: who.clone(), title: c.title.clone() }) } }
                 Choice { text: if c.pinned { "Unpin" } else { "Pin" }, icon: .Some(.Pin), msg: .Pin { who: who.clone() } }
                 Choice { text: "Branch into a new chat", icon: .Some(.Branch), msg: .Change { who: who.clone(), what: .Branch } }
-                Choice { text: "Archive", icon: .Some(.Box), msg: .Change { who: who.clone(), what: .Archive } }
+                Choice { text: "Save as a file…", icon: .Some(.File), msg: .WriteDown { who: who.clone() } }
+                if s.desk.current() == .Some(at) { Choice { text: "Work in another folder…", icon: .Some(.Folder), msg: .Places } } else { Choice { text: "Make a project of its folder…", icon: .Some(.Folder), msg: .Plan { plan: .Some(s.plan_of(s.desk.book.belongs_to(at), c.folder)) } } }
+                if c.archived { Choice { text: "Bring it back", icon: .Some(.Box), msg: .BringBack { who: who.clone() } } } else { Choice { text: "Put it away", icon: .Some(.Box), msg: .Change { who: who.clone(), what: .Archive } } }
                 Choice { text: "Delete…", icon: .Some(.Bin), bad: true, msg: .Doubt { what: .Some(.Delete { who: who.clone() }) } }
             ]
         }
@@ -111,20 +117,24 @@ priv fn menu_key(e: ui.InputEvent, m: Menu, n: u64) -> ui.Reply<Msg> {
 
 const CHOICE: f32 = 32.0
 const MENU: f32 = 232.0
+const MENU_MOST: f32 = 380.0
 
 fn menu(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(m) = s.menu else { return }
-    let all = s.choices(m.about)
+    let all = [Choice { text: if m.about is .Agents { k.say_maybe(c.text) } else { k.say(c.text) }, about: k.say(c.about), ..c.clone() } for c in s.choices(m.about)]
     let high = all.len().to_f32() * CHOICE + 12.0
+    let wide = MENU
+    for c in all { wide = std.num.max(wide, v.measure_text(c.text, font(PLAINLY, if c.on { STRONG } else { PLAIN })) + (if c.icon.is_some() { 25.0 } else { 0.0 }) + (if c.about.len() > 0 { v.measure_text(c.about, font(TINY, PLAIN)) + 11.0 } else { 0.0 }) + (if c.on { 24.0 } else { 0.0 }) + 34.0) }
+    wide = std.num.min(wide, MENU_MOST)
     let margin = s.frame.margin()
     // It stays within the window, above what it belongs to when there is no room below.
-    let x = std.num.clamp(m.x - margin, 8.0, std.num.max(s.inner() - MENU - 8.0, 8.0))
+    let x = std.num.clamp(m.x - margin, 8.0, std.num.max(s.inner() - wide - 8.0, 8.0))
     let tall = s.h - 2.0 * margin
     let y = if m.y - margin + high > tall - 8.0 { std.num.max(m.y - margin - high - if m.about is .Effort | .Agents | .Answers { 34.0 } else { 0.0 }, 8.0) } else { m.y - margin }
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.on_click(.Menu { menu: .None })
         placed(mut v, "at", x, y) { mut v =>
-            v.col("card", ui.Box { w: .Fixed { pt: MENU }, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.xy(0.0, 6.0), shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: wide }, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.xy(0.0, 6.0), shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
                 // Between two lines of it is still in it.
                 v.on_click(.Nothing)
                 for i in 0..all.len() {
@@ -158,12 +168,13 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.col("card", ui.Box { w: .Fixed { pt: (s.inner() + wide) / 2.0 }, pad: side((s.inner() - wide) / 2.0, std.num.max(s.h * 0.24, 24.0), 0.0, 0.0) }) { mut v =>
             v.col("box", ui.Box { gap: 14.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.all(24.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8 }) }) { mut v =>
                 v.on_click(.Nothing)
-                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { who } => if who.agent == hermes.GROUPS { ("End this group?", "End it") } else { ("Delete this chat?", "Delete") }, .Chore { title, yes, .. } => (title.clone(), yes.clone()) }
-                headline(mut v, "title", title, fitting(mut v, title, 40.0, wide - 48.0), .Fill, k.bone)
+                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { who } => if who.agent == hermes.GROUPS { ("End this group?", "End it") } else { ("Delete this chat?", "Delete") }, .Chore { title, yes, .. } => (title.clone(), yes.clone()), .Write { .. } => ("Save this chat", "Save it…"), .TakeBack { files, .. } => (if files.len() == 1 { "Take back ${hermes.leaf_name(files[0])}?" } else { "Take back ${files.len()} files?" }, if files.len() == 1 { "Take it back" } else { "Take back the files" }) }
+                let said = k.say(title)
+                headline(mut v, "title", said, fitting(mut v, said, 40.0, wide - 48.0), .Fill, k.bone)
                 match d {
                     .Rename { who, title } => {
                         let whose = who.clone()
-                        v.field("field", "Name", title, ui.FieldSpec {
+                        v.field("field", k.say("Name"), title, ui.FieldSpec {
                             h: .Fixed { pt: 40.0 }
                             style: v.style(ui.Style { bg: .Some(k.bg), border: .Some(k.line), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY, PLAIN, k.bright) })
                         }) { move t => .Doubt { what: .Some(.Rename { who: whose.clone(), title: t }) } }
@@ -172,14 +183,35 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
                     }
                     .Delete { who } => {
                         let name = if s.desk.book.at(who) is .Some(at) { s.desk.book.chat(at).title.clone() } else { "" }
-                        v.text_box("about", if who.agent == hermes.GROUPS { "Nobody can read “$name” or say anything in it anymore. The agents stay, and so does what they have made." } else { "“$name” and everything said in it are gone for good. To only put it away, archive it." }, .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+                        v.text_box("about", k.say(if who.agent == hermes.GROUPS { "Nobody can read “$name” or say anything in it anymore. The agents stay, and so does what they have made." } else { "“$name” and everything said in it are gone for good. It can also only be put away." }), .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                     }
-                    .Chore { text, .. } => v.text_box("about", text, .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+                    .Write { who, paper, clean } => {
+                        for (key, one, name, about) in [("page", hermes.Paper.Page, "A page", "Looks like the chat, in any browser"), ("text", hermes.Paper.Text, "A text", "Markdown, to go on writing with"), ("data", hermes.Paper.Data, "Data", "JSON, with everything there is")] {
+                            let on = paper == one
+                            v.row(key, ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 12.0, pad: side(13.0, 0.0, 13.0, 0.0), style: v.style(ui.Style { bg: .Some(if on { k.picked } else { k.bg }), hover_bg: .Some(if on { k.picked } else { k.hover }), border: .Some(if on { k.bone } else { k.line }), border_w: 1.0 }) }) { mut v =>
+                                v.on_click(.Doubt { what: .Some(.Write { who: who.clone(), paper: one, clean }) })
+                                v.text("name", k.say(name), v.style(words(PLAINLY + 0.4, STRONG, if on { k.on_picked } else { k.text })))
+                                label(mut v, "about", k.say(about), words(SMALL, PLAIN, if on && k.loud { k.on_picked } else { k.faint }))
+                            }
+                        }
+                        v.row("clean", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 14.0 }) { mut v =>
+                            label(mut v, "text", k.say("Without what looks like a key or a password"), words(PLAINLY, PLAIN, k.muted))
+                            switch_(mut v, "switch", "clean", clean, .Doubt { what: .Some(.Write { who: who.clone(), paper, clean: !clean }) }, k)
+                        }
+                    }
+                    .TakeBack { files, .. } => {
+                        v.text_box("about", k.say(if files.len() == 1 { "It is as before the agent changed it. What was new goes into the trash. This can be taken back as well." } else { "They are as before the agent changed them. What was new goes into the trash. This can be taken back as well." }), .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+                        v.col("files", ui.Box { gap: 2.0, pad: side(12.0, 9.0, 12.0, 9.0), style: v.style(ui.Style { bg: .Some(k.well) }) }) { mut v => for i in 0..std.num.min(files.len(), 8) { label(mut v, "f$i", k.say(if i == 7 && files.len() > 8 { "and ${files.len() - 7} more" } else { home_as_tilde(files[i], s.home) }), words(TINY, MONO, k.muted)) } }
+                    }
+                    .Chore { text, .. } => v.text_box("about", k.say(text), .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                 }
-                v.row("answers", ui.Box { gap: 8.0, pad: side(0.0, 4.0, 0.0, 0.0) }) { mut v =>
-                    act(mut v, "yes", yes, true, .Sure, k)
-                    act(mut v, "no", "Cancel", false, .Doubt { what: .None }, k)
-                }
+                let all: Vec<(str, str, Msg)> = [("yes", yes, .Sure)]
+                // What was said since belongs to all that a message has changed, and not to one file of it.
+                if d is .TakeBack { copy, files, .. } && s.goes_back_whole(copy, files) { all.push(("said", "And what was said since", .TakeAllBack { copy: copy.clone(), files: files.clone() })) }
+                all.push(("no", "Cancel", .Doubt { what: .None }))
+                let widths = [v.measure_text(k.say(a.1), font(14.0, STRONG)) + 31.0 for a in all]
+                v.spacer("before", .Fill, .Fixed { pt: 0.0 })
+                flowing(mut v, "answers", widths, wide - 48.0, 36.0) { mut v, i => act(mut v, all[i].0, all[i].1, i == 0, all[i].2.clone(), k) }
             }
             // The key that has opened it may still be held.
             v.on_input { move e => match e.kind {

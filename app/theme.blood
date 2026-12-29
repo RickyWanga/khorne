@@ -3,6 +3,9 @@
 /// It has two looks. In the quiet one everything is dark, and an agent's state is the light that falls on its
 /// champion: embers at rest, blood at work, bone when it needs somebody. In the loud one the state fills whole
 /// posters. Red never means "broken"; that is orange, and says so in words.
+///
+/// Both can be bright. The quiet one is then ink on paper: what was light is drawn in sepia, in blood and in black. What a color is
+/// called says what it is for, not how light it is: `bone` is always what stands out most, and by day that is black.
 namespace khorne
 
 /// What is read: messages, and what is being written.
@@ -24,9 +27,14 @@ const LIST_MOST: f32 = 520.0
 /// The widest a transcript gets; longer lines are hard to read.
 const COLUMN: f32 = 720.0
 
-/// How loud it is.
+/// How loud it is, and how bright: ink on paper is the quiet look by day, and a poster in the sun the loud one.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Look { Quiet, Loud }
+pub enum Look { Quiet, Loud, Paper, Sun }
+
+pub fn Look.is_loud(l: Look) -> bool { l is .Loud | .Sun }
+pub fn Look.is_bright(l: Look) -> bool { l is .Paper | .Sun }
+
+pub fn look_of(loud: bool, bright: bool) -> Look { if loud { if bright { .Sun } else { .Loud } } else if bright { .Paper } else { .Quiet } }
 
 /// The measures that differ between the looks.
 @derive(std.Copy)
@@ -47,8 +55,8 @@ struct Cut {
 
 fn Look.cut(l: Look) -> Cut {
     match l {
-        .Quiet => Cut { bar: 40.0, rail: 88.0, shelf: 284.0, say: 108.0, foot: 88.0, aside: 138.0, gap: 18.0, gutter: 36.0 }
-        .Loud => Cut { bar: 34.0, rail: 104.0, shelf: 280.0, say: 128.0, foot: 86.0, aside: 148.0, gap: 18.0, gutter: 34.0 }
+        .Quiet | .Paper => Cut { bar: 40.0, rail: 88.0, shelf: 284.0, say: 108.0, foot: 88.0, aside: 138.0, gap: 18.0, gutter: 36.0 }
+        .Loud | .Sun => Cut { bar: 34.0, rail: 104.0, shelf: 280.0, say: 128.0, foot: 86.0, aside: 148.0, gap: 18.0, gutter: 34.0 }
     }
 }
 
@@ -85,7 +93,25 @@ struct Ink {
     trouble: ui.Color
     good: ui.Color
     select: ui.Color
+    /// Behind a small figure, and behind something that needs somebody.
+    tile: ui.Color
+    card: ui.Color
+    /// The name of something at rest in a list, and a line across one.
+    calm: ui.Color
+    seam: ui.Color
+    /// What figures and posters are printed with.
+    press: ui.Color
+    /// The language in which everything is said.
+    language: hermes.Language = .English
 }
+
+/// What khorne has to say, in the language of whoever reads it. Names, titles and what others have said stay as they are.
+fn Ink.say(k: Ink, text: str) -> str { k.language.say(text) }
+/// The same for what others may have said.
+fn Ink.say_maybe(k: Ink, text: str) -> str { k.language.say_maybe(text) }
+/// The same for a time, and for a note that may be one.
+fn Ink.say_time(k: Ink, text: str) -> str { k.language.say_time(text) }
+fn Ink.say_note(k: Ink, text: str) -> str { k.language.say_note(text) }
 
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
@@ -97,6 +123,16 @@ fn Look.ink(l: Look) -> Ink {
         text: rgb(0xe4d8c9), bright: rgb(0xfbf1e3), muted: rgb(0xb3a298), faint: rgb(0x917e77)
         red: rgb(0xda1530), glow: rgb(0xf0465d), bone: rgb(0xefe4d2), black: rgb(0x070304)
         trouble: rgb(0xff9466), good: rgb(0x9ccf8f), select: ui.Color.from_rgb(0xda1530, 0.34)
+        tile: rgb(0x160a0d), card: rgb(0x120a0a), calm: rgb(0xd2c4b7), seam: rgb(0x2a171b), press: rgb(0x070304)
+    }
+    let paper = Ink {
+        loud: false, paper: true
+        bg: rgb(0xf3ebdc), side: rgb(0xf3ebdc), raised: rgb(0xfcf7ec), hover: rgb(0xe9dfcc), picked: rgb(0xe1d3ba), on_picked: rgb(0x140a0a), well: rgb(0xe9dfcc)
+        line: rgb(0xd6c7ae), rule: rgb(0xa38c74)
+        text: rgb(0x2b1c1a), bright: rgb(0x0e0606), muted: rgb(0x5c4940), faint: rgb(0x77655a)
+        red: rgb(0xc4122b), glow: rgb(0xb00f26), bone: rgb(0x120809), black: rgb(0xfaf4e8)
+        trouble: rgb(0xa8430f), good: rgb(0x2f6b2a), select: ui.Color.from_rgb(0xc4122b, 0.2)
+        tile: rgb(0xe8dcc6), card: rgb(0xfcf7ec), calm: rgb(0x40302c), seam: rgb(0xd6c7ae), press: rgb(0x070304)
     }
     match l {
         .Quiet => quiet
@@ -104,9 +140,23 @@ fn Look.ink(l: Look) -> Ink {
             loud: true
             bg: rgb(0x070304), side: rgb(0x0d0608), raised: rgb(0x16090c), hover: rgb(0x1a0c0f), picked: rgb(0xda1530), on_picked: rgb(0x070304), well: rgb(0x14080b)
             line: rgb(0x2b1317), rule: rgb(0xda1530)
-            faint: rgb(0x8c7871)
+            faint: rgb(0x8c7871), seam: rgb(0x3a1319)
             ..quiet
         }
+        .Paper => paper
+        .Sun => Ink {
+            loud: true
+            bg: rgb(0xefe4d2), side: rgb(0xe9dcc7), raised: rgb(0xf8f1e4), hover: rgb(0xe0d1b8), picked: rgb(0xda1530), on_picked: rgb(0xfaf4e8), well: rgb(0xe2d4bd)
+            line: rgb(0xcfbd9f), rule: rgb(0xda1530), red: rgb(0xda1530), seam: rgb(0xc8b494)
+            ..paper
+        }
+    }
+}
+
+/// Text on a slab of `bone`, where everything is the other way round.
+fn Ink.on_bone(k: Ink) -> Ink {
+    if k.paper { Ink { text: rgb(0xe4d8c9), bright: k.black, muted: rgb(0xb3a298), faint: rgb(0x917e77), bone: k.black, black: k.bone, well: rgb(0x2a1a1c), bg: k.bone, line: rgb(0x4a3338), glow: rgb(0xf0465d), trouble: rgb(0xff9466), paper: false, ..k } } else {
+        Ink { text: rgb(0x1a0f10), bright: k.black, muted: rgb(0x54433d), faint: rgb(0x7b675e), bone: k.black, black: k.bone, well: rgb(0xddcfb9), bg: k.bone, paper: true, ..k }
     }
 }
 
@@ -115,6 +165,9 @@ fn Look.sheet(l: Look) -> Ink {
     let k = l.ink()
     match l {
         .Quiet => Ink { bg: rgb(0x0f0809), side: rgb(0x0f0809), ..k }
+        .Paper => Ink { bg: rgb(0xf8f2e6), side: rgb(0xf8f2e6), ..k }
+        // By day the sheet is the dark one.
+        .Sun => Ink { bg: rgb(0x120809), side: rgb(0x120809), ..Look.Loud.ink() }
         .Loud => Ink {
             loud: true, paper: true
             bg: rgb(0xefe4d2), side: rgb(0xefe4d2), raised: rgb(0xe4d6c0), hover: rgb(0xe4d6c0), picked: rgb(0xdccbb0), on_picked: rgb(0x070304), well: rgb(0xe4d6c0)
@@ -122,6 +175,7 @@ fn Look.sheet(l: Look) -> Ink {
             text: rgb(0x1a0f10), bright: rgb(0x070304), muted: rgb(0x54433d), faint: rgb(0x7b675e)
             red: rgb(0xda1530), glow: rgb(0xb00f26), bone: rgb(0x070304), black: rgb(0xefe4d2)
             trouble: rgb(0xa8430f), good: rgb(0x2f6b2a), select: ui.Color.from_rgb(0xda1530, 0.24)
+            tile: rgb(0xe4d6c0), card: rgb(0xe4d6c0), calm: rgb(0x40302c), seam: rgb(0xcbbba4), press: rgb(0x070304)
         }
     }
 }
@@ -157,9 +211,54 @@ fn label(mut v: ui.View<Msg>, key: str, text: str, st: ui.Style) {
     v.text_box(key, hermes.without_emoji(text), .Fill, .Fixed { pt: std.num.max(st.font.size_pt, 10.0) * 1.45 }, v.style(st))
 }
 
+/// A few words in the slanted font, with the room it leans into.
+fn slanted_words(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color) {
+    v.text_box(key, text, .Fixed { pt: v.measure_text(text, font(size, FELL)) + size * 0.24 }, .Fixed { pt: size * 1.45 }, v.style(words(size, FELL, color)))
+}
+
+/// As much of `text` as fits into `lines` lines that are `w` wide, and "…" when that is not all of it.
+fn within_lines(mut v: ui.View<Msg>, text: str, f: ui.Font, w: f32, lines: u64) -> str {
+    let all = hermes.without_emoji(text)
+    if v.measure_text(all, f) <= w { return all }
+    let (space, dots) = (v.measure_text(" ", f), v.measure_text(" …", f))
+    let (x, n): (f32, u64) = (0.0, 1)
+    let kept: Vec<str> = Vec.new()
+    // Where one could still stop and have room for the dots.
+    let safe: u64 = 0
+    for word in all.split(" ") {
+        let need = v.measure_text(word, f)
+        if x > 0.0 && x + space + need > w {
+            if n == lines { return "${std.text.join([kept[i].clone() for i in 0..safe], " ")} …" }
+            n += 1
+            x = 0.0
+        }
+        x += need + if x > 0.0 { space } else { 0.0 }
+        kept.push(word.clone())
+        if n < lines || x + dots <= w { safe = kept.len() }
+    }
+    all
+}
+
 /// A line of capitals in the font for headlines, `pt` points large, cut close above and below.
 fn headline(mut v: ui.View<Msg>, key: str, text: str, pt: f32, w: ui.Sizing, color: ui.Color) {
-    v.text_box(key, hermes.without_emoji(text).upper(), w, .Fixed { pt: head_high(pt) }, v.style(words(pt, HEAD, color)))
+    head_text(mut v, key, hermes.without_emoji(text).upper(), pt, w, words(pt, HEAD, color))
+}
+
+/// Capitals in the font for headlines, one line of them. What reaches out of its box is cut off, and an accent does: `ABILITÀ`. Its
+/// box is higher then, without needing more room.
+fn head_text(mut v: ui.View<Msg>, key: str, text: str, pt: f32, w: ui.Sizing, st: ui.Style) {
+    if !has_accents(text) { return v.text_box(key, text, w, .Fixed { pt: head_high(pt) }, v.style(st)) }
+    let more = pt * 0.2
+    v.col(key, ui.Box { w, h: .Fixed { pt: head_high(pt) } }) { mut v =>
+        v.text_box("text", text, if w is .Hug { .Hug } else { .Fill }, .Fixed { pt: head_high(pt) + 2.0 * more }, v.style(st))
+        // The line is in the middle of it, and so has to go up by what was added above.
+        let _ = v.slide_text(0.0, -more, 0.0)
+    }
+}
+
+priv fn has_accents(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) == 0xc3 || text.byte(i) == 0xc5 { return true } }
+    false
 }
 
 /// How high such a line is.
@@ -191,12 +290,9 @@ fn fade(from: ui.Color, to: ui.Color, vertical: bool) -> Option<ui.Gradient> { .
 /// A key as it looks on a keyboard.
 fn keycap(mut v: ui.View<Msg>, key: str, text: str, k: Ink) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { border: .Some(k.line), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v =>
-        v.text("text", text, v.style(words(10.4, MONO, k.faint)))
+        v.text("text", k.say(text), v.style(words(10.4, MONO, k.faint)))
     }
 }
-
-/// `Ctrl K` in one frame.
-fn keycaps(mut v: ui.View<Msg>, key: str, keys: str, k: Ink) { keycap(mut v, key, keys, k) }
 
 fn square(pt: f32) -> ui.Box { ui.Box { w: .Fixed { pt }, h: .Fixed { pt } } }
 

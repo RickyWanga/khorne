@@ -1,0 +1,277 @@
+/// khorne in other languages. What it says is written in English wherever it is said, and looked up here right before somebody gets
+/// to read it. So nothing else has to know in which language that is, and what nobody has translated is still there, in English.
+///
+/// What is always the same is found as it is, in `in_italian` and its like. What has something put into it, as `3 files changed`,
+/// is found by its form, `{} files changed`; these are in forms.blood, which `tools/words.py` writes. What was put in stays as it
+/// is, unless the form says that it is a day, a list of names, or something khorne has said itself.
+namespace hermes
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Language {
+    English
+    Italian
+    German
+    Spanish
+    French
+    Portuguese
+    /// For whoever translates: what is known stands in ‹ ›, and what was looked for and not found in ¿ ?.
+    Marked
+}
+
+/// Those one can choose: what a computer calls them, and what they call themselves.
+pub const LANGUAGES: [(Language, str, str); 6] = [(.English, "en", "English"), (.Italian, "it", "Italiano"), (.German, "de", "Deutsch"), (.Spanish, "es", "Español"), (.French, "fr", "Français"), (.Portuguese, "pt", "Português")]
+
+/// The language a computer means with `it_IT.UTF-8`, or with `it:en`; none when khorne does not speak it.
+pub fn language_of(code: str) -> Option<Language> {
+    if code == "marked" { return .Some(.Marked) }
+    let short = ""
+    for c in code.lower().chars() { if c >= 'a' && c <= 'z' { std.text.push_char(mut short, c) } else { break } }
+    for (l, own, _) in LANGUAGES { if own == short { return .Some(l) } }
+    .None
+}
+
+/// What a computer calls it.
+pub fn Language.code(l: Language) -> str {
+    for (x, own, _) in LANGUAGES { if x == l { return own.clone() } }
+    "marked"
+}
+
+/// What a language has for that; empty when it has nothing.
+fn Language.known(l: Language, said: str) -> str {
+    match l {
+        .English => ""
+        .Italian | .Marked => in_italian(said)
+        .German => in_german(said)
+        .Spanish => in_spanish(said)
+        .French => in_french(said)
+        .Portuguese => in_portuguese(said)
+    }
+}
+
+/// What khorne has to say, in this language.
+pub fn Language.say(l: Language, text: str) -> str {
+    if l is .English || text.len() == 0 { return text.clone() }
+    l.found(text, true) ?? l.in_parts_of(text, true) ?? if l is .Marked && has_words(text) { "¿$text?" } else { text.clone() }
+}
+
+/// The same when it is known what stands in the holes of `form`. Those that are so short that much of what others say looks like them, as
+/// `read {}` does, are said only here, and not found in a text.
+pub fn Language.say_with(l: Language, form: str, holes: [str]) -> str {
+    let (said, put) = (l.known(form), holes.to_vec())
+    if l is .Marked { if said.len() > 0 { "‹${put_into(form, put)}›" } else { "¿${put_into(form, put)}?" } } else { put_into(if said.len() > 0 { said } else { form }, put) }
+}
+
+/// What an agent uses, in the middle of a sentence: `web search`. In German it stays large.
+pub fn Language.say_tool(l: Language, tool: str) -> str { if l is .German { l.say(tool) } else { l.say(tool).lower() } }
+
+/// What an agent has done one after the other, each of it by itself: `Terminal ×3, Read File`. A tool that others have made keeps its name.
+pub fn Language.say_steps(l: Language, text: str) -> str { std.text.join([l.say(x) for x in text.split(", ")], ", ") }
+
+/// The same for what may have been said by somebody else: a skill about itself, or Hermes about what went wrong. That stays as it is
+/// unless it is without doubt one of khorne's own sentences.
+pub fn Language.say_maybe(l: Language, text: str) -> str {
+    if l is .English || text.len() == 0 { return text.clone() }
+    l.found(text, false) ?? l.in_parts_of(text, false) ?? text.clone()
+}
+
+/// The same for a note at the end of a line, which can also be a time.
+pub fn Language.say_note(l: Language, text: str) -> str { if l is .English || text.len() == 0 { text.clone() } else { l.found(text, true) ?? l.say_time(text) } }
+
+/// Several things in a row, some of which are only said now and then.
+priv fn Language.in_parts_of(l: Language, text: str, sure: bool) -> Option<str> {
+    for (between, own) in [(". ", ". "), (", and ", match l { .Italian | .Portuguese => " e ", .German => ", und ", .Spanish => " y ", .French => ", et ", _ => ", and " }), (" · ", " · "), (", ", ", ")] {
+        if !text.contains(between) { continue }
+        let parts = text.split(between)
+        let said: Vec<str> = Vec.new()
+        let (any, all) = (false, true)
+        for i in 0..parts.len() {
+            let part = parts[i]
+            // Every sentence but the last has lost its dot.
+            let whole: Option<str> = if between == ". " && i + 1 < parts.len() { l.found("$part.", sure) } else { .None }
+            if part.trim().len() == 0 { said.push(part.clone()) } else if whole is .Some(x) {
+                any = true
+                said.push(if x.ends_with(".") { x[0..x.len() - 1].clone() } else { x })
+            } else if l.found(part, sure) is .Some(x) {
+                any = true
+                said.push(x)
+            } else {
+                // A number or an address needs no other words.
+                if has_words(part) { all = false }
+                said.push(part.clone())
+            }
+        }
+        // A list of which only some of it is known is not one of khorne's, unless it says at the end when that was.
+        let dated = between == ", " && is_time(parts[parts.len() - 1]) && has_letters(parts[parts.len() - 1])
+        if any && (all || dated || sure && between == ". ") { return .Some(std.text.join(said, own)) }
+    }
+    .None
+}
+
+/// Whether there is a word in it, rather than only numbers, addresses and names of files.
+priv fn has_words(text: str) -> bool {
+    for w in text.split(" ") {
+        if w.contains("@") || w.contains("/") || w.contains("_") || w.contains(".") && !w.ends_with(".") { continue }
+        let n: u64 = 0
+        for i in 0..w.len() { let c = w.byte(i); if c >= 'a' && c <= 'z' || c >= 0x80 { n += 1 } }
+        if n > 2 { return true }
+    }
+    false
+}
+
+/// What the language has for all of it, as it is or by its form. When it is not `sure` that khorne has said it, a form has to have
+/// some words of its own.
+priv fn Language.found(l: Language, text: str, sure: bool) -> Option<str> {
+    let whole = l.known(text)
+    if whole.len() > 0 { return .Some(if l is .Marked { "‹$text›" } else { whole }) }
+    for i in 0..FORMS.len() {
+        let (form, kinds, short) = FORMS[i]
+        if short && !sure { continue }
+        let .Some(parts) = parts_of(form, text) else { continue }
+        // Where a number, a time or names belong nothing else can be.
+        let fits = true
+        for n in 0..parts.len() { if kinds.byte(n) == '#' && !is_number(parts[n]) || kinds.byte(n) == '@' && !is_time(parts[n]) || kinds.byte(n) == '&' && !is_names(parts[n]) { fits = false } }
+        if !fits { continue }
+        let said = l.known(form)
+        if said.len() == 0 { continue }
+        let put: Vec<str> = Vec.new()
+        for n in 0..parts.len() { put.push(match kinds.byte(n) { '~' => l.say(parts[n]), '?' => l.say_maybe(parts[n]), '@' => l.say_time(parts[n]), '&' => l.say_names(parts[n]), _ => parts[n].clone() }) }
+        return .Some(if l is .Marked { "‹${put_into(form, put)}›" } else { put_into(said, put) })
+    }
+    if is_time(text) && has_letters(text) { .Some(begun_like(text, l.say_time(text))) } else { .None }
+}
+
+/// Elsewhere days and months are written small, but not at the beginning of a line where they stood large.
+priv fn begun_like(text: str, said: str) -> str {
+    let c = said.byte(0)
+    if text.byte(0) >= 'A' && text.byte(0) <= 'Z' && c >= 'a' && c <= 'z' { "${said[0..1].clone().upper()}${said[1..said.len()]}" } else { said.clone() }
+}
+
+priv fn has_letters(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) >= 'A' { return true } }
+    false
+}
+
+/// `3`, `1 204`, `1.3 M` or `12.5 k`.
+priv fn is_number(text: str) -> bool {
+    if text.len() == 0 || text.byte(0) < '0' || text.byte(0) > '9' { return false }
+    for i in 0..text.len() { if !(text.byte(i) >= '0' && text.byte(i) <= '9' || text.byte(i) is '.' | ',' | ' ' | 'k' | 'M' | 'B' | 'G' || text.byte(i) >= 0x80) { return false } }
+    true
+}
+
+/// `Hermes, Forge and Scribe`, or `2 of them`; not a list of what else there is, as `2 new answers, and Hermes`.
+priv fn is_names(text: str) -> bool { !text.contains(", and ") && (text.ends_with(" of them") || !is_number(text.split(" ")[0])) }
+
+/// `14:20`, `yesterday`, `Mon 10:00`, `3 December`.
+fn is_time(text: str) -> bool {
+    let english = TIMES[0].1.split(" ")
+    let words = text.split(" ")
+    words.all(|w| { let x = if w.ends_with(",") { w[0..w.len() - 1].clone() } else { w.clone() }; x.len() > 0 && (x.byte(0) >= '0' && x.byte(0) <= '9' || english.contains(x)) })
+}
+
+/// What stands in the holes of a form when `text` is one of that kind.
+pub fn parts_of(form: str, text: str) -> Option<Vec<str>> {
+    // Most do not even begin or end alike.
+    if form.byte(0) != '{' && form.byte(0) != text.byte(0) { return .None }
+    if form.byte(form.len() - 1) != '}' && form.byte(form.len() - 1) != text.byte(text.len() - 1) { return .None }
+    let between = form.split("{}")
+    let n = between.len()
+    if !text.starts_with(between[0]) || !text.ends_with(between[n - 1]) { return .None }
+    let out: Vec<str> = Vec.new()
+    let at = between[0].len()
+    let end = if text.len() >= between[n - 1].len() { text.len() - between[n - 1].len() } else { return .None }
+    for i in 1..n {
+        let to = end
+        if i + 1 < n {
+            let from = at
+            // Something always stands in a hole.
+            let found: Option<u64> = .None
+            while from + between[i].len() <= end {
+                if from > at && text[from..text.len()].starts_with(between[i]) {
+                    found = .Some(from)
+                    break
+                }
+                from += 1
+                while from < end && text.byte(from) & 0xc0 == 0x80 { from += 1 }
+            }
+            to = found ?? return .None
+        }
+        if to <= at { return .None }
+        out.push(text[at..to].clone())
+        at = to + between[i].len()
+    }
+    .Some(out)
+}
+
+/// Sentences one after the other, without those that are empty.
+pub fn in_a_row(all: [str]) -> str { std.text.join([s.trim() for s in all if s.trim().len() > 0], " ") }
+
+/// Puts these into the holes of `form`, one after the other, or where it says `{2}`.
+fn put_into(form: str, parts: Vec<str>) -> str {
+    let out = ""
+    let (i, n): (u64, u64) = (0, 0)
+    while i < form.len() {
+        if form.byte(i) == '{' && i + 1 < form.len() && form.byte(i + 1) == '}' {
+            if n < parts.len() { out.push(parts[n]) }
+            n += 1
+            i += 2
+            continue
+        }
+        if form.byte(i) == '{' && i + 2 < form.len() && form.byte(i + 2) == '}' && form.byte(i + 1) >= '1' && form.byte(i + 1) <= '9' {
+            let at = (form.byte(i + 1) - '1').to_u64()
+            if at < parts.len() { out.push(parts[at]) }
+            i += 3
+            continue
+        }
+        let to = i + 1
+        while to < form.len() && form.byte(to) != '{' { to += 1 }
+        out.push(form[i..to])
+        i = to
+    }
+    out
+}
+
+/// Days and months: those of a week and of a year, short and then long, and those around today.
+const TIMES: [(Language, str); 6] = [
+    (.English, "Mon Tue Wed Thu Fri Sat Sun Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February March April May June July August September October November December yesterday tomorrow now today Yesterday Today")
+    (.Italian, "lun mar mer gio ven sab dom gen feb mar apr mag giu lug ago set ott nov dic lunedì martedì mercoledì giovedì venerdì sabato domenica gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre ieri domani adesso oggi Ieri Oggi")
+    (.German, "Mo Di Mi Do Fr Sa So Jan Feb März Apr Mai Juni Juli Aug Sept Okt Nov Dez Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag Januar Februar März April Mai Juni Juli August September Oktober November Dezember gestern morgen jetzt heute Gestern Heute")
+    (.Spanish, "lun mar mié jue vie sáb dom ene feb mar abr may jun jul ago sept oct nov dic lunes martes miércoles jueves viernes sábado domingo enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre ayer mañana ahora hoy Ayer Hoy")
+    (.French, "lun. mar. mer. jeu. ven. sam. dim. janv. févr. mars avr. mai juin juill. août sept. oct. nov. déc. lundi mardi mercredi jeudi vendredi samedi dimanche janvier février mars avril mai juin juillet août septembre octobre novembre décembre hier demain maintenant aujourd’hui Hier Aujourd’hui")
+    (.Portuguese, "seg ter qua qui sex sáb dom jan fev mar abr mai jun jul ago set out nov dez segunda terça quarta quinta sexta sábado domingo janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro ontem amanhã agora hoje Ontem Hoje")
+]
+
+priv fn is_month(w: str) -> bool { w is "January" | "February" | "March" | "April" | "May" | "June" | "July" | "August" | "September" | "October" | "November" | "December" }
+
+/// A day or a month as it is said in this language: `19 Dec`, `tomorrow 02:00`, `Mon`, or `March 2026`.
+pub fn Language.say_time(l: Language, text: str) -> str {
+    if l is .English || text.len() == 0 { return text.clone() }
+    if l is .Marked { return "‹$text›" }
+    let words = text.split(" ")
+    let english = TIMES[0].1.split(" ")
+    let own: Vec<str> = Vec.new()
+    for (x, all) in TIMES { if x == l { own = all.split(" ") } }
+    let out: Vec<str> = Vec.new()
+    for i in 0..words.len() {
+        // `Tuesday, 15 December`
+        let comma = words[i].ends_with(",")
+        let w = if comma { words[i][0..words[i].len() - 1].clone() } else { words[i].clone() }
+        let number = i > 0 && (try words[i - 1].parse_u64()).ok().is_some()
+        // The month of May is as short as it is long. Behind a number the short one is meant.
+        let at: Option<u64> = if w == "May" { .Some(if number { 11 } else { 30 }) } else { english.find_index(|e| e == w) }
+        let said = "${if at is .Some(n) { own[n].clone() } else { w }}${if comma { "," } else { "" }}"
+        // In German a day has a dot.
+        if number && at.is_some() && l is .German && out.len() > 0 { out[out.len() - 1] = "${out[out.len() - 1]}." }
+        // `24 de diciembre`, and `marzo de 2026`
+        let year = words[i].len() == 4 && i > 0 && is_month(words[i - 1]) && (try words[i].parse_u64()).ok().is_some()
+        if l is .Spanish | .Portuguese && (number && is_month(w) || year) { out.push("de") }
+        out.push(said)
+    }
+    std.text.join(out, " ")
+}
+
+/// `Hermes, Forge and Scribe` with the word for `and`.
+pub fn Language.say_names(l: Language, text: str) -> str {
+    if text.ends_with(" of them") { return l.say(text) }
+    let and = match l { .English => return text.clone(), .Marked => return "‹$text›", .Italian => " e ", .German => " und ", .Spanish => " y ", .French => " et ", .Portuguese => " e " }
+    text.replace(" and ", and)
+}

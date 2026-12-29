@@ -1,6 +1,6 @@
 /// What the quiet first page tells, in the order in which it matters: who needs somebody, what came in and what it says, what is
-/// being worked on, what comes next, and what could be gone on with. It is about all agents and groups together. Decided here,
-/// drawn in app/brief_view.blood.
+/// being worked on, what comes next, and what could be gone on with. It is about all agents and groups together or, while a project
+/// is looked at, only about that. Decided here, drawn in app/brief_view.blood.
 namespace hermes
 
 /// What is seen of a chat that is being worked on while it is not open: the step that is being taken, what that is about, and the
@@ -130,8 +130,12 @@ pub struct Brief {
     pub asks: Vec<Petition> = Vec.new()
     pub news: Vec<Note> = Vec.new()
     pub work: Vec<Note> = Vec.new()
+    /// Chats nobody works on, but in which a command goes on in the background.
+    pub still: Vec<Note> = Vec.new()
     pub next: Vec<Coming> = Vec.new()
     pub again: Vec<Note> = Vec.new()
+    /// The project all of this is about, if it is about one.
+    pub project: Option<Project> = .None
 }
 
 /// How far ahead it looks, and how much there is at most to go on with.
@@ -140,15 +144,17 @@ const MOST_AGAIN: u64 = 12
 const MOST_NEXT: u64 = 6
 
 pub fn Book.brief(b: Book) -> Brief {
-    let out = Brief {}
-    let (asked, news, work, again): (Vec<At>, Vec<At>, Vec<At>, Vec<At>) = (Vec.new(), Vec.new(), Vec.new(), Vec.new())
+    let out = Brief { project: if b.lens is .Some(id) { b.project(id) } else { .None } }
+    let (asked, news, work, still, again): (Vec<At>, Vec<At>, Vec<At>, Vec<At>, Vec<At>) = (Vec.new(), Vec.new(), Vec.new(), Vec.new(), Vec.new())
     for s in 0..b.shelves.len() { for i in 0..b.shelves[s].chats.len() {
         let c = b.shelves[s].chats[i]
         let at = At { shelf: s, chat: i }
+        // What was put away is of no interest, and neither is anything else while one project is looked at.
+        if c.archived || b.lens.is_some() && !b.is_about_lens(at) { continue }
         match c.doing {
             .Waiting { .. } => asked.push(at)
             .Working { .. } => work.push(at)
-            .Idle => if b.shelves[s].news.contains(c.id) { news.push(at) } else if !c.is_scheduled() && (again.len() < MOST_AGAIN || c.at > b.chat(again[again.len() - 1]).at) {
+            .Idle => if b.shelves[s].news.contains(c.id) { news.push(at) } else if b.is_at_work(at) { work.push(at) } else if b.shelves[s].busy_with(c.id).processes > 0 { still.push(at) } else if !c.is_scheduled() && (again.len() < MOST_AGAIN || c.at > b.chat(again[again.len() - 1]).at) {
                 // Only the newest are of interest, and there may be thousands of others.
                 again.push(at)
                 b.newest_first(mut again)
@@ -157,16 +163,19 @@ pub fn Book.brief(b: Book) -> Brief {
         }
     } }
     // Whoever has waited longest comes first; of everything else what is newest.
-    let since: fn(Chat) -> i64 = { c => match c.doing { .Waiting { since } | .Working { since } => since, .Idle => 0 } }
+    let since: fn(Chat) -> i64 = { c => match c.doing { .Waiting { since } | .Working { since } => since, .Idle => c.at } }
     asked.sort_by { (x: At, y: At) -> Ordering => since(b.chat(x)).cmp(since(b.chat(y))) }
     work.sort_by { (x: At, y: At) -> Ordering => since(b.chat(y)).cmp(since(b.chat(x))) }
     b.newest_first(mut news)
+    b.newest_first(mut still)
     out.asks = [b.petition(at) for at in asked]
     out.news = [b.told_of(at, true) for at in news]
     out.work = [b.told_of(at, false) for at in work]
+    out.still = [b.told_of(at, false) for at in still]
     out.again = [b.told_of(at, true) for at in again]
     for s in 0..b.agents() { for j in b.shelves[s].jobs {
         if j.at == 0 || j.local - b.now > AHEAD || j.local < b.now - 60 { continue }
+        if out.project is .Some(p) && !p.folders.any(|f| j.folder.len() > 0 && is_within(j.folder, f)) { continue }
         out.next.push(Coming { shelf: s, id: j.id.clone(), name: j.name.clone(), when: day_of(j.local, b.now, true), trouble: j.trouble.clone() })
     } }
     let due: fn(Book, Coming) -> i64 = { b, x => if b.shelves[x.shelf].jobs.find_index(|j| j.id == x.id) is .Some(i) { b.shelves[x.shelf].jobs[i].local } else { 0 } }
@@ -201,7 +210,7 @@ priv fn Book.told_of(b: Book, at: At, said: bool) -> Note {
     // In a group it is somebody in particular who is at it.
     for x in c.seats { if x.stance is .Working | .Asking && x.here {
         shelf = b.shelf(x.agent)
-        doing = "${short_name(x.title)} ${if x.tool.len() > 0 { "uses ${x.tool.lower()}" } else { "is speaking" }}"
+        doing = "${short_name(x.title)} ${if x.tool.len() > 0 { "uses ${b.language.say_tool(x.tool)}" } else { "is speaking" }}"
     } }
     let (step, about) = ("", "")
     if !said && b.shelves[at.shelf].glimpses.find_index(|g| g.chat == c.id) is .Some(i) {
@@ -210,7 +219,13 @@ priv fn Book.told_of(b: Book, at: At, said: bool) -> Note {
         step = g.step.clone()
         about = g.about.clone()
     }
-    let time = match c.doing { .Working { since } | .Waiting { since } => if since > 0 { ticking(b.real_now(c) - since) } else { "" }, .Idle => day_of(c.local, b.now, false) }
+    // Who is out for it, and what goes on by itself.
+    let busy = b.shelves[at.shelf].busy_with(c.id)
+    if step.len() == 0 && busy.helpers > 0 {
+        step = "${helpers_counted(busy.helpers)} out"
+        about = std.text.join([first_line(g, 90) for g in busy.goals if g.len() > 0], ", ")
+    } else if step.len() == 0 && busy.processes > 0 { step = "${commands_counted(busy.processes)} running" }
+    let time = match c.doing { .Working { since } | .Waiting { since } => if since > 0 { ticking(b.real_now(c) - since) } else { "" }, .Idle => if !said && busy.helpers > 0 && busy.since > 0 { ticking(b.real_now(c) - busy.since) } else { day_of(c.local, b.now, false) } }
     Note { who: b.who(at), shelf, title: c.title.clone(), text: if said { bare(c.reply) } else { doing }, step, about, time, is_group }
 }
 
@@ -253,8 +268,17 @@ priv fn Book.sum_up(b: Book, mut x: Brief) {
         x.head = answers
         if workers.len() > 0 { rest.push(they_are(workers, "is at work", "are at work")) }
     } else if workers.len() > 0 { x.head = they_are(workers, "is at work", "are at work") } else { x.head = "Nobody needs you" }
-    let gone = [short_name(b.shelves[i].agent.title) for i in 0..agents if b.shelves[i].is_away() || !b.shelves[i].read && b.shelves[i].reach is .Down { .. }]
+    let gone = [short_name(b.shelves[i].agent.title) for i in 0..agents if (b.shelves[i].is_away() || !b.shelves[i].read && b.shelves[i].reach is .Down { .. }) && !(x.project is .Some(p) && !p.agents.contains(b.shelves[i].agent.name))]
     if gone.len() > 0 { rest.push(they_are(gone, "is not connected", "are not connected")) }
+    if x.project is .Some(p) {
+        // Its name is what is said first, and then how things are in it.
+        let first: Vec<str> = if askers.len() + x.news.len() + workers.len() > 0 { [x.head.clone()] } else { Vec.new() }
+        for r in rest { first.push(r.clone()) }
+        if first.len() == 0 { first.push(if x.again.len() > 0 { "nothing since ${x.again[0].time}" } else { "nothing was said in it yet" }) }
+        x.head = p.name
+        x.line = std.text.join(first, ", and ")
+        return
+    }
     if rest.len() == 0 && askers.len() + x.news.len() > 0 { rest.push("all else is quiet") }
     if rest.len() == 0 {
         if x.next.len() > 0 { rest.push("next is ${x.next[0].name}, ${x.next[0].when}") } else if x.again.len() > 0 { rest.push("nothing since ${x.again[0].time}") } else { rest.push("nothing was asked of them yet") }

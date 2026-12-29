@@ -190,7 +190,7 @@ fn State.aloud(mut s: State, key: str, text: str) {
     let same = s.is_read(key)
     let _ = s.hush()
     if same { return }
-    let words = hermes.aloud(text)
+    let words = hermes.aloud(text, s.language)
     let agent = s.partner()
     let home = s.home_of(agent)
     if words.len() == 0 || home.len() == 0 { return s.say_shortly("There is nothing to read in it") }
@@ -311,7 +311,7 @@ fn State.go_on_talking(mut s: State) {
     // Whoever goes to another chat does not talk in this one anymore.
     let (chat, running, begun, failed, all, asks, question): (str, bool, bool, bool, str, Vec<str>, str) = if s.desk.thread is .Some(t) && t.agent == agent && (chat_.len() == 0 || t.chat == chat_) {
         let asks = [q.id.clone() for q in t.questions if !told.contains(q.id)]
-        (t.chat.clone(), t.running, is_at_it(t), has_failed(t), last_answer(t), asks, if t.questions.len() == 0 { "" } else if t.questions[0].approval { "I need your leave for something. Have a look." } else if t.questions[0].secret.is_some() { "I need something from you that is not to be said aloud. Have a look." } else { t.questions[0].text.clone() })
+        (t.chat.clone(), t.running, is_at_it(t), has_failed(t), last_answer(t), asks, if t.questions.len() == 0 { "" } else if t.questions[0].approval { s.language.say("I need your leave for something. Have a look.") } else if t.questions[0].secret.is_some() { s.language.say("I need something from you that is not to be said aloud. Have a look.") } else { t.questions[0].text.clone() })
     } else {
         let _ = s.hush()
         return
@@ -323,7 +323,7 @@ fn State.go_on_talking(mut s: State) {
     if !running && !failed && all.len() == 0 && s.voice.talk is .Some(k) && !k.begun && s.desk.time - k.asked < UNTIL_IT_BEGINS { return }
     let new = what_is_left(all, fed)
     let whole = if running { hermes.whole_sentences(new).0 } else { new }
-    let said = hermes.aloud(whole)
+    let said = hermes.aloud(whole, s.language)
     // It cannot go on before somebody has looked at it.
     let extra = if asks.len() > 0 { question } else { "" }
     if said.len() > 0 || extra.len() > 0 {
