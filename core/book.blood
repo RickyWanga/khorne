@@ -56,6 +56,9 @@ pub struct Shelf {
     /// The folder it works in by itself, and others Hermes has found with something in them.
     pub own_folder: str = ""
     pub repos: Vec<str> = Vec.new()
+    /// Which of its chats were branched off which, and those for which that was looked up; see kin.blood.
+    pub kin: Vec<Kin> = Vec.new()
+    traced: Vec<str> = Vec.new()
 }
 
 /// Who is at something for one of its chats.
@@ -123,7 +126,7 @@ pub enum Line {
     /// The chat with an agent that is always there, or the way to begin it.
     Standing { shelf: u64, at: Option<At>, note: str }
     Head { kind: Heading, text: str, count: u64, open: bool }
-    Row { at: At, note: str, shape: Shape }
+    Row { at: At, note: str, shape: Shape, stem: Stem = Stem {} }
 }
 
 /// The chat a line is about; none for a heading.
@@ -138,6 +141,10 @@ pub struct Book {
     pub pins: bool = true
     /// Whether those that were put away are listed.
     pub away: bool = false
+    /// Chats that were branched off another one stand below it. Without that each is listed for itself.
+    pub nests: bool = true
+    /// The chats below which nothing is listed of what was branched off them.
+    pub folded: Vec<Who> = Vec.new()
     /// The project whose chats are listed, and no others.
     pub lens: Option<str> = .None
     /// The time on the wall, in seconds since 1970.
@@ -291,41 +298,48 @@ pub fn Book.lines(b: Book) -> Vec<Line> {
         if at is .Some(x) { all.retain(|y| y != x || b.shape(y) is .Card) }
         if !(at is .Some(x) && b.shape(x) is .Card) { out.push(.Standing { shelf, at, note: if at is .Some(x) { b.note(x, .Dated) } else { "" } }) }
     }
+    let t = b.tree(all, .None)
     // Whoever waits longest comes first. A new question then does not push away the one somebody is about to answer.
-    let waiting = [(b.shelves[at.shelf].turn_of(b.chat(at).id), at) for at in all if b.chat(at).doing is .Waiting { .. }]
-    waiting.sort_by { (x: (u64, At), y: (u64, At)) -> Ordering => x.0.cmp(y.0) }
-    b.group(mut out, .Waiting, "Needs you", [w.1 for w in waiting], true) { _ => true }
-    b.group(mut out, .Working, "Working", all, true) { at => b.is_at_work(at) && !b.chat(at).pinned }
-    b.group(mut out, .Pinned, "Pinned", all, b.pins) { at => b.chat(at).pinned && !(b.chat(at).doing is .Waiting { .. }) }
+    let waiting = [(b.shelves[t.all[top.0].shelf].turn_of(b.chat(t.all[top.0]).id), top.0) for top in t.tops if t.home[top.0] is .Waiting]
+    waiting.sort_by { (x: (u64, u64), y: (u64, u64)) -> Ordering => x.0.cmp(y.0) }
+    b.group(mut out, .Waiting, "Needs you", t, [w.1 for w in waiting], true)
+    b.group(mut out, .Working, "Working", t, t.under_heading(.Working), true)
+    b.group(mut out, .Pinned, "Pinned", t, t.under_heading(.Pinned), b.pins)
     let last = ""
-    for at in all {
-        let c = b.chat(at)
-        if c.pinned || c.is_scheduled() || !(c.doing is .Idle) || b.is_at_work(at) { continue }
-        let title = day_group(c.local, b.now)
+    for (top, newest) in t.tops {
+        if !(t.home[top] is .Dated) { continue }
+        // They are together where the newest of them is.
+        let title = day_group(b.chat(t.all[newest]).local, b.now)
         if title != last {
             out.push(.Head { kind: .Dated, text: title.clone(), count: 0, open: true })
-            last = title
+            last = title.clone()
         }
-        out.push(.Row { at, note: b.note(at, .Dated), shape: b.shape(at) })
+        b.unfold(mut out, t, top, .Dated, title, Stem {})
     }
-    b.group(mut out, .Scheduled, "Scheduled runs", all, b.scheduled) { at => b.chat(at).is_scheduled() && !b.chat(at).pinned && b.chat(at).doing is .Idle && !b.is_at_work(at) }
-    b.group(mut out, .Away, "Put away", put_away, b.away) { _ => true }
+    b.group(mut out, .Scheduled, "Scheduled runs", t, t.under_heading(.Scheduled), b.scheduled)
+    let away = b.tree(put_away, .Some(.Away))
+    b.group(mut out, .Away, "Put away", away, away.under_heading(.Away), b.away)
     out
 }
 
-/// The chats of `all` that `belongs` says yes to, under one heading; nothing when there are none.
-priv fn Book.group(b: Book, mut out: Vec<Line>, kind: Heading, text: str, all: Vec<At>, open: bool, belongs: At -> bool) {
-    let rows = [at for at in all if belongs(at)]
-    if rows.len() == 0 { return }
-    out.push(.Head { kind, text: text.clone(), count: rows.len(), open })
-    if open { for at in rows { out.push(.Row { at, note: b.note(at, kind), shape: b.shape(at) }) } }
+/// Those that are listed under a heading and below no other chat.
+priv fn Descent.under_heading(t: Descent, kind: Heading) -> Vec<u64> { [top.0 for top in t.tops if t.home[top.0] == kind] }
+
+/// The chats `tops` and what comes from them, under one heading; nothing when there are none.
+priv fn Book.group(b: Book, mut out: Vec<Line>, kind: Heading, text: str, t: Descent, tops: Vec<u64>, open: bool) {
+    if tops.len() == 0 { return }
+    let count = tops.len()
+    for i in tops { count += t.under[i] }
+    out.push(.Head { kind, text: text.clone(), count, open })
+    if open { for i in tops { b.unfold(mut out, t, i, kind, "", Stem {}) } }
 }
 
 priv fn Book.found(b: Book, all: Vec<At>) -> Vec<Line> {
     let words = folded(b.query).split(" ")
     let rows = [at for at in all if matches(b.chat(at).title, words)]
     let out: Vec<Line> = [.Head { kind: .Found, text: if rows.len() == 0 { "Nothing found" } else { "Found" }, count: rows.len(), open: true }]
-    for at in rows { out.push(.Row { at, note: b.note(at, .Found), shape: if at.shelf < b.agents() { .Plain } else { .Party } }) }
+    let t = b.tree(rows, .Some(.Found))
+    for top in t.tops { b.unfold(mut out, t, top.0, .Found, "", Stem {}) }
     out
 }
 
@@ -343,7 +357,7 @@ priv fn matches(title: str, words: Vec<str>) -> bool {
     !words.any(|w| w.len() > 0 && !t.contains(w))
 }
 
-priv fn Book.shape(b: Book, at: At) -> Shape {
+fn Book.shape(b: Book, at: At) -> Shape {
     let c = b.chat(at)
     if at.shelf >= b.agents() && !(c.doing is .Waiting { .. } && b.shelves[at.shelf].want(c.id).is_some()) { return .Party }
     match c.doing {
@@ -354,7 +368,7 @@ priv fn Book.shape(b: Book, at: At) -> Shape {
 }
 
 /// What a row says besides its title: only what its heading leaves open.
-priv fn Book.note(b: Book, at: At, under: Heading) -> str {
+fn Book.note(b: Book, at: At, under: Heading) -> str {
     let c = b.chat(at)
     match c.doing {
         .Working { since } | .Waiting { since } => if since > 0 { return lasting(b.real_now(c) - since) } else { return "" }

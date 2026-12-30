@@ -18,6 +18,7 @@ in four more languages.
 - What you could say next stands pale in the empty message, and `Tab` takes it. When an agent lets you choose, you can choose several.
 - A click on the steps beside a chat no longer ends khorne. It did when Hermes had left out part of a long change. Nor do some formulas and odd bytes in an answer.
 - `Ctrl F` finds words in the open chat. For the list of chats it is `Ctrl Shift F` now.
+- A chat that was branched off another one stands below it in the list, with a line to it. Those below a chat can be folded away, and who wants no tree turns it off in the settings.
 - Each agent has a chat that never ends, the first in its list. The other agents can write to it there.
 - Chats can be marked as new, those nobody goes on with are put away by themselves, and the models you like best come first. The others stand below whoever offers them, with what is left of your plan there.
 - Models on this computer: khorne says which ones fit, fetches them and runs them. They cost nothing, and nobody else hears what you say.

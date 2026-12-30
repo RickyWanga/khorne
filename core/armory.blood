@@ -953,7 +953,7 @@ priv fn all_of<T>(c: std.json.Cursor, key: str, take: std.json.Cursor -> T fails
     out
 }
 
-priv fn strings_of(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } { all_of<str>(c, key) { x => x.as_str()? }? }
+fn strings_of(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } { all_of<str>(c, key) { x => x.as_str()? }? }
 
 /// The part `key` of `c`; an empty one when there is none.
 /// Whether it is said of it: `true`, or a number that is not 0, as a database says it.

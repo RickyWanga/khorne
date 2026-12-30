@@ -121,7 +121,7 @@ fn State.try_telling(mut s: State) {
 // The page
 
 /// Something that can be on or off, with what it means.
-priv fn wish_line(mut v: ui.View<Msg>, key: str, name: str, about: str, on: bool, move m: Msg, k: Ink) {
+fn wish_line(mut v: ui.View<Msg>, key: str, name: str, about: str, on: bool, move m: Msg, k: Ink) {
     v.row(key, ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 11.0, 0.0, 11.0) }) { mut v =>
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
             v.text_box("name", k.say(name), .Fill, .Hug, v.style(words(PLAINLY, MEDIUM, if on { k.bright } else { k.muted })))

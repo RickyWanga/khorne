@@ -30,6 +30,10 @@ do.
 What all of them keep:
 
 - The list is flat with plain headings, as in the first Hermes Desktop. Agents are never nested in it.
+  Only chats that were branched off each other are: they stand below the one they come from, moved in a little and with a thin
+  line to it, all of them where the newest is. A fork that works, asks or is pinned stands with such chats and has the sign of a
+  branch. What is folded away is counted beside the title, in red when something in there is new.
+  Whoever wants the list as flat as it was turns the tree off, on the page that says how khorne looks.
 - A button that decides something never moves while the pointer is on its way to it.
 - There is one place for settings, where the list of chats is otherwise: those of an agent, those of all agents, and those of
   khorne, with one field to find any of them.

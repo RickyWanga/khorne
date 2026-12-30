@@ -1,0 +1,189 @@
+/// Chats that were branched off each other: how that is found out, and how the list shows it.
+namespace hermes
+
+/// Saturday, 26 December 2026, 19:00.
+const TREE_NOW: i64 = 20813 * DAY + 19 * 3600
+
+priv fn leaf(id: str, days: i64) -> Chat { Chat { id: id.clone(), title: id.upper(), source: "desktop", at: TREE_NOW - days * DAY, local: TREE_NOW - days * DAY, count: 2 } }
+
+priv fn leaves(ids: Vec<str>) -> Vec<Chat> { [leaf(x, 0) for x in ids] }
+
+priv fn off(id: str, from: str) -> Kin { Kin { names: [id.clone()], from: [from.clone()] } }
+
+priv fn wood(chats: Vec<Chat>, kin: Vec<Kin>) -> Book {
+    let b = Book { now: TREE_NOW }
+    let _ = b.meet([Agent { name: "a", title: "A", home: "/h" }])
+    b.spot = .One { shelf: 0 }
+    b.shelves[0].chats = chats.clone()
+    b.shelves[0].kin = kin.clone()
+    b
+}
+
+/// The list in one line: each chat with a `.` for every one above it that it comes from, `~` when that is not above it, and what is folded.
+priv fn pruned(b: Book) -> str {
+    let out: Vec<str> = Vec.new()
+    for l in b.lines() {
+        match l {
+            .Standing { .. } => {}
+            .Head { text, .. } => out.push("$text:")
+            .Row { at, stem, .. } => out.push("${"....."[0..stem.deep]}${if stem.astray { "~" } else { "" }}${b.chat(at).id}${if stem.folded { "+${stem.under}" } else { "" }}")
+        }
+    }
+    std.text.join(out, " ")
+}
+
+test "what was branched off a chat stands below it, and all of them where the newest is" {
+    let b = wood([leaf("x", 0), leaf("root", 20), leaf("b", 0), leaf("c", 2), leaf("d", 1), leaf("y", 1)], [off("b", "root"), off("c", "root"), off("d", "c")])
+    assert pruned(b) == "Today: x root .b .c ..d Yesterday: y"
+    let rows = [stem for l in b.lines() if l is .Row { stem, .. }]
+    // The line of `b` goes on to `c`, and that is the last one.
+    assert rows[1].under == 3 && !rows[2].last && rows[3].last && rows[3].under == 1 && rows[4].last && rows[4].passing == 0
+    // Whoever comes from an earlier day says which.
+    let notes = [note.clone() for l in b.lines() if l is .Row { note, .. }]
+    assert notes[1] == "6 Dec" && notes[2] == "19:00" && notes[3] == "Thu"
+}
+
+test "the line of one further up goes on beside those that are deeper" {
+    let b = wood([leaf("root", 3), leaf("a", 0), leaf("a1", 0), leaf("a2", 0), leaf("b", 1)], [off("a", "root"), off("a1", "a"), off("a2", "a"), off("b", "root")])
+    assert pruned(b) == "Today: root .a ..a1 ..a2 .b"
+    let rows = [stem for l in b.lines() if l is .Row { stem, .. }]
+    assert rows[2].passing == 1 && rows[3].passing == 1 && rows[4].passing == 0
+}
+
+test "one that is at something, asks or is pinned stands with such chats and says that it was branched off" {
+    let b = wood([leaf("root", 0), leaf("b", 0), leaf("c", 0), leaf("d", 0), leaf("e", 0)], [off("b", "root"), off("c", "root"), off("d", "root"), off("e", "b")])
+    b.shelves[0].chats[1].doing = .Working { since: TREE_NOW }
+    b.shelves[0].chats[2].pinned = true
+    b.shelves[0].chats[3].doing = .Waiting { since: TREE_NOW }
+    // What rests goes along with what it comes from.
+    assert pruned(b) == "Needs you: ~d Working: ~b .e Pinned: ~c Today: root"
+    b.shelves[0].chats[0].pinned = true
+    assert pruned(b) == "Needs you: ~d Working: ~b .e Pinned: root .c"
+    // They are not hidden with it.
+    b.shelves[0].kin.push(off("f", "root"))
+    b.shelves[0].chats.push(leaf("f", 0))
+    assert pruned(b).ends_with("Pinned: root .c .f")
+    b.pins = false
+    assert pruned(b).ends_with("Pinned: Today: ~f")
+}
+
+test "whoever waits longest comes first, also when one was branched off the other" {
+    let b = wood([leaf("root", 0), leaf("b", 0), leaf("x", 0)], [off("b", "root")])
+    for i in 0..3u64 { b.shelves[0].chats[i].doing = .Waiting { since: 1 } }
+    for id in ["b", "x", "root"] { b.shelves[0].asks(id, Question { id: id.clone(), generation: 0, approval: true, text: "?" }) }
+    assert pruned(b) == "Needs you: ~b x root"
+}
+
+test "branches of a chat that is gone or put away come from the nearest one that is there" {
+    let b = wood([leaf("root", 0), leaf("b", 0), leaf("c", 0)], [off("b", "root"), off("c", "b"), off("x", "gone")])
+    b.shelves[0].chats[1].archived = true
+    b.away = true
+    assert pruned(b) == "Today: root .c Put away: ~b"
+    b.shelves[0].chats.push(leaf("x", 0))
+    assert pruned(b) == "Today: root .c ~x Put away: ~b"
+}
+
+test "nobody comes from themselves" {
+    let b = wood([leaf("a", 0), leaf("b", 0), leaf("c", 0)], [off("a", "b"), off("b", "a"), off("c", "c")])
+    let all = pruned(b)
+    for id in ["a", "b", "c"] { assert all.contains(id) }
+    assert b.lines().count(|l| l is .Row { .. }) == 3
+    b.bring_out(At { shelf: 0, chat: 0 })
+    assert !b.comes_from(At { shelf: 0, chat: 2 }, At { shelf: 0, chat: 0 })
+}
+
+test "branches are folded away, and come back when one of them is opened or looked for" {
+    let b = wood([leaf("root", 0), leaf("b", 0), leaf("c", 0), leaf("x", 0)], [off("b", "root"), off("c", "b")])
+    b.fold(Who { agent: "a", chat: "root" })
+    assert pruned(b) == "Today: root+2 x"
+    b.query = "c"
+    assert pruned(b) == "Found: ~c"
+    b.shelves[0].chats[1].title = "C as well"
+    // Nothing can be folded there.
+    assert pruned(b) == "Found: ~b .c" && !b.lines().any(|l| l is .Row { stem, .. } && stem.under > 0)
+    b.query = ""
+    assert b.comes_from(At { shelf: 0, chat: 2 }, At { shelf: 0, chat: 0 }) && b.origin(At { shelf: 0, chat: 0 }).is_none()
+    b.bring_out(At { shelf: 0, chat: 2 })
+    assert pruned(b) == "Today: root .b ..c x" && b.folded.len() == 0
+    b.fold(Who { agent: "a", chat: "b" })
+    b.fold(Who { agent: "a", chat: "b" })
+    assert b.folded.len() == 0
+}
+
+test "a new branch is below its chat at once, and what was looked up does not take that away" {
+    let d = Desk { time: 1000 }
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), .Chats(leaves(["a", "b"]))] })
+    assert std.mem.replace(mut d.untraced, false)
+    // Those that are known are not looked up again.
+    d.hear(Heard { agent: "default", events: [.Chats(leaves(["a", "b"]))] })
+    assert !d.untraced
+    d.hear(Heard { agent: "default", events: [.Branched { chat: "a", to: "n" }, .Chats(leaves(["n", "a", "b"]))] })
+    assert d.untraced && d.book.origin(d.book.find("default", "n") ?? At { shelf: 0, chat: 0 }) == d.book.find("default", "a")
+    // It is opened, and is in sight although its first one was folded.
+    assert d.thread is .Some(t) && t.chat == "n"
+    d.book.hear_kin([("default", Kin { names: ["b"], from: ["old", "a"] })])
+    assert d.book.shelves[0].kin.len() == 2
+    d.book.hear_kin([("default", Kin { names: ["n", "n2"], from: ["a"] }), ("other", off("x", "y"))])
+    assert d.book.shelves[0].kin == [Kin { names: ["n", "n2"], from: ["a"] }, Kin { names: ["b"], from: ["old", "a"] }]
+}
+
+test "a chat that Hermes calls something else keeps its place, and stays folded" {
+    let b = wood([leaf("root", 0), leaf("b", 0)], [off("b", "root")])
+    b.fold(Who { agent: "a", chat: "root" })
+    b.shelves[0].chats[0].id = "root-2"
+    b.call_kin(0, "root", "root-2")
+    assert pruned(b) == "Today: root-2+1"
+}
+
+test "without the tree every chat stands under its own day, and nothing is folded" {
+    let b = wood([leaf("root", 20), leaf("b", 0), leaf("c", 1)], [off("b", "root"), off("c", "b")])
+    b.fold(Who { agent: "a", chat: "root" })
+    b.nests = false
+    assert pruned(b) == "Today: b Yesterday: c Earlier in December: root"
+    // What it was branched off is still known, and what was folded is once more.
+    assert b.origin(At { shelf: 0, chat: 1 }).is_some()
+    b.nests = true
+    assert pruned(b) == "Today: root+2"
+}
+
+const MADE_UP_KIN: str = r#"import sqlite3, sys
+db = sqlite3.connect(sys.argv[1] + "/state.db")
+db.execute("create table sessions(id text, parent_session_id text, source text, end_reason text, started_at real, chat_id text, model_config text)")
+for row in [
+    ("root", None, "desktop", "compression", 1, "root", "{}"),
+    ("root-2", "root", "desktop", None, 2, "root", "{}"),
+    # Branched off before and after it was summarized, and summarized itself.
+    ("early", "root", "local", "compression", 3, "early", '{"_branched_from": "root"}'),
+    ("early-2", "early", "local", None, 4, "early", '{"_branched_from": "root"}'),
+    ("late", "root-2", "local", None, 5, "late", '{"_branched_from": "root-2", "_fork_after_row_id": 7}'),
+    ("of-late", "late", "local", None, 6, None, '{"_branched_from": "late"}'),
+    # None of these is a branch.
+    ("helper", "root", "subagent", None, 7, "", '{"_delegate_from": "root"}'),
+    ("fresh", "root-2", "desktop", None, 8, "", '{"_reset_from": "root-2"}'),
+    ("odd", "late", "desktop", None, 9, "", 'no json "_branched_from"'),
+    ("orphan", None, "desktop", None, 10, "", '{"_branched_from": "gone"}'),
+    # From before there was a mark.
+    ("old", None, "cli", "branched", 11, None, None),
+    ("old-2", "old", "cli", None, 12, None, None),
+]:
+    db.execute("insert into sessions values(?, ?, ?, ?, ?, ?, ?)", row)
+db.commit()
+"#
+
+test "which chat was branched off which is found in the database, under every name they have" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let home = "$folder/khorne-kin-test-${std.sys.Clock.wall().ns}"
+        std.sys.Fs.create_dir_mode(home, 448)?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        assert ran("python3", ["-I", "-c", MADE_UP_KIN.clone(), home.clone()], 20).is_some()
+        let kin = kin_of(ran("python3", kin_args([("default", home.clone()), ("none", "/nowhere")]), 20) ?? "")
+        assert [k.0.clone() for k in kin] == ["default", "default", "default", "default"]
+        assert [k.1.clone() for k in kin] == [
+            Kin { names: ["early", "early-2"], from: ["root", "root-2"] }, Kin { names: ["late"], from: ["root", "root-2"] }
+            Kin { names: ["of-late"], from: ["late"] }, Kin { names: ["old-2"], from: ["old"] }
+        ]
+    }
+    assert kin_of("nonsense").len() == 0
+}

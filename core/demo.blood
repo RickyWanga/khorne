@@ -4,7 +4,7 @@ namespace hermes
 /// What time it is in the demo: Saturday, 26 December 2026, 19:20.
 const DEMO_NOW: i64 = 20813 * DAY + 19 * 3600 + 20 * 60
 
-priv fn made_up(id: u64, title: str, hours: i64) -> Chat {
+fn made_up(id: u64, title: str, hours: i64) -> Chat {
     let at = DEMO_NOW - hours * 3600
     Chat { id: "chat-$id", title: title.clone(), source: "desktop", model: "made-up-1", at, local: at }
 }
@@ -150,6 +150,17 @@ pub fn demo(scene: str) -> Desk {
         "forge" => {
             d.go(.One { shelf: 1 })
             d.begin()
+        }
+        "branches" | "branches/peek" | "branches/found" => {
+            d.demo_branches()
+            d.look(d.book.find("default", "chat-302") ?? At { shelf: 0, chat: 0 })
+            d.with { mut t => t.open(Opening { chat: "chat-302", items: [
+                .User { text: "Our landlord wants to raise the rent from March. Draft a polite reply that asks for the numbers behind it.", at: DEMO_NOW - 25200 }
+                .Agent { text: "Here is a draft. It thanks them, asks for the statement of costs, and names the notice period.", row: 2 }
+                .User { text: "The same, but friendlier. She has always been fair with us.", at: DEMO_NOW - 7200, row: 3 }
+                .Agent { text: "Dear Mrs Conti,\n\nthank you for your letter. We are happy here, and we would like to stay. Could you send us the costs of the last two years, so that we understand how the new rent comes about?\n\nWarm regards" }
+            ], attached: true, model: "made-up-1", folder: "/home/me/documents/flat" }, DEMO_NOW) }
+            if scene is "branches/found" { d.book.query = "the landlord" }
         }
         // Somebody who writes Arabic.
         "arabic" | "arabic/narrow" => {

@@ -27,7 +27,7 @@ LANGUAGES = {"it": "italian", "de": "german", "es": "spanish", "fr": "french", "
 # Where more than one form of a word goes with many, a translation has all of them, with a `|` in between; see `form_for` in core/language.blood.
 FORMS_OF = {"ru": 3, "ar": 4}
 # Tests, what is made up for pictures, and what speaks only to machines.
-SKIPPED = r"_tests|demo|told|film|picture|package|emoji|formula|figure|forms|language|trove|habits|in_(" + "|".join(LANGUAGES.values()) + r")\.|prose\.|sift|draft|usher|attend|^bus|keymap"
+SKIPPED = r"_tests|demo|told|film|picture|package|emoji|formula|figure|forms|language|trove|habits|in_(" + "|".join(LANGUAGES.values()) + r")\.|prose\.|sift|^kin\.|draft|usher|attend|^bus|keymap"
 # Sentences and words that nobody reads, or that are the same everywhere.
 NOT_FOR_PEOPLE = r"""^‹ |^::: \{|\bdir=(rtl|ltr)|^'Noto |^\*\{box-|^U\+0|^(daily at |every weekday|on a schedule)$|^(Ctrl|Alt|Shift)( (Shift|PgUp|PgDn|[^ \w]{1,3}|\w|1–9|\{\}))*$|^(Enter|Space|Tab|Esc|Insert|Del|Backspace|PgUp|PgDn)( PgDn)?$|^<|^@page|^You write pull|^Branch: |^\nNew files|^\nAlso changed|^\nAnd \{\} more files|^ and \{\} more$|^-z |^set -u\n|^git diff-files |^local fine = |^HEAD[:.]|^docx:|This was sent along:|^waiting on you: |^" --wait|^\[Desktop
 ^(Hanken|League|Fell|Mono|Claude Code|Codex|Cursor|OpenClaw|User|Assistant|Tool|DevOps|hey hermes|khorne --ask|Hello|Bot Chat|Русский|العربية|简体中文|繁體中文|日本語)$|^XDG_|^[A-Za-z]+=|^LOGO|^GIT_|^GH_|^NO_COLOR|^LC_ALL|^(Sec-|Host:|Upgrade|Connection:|Accept:|Transfer)|^Error: $|^GET |^\{\} \{\} HTTP|^content-length|^chunked

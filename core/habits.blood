@@ -36,6 +36,10 @@ pub struct Habits {
     /// Chats that stay new until they are opened, `agent/chat`; and the models that are liked best, `provider/model`.
     pub marked: Vec<str> = Vec.new()
     pub stars: Vec<str> = Vec.new()
+    /// Chats that were branched off another one stand below it in the list.
+    pub nests: bool = true
+    /// Chats below which nothing is listed of what was branched off them, `agent/chat`.
+    pub folded: Vec<str> = Vec.new()
     /// What it tells somebody who looks elsewhere: that an agent needs them, that one is done, and what one has done by itself; with what
     /// was said, and with a sound.
     pub tell_needs: bool = true

@@ -34,6 +34,10 @@ pub enum Msg {
     /// Likes a model best, or no longer.
     Star { fit: hermes.Fit }
     Group { kind: hermes.Heading }
+    /// Folds away what was branched off a chat, or brings it back.
+    Branches { who: hermes.Who }
+    /// Whether what was branched off a chat stands below it at all.
+    Nest { on: bool }
     Search { text: str }
     Seek
     Unseek
@@ -945,7 +949,7 @@ fn State.habits(s: State) -> hermes.Habits {
         look: s.look.manner().word(), light: if s.shines_along { "along" } else if s.bright { "light" } else { "dark" }, language: s.speaks.clone(), project: if s.desk.book.lens is .Some(id) { id.clone() } else { "" }, figures: ["${c.0}/${c.1}" for c in s.cast]
         ping: s.ping, ping_read: s.ping_read, pinged: s.pinged.clone(), install: if s.ping { s.install.clone() } else { "" }
         tell_needs: s.wishes.needs, tell_done: s.wishes.done, tell_alone: s.wishes.alone, tell_words: s.wishes.words, tell_sound: s.wishes.sound, awake: s.wishes.awake.clone(), tray: s.wishes.tray, ask_key: s.wishes.key, heeds: s.wishes.heeds, keys: s.keymap.rows(), letters: s.letters.clone(), code_letters: s.code_letters.clone()
-        marked: ["${w.agent}/${w.chat}" for w in s.desk.marked], stars: ["${x.0}/${x.1}" for x in s.desk.stars]
+        marked: ["${w.agent}/${w.chat}" for w in s.desk.marked], stars: ["${x.0}/${x.1}" for x in s.desk.stars], nests: s.desk.book.nests, folded: ["${w.agent}/${w.chat}" for w in s.desk.book.folded]
         ahead: s.ahead, loose: s.loose, unsent: if s.reopening { s.unsent() } else { Vec.new() }
     }
 }
@@ -1291,6 +1295,8 @@ priv fn State.take(mut s: State, move m: Msg) {
             s.find_again()
         }
         .Pin { who } => if s.desk.book.at(who) is .Some(at) { s.desk.pin(at) }
+        .Branches { who } => s.desk.book.fold(who)
+        .Nest { on } => s.desk.book.nests = on
         .Group { kind } => match kind {
             .Pinned => s.desk.book.pins = !s.desk.book.pins
             .Scheduled => s.desk.book.scheduled = !s.desk.book.scheduled
@@ -2265,10 +2271,11 @@ pub fn State.arrange(mut s: State) {
         s.desk.explore(host)
         if host < s.desk.book.agents() { for c in [hermes.Chore.Away, .Adopted, .Places] { s.quests.push(hermes.Quest { agent: agent.name.clone(), home: agent.home.clone(), chore: c.clone() }) } }
     }
+    if std.mem.replace(mut s.desk.untraced, false) { s.bench.errands.push(.Trace { homes: s.desk.homes() }) }
     let lines = s.desk.book.lines()
     // What the open chat asks is asked in it.
     let open = s.desk.current()
-    for i in 0..lines.len() { if lines[i] is .Row { at, note, shape: .Card } && open == .Some(at) { lines[i] = .Row { at, note: note.clone(), shape: if at.shelf < s.desk.book.agents() { .Busy } else { .Party } } } }
+    for i in 0..lines.len() { if lines[i] is .Row { at, note, shape: .Card, stem } && open == .Some(at) { lines[i] = .Row { at, note: note.clone(), stem, shape: if at.shelf < s.desk.book.agents() { .Busy } else { .Party } } } }
     if lines != s.lines {
         s.lines = lines
         s.line_up()

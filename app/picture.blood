@@ -311,6 +311,7 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
         s.on(.Place { at: 26, select: false })
         s.on(.Compose { text: "らいしゅうのげつようび", caret: 15 })
     }
+    if scene.starts_with("branches/peek") { s.peek = .Some(hermes.Who { agent: "default", chat: "chat-302" }) }
     if scene.starts_with("peek") { s.peek = .Some(hermes.Who { agent: "default", chat: "chat-3" }) }
     // Heights are known only once drawn, and then the rows move. What fades or walks in has to arrive.
     let only_words = path.ends_with(".txt")

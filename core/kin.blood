@@ -1,0 +1,270 @@
+/// Which chat was branched off which other one. Hermes does not say so where it lists them, but the database of each agent
+/// knows it. It is read here like for the search in what was said: with Python, which Hermes needs anyway, and only for reading.
+namespace hermes
+
+/// A chat that was branched off another one. Either may be known by several names, as a chat gets another one whenever it is
+/// summarized; Hermes lists it by one of them.
+@derive(std.Eq, std.Show)
+pub struct Kin { pub names: Vec<str>, pub from: Vec<str> }
+
+/// Takes `agent=folder` for each agent, and says which of its chats were branched off which, as JSON. What was only summarized, and
+/// what an agent has sent its helpers, has a chat before it as well, and is no branch.
+const KIN: str = r#"import json, sqlite3, sys, time, urllib.parse
+until = time.monotonic() + 3
+MARKS = ("_branched_from", "_delegate_from", "_reset_from")
+out = []
+
+def marks(config):
+    try:
+        c = json.loads(config or "{}")
+    except ValueError:
+        c = {}
+    return {m: c.get(m) for m in MARKS} if isinstance(c, dict) else {}
+
+def names(db, sid):
+    def goes_on(child, config, parent):
+        # The mark counts only when it names the chat right before it: whatever is summarized keeps that of the first.
+        return parent not in marks(config).values()
+    for _ in range(100):
+        row = db.execute("select s.parent_session_id, s.model_config from sessions s join sessions p on p.id = s.parent_session_id where s.id = ? and p.end_reason = 'compression'", (sid,)).fetchone()
+        if not row or not goes_on(sid, row[1], row[0]):
+            break
+        sid = row[0]
+    found, been = [], set()
+    for _ in range(200):
+        row = db.execute("select chat_id, end_reason from sessions where id = ?", (sid,)).fetchone()
+        if not row or sid in been:
+            break
+        been.add(sid)
+        for n in (sid, row[0]):
+            if n and n not in found:
+                found.append(n)
+        later = [c for c, config in db.execute("select id, model_config from sessions where parent_session_id = ? and source <> 'tool' order by started_at desc", (sid,)) if goes_on(c, config, sid)] if row[1] == "compression" else []
+        if not later:
+            break
+        sid = later[0]
+    return found
+
+for pair in sys.argv[1:]:
+    agent, _, home = pair.partition("=")
+    try:
+        db = sqlite3.connect("file:" + urllib.parse.quote(home) + "/state.db?mode=ro", uri=True, timeout=1)
+        db.set_progress_handler(lambda: time.monotonic() > until, 20000)
+        rows = db.execute("select s.id, s.parent_session_id, s.model_config, p.end_reason from sessions s join sessions p on p.id = s.parent_session_id where s.model_config like '%\"_branched_from\"%' or p.end_reason = 'branched'").fetchall()
+        for sid, parent, config, end in rows:
+            m = marks(config)
+            # Before there was a mark, only the end of the one before told of it.
+            if m.get("_branched_from") == parent or (end == "branched" and parent not in m.values()):
+                out.append({"agent": agent, "names": names(db, sid), "from": names(db, parent)})
+    except sqlite3.Error:
+        pass
+print(json.dumps(out))
+"#
+
+/// What `python3` is to be called with.
+fn kin_args(homes: Vec<(str, str)>) -> Vec<str> {
+    let args: Vec<str> = ["-I", "-c", KIN.clone()]
+    for (agent, home) in homes { args.push("$agent=$home") }
+    args
+}
+
+fn kin_of(said: str) -> Vec<(str, Kin)> {
+    let out: Vec<(str, Kin)> = Vec.new()
+    let _ = try {
+        let rows = std.json.Cursor.new(said)
+        while rows.next_elem()? is .Some(x) {
+            let k = Kin { names: strings_of(x, "names")?, from: strings_of(x, "from")? }
+            if k.names.len() > 0 && k.from.len() > 0 { out.push((x.str_or("agent", "")?, k)) }
+        }
+    } catch { std.json.Bad { .. } => () }
+    out
+}
+
+/// Takes in which chats of an agent were branched off which. What was seen to happen here stays, as the database may be a moment behind.
+pub fn Book.hear_kin(mut b: Book, all: Vec<(str, Kin)>) {
+    for s in mut b.shelves {
+        let new = [k.1.clone() for k in all if k.0 == s.agent.name]
+        for k in std.mem.take(mut s.kin) { if !new.any(|n| n.names.any(|x| k.names.contains(x))) { new.push(k.clone()) } }
+        s.kin = new
+    }
+}
+
+/// Hermes calls a chat something else from now on.
+fn Book.call_kin(mut b: Book, shelf: u64, chat: str, to: str) {
+    for k in mut b.shelves[shelf].kin {
+        if k.names.contains(chat) && !k.names.contains(to) { k.names.push(to.clone()) }
+        if k.from.contains(chat) && !k.from.contains(to) { k.from.push(to.clone()) }
+    }
+    let agent = b.shelves[shelf].agent.name.clone()
+    for w in mut b.folded { if w.agent == agent && w.chat == chat { w.chat = to.clone() } }
+}
+
+/// The chats an agent has that nobody has looked up yet; they are looked up only once. One in which nothing was said may still be
+/// missing in the database.
+fn Shelf.is_untraced(mut s: Shelf) -> bool {
+    if s.is_groups() { return false }
+    let new = [c.id.clone() for c in s.chats if c.count > 0 && !s.traced.contains(c.id)]
+    if new.len() == 0 { return false }
+    s.traced.append_cloned(new)
+    true
+}
+
+/// The chat a chat was branched off, if it is still there.
+pub fn Book.origin(b: Book, at: At) -> Option<At> {
+    let s = b.shelves[at.shelf]
+    let k = s.kin.find(|k| k.names.contains(b.chat(at).id)) ?? return .None
+    let i = s.chats.find_index(|c| k.from.contains(c.id)) ?? return .None
+    if i == at.chat { .None } else { .Some(At { shelf: at.shelf, chat: i }) }
+}
+
+// The list as a tree
+
+/// Where a line of the list stands among chats that were branched off each other.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Stem {
+    /// How far it is below the one they all come from.
+    pub deep: u64 = 0
+    /// Nothing that comes from the same chat stands below it.
+    pub last: bool = true
+    /// Beside it the lines of those further up go on: bit 0 is that of the outermost.
+    pub passing: u64 = 0
+    /// How many come from it and stand below it, or would if they were not folded away.
+    pub under: u64 = 0
+    pub folded: bool = false
+    /// It was branched off a chat that is not above it.
+    pub astray: bool = false
+}
+
+/// Chats, the newest first, and which stand below which.
+struct Descent {
+    all: Vec<At>
+    /// Where each is listed. One that rests is where the one is that it comes from.
+    home: Vec<Heading>
+    /// Those right below each, and how many there are below it in all.
+    kids: Vec<Vec<u64>>
+    under: Vec<u64>
+    astray: Vec<bool>
+    /// Those that are below no other, the one with the newest among its own first; and which that is.
+    tops: Vec<(u64, u64)>
+}
+
+/// Where a chat is listed for itself.
+priv fn Book.place_of(b: Book, at: At) -> Heading {
+    let c = b.chat(at)
+    if c.doing is .Waiting { .. } { .Waiting } else if c.pinned { .Pinned } else if b.is_at_work(at) { .Working } else if c.is_scheduled() { .Scheduled } else { .Dated }
+}
+
+/// Puts those of `all`, which begins with the newest, below what they were branched off, or the nearest before that which is among them.
+/// With `one` they all are under the same heading.
+fn Book.tree(b: Book, all: Vec<At>, one: Option<Heading>) -> Descent {
+    let n = all.len()
+    let t = Descent { all: all.clone(), home: [one ?? b.place_of(at) for at in all], kids: Vec.new(), under: Vec.new(), astray: Vec.new(), tops: Vec.new() }
+    let up: Vec<u64> = Vec.new()
+    for i in 0..n {
+        up.push(i)
+        t.kids.push(Vec.new())
+        t.under.push(0)
+        t.astray.push(false)
+    }
+    for s in 0..b.shelves.len() {
+        let kin = b.shelves[s].kin
+        if kin.len() == 0 || !b.nests { continue }
+        let named: Map<str, u64> = Map.new()
+        for i in 0..n { if all[i].shelf == s { named.insert(b.chat(all[i]).id.clone(), i) } }
+        for k in kin {
+            let i = first_of(named, k.names) ?? continue
+            t.astray[i] = true
+            let from = k.from.clone()
+            for _ in 0..kin.len() {
+                if first_of(named, from) is .Some(p) {
+                    up[i] = p
+                    break
+                }
+                from = (kin.find(|o| o.names.any(|x| from.contains(x))) ?? break).from.clone()
+            }
+        }
+    }
+    // Nobody comes from themselves, whatever is written there.
+    for i in 0..n {
+        let (at, steps): (u64, u64) = (i, 0)
+        while up[at] != at && steps <= n {
+            at = up[at]
+            steps += 1
+        }
+        if steps > n { up[i] = i }
+    }
+    let done: Vec<bool> = [false for _ in 0..n]
+    for i in 0..n { b.settle(mut t, mut up, mut done, i) }
+    let seen: Vec<bool> = [false for _ in 0..n]
+    for i in 0..n {
+        let top = i
+        while up[top] != top {
+            top = up[top]
+            t.under[top] += 1
+        }
+        if up[i] != i { t.kids[up[i]].push(i) }
+        if !seen[top] {
+            seen[top] = true
+            t.tops.push((top, i))
+        }
+    }
+    t
+}
+
+priv fn first_of(named: Map<str, u64>, names: Vec<str>) -> Option<u64> {
+    for x in names { if named.get_cloned(x) is .Some(i) { return .Some(i) } }
+    .None
+}
+
+/// Finds out whether a chat stays with the one it comes from. One that is at something, needs somebody or is pinned is where such chats
+/// are; and whoever waits is in the order in which they came, so that nothing moves below a hand.
+priv fn Book.settle(b: Book, mut t: Descent, mut up: Vec<u64>, mut done: Vec<bool>, i: u64) {
+    if done[i] { return }
+    done[i] = true
+    let p = up[i]
+    if p == i { return }
+    b.settle(mut t, mut up, mut done, p)
+    let (own, there) = (t.home[i], t.home[p])
+    let stays = own == there && !(own is .Waiting) || own is .Dated && !(there is .Scheduled) && !(there is .Pinned && !b.pins)
+    if stays {
+        t.home[i] = there
+        t.astray[i] = false
+    } else { up[i] = i }
+}
+
+/// Lists a chat and what comes from it. `day` is what the heading says, if that is a day. While something is looked for nothing is folded.
+fn Book.unfold(b: Book, mut out: Vec<Line>, t: Descent, i: u64, under: Heading, day: str, stem: Stem) {
+    let at = t.all[i]
+    let c = b.chat(at)
+    let folded = t.kids[i].len() > 0 && !(under is .Found) && b.folded.contains(b.who(at))
+    // One from another day says which.
+    let note = b.note(at, if under is .Dated && day_group(c.local, b.now) != day { .Found } else { under })
+    let shape: Shape = if under is .Found { if at.shelf < b.agents() { .Plain } else { .Party } } else { b.shape(at) }
+    out.push(.Row { at, note, shape, stem: Stem { under: if under is .Found { 0 } else { t.under[i] }, folded, astray: t.astray[i], ..stem } })
+    if folded { return }
+    let passing = if stem.deep > 0 && stem.deep < 60 && !stem.last { stem.passing | 1 << (stem.deep - 1) } else { stem.passing }
+    for n in 0..t.kids[i].len() { b.unfold(mut out, t, t.kids[i][n], under, day, Stem { deep: stem.deep + 1, last: n + 1 == t.kids[i].len(), passing }) }
+}
+
+/// Folds away what comes from a chat, or brings it back.
+pub fn Book.fold(mut b: Book, who: Who) { if b.folded.contains(who) { b.folded.retain(|w| w != who) } else { b.folded.push(who.clone()) } }
+
+/// Brings back what is folded away above a chat, so that it is in the list.
+pub fn Book.bring_out(mut b: Book, at: At) {
+    let up = at
+    for _ in 0..b.shelves[at.shelf].kin.len() {
+        up = b.origin(up) ?? return
+        let who = b.who(up)
+        b.folded.retain(|w| w != who)
+    }
+}
+
+/// Whether a chat comes from another one, straight or by way of others.
+pub fn Book.comes_from(b: Book, at: At, from: At) -> bool {
+    let up = at
+    for _ in 0..b.shelves[at.shelf].kin.len() {
+        up = b.origin(up) ?? return false
+        if up == from { return true }
+    }
+    false
+}

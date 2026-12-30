@@ -1,6 +1,9 @@
 /// What `tools/robot.py` is told: what is on the window, and where. Nobody else asks for it.
 namespace khorne
 
+/// A chat with a `.` for each one above it that it comes from, `~` when it stands elsewhere, and how many are folded away below it.
+fn State.branch_in_words(s: State, l: hermes.Line) -> str { if l is .Row { at, stem, .. } { "${"........"[0..std.num.min(stem.deep, 8)]}${if stem.astray { "~" } else { "" }}${s.desk.book.chat(at).id}${if stem.folded { "+${stem.under}" } else { "" }}" } else { "" } }
+
 /// What is on the window, a line for each thing, for `tools/robot.py` to compare with what should be.
 fn State.told(s: State) -> str {
     let quoted: fn(str) -> str = { x => std.json.encode(x.clone()) }
@@ -8,6 +11,7 @@ fn State.told(s: State) -> str {
     let lines: Vec<str> = [
         "spot ${if s.desk.book.spot is .One { shelf } { s.desk.book.shelves[shelf].agent.name } else { "all" }}"
         "chats ${s.lines.count(|l| l is .Row { .. })}"
+        "tree ${quoted(std.text.join([s.branch_in_words(l) for l in s.lines if l is .Row { stem, .. } && (stem.deep > 0 || stem.under > 0 || stem.astray)], " "))}"
         "standing ${quoted(if s.lines.find_index(|l| l is .Standing { .. }) is .Some(i) && s.lines[i] is .Standing { shelf, at, .. } { "${s.desk.book.shelves[shelf].agent.name}: ${if at is .Some(a) { s.desk.book.chat(a).reply } else { "" }}" } else { "" })}"
         "marked ${s.desk.marked.len()}"
         "active ${s.frame.active}"
@@ -257,6 +261,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let away = own_id(s, .Elsewhere)
     for t in ["needs", "done", "alone", "words", "sound", "stay", "begins", "ask", "heeds"] { all.push(("wish:$t", away.child(t).child("switch"))) }
     for r in 0..3u64 { for t in ["work", "always", "never"] { all.push(("awake:$t", away.child("ways").child("all").child("r$r").child(t))) } }
+    all.push(("nests", own_id(s, .Look).child("nests").child("switch")))
     let page = own_id(s, .Keys)
     for (g, (_, rows)) in [(0u64, KEYS[0]), (1, KEYS[1]), (2, KEYS[2])] { for i in 0..rows.len() { if hermes.meant_by(rows[i].0) is .Some(id) {
         for c in 0..3u64 { all.push(("key:$id", page.child("columns").child("c$c").child("g$g/$i").child("row").child("keys").child("cap"))) }
@@ -309,6 +314,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         let row = s.shelf_id().child(who)
         all.push(("chat:$who", row))
         all.push(("answer:$who", row.child("inside").child("answers").child("answer")))
+        for from in [row.child("inside"), row.child("inside").child("line")] { all.push(("branches:$who", from.child("folding"))) }
         for from in [row.child("inside"), row.child("inside").child("line")] { all.push(("pin:$who", from.child("end").child("pin").child("button"))) }
     } }
     for x in ["crown", "reopen", "how", "page"] { all.push((x.clone(), app.child("heir").child("buttons").child(x))) }

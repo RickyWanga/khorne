@@ -1258,3 +1258,37 @@ test "whatever covers the whole window takes the keys" {
     s.arrange()
     assert !s.is_covered() && s.field_id(.Writer) == s.writer_id() && s.field_at(body_id()).is_none()
 }
+
+test "chats that were branched off each other are looked up once, and what is folded stays so" {
+    let known: fn(str) -> hermes.Chat = { id => hermes.Chat { count: 2, ..some_chat(id, 100) } }
+    let s = state_with([known("a"), known("b"), some_chat("empty", 90)])
+    let looks: fn(mut State) -> u64 = { mut s => s.bench.take_errands().count(|e| e is .Trace { .. }) }
+    assert looks(mut s) == 1
+    s.now_has([known("a"), known("b"), some_chat("empty", 90)])
+    assert looks(mut s) == 0
+    // One that was begun elsewhere may be a branch as soon as something was said in it.
+    s.now_has([known("a"), known("b"), known("empty")])
+    assert looks(mut s) == 1
+    s.desk.book.hear_kin([("default", hermes.Kin { names: ["b"], from: ["a"] })])
+    s.arrange()
+    let rows: fn(State) -> str = { s => std.text.join([s.branch_in_words(l) for l in s.lines if l is .Row { .. }], " ") }
+    assert rows(s) == "a .b empty"
+    s.on(.Branches { who: of("a") })
+    s.arrange()
+    assert rows(s) == "a+1 empty" && s.habits().folded == ["default/a"]
+    let next = state_with([known("a"), known("b")])
+    next.remember(s.habits())
+    assert next.desk.book.folded == [of("a")]
+    // It can be turned off, and stays so.
+    assert s.habits().nests
+    s.on(.Nest { on: false })
+    s.arrange()
+    assert rows(s) == "a b empty" && !s.habits().nests
+    next.remember(s.habits())
+    assert !next.desk.book.nests && hermes.habits_of("{}").nests
+    s.on(.Nest { on: true })
+    // Whoever goes to one of them sees where it is.
+    s.on(.Look { who: of("b") })
+    s.arrange()
+    assert rows(s) == "a .b empty" && s.habits().folded.len() == 0
+}

@@ -70,3 +70,22 @@ pub fn demo_repo() -> Repo {
 }
 pub fn demo_merge() -> Merge { Merge { number: 41, title: "Only build what was changed", url: "https://github.example/somebody/website/pull/41", state: "OPEN", checks: .Running } }
 pub fn demo_changed() -> Vec<Changed> { [Changed { path: "build/cache.rs", mark: 'M', added: 41, removed: 12 }, Changed { path: "build/graph.rs", mark: 'M', added: 8, removed: 30 }, Changed { path: "notes/why-it-is-slow.md", mark: 'A', added: 26, removed: 0 }] }
+
+/// Chats that were branched off each other, as they are when somebody has tried things out: some below their first one, some folded
+/// away, and one that is at something and stands where such chats are.
+pub fn Desk.demo_branches(mut d: Desk) {
+    let more: [(u64, str, i64, u64); 10] = [
+        (301, "Draft the reply to the landlord #2", 2, 3), (302, "The same, but friendlier", 2, 301), (303, "In Italian, for her brother", 3, 302), (304, "What the law says about the notice", 5, 3)
+        (305, "Compare the two heat pump offers #2", 26, 4), (306, "Plan the attic insulation #2", 58, 7), (307, "With wood fibre instead", 59, 7), (308, "Only the north side", 59, 307)
+        (309, "Why did the backup take four hours #2", 0, 1), (310, "What if the thumbnails stay", 1, 1)
+    ]
+    for (id, title, hours, from) in more {
+        d.book.shelves[0].chats.push(made_up(id, title, hours))
+        d.book.shelves[0].kin.push(Kin { names: ["chat-$id"], from: ["chat-$from"] })
+    }
+    let last = d.book.shelves[0].chats.len()
+    d.book.shelves[0].chats[last - 2].doing = .Working { since: DEMO_NOW - 41 }
+    d.book.shelves[0].chats[last - 6].reply = "The second one is louder at night by 6 dB. With the night mode they are the same."
+    d.book.shelves[0].news = ["chat-305", "chat-308"]
+    d.book.folded = [Who { agent: "default", chat: "chat-7" }]
+}

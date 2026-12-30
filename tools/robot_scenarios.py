@@ -930,6 +930,88 @@ def renames(screen):
         screen.shot("4-archived", 0.6)
 
 
+def in_list(screen, name):
+    """Presses something in the list of chats, which may be further down, as others begin chats at the same time. What is far from what
+    is seen is not there at all."""
+    down, was = 1, None
+    for _ in range(60):
+        said = screen.told()
+        at = said["at"].get(name)
+        y = at and screen.corner[1] + at[1]
+        if at and 350 < y < 825:
+            return screen.click(*screen.place(name))
+        if said["list"] == was and not at:
+            down = -down
+        was = said["list"]
+        x = SIZE[0] - 280 if screen.language == "ar" else 280
+        screen.move(x, 600)
+        screen.wheel((1 if y >= 825 else -1) if at else 2 * down)
+    raise SystemExit(f"  NO  {name} does not come into sight")
+
+
+def branches(screen):
+    """Branches chats off each other, here and elsewhere, and folds them away. After a start all of that comes from Hermes' own database."""
+    # Others branch chats at the same time, so that a new one may be theirs.
+    def off(chat):
+        screen.press("more")
+        screen.press("choice:branch_into_a_new_chat")
+        screen.sees("a branch is opened", chat=lambda c: c.startswith("default/") and not c.endswith((chat, "/")), seconds=10)
+        new = screen.told()["chat"].partition("/")[2]
+        until("Hermes has it as well", lambda: new in chats())
+        return new
+    with screen.khorne():
+        first = begun(screen, f"hello {unique()}")
+        until("it is over", lambda: busy(first) == "idle")
+        time.sleep(0.6)
+        one = off(first)
+        screen.sees("the branch is below its chat", tree=lambda t: f"{first} .{one}" in t)
+        two = off(one)
+        screen.sees("and one of that below that", tree=lambda t: f"{first} .{one} ..{two}" in t)
+        screen.shot("1-tree", 0.6)
+        # Somebody branches one off elsewhere.
+        seen = gateway("", ("session.resume", {"session_id": first, "omit_messages": True}))[0]
+        done = gateway("", ("session.mutate", {"session_id": first, "request_id": unique(), "expected_revision": seen["revision"], "expected_generation": seen["execution_generation"], "operation": "branch", "payload": {}}))[0]
+        three = (done.get("result") or done).get("branched_session_id")
+        assert three, done
+        words = f"and what else {unique()}"
+        gateway("", ("session.resume", {"session_id": three, "omit_messages": True}), ("prompt.submit", {"session_id": three, "text": words, "submission_id": unique()}))
+        until("something is said in it", lambda: any(words in str(m) for m in said_in(three)))
+        screen.sees("it is found, and stands there as well", tree=lambda t: f".{three}" in t.split(" ") and f".{one} ..{two}" in t, seconds=15)
+        until("it is over", lambda: busy(three) == "idle")
+        screen.shot("2-elsewhere", 0.8)
+        in_list(screen, f"branches:default/{first}")
+        screen.sees("all of them are folded away", tree=lambda t: f"{first}+3" in t and one not in t and three not in t, chat=lambda c: c.endswith(two))
+        screen.shot("3-folded", 0.4)
+        # It is written down soon, and not at once.
+        time.sleep(3.6)
+    with screen.khorne(remember=True):
+        screen.sees("they still are", tree=lambda t: f"{first}+3" in t, seconds=10)
+        goes_to(screen, words)
+        screen.sees("one that is opened from elsewhere is in sight", chat=lambda c: c.endswith(three), tree=lambda t: f".{three}" in t.split(" ") and f".{one} ..{two}" in t)
+        screen.shot("4-after-a-start", 0.6)
+        # It can be turned off in the settings, where it is found by its name.
+        screen.key("Ctrl", ",")
+        screen.press("finder")
+        screen.write("forks")
+        screen.sees("the settings know the word", sought=lambda s: s.startswith("Look"))
+        screen.key("Enter")
+        screen.sees("and lead there", setup="look")
+        screen.press("nests")
+        screen.sees("no chat is below another one", tree="")
+        screen.shot("5-turned-off", 0.6)
+        screen.press("nests")
+        screen.sees("until it is turned on again", tree=lambda t: f".{one} ..{two}" in t)
+        screen.key("Escape")
+        # Without the one between, the last one comes from the first.
+        in_list(screen, f"chat:default/{one}")
+        screen.sees("it is open", chat=lambda c: c.endswith(one))
+        screen.press("more")
+        screen.press("choice:put_it_away")
+        until("it is put away", lambda: one not in chats())
+        screen.sees("what comes from one that is put away is below the one before", tree=lambda t: f".{two}" in t.split(" ") and f".{one}" not in t.split(" "))
+        screen.shot("6-without-one", 0.6)
+
+
 def commands(screen):
     """Types commands, skills and names of files."""
     with screen.khorne():
@@ -4761,14 +4843,14 @@ def translates(screen):
         screen.shot("5-italian", 0.8)
 
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "plains", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "unfolds", "answers", "stays", "wakes", "beckons", "lingers", "heeds", "raises", "rekeys", "commits", "scribes", "hunts", "stars", "stands", "pursues", "ticks", "picks", "offers", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "pens", "learns", "kindles", "pairs", "shelves", "yards", "rings", "carries", "aides", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "packs", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "heals", "restores",
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "plains", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "unfolds", "answers", "stays", "wakes", "beckons", "lingers", "heeds", "raises", "rekeys", "commits", "scribes", "hunts", "stars", "stands", "pursues", "ticks", "picks", "offers", "shells", "renames", "branches", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "pens", "learns", "kindles", "pairs", "shelves", "yards", "rings", "carries", "aides", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "packs", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "heals", "restores",
        "waits", "sends", "tends", "moves", "stows", "writes", "prints", "sends_afar", "repeats", "undoes", "misses", "sorts", "keeps", "spares", "shines", "translates",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
        "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "beckons:loud",
        # Seen in a mirror: what is read from right to left. Whatever is pointed at, pulled or let go has to be where it looks.
        "mirrors:ar", "points:ar", "frames:ar", "narrows:ar", "scrolls:ar", "drops:ar", "kinds:ar", "scribes:ar", "fills:ar", "homes:ar", "thinks:ar:loud", "gathers:ar", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud", "waits:loud", "hunts:loud", "pursues:loud", "picks:loud", "sorts:loud", "shines:loud",
        # The plain one has another way to the agents, another bar, and another frame for the message.
-       "trades:plain", "homes:plain", "switches:plain", "talks:plain", "approves:plain", "settles:plain", "selects:plain", "drafts:plain", "searches:plain", "narrows:plain", "stops:plain", "speaks:plain", "converses:plain", "gathers:plain", "points:plain:ar", "scrolls:plain", "drops:plain", "hunts:plain", "returns:plain"]
+       "trades:plain", "homes:plain", "switches:plain", "talks:plain", "approves:plain", "settles:plain", "selects:plain", "drafts:plain", "searches:plain", "narrows:plain", "stops:plain", "speaks:plain", "converses:plain", "gathers:plain", "points:plain:ar", "scrolls:plain", "drops:plain", "hunts:plain", "returns:plain", "branches:plain", "branches:ar"]
 # These need GNOME Shell rather than its bare compositor.
 SHELL = ["composes", "raises"]
 # While these run, nothing else can. "raises" presses whatever GNOME has told last, which had best be its own.

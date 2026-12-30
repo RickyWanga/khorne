@@ -215,7 +215,7 @@ priv fn body(mut v: ui.View<Msg>, s: State, k: Ink) {
         for n in at.first..std.num.min(at.end, s.lines.len()) {
             match s.lines[n] {
                 .Head { kind, text, count, open } => heading(mut v, n, kind, text, count, open, k)
-                .Row { at: a, note, shape } => row(mut v, s, a, note, shape, k)
+                .Row { at: a, note, shape, stem } => row(mut v, s, a, note, shape, stem, k)
                 .Standing { shelf, at: a, note } => standing(mut v, s, shelf, a, note, k)
             }
         }
@@ -309,7 +309,7 @@ fn line_height(l: hermes.Line) -> f32 {
     }
 }
 
-priv fn row(mut v: ui.View<Msg>, s: State, at: hermes.At, note_: str, shape: hermes.Shape, k: Ink) {
+priv fn row(mut v: ui.View<Msg>, s: State, at: hermes.At, note_: str, shape: hermes.Shape, stem: hermes.Stem, k: Ink) {
     let note = k.say_note(note_)
     let c = s.desk.book.chat(at)
     let a = s.desk.book.shelves[at.shelf].agent
@@ -320,22 +320,25 @@ priv fn row(mut v: ui.View<Msg>, s: State, at: hermes.At, note_: str, shape: her
     // Known by its name, not its place, so that a click never lands on what has just moved there.
     v.stack("${a.name}/${c.id}", ui.Box { h: .Fixed { pt: line_height(.Row { at, note: "", shape }) }, style: v.style(ui.Style { radius: k.round, bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
         v.on_click(.Look { who: s.desk.book.who(at) })
+        if stem.deep > 0 { stems(mut v, stem, shape, if on && k.loud { k.black.with_alpha(0.5) } else { k.bough() }, k) }
         if shape is .Card { return wish(mut v, s, at, c, note, on, k) }
         if on && !k.loud && !k.plain { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(if waits { k.bone } else { k.red }) }) }) }
         if shape is .Party { return party(mut v, s, at, c, note, on, news, ink, soft, k) }
-        if shape is .Letter { return came_in(mut v, s, at, c, a, note, on, news, ink, soft, k) }
+        if shape is .Letter { return came_in(mut v, s, at, c, a, note, stem, on, news, ink, soft, k) }
         if news && !on { placed(mut v, "news", if k.plain { 4.0 } else { 8.0 }, ROW / 2.0 - 2.5) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: side(k.lead(), 0.0, if on && k.loud { 24.0 } else { 16.0 }, 0.0) }) { mut v => title(mut v, s, at, c, a, note, on, news, ink, soft, k) }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: side(k.lead() + inset(stem), 0.0, if on && k.loud { 24.0 } else { 16.0 }, 0.0) }) { mut v => title(mut v, s, at, c, a, note, stem, on, news, ink, soft, k) }
         if on && k.loud { slanted_end(mut v, 14.0, ROW, k.side) }
     }
 }
 
-priv fn title(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, on: bool, news: bool, ink: ui.Color, soft: ui.Color, k: Ink) {
+priv fn title(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, stem: hermes.Stem, on: bool, news: bool, ink: ui.Color, soft: ui.Color, k: Ink) {
     // As wide as what it says, but with room for the pin.
     let end = std.num.max(v.measure_text(note, font(SMALL, PLAIN)) + 2.0, 26.0)
+    if stem.astray { icon(mut v, "astray", .Branch, 12.0, soft) }
     label(mut v, "title", c.title, ui.Style { hover_color: .Some(if on && k.loud { ink } else { k.bright }), inherit_hover: true, ..words(PLAINLY, if on || news { STRONG } else { PLAIN }, ink) })
     if s.has_draft(a.name, c.id) { v.text("draft", k.say("Draft"), v.style(words(TINY, MEDIUM, k.bone))) }
     if c.doing is .Waiting { .. } { v.text("asks", k.say("asks you"), v.style(words(SMALL, STRONG, if on && k.loud { ink } else { k.bone }))) } else if s.desk.book.is_at_work(at) { beat(mut v, "beat", if on && k.loud { ink } else { k.red }) }
+    if stem.under > 0 { folding(mut v, s, at, stem, if on && k.loud { ink } else { soft }, k) }
     v.stack("end", ui.Box { w: .Fixed { pt: end }, h: .Fill }) { mut v =>
         v.row("note", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
             v.text("text", note, v.style(ui.Style { hover_opacity: .Some(0.0), inherit_hover: true, ..words(SMALL, PLAIN, soft) }))
@@ -349,11 +352,59 @@ priv fn title(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: h
     }
 }
 
+// Chats that were branched off each other
+
+/// How far a chat is moved in for each one above it that it comes from, and how often at most, as there has to be room for its title.
+const INWARD: f32 = 15.0
+const MOST_INWARD: u64 = 5
+
+priv fn inset(x: hermes.Stem) -> f32 { std.num.min(x.deep, MOST_INWARD).to_f32() * INWARD }
+
+/// The lines from a chat to those that were branched off it.
+priv fn Ink.bough(k: Ink) -> ui.Color { if k.loud { k.faint.with_alpha(0.55) } else { k.faint.with_alpha(0.45) } }
+
+/// The line from the chat above to this one, with a round corner, and beside it those that go on to others below.
+priv fn stems(mut v: ui.View<Msg>, x: hermes.Stem, shape: hermes.Shape, color: ui.Color, k: Ink) {
+    let high = line_height(.Row { at: hermes.At { shelf: 0, chat: 0 }, note: "", shape })
+    // Where the middle of the title is.
+    let y = match shape { .Plain | .Busy => ROW / 2.0, .Letter | .Party => 14.0, .Card => 18.5 }
+    let deep = std.num.min(x.deep, MOST_INWARD)
+    placed(mut v, "stems", k.lead(), 0.0) { mut v =>
+        v.canvas_static("lines", ui.Size { w: deep.to_f32() * INWARD, h: high }) { mut c =>
+            let pen = ui.canvas.StrokeStyle { width: 1.0, ink: color }
+            for i in 0..deep - 1 { if x.passing >> i & 1 == 1 {
+                let at = i.to_f32() * INWARD + 3.5
+                c.line(pt(at, 0.0), pt(at, high), pen)
+            } }
+            let (at, r, end): (f32, f32, f32) = ((deep - 1).to_f32() * INWARD + 3.5, if k.round > 0.0 { 5.0 } else { 0.0 }, deep.to_f32() * INWARD - 4.0)
+            c.line(pt(at, 0.0), pt(at, if x.last { y - r } else { high }), pen)
+            if r > 0.0 { c.arc(pt(at + r, y - r), r, 1.5708, 3.1416, pen) }
+            c.line(pt(at + r, y), pt(end, y), pen)
+        }
+    }
+}
+
+/// Folds away what was branched off a chat, or brings it back. While it is folded away this says how many there are, and whether one of
+/// them is new or open.
+priv fn folding(mut v: ui.View<Msg>, s: State, at: hermes.At, x: hermes.Stem, soft: ui.Color, k: Ink) {
+    let b = s.desk.book
+    let who = b.who(at)
+    let new = x.folded && b.shelves[at.shelf].news.any(|id| b.find(who.agent, id) is .Some(n) && b.comes_from(n, at))
+    let open = x.folded && s.desk.current() is .Some(n) && n.shelf == at.shelf && b.comes_from(n, at)
+    let color = if new { k.red } else if open { k.bright } else { soft }
+    v.row("folding", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, gap: 1.0, pad: side(5.0, 0.0, 3.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(soft.with_alpha(0.16)) }) }) { mut v =>
+        v.on_click(.Branches { who })
+        if k.plain { tipped(mut v, s, if x.folded { "Show its branches" } else { "Hide its branches" }) }
+        if x.folded { v.text("count", "${x.under}", v.style(words(SMALL, if new || open { STRONG } else { PLAIN }, color))) }
+        icon(mut v, "icon", if x.folded { .Shut } else { .Open }, 11.0, color)
+    }
+}
+
 /// A chat in which something came in: what it is called, and how that begins.
-priv fn came_in(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, on: bool, news: bool, ink: ui.Color, soft: ui.Color, k: Ink) {
+priv fn came_in(mut v: ui.View<Msg>, s: State, at: hermes.At, c: hermes.Chat, a: hermes.Agent, note: str, stem: hermes.Stem, on: bool, news: bool, ink: ui.Color, soft: ui.Color, k: Ink) {
     if news && !on { placed(mut v, "news", if k.plain { 4.0 } else { 8.0 }, 13.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }
-    v.col("inside", ui.Box { h: .Fill, justify: .Center, pad: side(k.lead(), 0.0, if on && k.loud { 24.0 } else { 16.0 }, 1.0) }) { mut v =>
-        v.row("line", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, gap: 9.0 }) { mut v => title(mut v, s, at, c, a, note, on, news, ink, soft, k) }
+    v.col("inside", ui.Box { h: .Fill, justify: .Center, pad: side(k.lead() + inset(stem), 0.0, if on && k.loud { 24.0 } else { 16.0 }, 1.0) }) { mut v =>
+        v.row("line", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, gap: 9.0 }) { mut v => title(mut v, s, at, c, a, note, stem, on, news, ink, soft, k) }
         v.row("reply", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center }) { mut v => label(mut v, "text", hermes.bare(c.reply), words(SMALL, PLAIN, if on { soft } else { k.muted })) }
     }
     if on && k.loud { slanted_end(mut v, 20.0, 47.0, k.side) }
@@ -442,6 +493,10 @@ fn peek(mut v: ui.View<Msg>, s: State, k: Ink) {
             if c.model.len() > 0 { facts.push(c.model.clone()) }
             if c.folder.len() > 0 { facts.push(short_folder(c.folder)) }
             if c.branch.len() > 0 { facts.push(c.branch.clone()) }
+            if s.desk.book.origin(at) is .Some(from) { v.row("from", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                icon(mut v, "icon", .Branch, 12.0, k.faint)
+                label(mut v, "text", k.say("Branched off “${hermes.without_emoji(s.desk.book.chat(from).title)}”"), words(TINY, PLAIN, k.muted))
+            } }
             if facts.len() > 0 { label(mut v, "facts", std.text.join(facts, "   "), words(TINY, PLAIN, k.faint)) }
         }
     }
