@@ -111,7 +111,9 @@ fn State.on_board(s: State, i: u64, b: Board) -> Stand {
 
 /// Asks for the layers of the figures as the posters need them.
 fn State.want_posters(mut s: State) {
-    s.want_print(Want { name: "grain", figure: "", layer: .Grain, w: GRAIN_W.to_u64(), h: GRAIN_H.to_u64() })
+    // A speck is as large as whole pixels, whatever the zoom: stretched by a quarter, some would be twice as large as others.
+    let fine = s.dots / std.num.max(s.dots.floor(), 1.0)
+    s.want_print(Want { name: "grain", figure: "", layer: .Grain, w: (GRAIN_W * fine).round().to_u64(), h: (GRAIN_H * fine).round().to_u64() })
     let boards = s.boards()
     for i in 0..s.desk.book.agents() {
         let f = s.figure(i)

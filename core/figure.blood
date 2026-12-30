@@ -146,7 +146,7 @@ pub fn printed(p: Print) -> Option<image.Image> {
     (try image.resample(part, p.w.to_u32(), p.h.to_u32(), if p.w > part.w.to_u64() { .Bicubic } else { .Hamming })).ok()
 }
 
-/// Nearly half of the paper has taken a little more ink than it should have, and a few specks have taken none.
+/// Nearly half of the paper has taken a little more ink than it should have.
 priv fn grain(w: u64, h: u64) -> image.Image {
     let out = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.with_capacity(w * h * 4) }
     // Always the same, so that nothing flickers from one start to the next.
@@ -155,7 +155,8 @@ priv fn grain(w: u64, h: u64) -> image.Image {
         q = q * 16807 % 2147483647
         let kind = q % 1000
         let much = q / 1000 % 256
-        let (r, g, b, a): (u64, u64, u64, u64) = if kind < 18 { (239, 205, 190, 10 + much * 14 / 256) } else if kind < 560 { (0, 0, 0, 0) } else { (14, 0, 3, much * 62 / 256) }
+        // Only dark ones: light ones look like dust on the posters of those who rest.
+        let (r, g, b, a): (u64, u64, u64, u64) = if kind < 560 { (0, 0, 0, 0) } else { (14, 0, 3, much * 62 / 256) }
         for x in [r, g, b, a] { out.pixels.push(x.to_u8()) }
     }
     out
