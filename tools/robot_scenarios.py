@@ -1010,6 +1010,12 @@ def branches(screen):
         screen.sees("the settings know the word", sought=lambda s: s.startswith("Look"))
         screen.key("Enter")
         screen.sees("and lead there", setup="look")
+        # It is below the languages, as those are of more use to whoever cannot read any of this.
+        for _ in range(8):
+            if "nests" in screen.told()["at"] and screen.corner[1] + screen.told()["at"]["nests"][1] < 850:
+                break
+            screen.move(SIZE[0] / 2 + 100, 600)
+            screen.wheel(1)
         screen.press("nests")
         screen.sees("no chat is below another one", tree="")
         screen.shot("5-turned-off", 0.6)

@@ -8,21 +8,21 @@ more than one. Every agent is a champion, and you see at a glance who is at work
 *The pictures show made-up agents.*
 
 It is written in [Blood](https://github.com/anomalyco/blood) and draws everything itself on the graphics card. There is
-no browser inside: [it is one file of 11 MB](#get-it). It works with the Hermes that is already on the computer, and shares
+no browser inside: [it is one file of 12 MB](#get-it). It works with the Hermes that is already on the computer, and shares
 its agents, chats, skills and settings with every other way you use them.
 
 ## Next to Hermes Desktop
 
 | | khorne | Hermes Desktop | |
 |---|--:|--:|--:|
-| Everything is on the screen after | 0.5 s | 3.1 s | 6 × |
-| Memory | 82 MB | 718 MB | 9 × |
+| Everything is on the screen after | 0.5 s | 3.3 s | 7 × |
+| Memory | 81 MB | 713 MB | 9 × |
 | Processes | 1 | 13 | |
-| Size on the disk | 26 MB | 337 MB | 13 × |
+| Size on the disk | 27 MB | 337 MB | 13 × |
 
 Both had the same Hermes and the same chats, and a window as large as the screen; the numbers are medians of five starts
 each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Its
-loading screen ends with an animation: whoever has asked their computer for less motion waits 1.7 s instead of 3.1. Memory
+loading screen ends with an animation: whoever has asked their computer for less motion waits 1.9 s instead of 3.3. Memory
 is that of all processes, without what is on the graphics card. What they share with other programs, such as its driver, is
 divided among all that use it, so both need less when more is open: when khorne 0.5 was measured it was 119 and 763 MB.
 [`tools/compare.py`](tools/compare.py) measures all of it again on yours.
@@ -54,7 +54,8 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   only just come to be under the pointer does not count, so nothing is allowed by accident. `Ctrl J` goes from one that
   needs you to the next.
 - **Agents are places.** Step inside, and the others stay at your side, small. The list belongs to the agent you are
-  with, so nothing is mixed up.
+  with, so nothing is mixed up. Branch a chat to try it another way, and the branch stands below the chat it comes from, as in
+  a tree.
 - **What was done stands in the margin**, next to the words it led to. A click shows all of it. What is still to do stands
   above the message, and how far it is; a goal or a loop can be paused, changed or ended there.
 - **What was done can be undone.** Beside the chat stands what each of your messages has changed in your files. Take
@@ -102,9 +103,10 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   log, which can be searched, and read even when Hermes does not start; with one click the agent is asked about what broke. How
   Hermes is, and a button that starts it anew. Its updates, with what is new in them. Backups, which bring everything back to
   how it was, and one file with all that a single agent is.
-- **Commands, skills and files** with `/` and `@`, files dropped on the window, pictures from the clipboard, another
-  model or a longer think for any chat. While an agent is at work `/steer` tells it something, `/btw` asks something beside
-  the conversation, and `/bg` begins another chat. What you send meanwhile waits for its turn, and can be changed until then.
+- **Commands, skills and files** with `/` and `@`, files dropped on the window, pictures from the clipboard, another model or
+  a longer think for any chat. Models stand below whoever offers them, with what is left of your plan there. While an agent
+  is at work `/steer` tells it something, `/btw` asks something beside the conversation, and `/bg` begins another chat. What
+  you send meanwhile waits for its turn, and can be changed until then.
 - **Your language.** The window speaks English, Italian, German, Spanish, French, Portuguese, Russian, Arabic, Japanese, and
   Chinese in both ways of writing it, whichever the computer does. In Arabic all of it is read from right to left, and code and
   names within it are not. You can write in every other language as well: what an input method puts together stands in the
@@ -252,8 +254,8 @@ tools/sandbox.py start         # a Hermes with made-up agents and a made-up mode
 tools/sandbox.py stop
 ```
 
-The robot clicks, types, speaks and scrolls through a hundred and fifty scenes, in all looks and in Arabic as well, and compares
-what is on the window with what should be, in about four minutes. It has such a Hermes of its own, and touches neither yours nor
+The robot clicks, types, speaks and scrolls through more than a hundred and seventy scenes, in all looks and in Arabic as well,
+and compares what is on the window with what should be, in about five minutes, or ten when it is given only a few threads. It has such a Hermes of its own, and touches neither yours nor
 your microphone or loudspeaker: a sandbox has its own `hermes` command, an update of it is made up, and what the two say to each
 other are tones, one for each letter.
 

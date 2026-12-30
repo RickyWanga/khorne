@@ -1,14 +1,24 @@
-# What an agent is made of: a skill is switched on, then its plugins, its routines and its memory, and in that a map of all it has
-# learned. setup-skills:loud
+# What an agent is made of: a skill is switched on, then its plugins, its routines and, further down, its memory, and in that a map of all
+# it has learned. setup-skills:loud
 0 move 480 flip:skill:heating
 850 click
 1400 move 380 part:plugins
 1850 click
 2700 move 380 part:routines
 3150 click
-4000 move 420 part:memory
-4450 click
-5100 move 480 slat:map
-5700 click
-6300 move 700 520 470
-8600 cut
+3700 wheel 6
+3733 wheel 14
+3766 wheel 22
+3799 wheel 30
+3832 wheel 34
+3865 wheel 34
+3898 wheel 30
+3931 wheel 22
+3964 wheel 14
+3997 wheel 6
+4300 move 420 part:memory
+4750 click
+5400 move 480 slat:map
+6000 click
+6600 move 700 520 470
+8900 cut

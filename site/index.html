@@ -259,36 +259,36 @@
     <p>khorne is one program that draws everything itself, on the graphics card. Next to Hermes Desktop, that looks like this:</p>
   </header>
   <div class="race">
-    <h3><b>6×</b> as fast</h3>
+    <h3><b>7×</b> as fast</h3>
     <button class="act no again" type="button" hidden>Open both again</button>
-    <figure data-stop="0.54" data-clip="race-khorne">
+    <figure data-stop="0.49" data-clip="race-khorne">
       <div class="screen"><img src="clips/race-khorne.webp" width="1200" height="750" loading="lazy" alt="khorne, open"></div>
-      <figcaption>khorne <output>0.54</output> s</figcaption>
+      <figcaption>khorne <output>0.49</output> s</figcaption>
     </figure>
-    <figure data-stop="3.08" data-clip="race-hermes">
+    <figure data-stop="3.31" data-clip="race-hermes">
       <div class="screen"><img src="clips/race-hermes.webp" width="1200" height="750" loading="lazy" alt="Hermes Desktop, open"></div>
-      <figcaption>Hermes Desktop <output>3.08</output> s</figcaption>
+      <figcaption>Hermes Desktop <output>3.31</output> s</figcaption>
     </figure>
     <p>One start of each, at its real speed, until everything is on the screen.</p>
   </div>
   <div class="measure">
     <h3><b>9×</b> less memory</h3>
     <dl>
-      <div class="ours" style="--v:82"><dt>khorne</dt><dd>82 MB</dd></div>
-      <div style="--v:718"><dt>Hermes Desktop</dt><dd>718 MB</dd></div>
+      <div class="ours" style="--v:81"><dt>khorne</dt><dd>81 MB</dd></div>
+      <div style="--v:713"><dt>Hermes Desktop</dt><dd>713 MB</dd></div>
     </dl>
   </div>
   <div class="measure">
     <h3><b>13×</b> smaller</h3>
     <dl>
-      <div class="ours" style="--v:26.3"><dt>khorne</dt><dd>26 MB</dd></div>
+      <div class="ours" style="--v:26.7"><dt>khorne</dt><dd>27 MB</dd></div>
       <div style="--v:336.9"><dt>Hermes Desktop</dt><dd>337 MB</dd></div>
     </dl>
-    <p>One block is 10 MB. Of khorne’s, 17 MB are the program with its fonts, its engravings and all its languages, and the rest is a library for the graphics card; packed into the file you get, they are 11 MB. Both apps need Hermes itself, which is not counted.</p>
+    <p>One block is 10 MB. Of khorne’s, 17 MB are the program with its fonts, its engravings and all its languages, and the rest is a library for the graphics card; packed into the file you get, they are 12 MB. Both apps need Hermes itself, which is not counted.</p>
   </div>
   <div class="small">
     <p>Both had the same Hermes and the same chats, and a window as large as the screen. The numbers are medians of five starts each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Memory is that of all processes, one for khorne and thirteen for Hermes Desktop, without what is on the graphics card. What they share with other programs, such as its driver, is divided among all that use it, so both need less when more is open: when khorne 0.5 was measured it was 119 and 763 MB.</p>
-    <p>Hermes Desktop’s loading screen ends with an animation. Whoever has asked their computer for less motion waits 1.7 s instead of 3.1. <a href="https://github.com/RickyWanga/khorne/blob/main/tools/compare.py">tools/compare.py</a> measures all of it again on yours.</p>
+    <p>Hermes Desktop’s loading screen ends with an animation. Whoever has asked their computer for less motion waits 1.9 s instead of 3.3. <a href="https://github.com/RickyWanga/khorne/blob/main/tools/compare.py">tools/compare.py</a> measures all of it again on yours.</p>
   </div>
   <div class="yet">
     <h3>Hermes Desktop does more</h3>
@@ -307,7 +307,7 @@
   <p class="late">That is what khorne is for.</p>
   <div class="how">
     <h3>Get khorne</h3>
-    <p>It is one file of 11 MB, for Linux with Wayland and a graphics card that knows Vulkan. It needs <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> on the same computer.</p>
+    <p>It is one file of 12 MB, for Linux with Wayland and a graphics card that knows Vulkan. It needs <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> on the same computer.</p>
     <p class="go"><a class="act yes" href="https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage">Download khorne</a> <a class="act no" href="https://github.com/RickyWanga/khorne/releases/latest">What is new in it</a></p>
     <p>Then allow it to run and open it. Or let the terminal do all three:</p>
     <div class="code"><pre tabindex="0">curl -fLO https://github.com/RickyWanga/khorne/releases/latest/download/khorne-x86_64.AppImage

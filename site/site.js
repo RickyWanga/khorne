@@ -147,11 +147,11 @@ for (const f of $$('.clip[data-clip]')) {
 /* ------------------------------------------------ turning it down: it is loud until somebody comes to look, unless they were faster */
 if (!still.matches && 'IntersectionObserver' in window) {
   const loud = $('#look-loud'), moderate = $('#look-moderate');
+  let touched = false;
   if (moderate.checked) {
     loud.checked = true;
     new IntersectionObserver((e, eye) => { if (e[0].isIntersecting) { eye.disconnect(); setTimeout(() => { if (loud.checked && !touched) moderate.checked = true }, 700) } }, { threshold: .55 }).observe($('.sheets'));
   }
-  let touched = false;
   $('.volume').addEventListener('input', () => { touched = true });
 }
 

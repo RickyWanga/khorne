@@ -80,10 +80,6 @@ priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
         v.col("bright", ui.Box {}) { mut v => brightness(mut v, s, k) }
         v.col("large", ui.Box {}) { mut v => largeness(mut v, s, k) }
     } }
-    let nests = s.desk.book.nests
-    part(mut v, "list", "The list of chats", "", k)
-    wish_line(mut v, "nests", "Branches as a tree", "What was branched off a chat stands below it. Without this every chat stands under its own day", nests, .Nest { on: !nests }, k)
-    v.spacer("after-list", .Fill, .Fixed { pt: 26.0 })
     letters_part(mut v, s, k)
     part(mut v, "language", "In which language", if s.speaks is "" | "like" { "It is the one of your computer" } else { "" }, k)
     let all: Vec<(str, str)> = [("like", k.say("Like the computer"))]
@@ -96,6 +92,10 @@ priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
             v.text("text", all[i].1, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
         }
     } }
+    let nests = s.desk.book.nests
+    part(mut v, "list", "The list of chats", "", k)
+    wish_line(mut v, "nests", "Branches as a tree", "What was branched off a chat stands below it. Without this every chat stands under its own day", nests, .Nest { on: !nests }, k)
+    v.spacer("after-list", .Fill, .Fixed { pt: 26.0 })
     part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
     for i in 0..s.desk.book.agents() {
         let a = s.desk.book.shelves[i].agent
