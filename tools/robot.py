@@ -685,7 +685,7 @@ def main(names):
         print(__doc__ + "\nScenarios: " + " ".join(robot_scenarios.ALL))
         return 0 if {"-h", "--help"} & {*names} else 2
     whole, names = not names, names or [n + every for n in robot_scenarios.ALL if not every or ":" not in n]
-    began, failed, lock = time.time(), [], threading.Lock()
+    began, failed, lock, threads = time.time(), [], threading.Lock(), len(os.sched_getaffinity(0))
 
     (OUT / "bus.conf").write_text(BUS)
     subprocess.run(["clang", "-shared", "-fPIC", "-O1", str(ROOT / "tools" / "robot_pulse.c"), "-o", str(OUT / "libpulse.so")], check=True)
@@ -725,11 +725,14 @@ def main(names):
                 these.remove(robot_scenarios.APART[1])
                 four[n - 1].append(robot_scenarios.APART[1])
                 break
-        parts = [*((these, 3) for these in four), *((alone[n::2], 1) for n in range(2))]
+        # On few threads (`taskset -c 0-5 tools/robot.py`) there is one of them in each, which takes twice as long: with more than there are
+        # threads for all of them would be late, and look as if something was wrong.
+        each = 3 if threads >= 12 else 1
+        parts = [*((these, each) for these in four), *((alone[n::2], 1) for n in range(2))]
         with ThreadPoolExecutor(len(parts)) as pool:
             list(pool.map(lambda n: on_its_own(f"sandbox-{n + 1}", *parts[n]), range(len(parts))))
     else:
-        play_all(rest, 6)
+        play_all(rest, max(2, min(6, threads - 1)))
         play_all(alone, 1)
     print(f"{len(names) - len(failed)} of {len(names)} in {time.time() - began:.1f} s{'; not ' + ', '.join(failed) if failed else ''}")
     return bool(failed)

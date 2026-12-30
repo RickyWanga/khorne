@@ -131,6 +131,9 @@
     <li><h3>You see how far it is</h3><p>What an agent still has to do stands above the message. A goal or a loop can be paused, changed or ended there.</p></li>
     <li><h3>Helpers are not out of sight</h3><p>When an agent sends some out, you see what each is doing. Look over its shoulder, tell it something, or call it back.</p></li>
     <li><h3>What waits can still change</h3><p>What you say while an agent is at work waits for its turn. Until then you can put it differently, say it right away, or drop it.</p></li>
+    <li><h3>Try it another way</h3><p>Branch a chat and go on from there. The branch stands below the chat it comes from, as in a tree, and all of them can be folded away.</p></li>
+    <li><h3>One chat never ends</h3><p>Each agent has one that is always there, the first in its list. The other agents can write to it there.</p></li>
+    <li><h3>Any model, whoever offers it</h3><p>They stand below who that is, with how much is left of your plan there, and those you like best come first. Each chat can have another one.</p></li>
   </ul>
 </section>
 
@@ -235,14 +238,19 @@
 <section class="looks" aria-labelledby="looks-title">
   <header>
     <h2 id="looks-title">Too loud?</h2>
-    <p>It’s just a look. khorne starts with the quieter one, which says all there is to do in words, and the settings have both. Each can be light, too.</p>
+    <p>Turn it down. khorne has three looks and starts with the moderate one, which says all there is to do in words. In the quiet one the agents are behind one name, and the chat has all the room. Each can be light, too.</p>
   </header>
-  <div class="both">
-    <img src="clips/loud.webp" width="1860" height="1162" loading="lazy" alt="The first page in the loud look: a poster for each agent, filled with the color of what it is doing.">
-    <img class="quiet" src="clips/quiet.webp" width="1860" height="1162" loading="lazy" alt="The same page in the quiet look: the agents as portraits in the dark at the left, and beside them who needs you, what is new, what Hermes is doing at this moment, and what comes next.">
-    <input type="range" min="0" max="100" value="50" aria-label="How much of the loud look is shown">
-    <span class="grip" aria-hidden="true"></span>
-  </div>
+  <fieldset class="volume">
+    <legend class="vh">How loud khorne looks</legend>
+    <input type="radio" name="look" id="look-quiet"><label for="look-quiet">Quiet</label>
+    <input type="radio" name="look" id="look-moderate" checked><label for="look-moderate">Moderate</label>
+    <input type="radio" name="look" id="look-loud"><label for="look-loud">Loud</label>
+    <div class="sheets">
+      <img class="loud" src="clips/loud.webp" width="1860" height="1162" loading="lazy" alt="The first page in the loud look: a poster for each agent, filled with the color of what it is doing.">
+      <img class="moderate" src="clips/moderate.webp" width="1860" height="1162" loading="lazy" alt="The same page in the moderate look: the agents as portraits in the dark at the left, and beside them who needs you, what is new, what Hermes is doing at this moment, and what comes next.">
+      <img class="quiet" src="clips/quiet.webp" width="1860" height="1162" loading="lazy" alt="The same page in the quiet look: greys with a little red, the agents as three lines of a list, and beside them who needs you, what is new, and what comes next.">
+    </div>
+  </fieldset>
 </section>
 
 <section class="numbers" id="numbers" aria-labelledby="numbers-title">

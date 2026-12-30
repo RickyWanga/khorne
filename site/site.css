@@ -133,15 +133,17 @@ section>header p{font-size:clamp(18px,1.5vw,21px);line-height:1.5;padding-bottom
 kbd{font-size:.84em;font-weight:550;border:1px solid #6b3a43;padding:2px 7px;color:var(--bone)} .pale kbd{border-color:#a08d80;color:var(--ink)}
 
 /* ----------------------------------------------------------------- looks */
-.both{overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px #4b0e19;--x:50%;--tilt:3.4%;touch-action:pan-y}
-.both img{width:100%}
-.both .quiet{position:absolute;inset:0;height:100%;clip-path:polygon(calc(var(--x) + var(--tilt)) 0,101% 0,101% 100%,calc(var(--x) - var(--tilt)) 100%)}
-.both::after{content:"";position:absolute;inset:0;background:var(--bone);pointer-events:none;clip-path:polygon(calc(var(--x) + var(--tilt) - 3px) 0,calc(var(--x) + var(--tilt) + 3px) 0,calc(var(--x) - var(--tilt) + 3px) 100%,calc(var(--x) - var(--tilt) - 3px) 100%)}
-.both input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
-.grip{position:absolute;left:var(--x);top:50%;width:52px;height:44px;margin:-22px 0 0 -26px;background:var(--bone);pointer-events:none;clip-path:polygon(9% 0,100% 0,91% 100%,0 100%)}
-.grip::before,.grip::after{content:"";position:absolute;top:14px;width:9px;height:16px;background:var(--ink)}
-.grip::before{left:12px;clip-path:polygon(100% 0,100% 100%,0 50%)} .grip::after{right:12px;clip-path:polygon(0 0,100% 50%,0 100%)}
-.both:focus-within{outline:3px solid var(--bone);outline-offset:3px}
+/* The louder, the larger. What is louder lies below, and what is chosen is pulled over it along a slant. */
+.volume{display:flex;flex-wrap:wrap;align-items:flex-end;gap:0 clamp(20px,3.4vw,52px);border:0;margin-top:clamp(26px,3.6vw,52px)}
+.volume input{position:absolute;opacity:0;pointer-events:none}
+.volume label{display:flex;align-items:flex-end;min-height:44px;padding:0 2px 9px;font:400 clamp(30px,3vw,42px)/.84 League,"Arial Narrow",sans-serif;font-stretch:80%;text-transform:uppercase;color:var(--dust);cursor:pointer;box-shadow:0 5px 0 -1px #0000}
+.volume label[for$=moderate]{font-size:clamp(43px,4.7vw,66px)} .volume label[for$=loud]{font-size:clamp(60px,7.2vw,102px)}
+.volume label:hover{color:var(--bright)}
+.volume input:checked+label{color:var(--bone);box-shadow:0 5px 0 -1px var(--blood)} .volume input:focus-visible+label{outline:3px solid var(--bone);outline-offset:4px}
+.sheets{position:relative;width:100%;margin-top:clamp(18px,1.9vw,28px);overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px #4b0e19;--tilt:3.4%}
+.sheets img{width:100%}
+.sheets img+img{position:absolute;inset:0;height:100%;--x:-4%;clip-path:polygon(calc(var(--x) + var(--tilt)) 0,101% 0,101% 100%,calc(var(--x) - var(--tilt)) 100%);transition:clip-path .75s cubic-bezier(.5,0,.15,1)}
+#look-loud:checked~.sheets .moderate,#look-quiet:not(:checked)~.sheets .quiet{--x:105%}
 
 /* --------------------------------------------------------------- numbers */
 .numbers{position:relative;background:var(--bone);color:#2a1a17;margin-top:clamp(10px,2vw,30px);padding:calc(clamp(56px,7vw,110px) + var(--slope)) var(--side) calc(clamp(48px,6vw,90px) + var(--slope));clip-path:polygon(0 var(--slope),100% 0,100% calc(100% - var(--slope)),0 100%)}

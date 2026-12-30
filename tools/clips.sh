@@ -5,7 +5,7 @@
 #     tools/clips.sh [NAME...]
 # How khorne and Hermes Desktop open cannot be played, only measured. tools/compare.py leaves its recordings in
 # build/compare/ (RACE names another folder), and "race" makes the site's from them. khorne is to be in the look it
-# starts with there, so without --loud. The times in site/index.html are those of the two recordings.
+# starts with there, the moderate one, so without --loud. The times in site/index.html are those of the two recordings.
 set -eu
 cd "$(dirname "$0")/.."
 out=site/clips
@@ -58,7 +58,7 @@ for what in ${*:-inside find setup group library voice project undo small tongue
         magick -size 1290x960 radial-gradient:'#4a1620-#12070a' \( "$box/window.png" -background black -shadow 70x34+0+22 \) -gravity center -compose Over -composite "$box/window.png" -gravity center -compose Over -composite -quality 84 "$out/small.webp"
         ls -l "$out/small.webp" ;;
     tongues) shot tongues arabic/narrow:ar:light 1032x768 1290x960 ;;
-    looks) shot loud home:loud 1240x775 1860x1162; shot quiet home 1240x775 1860x1162 ;;
+    looks) shot loud home:loud 1240x775 1860x1162; shot moderate home 1240x775 1860x1162; shot quiet home:plain 1240x775 1860x1162 ;;
     race) race khorne; race hermes ;;
     esac
 done

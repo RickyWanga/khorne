@@ -68,7 +68,7 @@ priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     let across: u64 = if w > 700.0 { 3 } else if w > 460.0 { 2 } else { 1 }
     let each = (w - 16.0 * (across - 1).to_f32()) / across.to_f32()
     flowing_apart(mut v, "cards", [each, each, each], w + 1.0, 186.0, 16.0) { mut v, i =>
-        let (key, name, about, manner): (str, str, str, Manner) = match i { 0 => ("quiet", "Quiet", "What there is to do comes first", .Quiet), 1 => ("loud", "Loud", "Posters. The state takes the whole plate", .Loud), _ => ("plain", "Plain", "Only words, and all the room for the chat", .Plain) }
+        let (key, name, about, manner): (str, str, str, Manner) = match i { 0 => ("plain", "Quiet", "Only words, and all the room for the chat", .Plain), 1 => ("quiet", "Moderate", "What there is to do comes first", .Quiet), _ => ("loud", "Loud", "Posters. The state takes the whole plate", .Loud) }
         look_card(mut v, s, key, name, about, look_of(manner, s.look.is_bright()), each, k)
     }
     v.spacer("after-cards", .Fill, .Fixed { pt: 28.0 })

@@ -36,7 +36,9 @@ const PLAIN_COLUMN: f32 = 640.0
 @derive(std.Copy, std.Eq, std.Show)
 pub enum Look { Quiet, Loud, Plain, Paper, Sun, Chalk }
 
-/// The same without how bright it is: what is chosen in the settings and remembered.
+/// The same without how bright it is: what is chosen in the settings and remembered. On the window these are called Moderate, Loud and
+/// Quiet, by how loud they are. Until 0.6 the first one was called Quiet there and the last one did not exist, and that is what stands
+/// in the files of whoever has chosen one, so here they keep the names they were given first.
 @derive(std.Copy, std.Eq, std.Show)
 pub enum Manner { Quiet, Loud, Plain }
 

@@ -8,11 +8,13 @@ is in `app/`; where the two differ, the app is right. `banner.html` makes the ba
 Every agent is a champion from an engraving, and its **state is its color**: dark at rest, blood at work, bone
 when it needs you. You can tell from across the room who is waiting.
 
-It comes in two looks. They share the rooms, the keys and the words; only the volume differs. Each can be dark or light. In
+It comes in three looks: quiet, moderate and loud. They share the rooms, the keys and the words; only the volume differs. The
+moderate one is what khorne begins with. The quiet one goes further than that and has a part of its own below. Each can be dark
+or light. In
 the light the ground is paper, the figures are printed in black and in blood, and nothing is grey that says what there is to
 do.
 
-| | Loud | Quiet |
+| | Loud | Moderate |
 |---|---|---|
 | Idea | posters: the whole plate takes the state's color | portraits in the dark: the state is the light on the figure |
 | First page | slanted plates, the one who needs you gets the most room, the name stands behind the figure | the agents in a column at the left, and beside them what there is to do, in the order in which it matters: who needs you, what is new, who is at work and with what, what comes next |
@@ -53,11 +55,11 @@ What all of them keep:
   always there, and every number can be copied.
 - Red is never what broke. That is orange, and says so in words.
 
-### Plain
+### Quiet
 
-The third look is for whoever wants none of that. It began with a mockup for a calmer Hermes Desktop by Christian Lutz
+This one is for whoever wants none of that. It began with a mockup for a calmer Hermes Desktop by Christian Lutz
 (<https://claude.ai/artifact/3xT5WqoDNn4uZLxrRE6v5z>), and takes over how it is built rather than each color of it. What it has of its own is in
-`app/plain.blood`.
+`app/plain.blood`: in the code it is called plain, and the moderate one quiet, as that is what they were called first.
 
 - Two columns: the list and the chat. There is no rail. Whom one is with stands above the list, and a click on that leads to
   the others, each with how it is. The line below it says whether another one needs somebody.
@@ -80,7 +82,7 @@ The third look is for whoever wants none of that. It began with a mockup for a c
 - The words are at most 640 wide and stand in the middle. What an agent has done is one line above them.
 - Corners are round. The one of the message and the buttons in it share a center.
 
-`champions.html` holds the structure and the loud look, `quiet.css` everything that is different in the quiet one.
+`champions.html` holds the structure and the loud look, `quiet.css` everything that is different in the moderate one.
 
 ## Where things come from
 
