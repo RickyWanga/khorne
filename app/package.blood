@@ -3,7 +3,7 @@ Package {
     name: "khorne"
     version: "0.1.0"
     entry: "khorne.main"
-    ffi: Ffi { symbols: ["blood_ui_post_event", "blood_ui_window_frame", "blood_ui_window_state", "blood_ui_window_op", "blood_ui_open_maximized", "blood_ui_emoji", "blood_ui_asset", "blood_ui_letters", "blood_ui_held", "blood_ui_dropped", "blood_ui_sound_*"] }
+    ffi: Ffi { symbols: ["blood_ui_post_event", "blood_ui_window_frame", "blood_ui_window_state", "blood_ui_window_op", "blood_ui_activate", "blood_ui_token", "blood_ui_open_maximized", "blood_ui_emoji", "blood_ui_asset", "blood_ui_letters", "blood_ui_speak", "blood_ui_held", "blood_ui_dropped", "blood_ui_sound_*"] }
     deps: [
         Dep { name: "hermes", source: .Path { path: "../core" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ui", source: .Path { path: "../pkg/ui" }, allow_ffi: true }

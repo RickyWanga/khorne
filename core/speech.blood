@@ -118,9 +118,11 @@ const UNFINISHED: [str; 78] = [
 
 /// Whether somebody wants it to end, and says nothing else.
 pub fn is_farewell(words: str) -> bool {
-    let bare_ = std.text.join([w.clone() for w in words.lower().replace(".", " ").replace("!", " ").replace(",", " ").split(" ") if w.len() > 0], " ")
+    let bare_ = std.text.join([w.clone() for w in words.lower().replace(".", " ").replace("!", " ").replace(",", " ").replace("。", " ").replace("！", " ").replace("，", " ").replace("、", " ").replace("،", " ").split(" ") if w.len() > 0], " ")
     bare_ is "stop" | "stop it" | "that's all" | "that is all" | "goodbye" | "bye" | "basta" | "basta così" | "ferma" | "fermati" | "è tutto" | "ciao" | "arrivederci"
         || bare_ is "stopp" | "halt" | "das ist alles" | "das war's" | "das war’s" | "tschüss" | "auf wiedersehen" | "ya basta" | "para" | "eso es todo" | "adiós"
+        || bare_ is "стоп" | "хватит" | "это всё" | "это все" | "всё" | "до свидания" | "пока" | "توقف" | "قف" | "كفى" | "هذا كل شيء" | "إلى اللقاء" | "مع السلامة"
+        || bare_ is "停" | "停止" | "停下" | "好了" | "就这样" | "就這樣" | "够了" | "夠了" | "再见" | "再見" | "ストップ" | "止めて" | "やめて" | "もういい" | "もういいよ" | "以上です" | "さようなら"
         || bare_ is "arrête" | "arrêtez" | "c'est tout" | "c’est tout" | "au revoir" | "pare" | "chega" | "é tudo" | "tchau" | "adeus"
 }
 

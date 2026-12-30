@@ -1,0 +1,431 @@
+/// A file that is being changed by hand: its lines, where the caret is, what is selected, and what can be taken back. Drawn in
+/// app/editor.blood.
+namespace hermes
+
+/// A place in it: which line, and how many bytes into it.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Spot_ { pub line: u64 = 0, pub at: u64 = 0 }
+fn Spot_.is_before(a: Spot_, b: Spot_) -> bool { a.line < b.line || a.line == b.line && a.at < b.at }
+
+/// One change: where it begins, what was there, and what came in its place.
+@derive(std.Eq)
+priv struct Turn_ { from: Spot_, was: str, now: str, typed: bool = false }
+
+pub struct Script {
+    pub path: str = ""
+    pub lines: Vec<str> = Vec.new()
+    pub caret: Spot_ = Spot_ {}
+    /// The other end of what is selected.
+    pub anchor: Spot_ = Spot_ {}
+    /// When the file was read or written last, and whether its lines end as those of Windows do. In a file where only some of them do, `ends`
+    /// has all of them as they were, so that no line changes that nobody has touched.
+    pub since: i64 = 0
+    pub returns: bool = false
+    priv ends: Vec<(str, bool)> = Vec.new()
+    /// What it is indented with.
+    pub step: str = "    "
+    /// Goes up with every change.
+    pub rev: u64 = 0
+    /// How many columns there is room for, 0 for any number. Longer lines are broken into rows, and `tops` says in which row each begins.
+    pub cols: u64 = 0
+    priv tops: Vec<u64> = Vec.new()
+    priv fitted: Option<(u64, u64)> = .None
+    /// The column the caret was meant to be in when it goes up and down past shorter lines.
+    priv goal: Option<u64> = .None
+    priv past: Vec<Turn_> = Vec.new()
+    priv ahead: Vec<Turn_> = Vec.new()
+    /// The number of changes at which it was written, as long as they can be counted back to.
+    priv depth: Option<u64> = .Some(0)
+    /// It is on its way into the file as it was at this number of changes. Somebody may go on writing meanwhile.
+    priv sends: bool = false
+    priv sent: Option<u64> = .None
+}
+
+/// How much can be taken back.
+const MOST_TURNS: u64 = 2000
+
+/// Its lines, and which of them end as those of Windows do.
+priv fn ends_in(text: str) -> Vec<(str, bool)> { [(if l.ends_with("\r") { l[0..l.len() - 1].clone() } else { l.clone() }, l.ends_with("\r")) for l in text.split("\n")] }
+
+pub fn script_of(path: str, text: str, since: i64) -> Script {
+    let some = text.contains("\r\n")
+    let ends: Vec<(str, bool)> = if some { ends_in(text) } else { Vec.new() }
+    // The last line has no end.
+    let (all, those) = (ends.len().saturating_sub(1), ends.count(|e| e.1))
+    let s = Script { path: path.clone(), lines: if some { [e.0.clone() for e in ends] } else { [l.clone() for l in text.split("\n")] }, since, returns: some && those * 2 >= all, ends: if some && those != all { ends } else { Vec.new() } }
+    // The first line that is indented says how the others are.
+    for l in s.lines {
+        if l.starts_with("\t") { s.step = "\t"; break }
+        let n: u64 = 0
+        while n < l.len() && l.byte(n) == ' ' { n += 1 }
+        if n >= 2 && n < l.len() && n <= 8 && l.byte(n) != '*' { s.step = std.text.repeat(" ", n); break }
+    }
+    s
+}
+
+pub fn Script.text(s: Script) -> str {
+    if s.ends.len() == 0 { return std.text.join(s.lines, if s.returns { "\r\n" } else { "\n" }) }
+    // Each line that was there before ends as it did: those above and below all that was changed, and in between those that are found again
+    // in the order in which they stood. Many lines are alike, so one that is further away has to have the same line behind it.
+    let (n, m) = (s.lines.len(), s.ends.len())
+    let (above, below): (u64, u64) = (0, 0)
+    while above < n && above < m && s.lines[above] == s.ends[above].0 { above += 1 }
+    while below < n - above && below < m - above && s.lines[n - 1 - below] == s.ends[m - 1 - below].0 { below += 1 }
+    let out = ""
+    let at = above
+    for i in 0..n {
+        out.push(s.lines[i])
+        if i + 1 == n { break }
+        let was: Option<u64> = if i < above { .Some(i) } else if i >= n - below { .Some(m - (n - i)) } else { .None }
+        if was.is_none() {
+            for k in at..std.num.min(m - below, at + 200) {
+                if s.ends[k].0 != s.lines[i] || k > at + 2 && !(k + 1 < m && s.ends[k + 1].0 == s.lines[i + 1]) { continue }
+                was = .Some(k)
+                at = k + 1
+                break
+            }
+            // What was written into a line leaves its end alone.
+            if was.is_none() && at < m - below {
+                was = .Some(at)
+                at += 1
+            }
+        }
+        out.push(if (if was is .Some(k) { s.ends[k].1 } else if at > 0 { s.ends[at - 1].1 } else { s.returns }) { "\r\n" } else { "\n" })
+    }
+    out
+}
+pub fn Script.is_changed(s: Script) -> bool { s.depth != .Some(s.past.len()) }
+pub fn Script.is_marked(s: Script) -> bool { s.caret != s.anchor }
+
+/// What is selected, from its beginning to its end.
+pub fn Script.range(s: Script) -> (Spot_, Spot_) { if s.anchor.is_before(s.caret) { (s.anchor, s.caret) } else { (s.caret, s.anchor) } }
+
+/// What stands between two places.
+pub fn Script.between(s: Script, a: Spot_, b: Spot_) -> str {
+    if a.line == b.line { return s.lines[a.line][a.at..b.at].clone() }
+    let out = s.lines[a.line][a.at..s.lines[a.line].len()].clone()
+    for i in a.line + 1..b.line {
+        out.push("\n")
+        out.push(s.lines[i])
+    }
+    out.push("\n")
+    out.push(s.lines[b.line][0..b.at])
+    out
+}
+pub fn Script.marked(s: Script) -> str { let (a, b) = s.range(); s.between(a, b) }
+
+/// Puts `text` in the place of what stands between two others, and says where it ends.
+priv fn Script.swap(mut s: Script, a: Spot_, b: Spot_, text: str) -> Spot_ {
+    let (head, tail) = (s.lines[a.line][0..a.at].clone(), s.lines[b.line][b.at..s.lines[b.line].len()].clone())
+    let new = [l.clone() for l in text.split("\n")]
+    let last = new.len() - 1
+    let end = Spot_ { line: a.line + last, at: if last == 0 { a.at + new[0].len() } else { new[last].len() } }
+    new[0] = "$head${new[0]}"
+    new[last] = "${new[last]}$tail"
+    if a.line == b.line && last == 0 { s.lines[a.line] = new[0].clone() } else {
+        // All that comes after it moves only once.
+        let after = [s.lines[i].clone() for i in b.line + 1..s.lines.len()]
+        s.lines.truncate(a.line)
+        s.lines.append_move(move new)
+        s.lines.append_move(move after)
+    }
+    end
+}
+
+/// A change that can be taken back. What is typed letter by letter is taken back together.
+priv fn Script.change(mut s: Script, a: Spot_, b: Spot_, text: str, typed: bool) {
+    let was = s.between(a, b)
+    if was.len() == 0 && text.len() == 0 { return }
+    let end = s.swap(a, b, text)
+    let n = s.past.len()
+    let goes_on = typed && n > 0 && s.past[n - 1].typed && was.len() == 0 && !text.contains("\n") && s.past[n - 1].from.line == a.line && s.past[n - 1].from.at + s.past[n - 1].now.len() == a.at && s.depth != .Some(n) && !(s.sends && s.sent == .Some(n)) && !(text == " " && !s.past[n - 1].now.ends_with(" "))
+    // What was undone and is written over cannot be counted back to anymore.
+    if s.depth is .Some(d) && d > n { s.depth = .None }
+    if s.sent is .Some(d) && d > n { s.sent = .None }
+    if goes_on { s.past[n - 1].now.push(text) } else {
+        s.past.push(Turn_ { from: a, was, now: text.clone(), typed })
+        if s.past.len() > MOST_TURNS {
+            s.past.drop_front(1)
+            s.depth = if s.depth is .Some(d) && d > 0 { .Some(d - 1) } else { .None }
+            s.sent = if s.sent is .Some(d) && d > 0 { .Some(d - 1) } else { .None }
+        }
+    }
+    s.ahead.clear()
+    s.caret = end
+    s.anchor = end
+    s.goal = .None
+    s.rev += 1
+}
+
+/// Where `text` ends that begins at `from`.
+priv fn end_from(from: Spot_, text: str) -> Spot_ {
+    let parts = text.split("\n")
+    let last = parts.len() - 1
+    Spot_ { line: from.line + last, at: if last == 0 { from.at + text.len() } else { parts[last].len() } }
+}
+
+pub fn Script.undo(mut s: Script) {
+    let t = (try s.past.pop()).ok() ?? return
+    let end = s.swap(t.from, end_from(t.from, t.now), t.was)
+    s.caret = end
+    s.anchor = if t.was.len() > 0 { t.from } else { end }
+    s.goal = .None
+    s.rev += 1
+    s.ahead.push(Turn_ { typed: false, ..t })
+}
+pub fn Script.redo(mut s: Script) {
+    let t = (try s.ahead.pop()).ok() ?? return
+    let end = s.swap(t.from, end_from(t.from, t.was), t.now)
+    s.caret = end
+    s.anchor = end
+    s.goal = .None
+    s.rev += 1
+    s.past.push(t)
+}
+
+/// What is to be written into the file now. What comes after that is not in it yet.
+pub fn Script.send(mut s: Script) -> str {
+    s.sends = true
+    s.sent = .Some(s.past.len())
+    let text = s.text()
+    if s.ends.len() > 0 { s.ends = ends_in(text) }
+    text
+}
+
+/// That was written.
+pub fn Script.keep(mut s: Script, since: i64) {
+    s.since = since
+    s.depth = if s.sends { s.sent } else { .Some(s.past.len()) }
+    s.sends = false
+    s.sent = .None
+}
+
+// Where its lines stand
+
+/// How many columns a piece of a line takes; a tab takes four.
+pub fn columns_of(l: str, a: u64, b: u64) -> u64 {
+    let tabs: u64 = 0
+    for i in a..b { if l.byte(i) == '\t' { tabs += 1 } }
+    if tabs == 0 { return std.text.str_width(l[a..b]) }
+    let rest = l[a..b].clone().replace("\t", "")
+    std.text.str_width(rest) + tabs * 4
+}
+
+/// The rows a line is broken into where there is room for so many columns.
+pub fn rows_of(l: str, cols: u64) -> Vec<(u64, u64)> {
+    if cols == 0 || l.len() * 4 <= cols || columns_of(l, 0, l.len()) <= cols { return [(0u64, l.len())] }
+    visual(l, cols.to_f32(), |t| columns_of(t, 0, t.len()).to_f32())
+}
+
+/// Finds out where each line begins, with room for so many columns.
+pub fn Script.fit(mut s: Script, cols: u64) {
+    if s.fitted == .Some((s.rev, cols)) { return }
+    s.cols = cols
+    s.tops.clear()
+    let n: u64 = 0
+    for l in s.lines {
+        s.tops.push(n)
+        n += if cols == 0 || l.len() <= cols && !l.contains("\t") { 1 } else { rows_of(l, cols).len() }
+    }
+    s.tops.push(n)
+    s.fitted = .Some((s.rev, cols))
+}
+
+pub fn Script.rows(s: Script) -> u64 { if s.tops.len() > 0 { s.tops[s.tops.len() - 1] } else { s.lines.len() } }
+/// The row a line begins with.
+pub fn Script.top_of(s: Script, line: u64) -> u64 { if line < s.tops.len() { s.tops[line] } else { line } }
+/// The line that is in a row.
+pub fn Script.line_in(s: Script, row: u64) -> u64 {
+    if s.tops.len() < 2 { return std.num.min(row, s.lines.len() - 1) }
+    let (a, b): (u64, u64) = (0, s.tops.len() - 1)
+    while b - a > 1 {
+        let m = (a + b) / 2
+        if s.tops[m] <= row { a = m } else { b = m }
+    }
+    a
+}
+/// The row and the column of a place.
+pub fn Script.row_of(s: Script, at: Spot_) -> (u64, u64) {
+    let parts = rows_of(s.lines[at.line], s.cols)
+    let i = line_of(parts, at.at)
+    (s.top_of(at.line) + i, columns_of(s.lines[at.line], parts[i].0, at.at))
+}
+/// The place that is nearest to a column of a row.
+pub fn Script.spot_at(s: Script, row: u64, col: f32) -> Spot_ {
+    let line = s.line_in(row)
+    let l = s.lines[line]
+    let parts = rows_of(l, s.cols)
+    let k = std.num.min(row - std.num.min(s.top_of(line), row), parts.len() - 1)
+    let (a, b) = parts[k]
+    let (i, x): (u64, f32) = (a, 0.0)
+    while i < b {
+        let j = i + 1
+        while j < b && !l.is_char_boundary(j) { j += 1 }
+        let w = columns_of(l, i, j).to_f32()
+        // Behind the last letter of a row is before the first of the next one.
+        if x + w / 2.0 > col || j == b && k + 1 < parts.len() { break }
+        x += w
+        i = j
+    }
+    Spot_ { line, at: i }
+}
+
+// What a person does
+
+/// Writes something where the caret is, in the place of what is selected.
+pub fn Script.write(mut s: Script, text: str) {
+    let (a, b) = s.range()
+    s.change(a, b, text.replace("\r\n", "\n").replace("\r", "\n"), a == b && text.len() < 8)
+}
+
+/// Begins a new line, as far in as this one.
+pub fn Script.break_line(mut s: Script) {
+    let (a, b) = s.range()
+    let l = s.lines[a.line]
+    let n: u64 = 0
+    while n < l.len() && n < a.at && (l.byte(n) == ' ' || l.byte(n) == '\t') { n += 1 }
+    let more = if a.at > 0 && (l.byte(a.at - 1) is '{' | '(' | '[' | ':') { s.step.clone() } else { "" }
+    s.change(a, b, "\n${l[0..n]}$more", false)
+}
+
+/// Indents: to the next step or, with more than one line selected, all of them; and the other way.
+pub fn Script.indent(mut s: Script, back: bool) {
+    let (a, b) = s.range()
+    if !back && a.line == b.line { return s.write(s.step.clone()) }
+    let (caret, anchor) = (s.caret, s.anchor)
+    // A line of which nothing is selected yet is no part of it.
+    let last = if b.line > a.line && b.at == 0 { b.line - 1 } else { b.line }
+    let new: Vec<str> = Vec.new()
+    for i in a.line..last + 1 {
+        let l = s.lines[i]
+        if !back { new.push(if l.trim().len() == 0 { l.clone() } else { "${s.step}$l" }) } else {
+            let n: u64 = 0
+            while n < l.len() && n < s.step.len() && (l.byte(n) == ' ' || l.byte(n) == '\t' && n == 0) { n += 1; if l.byte(n - 1) == '\t' { break } }
+            new.push(l[n..l.len()].clone())
+        }
+    }
+    let moved = [new[i - a.line].len().to_i64() - s.lines[i].len().to_i64() for i in a.line..last + 1]
+    s.change(Spot_ { line: a.line }, Spot_ { line: last, at: s.lines[last].len() }, std.text.join(new, "\n"), false)
+    let shift: fn(Spot_, Vec<i64>, u64, u64) -> Spot_ = { p, moved, first, last => if p.line < first || p.line > last || p.at == 0 { p } else { Spot_ { line: p.line, at: std.num.max(p.at.to_i64() + moved[p.line - first], 0).to_u64() } } }
+    s.caret = shift(caret, moved, a.line, last)
+    s.anchor = shift(anchor, moved, a.line, last)
+}
+
+/// Takes away what is selected or, when nothing is, what lies between the caret and where it would go.
+pub fn Script.erase(mut s: Script, to: Move) {
+    if !s.is_marked() { s.go(to, true) }
+    let (a, b) = s.range()
+    s.change(a, b, "", false)
+}
+
+/// Moves the caret. With `select` what it passes is selected.
+pub fn Script.go(mut s: Script, to: Move, select: bool) {
+    if to is .Up | .Down { return s.climb(if to is .Up { -1 } else { 1 }, select) }
+    let c = s.caret
+    let l = s.lines[c.line]
+    let (first, last) = s.range()
+    // Without Shift the arrows lead to the end of what is selected.
+    if !select && s.is_marked() && to is .Left | .Right { return s.put(if to is .Left { first } else { last }, false) }
+    let next: Spot_ = match to {
+        .Left => if c.at > 0 { Spot_ { line: c.line, at: l.floor_char_boundary(c.at - 1) } } else if c.line > 0 { Spot_ { line: c.line - 1, at: s.lines[c.line - 1].len() } } else { c }
+        .Right => if c.at < l.len() {
+            let i = c.at + 1
+            while i < l.len() && !l.is_char_boundary(i) { i += 1 }
+            Spot_ { line: c.line, at: i }
+        } else if c.line + 1 < s.lines.len() { Spot_ { line: c.line + 1, at: 0 } } else { c }
+        .WordLeft => if c.at == 0 { if c.line > 0 { Spot_ { line: c.line - 1, at: s.lines[c.line - 1].len() } } else { c } } else {
+            let i = c.at
+            while i > 0 && !is_wordy(l.byte(i - 1)) { i -= 1 }
+            while i > 0 && is_wordy(l.byte(i - 1)) { i -= 1 }
+            Spot_ { line: c.line, at: i }
+        }
+        .WordRight => if c.at == l.len() { if c.line + 1 < s.lines.len() { Spot_ { line: c.line + 1, at: 0 } } else { c } } else {
+            let i = c.at
+            while i < l.len() && !is_wordy(l.byte(i)) { i += 1 }
+            while i < l.len() && is_wordy(l.byte(i)) { i += 1 }
+            Spot_ { line: c.line, at: i }
+        }
+        // First to where its words begin, and then to its very beginning.
+        .LineStart => {
+            let n: u64 = 0
+            while n < l.len() && (l.byte(n) == ' ' || l.byte(n) == '\t') { n += 1 }
+            Spot_ { line: c.line, at: if c.at == n { 0 } else { n } }
+        }
+        .LineEnd => Spot_ { line: c.line, at: l.len() }
+        .Start | .Up | .Down => Spot_ {}
+        .End => Spot_ { line: s.lines.len() - 1, at: s.lines[s.lines.len() - 1].len() }
+    }
+    s.put(next, select)
+}
+
+/// Goes up or down by so many rows, and stays as far to the right as it was.
+pub fn Script.climb(mut s: Script, by: i64, select: bool) {
+    s.fit(s.cols)
+    let (row, col) = s.row_of(s.caret)
+    let goal = s.goal ?? col
+    let to = row.to_i64() + by
+    if to < 0 { s.put(Spot_ {}, select) } else if to >= s.rows().to_i64() { s.put(Spot_ { line: s.lines.len() - 1, at: s.lines[s.lines.len() - 1].len() }, select) } else { s.put(s.spot_at(to.to_u64(), goal.to_f32()), select) }
+    s.goal = .Some(goal)
+}
+
+/// Puts the caret there.
+pub fn Script.put(mut s: Script, at: Spot_, select: bool) {
+    let line = std.num.min(at.line, s.lines.len() - 1)
+    let l = s.lines[line]
+    s.caret = Spot_ { line, at: l.floor_char_boundary(std.num.min(at.at, l.len())) }
+    if !select { s.anchor = s.caret }
+    s.goal = .None
+}
+
+pub fn Script.mark_word(mut s: Script, at: Spot_) {
+    s.put(at, false)
+    let l = s.lines[s.caret.line]
+    let (a, b) = (s.caret.at, s.caret.at)
+    while a > 0 && is_wordy(l.byte(a - 1)) { a -= 1 }
+    while b < l.len() && is_wordy(l.byte(b)) { b += 1 }
+    s.anchor = Spot_ { line: s.caret.line, at: a }
+    s.caret = Spot_ { line: s.caret.line, at: b }
+}
+pub fn Script.mark_line(mut s: Script, line: u64) {
+    s.put(Spot_ { line }, false)
+    s.caret = if s.anchor.line + 1 < s.lines.len() { Spot_ { line: s.anchor.line + 1 } } else { Spot_ { line: s.anchor.line, at: s.lines[s.anchor.line].len() } }
+}
+pub fn Script.mark_all(mut s: Script) {
+    s.anchor = Spot_ {}
+    s.caret = Spot_ { line: s.lines.len() - 1, at: s.lines[s.lines.len() - 1].len() }
+}
+
+/// Finds the next place after the caret with these words, and marks it. False when there is none.
+pub fn Script.find(mut s: Script, words: str, back: bool) -> bool {
+    if words.len() == 0 { return false }
+    let w = words.lower()
+    let n = s.lines.len()
+    let (a, b) = s.range()
+    for i in 0..n + 1 {
+        let line = if back { (b.line + n - i % n) % n } else { (a.line + i) % n }
+        let l = s.lines[line].lower()
+        // The letters of some languages are longer or shorter when they are small.
+        if l.len() != s.lines[line].len() { continue }
+        let at: Option<u64> = .None
+        let from: u64 = 0
+        while from <= l.len() && (try l[from..l.len()].clone().find(w)).ok() is .Some(x) {
+            let found = from + x
+            let fits = if i == 0 { if back { found < a.at } else { found > a.at || found == a.at && !s.is_marked() } } else { true }
+            if fits {
+                at = .Some(found)
+                if !back { break }
+            }
+            from = found + 1
+            while from < l.len() && !l.is_char_boundary(from) { from += 1 }
+        }
+        if at is .Some(x) {
+            s.put(Spot_ { line, at: x }, false)
+            s.caret = Spot_ { line, at: x + w.len() }
+            return true
+        }
+    }
+    false
+}
+
+/// Whether a letter is part of a word.
+priv fn is_wordy(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b >= 0x80 }

@@ -1,0 +1,34 @@
+/// Where a line may end although there is no space: Chinese and Japanese have none.
+namespace hermes
+
+/// The character that begins at byte `i`.
+fn character_at(t: str, i: u64) -> u64 {
+    let b = t.byte(i).to_u64()
+    if b < 0xc0 { return b }
+    let more: u64 = if b >= 0xf0 { 3 } else if b >= 0xe0 { 2 } else { 1 }
+    let c = b & (if more == 3 { 0x07u64 } else if more == 2 { 0x0f } else { 0x1f })
+    for n in 1..more + 1 { if i + n < t.len() { c = c << 6 | t.byte(i + n).to_u64() & 0x3f } }
+    c
+}
+
+/// One of the characters that are written without spaces, or a mark that goes with them.
+priv fn is_wide(c: u64) -> bool { c >= 0x2e80 && c <= 0x9fff || c >= 0xf900 && c <= 0xfaff || c >= 0xfe30 && c <= 0xfe4f || c >= 0xff00 && c <= 0xffef || c >= 0x20000 && c <= 0x3ffff }
+
+/// What must not stand at the beginning of a line: marks that end something, and small letters that belong to the one before.
+const NOT_FIRST: str = "、。，．・：；？！）」』】〕〉》｝］”’…‥々ー〜ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.:;?!)]}%"
+/// What must not stand at the end of one.
+const NOT_LAST: str = "（「『【〔〈《｛［“‘([{"
+
+/// Whether a line may end before byte `i`.
+pub fn may_break(t: str, i: u64) -> bool {
+    if i == 0 || i >= t.len() || !t.is_char_boundary(i) || t.byte(i) <= ' ' || t.byte(i - 1) <= ' ' { return false }
+    // Most text has none of them, and that is quickly seen.
+    if t.byte(i) < 0xe2 && t.byte(i - 1) < 0x80 { return false }
+    let from = i - 1
+    while from > 0 && !t.is_char_boundary(from) { from -= 1 }
+    let (a, b) = (character_at(t, from), character_at(t, i))
+    if !is_wide(a) && !is_wide(b) { return false }
+    let to = i + 1
+    while to < t.len() && !t.is_char_boundary(to) { to += 1 }
+    !NOT_FIRST.contains(t[i..to]) && !NOT_LAST.contains(t[from..i])
+}

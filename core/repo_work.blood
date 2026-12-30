@@ -1,0 +1,478 @@
+/// Git at work: asks it where a repository stands, and has it do something. See repo.blood for what is understood of that. It runs in the
+/// task of the reader.
+namespace hermes
+
+/// What every program is told that is called for a repository: it never asks anybody for a password where nobody would see it, opens no editor,
+/// and does not get in the way of who works in there as long as it only looks.
+const TOLD_ALWAYS: [str; 6] = ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_EDITOR=true", "GH_PROMPT_DISABLED=1", "NO_COLOR=1", "LC_ALL=C.UTF-8"]
+
+/// `git`, or another program, looks for something in a folder. Gives whether it went well, what it said, and what it complained about.
+priv fn worked(program: str, root: str, args: Vec<str>, seconds: u64) -> (bool, str, str) needs { std.sys.Process } {
+    let all: Vec<str> = ["GIT_LITERAL_PATHSPECS=1", program.clone()]
+    all.append_cloned(args)
+    started(program, root, all, seconds)
+}
+
+/// `git`, or another program, changes something. It is given time to clear up after itself when it takes too long, or else nobody could work in there
+/// afterwards. Its words may be patterns here, as hooks would be blind for theirs otherwise: names are written as `:(literal)`.
+priv fn changed_there(root: str, args: Vec<str>, seconds: u64) -> (bool, str, str) needs { std.sys.Process } {
+    // Without a terminal of its own nobody waits there for a password.
+    let all: Vec<str> = ["setsid", "--wait", "timeout", "--kill-after=10", "$seconds"]
+    all.append_cloned(args)
+    started(args[0], root, all, seconds + 20)
+}
+
+priv fn started(program: str, root: str, args: Vec<str>, seconds: u64) -> (bool, str, str) needs { std.sys.Process } {
+    let c = std.sys.command("env")
+    c.args = [x.clone() for x in TOLD_ALWAYS]
+    c.args.append_cloned(args)
+    std.sys.in_dir(mut c, root)
+    c.timeout_ns = seconds * SECOND
+    match try std.sys.Process.run_status(c) {
+        .Ok(o) => (o.status is .Code { code: 0 }, o.stdout.clone(), if o.status is .Code { code: 124 | 137 } { "It took too long" } else { o.stderr.clone() })
+        .Err(e) => (false, "", if e.kind is .TimedOut { "It took too long" } else { "$program could not be run: ${e.kind.message()}" })
+    }
+}
+
+priv fn asked_git(root: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let (well, said, _) = worked("git", root, args, 20)
+    if well { said } else { "" }
+}
+
+/// Has `git` do something, and says why that did not work.
+priv fn run_git(root: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process } {
+    let all: Vec<str> = ["git"]
+    all.append_cloned(args)
+    let (well, said, blame) = changed_there(root, all, seconds)
+    if well { "" } else { cause(said, blame) }
+}
+
+/// Why something went wrong. A hook may refuse something without a word, and that is no yes.
+priv fn cause(said: str, blame: str) -> str {
+    let why = blame_of(if blame.trim().len() > 0 { blame } else { said })
+    if why.len() > 0 { why } else { "It did not work, and git does not say why" }
+}
+
+/// Where the repository stands that `folder` is in.
+fn look_at_repo(folder: str) -> Option<Repo> needs { std.sys.Fs, std.sys.Process } {
+    let root = asked_git(folder, ["rev-parse", "--show-toplevel"]).trim()
+    if root.len() == 0 { return .None }
+    let r = Repo { root }
+    branch_of(asked_git(r.root, ["status", "--porcelain=v2", "--branch", "--untracked-files=no"]), mut r)
+    stand_with_its_own(mut r)
+    r.branches = boughs_of(asked_git(r.root, ["for-each-ref", "--sort=-committerdate", "--count=60", BOUGHS, "refs/heads"]))
+    r.trees = trees_of(asked_git(r.root, ["worktree", "list", "--porcelain"]))
+    let remotes = [x.trim() for x in asked_git(r.root, ["remote"]).split("\n") if x.trim().len() > 0]
+    let from = if remotes.contains("origin") { "origin" } else if remotes.len() > 0 { remotes[0].clone() } else { "" }
+    if from.len() > 0 {
+        r.remote = asked_git(r.root, ["remote", "get-url", from.clone()]).trim()
+        // Somebody may have it fetched from somewhere closer.
+        let meant = asked_git(r.root, ["config", "--get", "remote.$from.url"]).trim()
+        if meant.contains("github.com") { r.remote = meant }
+        let head = asked_git(r.root, ["symbolic-ref", "--short", "-q", "refs/remotes/$from/HEAD"]).trim()
+        if head.starts_with("$from/") { r.main = head[from.len() + 1..head.len()].clone() }
+        // Those that are only there can be opened as well.
+        for b in boughs_of(asked_git(r.root, ["for-each-ref", "--sort=-committerdate", "--count=60", BOUGHS, "refs/remotes/$from"])) {
+            let name = if b.name.starts_with("$from/") { b.name[from.len() + 1..b.name.len()].clone() } else { "" }
+            if name.len() == 0 || name == "HEAD" || r.branches.any(|x| x.name == name) { continue }
+            r.branches.push(Bough { name, upstream: b.name.clone(), at: b.at, about: b.about.clone() })
+        }
+    }
+    if r.main.len() == 0 { for name in ["main", "master", "trunk"] { if r.main.len() == 0 && r.branches.any(|b| b.name == name) { r.main = name.clone() } } }
+    r.last = [l.clone() for l in asked_git(r.root, ["log", "-12", "--format=%s"]).split("\n") if l.trim().len() > 0]
+    r.amid = amid_of(r.root)
+    .Some(r)
+}
+
+/// What was begun in a repository and is not done.
+priv fn amid_of(root: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let dir = asked_git(root, ["rev-parse", "--absolute-git-dir"]).trim()
+    if dir.len() == 0 { return "" }
+    // There is a way to keep all names of commits in one file. Then git has to say itself which there are.
+    let bound = is_there("$dir/reftable") || is_there("$dir/commondir") && is_there("${asked_git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim()}/reftable")
+    for (file, what) in [("MERGE_HEAD", "A merge was begun here and is not done"), ("rebase-merge", "A rebase was begun here and is not done"), ("rebase-apply", "A rebase was begun here and is not done"), ("REVERT_HEAD", "Something is being taken back and is not done"), ("CHERRY_PICK_HEAD", "Something is being taken over and is not done"), ("sequencer/todo", "Something is being taken over and is not done")] {
+        if is_there("$dir/$file") || bound && file.ends_with("_HEAD") && asked_git(root, ["rev-parse", "-q", "--verify", file.clone()]).trim().len() > 0 { return what.clone() }
+    }
+    ""
+}
+
+/// The branch that is open, by its whole name: a tag may be called the same. Empty when there is none.
+priv fn open_there(root: str) -> str needs { std.sys.Process } {
+    let at = asked_git(root, ["symbolic-ref", "-q", "HEAD"]).trim()
+    if at.starts_with("refs/heads/") { at[11..at.len()].clone() } else { "" }
+}
+
+/// Where a branch is handed on to: what git was told for it, or else the usual place.
+priv fn place_for(root: str, branch: str) -> str needs { std.sys.Process } {
+    for key in ["branch.$branch.pushRemote", "remote.pushDefault", "branch.$branch.remote"] {
+        let to = asked_git(root, ["config", "--get", key.clone()]).trim()
+        if to.len() > 0 && to != "." { return to }
+    }
+    let all = [x.trim() for x in asked_git(root, ["remote"]).split("\n") if x.trim().len() > 0]
+    if all.contains("origin") { "origin" } else if all.len() > 0 { all[0].clone() } else { "" }
+}
+
+/// Where what others have done on a branch comes from, which is not where it is handed on to for whoever has a copy of their own there.
+priv fn source_of(root: str, branch: str) -> str needs { std.sys.Process } {
+    let from = asked_git(root, ["config", "--get", "branch.$branch.remote"]).trim()
+    if from.len() > 0 && from != "." && asked_git(root, ["config", "--get", "branch.$branch.merge"]).trim() == "refs/heads/$branch" { from } else { place_for(root, branch) }
+}
+
+/// A branch may go with another one, such as the one it was begun from. What others have of it is what is called the same with them, and that is
+/// where it goes when it is pushed.
+priv fn stand_with_its_own(mut r: Repo) needs { std.sys.Process } {
+    if r.branch.len() == 0 { return }
+    let to = place_for(r.root, r.branch)
+    let own = "$to/${r.branch}"
+    if to.len() == 0 || r.upstream == own { return }
+    let same = r.upstream.len() > 0 && r.upstream == "${source_of(r.root, r.branch)}/${r.branch}"
+    if !same {
+        r.upstream = ""
+        r.ahead = 0
+        r.behind = 0
+    }
+    if asked_git(r.root, ["rev-parse", "-q", "--verify", "refs/remotes/$own"]).trim().len() == 0 { return }
+    let two = asked_git(r.root, ["rev-list", "--left-right", "--count", "HEAD...refs/remotes/$own"]).trim().split("\t")
+    if two.len() != 2 { return }
+    r.ahead = (try two[0].parse_u64()).ok() ?? 0
+    if same { return }
+    r.upstream = own
+    r.behind = (try two[1].parse_u64()).ok() ?? 0
+}
+
+/// Why nothing should be done now that somebody has wanted while they saw the branch `on`. An agent may have been faster.
+priv fn not_as_seen(root: str, on: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let amid = amid_of(root)
+    if amid.len() > 0 { return amid }
+    let now = open_there(root)
+    if now.len() == 0 { return "By now no branch is open there. Look at it again." }
+    if now != on { "By now “$now” is open there. Look at it again." } else { "" }
+}
+
+/// Whether others were asked to take over what is on the branch that is open. That is known on GitHub only.
+fn look_for_merge(root: str) -> Option<Merge> needs { std.sys.Process } {
+    let (well, said, _) = worked("gh", root, ["pr", "view", "--json", "number,title,url,state,isDraft,statusCheckRollup"], 30)
+    if well { merge_of(said) } else { .None }
+}
+
+/// Hands on what is on the branch `on`, that one and no other, and says why that did not work.
+priv fn push_on(root: str, on: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let why = not_as_seen(root, on)
+    if why.len() > 0 { return why }
+    let to = place_for(root, on)
+    if to.len() == 0 { return "There is no place yet where others could get it from" }
+    // Whatever git was told to do with a bare “push”: this is what somebody has seen when they pressed the button. No other branch, no tags, and
+    // nothing out of other repositories in there.
+    let args: Vec<str> = ["push", "--no-follow-tags", "--recurse-submodules=no"]
+    if asked_git(root, ["config", "--get", "branch.$on.merge"]).trim().len() == 0 { args.push("--set-upstream") }
+    args.push(to)
+    args.push("refs/heads/$on:refs/heads/$on")
+    run_git(root, args, 600)
+}
+
+/// Whether there is anything at a path, be it a link that leads nowhere.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_os(std.path.OsPath.from_str(path))).is_ok() }
+
+/// What stands where a file is to be, or on the way to it: a folder, or a file or a link where a folder was. Git would take it away for good, and
+/// through a link one would come out somewhere else.
+priv fn in_the_way(root: str, path: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let parts = path.split("/")
+    let at = root.clone()
+    for i in 0..parts.len() {
+        if parts[i].len() == 0 { continue }
+        at = "$at/${parts[i]}"
+        let last = i + 1 == parts.len()
+        // A folder in which there is nothing is nothing either.
+        if last { let _ = worked("find", root, ["./$path", "-depth", "-type", "d", "-empty", "-delete"], 20) }
+        let .Some(s) = (try std.sys.Fs.stat_os(std.path.OsPath.from_str(at))).ok() else { return "" }
+        if last == (s.kind is .Dir) { return parts[i].clone() }
+    }
+    ""
+}
+
+/// Puts something where it can be found again: into the trash or, where there is none for that disk, beside what git keeps for itself. Says where
+/// that is, `trash` or a path; nothing when it is still where it was.
+priv fn put_away(root: str, path: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    if worked("gio", root, ["trash", "--", path.clone()], 120).0 && !is_there(path) { return "trash" }
+    let dir = asked_git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim()
+    if dir.len() == 0 || !is_there(path) { return "" }
+    let folder = "$dir/khorne-put-away"
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let to = "$folder/${leaf_name(path)}"
+    let n: u64 = 2
+    while is_there(to) {
+        to = "$folder/${leaf_name(path)}-$n"
+        n += 1
+    }
+    let _ = worked("mv", root, ["--no-clobber", "--no-target-directory", "--", path.clone(), to.clone()], 300)
+    if is_there(to) && !is_there(path) { to } else { "" }
+}
+
+/// Writes names down for `git`, which takes them apart at each 0.
+priv fn write_names(list: str, names: Vec<str>) -> bool needs { std.sys.Fs } { (try std.sys.write_text(list, std.text.join(names, "\0"))).is_ok() }
+
+const NOT_AS_IT_WAS: str = "It is not what it was a moment ago. Look at it again."
+const BUSY: str = "Git is busy in there right now. Try again in a moment."
+
+/// Whether somebody else goes on changing the index. Most are done in a moment.
+priv fn is_locked(dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    for _ in 0u64..10 {
+        if !is_there("$dir/index.lock") { return false }
+        let _ = worked("sleep", dir, ["0.3"], 5)
+    }
+    true
+}
+
+/// Has `git` do something with the index, and waits for whoever is at it.
+priv fn run_in_turn(root: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let why = ""
+    for _ in 0u64..10 {
+        why = run_git(root, args, 120)
+        if why != BUSY { break }
+        let _ = worked("sleep", root, ["0.5"], 5)
+    }
+    why
+}
+
+/// How a commit is made. It is one program for itself, so that it comes to its end also when khorne does not. All of it goes into an index of its
+/// own, so that nothing else is touched: neither what somebody has put aside in the one everybody uses, nor anything at all when it goes wrong. As
+/// long as it takes, that one is locked, or an agent could commit in the middle of it, and one of the two would undo what the other has done. It is
+/// given the folder of git, the branch, how its own files begin, and the words of the commit. In the end it says what came of it.
+const COMMIT: str = "set -u
+dir=$$1 on=$$2 tag=$$3
+shift 3
+index=$$(readlink -f -- \"$$dir/index\" 2>/dev/null)
+[ -n \"$$index\" ] || index=$$dir/index
+lock=$$index.lock own=$$tag-index gone=$$tag-gone here=$$tag-files more=$$tag-more
+held= late= unnoted=
+clear() { rm -f -- \"$$own\" \"$$own.lock\" \"$$gone\" \"$$here\" \"$$more\"; [ -z \"$$held\" ] || rm -f -- \"$$lock\" \"$$lock.lock\"; }
+trap clear EXIT
+trap late=1 HUP INT TERM
+say() { echo \"$$1\"; exit 0; }
+in_it() { with=$$1; shift; GIT_INDEX_FILE=$$with git \"$$@\"; }
+take() { GIT_INDEX_FILE=$$1 GIT_LITERAL_PATHSPECS=1 xargs -0 -n 500 git ls-files -s -z -- < \"$$3\" > \"$$more\" && in_it \"$$2\" update-index -z --index-info < \"$$more\"; }
+
+# From here on nobody else changes the index, commits, or goes to another branch. Whoever does so just now is waited for.
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if (set -C; : > \"$$lock\") 2>/dev/null; then held=1; break; fi
+    sleep 0.2
+done
+[ -n \"$$held\" ] || { [ ! -e \"$$lock\" ] || say busy; say closed; }
+if [ -e \"$$index\" ]; then cat -- \"$$index\" > \"$$lock\" || exit 1; else in_it \"$$lock\" read-tree --empty || exit 1; fi
+[ \"$$(git symbolic-ref -q HEAD)\" = \"refs/heads/$$on\" ] || say other
+for x in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do ! git rev-parse -q --verify \"$$x\" > /dev/null 2>&1 || say amid; done
+for x in rebase-merge rebase-apply sequencer/todo; do [ ! -e \"$$dir/$$x\" ] || say amid; done
+[ -z \"$$(in_it \"$$lock\" ls-files --unmerged | head -c 1)\" ] || say unmerged
+if git show-ref --verify --quiet \"refs/heads/$$on\"; then at=$$(git rev-parse --verify \"refs/heads/$$on\") || exit 1
+elif [ $$? -eq 1 ]; then at=
+else exit 1; fi
+
+# The index everybody uses, as it will be: what was picked is in it as it is now. What git was told of single files stays.
+[ ! -s \"$$gone\" ] || in_it \"$$lock\" update-index --force-remove -z --stdin < \"$$gone\" || exit 1
+[ ! -s \"$$here\" ] || in_it \"$$lock\" update-index --add --replace -z --stdin < \"$$here\" || exit 1
+# Another one for the commit, with that and nothing else.
+cp -- \"$$lock\" \"$$own\" || exit 1
+if [ -n \"$$at\" ]; then in_it \"$$own\" read-tree -i -m \"$$at\" || exit 1; else in_it \"$$own\" read-tree --empty || exit 1; fi
+[ ! -s \"$$gone\" ] || in_it \"$$own\" update-index --force-remove -z --stdin < \"$$gone\" || exit 1
+[ ! -s \"$$here\" ] || take \"$$lock\" \"$$own\" \"$$here\" || exit 1
+expected=$$(in_it \"$$own\" write-tree) || exit 1
+[ -z \"$$at\" ] || [ \"$$expected\" != \"$$(git rev-parse \"$$at^{tree}\")\" ] || say same
+[ -z \"$$late\" ] || exit 1
+[ \"$$(git symbolic-ref -q HEAD)\" = \"refs/heads/$$on\" ] && [ \"$$(git rev-parse -q --verify \"refs/heads/$$on\")\" = \"$$at\" ] || say moved
+
+# What is only in the index everybody uses is not to be cleared away as if nobody needed it.
+GIT_INDEX_FILE=$$own git -c gc.auto=0 -c maintenance.auto=false commit -q \"$$@\" < /dev/null >&2
+code=$$?
+now=$$(git rev-parse -q --verify \"refs/heads/$$on\")
+if [ $$code -eq 0 ]; then new=$$(git rev-parse --verify HEAD)
+# It is done, and only something after it was cut off.
+elif [ \"$$now\" != \"$$at\" ] && [ \"$$(git rev-parse -q --verify \"$$now^1\")\" = \"$$at\" ]; then new=$$now
+else exit 1; fi
+# A hook may have set things right, or put more into it.
+tree=$$(git rev-parse --verify \"$$new^{tree}\")
+if [ \"$$tree\" != \"$$expected\" ]; then
+    git diff-tree -r --no-renames --name-only -z \"$$expected\" \"$$tree\" > \"$$here\" && in_it \"$$lock\" update-index --force-remove -z --stdin < \"$$here\" && take \"$$own\" \"$$lock\" \"$$here\" || unnoted=1
+fi
+in_it \"$$lock\" update-index -q --refresh > /dev/null 2>&1
+if mv -f -- \"$$lock\" \"$$index\"; then held=; else unnoted=1; fi
+[ \"$$(git rev-parse -q --verify \"refs/heads/$$on\")\" != \"$$at\" ] || say elsewhere
+[ -z \"$$unnoted\" ] || say unnoted
+say done
+"
+
+priv fn commit_these(root: str, on: str, files: Vec<str>, gone: Vec<str>, from: Vec<str>, subject: str, body: str, seconds: u64 = 900) -> (str, str) needs { std.sys.Fs, std.sys.Process } {
+    let n = files.len() + gone.len()
+    if n == 0 { return ("There is nothing to commit", "") }
+    let why = not_as_seen(root, on)
+    if why.len() > 0 { return (why, "") }
+    let dir = asked_git(root, ["rev-parse", "--absolute-git-dir"]).trim()
+    // They are handed over as files, as there can be more of them than fit into a line. A repository in there is known by its name alone.
+    let tag = "$dir/khorne-${std.sys.Process.pid()}"
+    let away = gone.clone()
+    away.append_cloned(from)
+    let here = [if f.ends_with("/") { f[0..f.len() - 1].clone() } else { f.clone() } for f in files]
+    if dir.len() == 0 || !write_names("$tag-gone", away) || !write_names("$tag-files", here) { return ("The repository cannot be written to", "") }
+    let args: Vec<str> = ["sh", "-c", COMMIT.clone(), "khorne", dir, on.clone(), tag, "-m", subject.clone()]
+    if body.trim().len() > 0 {
+        args.push("-m")
+        args.push(body.trim())
+    }
+    let (_, told, blame) = changed_there(root, args, seconds)
+    let lines = told.trim().split("\n")
+    let said = if n == 1 { "1 file is committed" } else { "$n files are committed" }
+    match lines[lines.len() - 1] {
+        "done" => ("", said)
+        // A hook has gone to another branch.
+        "elsewhere" => {
+            let now = open_there(root)
+            (if now.len() == 0 { "By now no branch is open there, and it was committed without one. Begin one, so that it is found again." } else { "By now “$now” is open there, and that is where it was committed." }, said)
+        }
+        "unnoted" => ("It is committed, but git was busy and has not taken note of it. “git reset” does that, in a terminal.", said)
+        "busy" => (BUSY.clone(), "")
+        "closed" => ("The repository cannot be written to", "")
+        // To git, whatever is committed is settled, and so what stands between the marks of two versions would be.
+        "unmerged" => ("Some files are there in two versions, and nobody has said yet which one is right", "")
+        "other" | "amid" | "moved" | "same" => {
+            let since = not_as_seen(root, on)
+            (if since.len() > 0 { since } else { NOT_AS_IT_WAS.clone() }, "")
+        }
+        _ => (cause(told, blame), "")
+    }
+}
+
+/// Whether there was a file of that name after the last commit, and no folder.
+priv fn was_a_file(root: str, name: str) -> bool needs { std.sys.Process } { asked_git(root, ["cat-file", "-t", "HEAD:$name"]).trim() == "blob" }
+
+/// Has a file be as it was after the last commit. What is there now is put away first, so that this can be taken back as well.
+priv fn restore_one(root: str, path: str, from: str, new: bool) -> (str, str) needs { std.sys.Fs, std.sys.Process } {
+    let name = if path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    if !new && [asked_git(root, ["ls-tree", "HEAD", "--", name.clone()]), asked_git(root, ["ls-files", "--stage", "--", name.clone()])].any(|x| x.starts_with("160000")) { return ("That is a repository of its own. Take it back in there.", "") }
+    // An agent may have committed it by now, or have it back already.
+    if was_a_file(root, name) == (new || from.len() > 0) || from.len() > 0 && !was_a_file(root, from) { return (NOT_AS_IT_WAS.clone(), "") }
+    for p in [path.clone(), from.clone()] {
+        let other = if p.len() > 0 { in_the_way(root, p) } else { "" }
+        if other.len() > 0 { return ("There is another $other in its old place. Take that one back first.", "") }
+    }
+    if from.len() > 0 && is_there("$root/$from") { return ("There is another ${leaf_name(from)} in its old place. Take that one back first.", "") }
+    let dir = asked_git(root, ["rev-parse", "--absolute-git-dir"]).trim()
+    if is_locked(dir) { return (BUSY.clone(), "") }
+    // There may be a third one, which is only in the index.
+    for x in [name.clone(), from.clone()] {
+        if x.len() == 0 || worked("git", root, ["diff", "--cached", "--quiet", "--no-ext-diff", "--", x.clone()], 60).0 || worked("git", root, ["diff", "--quiet", "--no-ext-diff", "--", x.clone()], 60).0 { continue }
+        let n: u64 = 1
+        while is_there("$dir/khorne-put-away/staged-$n") { n += 1 }
+        let box = "$dir/khorne-put-away/staged-$n"
+        if run_git(root, ["checkout-index", "--prefix=$box/", "--", x.clone()], 60).len() == 0 && put_away(root, "$box/$x").len() > 0 { let _ = try std.sys.Fs.remove_tree(box) }
+    }
+    // Before anything else it is no part of the next commit anymore. When that cannot be done, nothing is.
+    if new || from.len() > 0 {
+        let why = run_in_turn(root, ["update-index", "--force-remove", "--", name.clone()])
+        if why.len() > 0 { return (why, "") }
+    }
+    let there = is_there("$root/$name")
+    let kept = if there { put_away(root, "$root/$name") } else { "trash" }
+    if kept.len() == 0 { return ("It could not be put into the trash, so nothing was changed.", "") }
+    if new { return ("", if !there { "Nothing is left of ${leaf_name(path)}" } else if kept == "trash" { "${leaf_name(path)} is in the trash" } else { "${leaf_name(path)} is put away in $kept" }) }
+    let back = if from.len() > 0 { from.clone() } else { name.clone() }
+    let why = run_in_turn(root, ["restore", "--source=HEAD", "--staged", "--worktree", "--", ":(literal)$back"])
+    // A hook that has something to say about it does not change that it is there.
+    if why.len() > 0 && is_there("$root/$back") && worked("git", root, ["diff", "--quiet", "--no-ext-diff", "HEAD", "--", back.clone()], 60).0 { why = "" }
+    if why.len() > 0 { return (if !there { why } else if kept == "trash" { "It could not be brought back: $why. What was there is in the trash." } else { "It could not be brought back: $why. What was there is put away in $kept." }, "") }
+    ("", if kept == "trash" { "${leaf_name(back)} is as it was" } else { "${leaf_name(back)} is as it was, and what was there is in $kept" })
+}
+
+/// Clears a folder away in which another branch is open.
+priv fn fell_one(root: str, path: str, force: bool) -> (str, str) needs { std.sys.Fs, std.sys.Process } {
+    let trees = trees_of(asked_git(root, ["worktree", "list", "--porcelain"]))
+    let .Some(i) = trees.find_index(|t| t.path == path && !t.main) else { return ("There is no such folder anymore", "") }
+    if trees[i].branch.len() == 0 { return ("No branch is open in it, so nobody would find again what was committed there. Begin one in it first.", "") }
+    if trees[i].locked { return ("Somebody has locked it, so that nobody clears it away. “git worktree unlock” lets it go.", "") }
+    let forget: Vec<str> = ["worktree", "remove", "--force", path.clone()]
+    if !is_there(path) { return (run_git(root, forget, 60), "There is no such folder anymore") }
+    // What was committed in a repository within it is nowhere else, and git throws it away along with what it knows of the folder.
+    if is_there("${asked_git(path, ["rev-parse", "--absolute-git-dir"]).trim()}/modules") { return ("There is another repository in it, and what was committed there would be lost. Clear it away in a terminal.", "") }
+    let (well, left, blame) = worked("git", path, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], 60)
+    if !well { return (cause("", blame), "") }
+    if !force && left.trim().len() > 0 { return ("There is something in it that was not committed", "") }
+    // What is only in the index goes along, in a folder of its own.
+    let (fine, said, wrong) = changed_there(path, ["sh", "-c", "git diff-files --ignore-submodules=all --name-only -z | git checkout-index -q -z --stdin --prefix=.only-staged/"], 120)
+    if !fine { return (cause(said, wrong), "") }
+    // All of it, for there may be more in it than git has ever heard of, such as a file with keys.
+    let kept = put_away(root, path)
+    if kept.len() == 0 { return ("It could not be put into the trash, so it is still there", "") }
+    (run_git(root, forget, 60), if kept == "trash" { "${leaf_name(path)} is in the trash. Its branch is still there" } else { "${leaf_name(path)} is put away in $kept. Its branch is still there" })
+}
+
+/// Goes to another branch, and says why that did not work. A hook that has something to say about it does not change that it is open.
+priv fn gone_to(root: str, branch: str, args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let before = open_there(root)
+    let why = run_git(root, args, 900)
+    if why.len() > 0 && before != branch && open_there(root) == branch && worked("git", root, ["diff", "--quiet", "--no-ext-diff", "--diff-filter=U"], 60).0 { "" } else { why }
+}
+
+/// Does it. Gives why it did not work, or what can be said of it.
+fn do_in_repo(root: str, d: RepoDeed) -> (str, str) needs { std.sys.Fs, std.sys.Process } {
+    match d {
+        .Commit { on, files, gone, from, subject, body, push } => {
+            let (why, said) = commit_these(root, on, files, gone, from, subject, body)
+            if !push || why.len() > 0 { return (why, said) }
+            why = push_on(root, on)
+            if why.len() > 0 { (why, said) } else { ("", "$said and pushed") }
+        }
+        .Push { on } => (push_on(root, on), "It is pushed")
+        .Pull { on } => {
+            let why = not_as_seen(root, on)
+            if why.len() == 0 { why = run_git(root, ["fetch", source_of(root, on), "refs/heads/$on"], 600) }
+            let new = if why.len() == 0 { asked_git(root, ["rev-parse", "-q", "--verify", "FETCH_HEAD"]).trim() } else { "" }
+            // That may have taken a while. What git would write over without a word are files it was told to look past, such as one with keys.
+            if why.len() == 0 { why = not_as_seen(root, on) }
+            if why.len() == 0 { why = run_git(root, ["merge", "--ff-only", "--no-overwrite-ignore", new], 600) }
+            (why, "What others have done is here")
+        }
+        .Switch { branch } => if is_branch_name(branch) { (gone_to(root, branch, ["switch", "--no-overwrite-ignore", branch.clone()]), "On $branch") } else { ("No branch can be called that", "") }
+        .Branch { name } => if is_branch_name(name) { (gone_to(root, name, ["switch", "--create", name.clone()]), "On $name, which is new") } else { ("No branch can be called that", "") }
+        .Restore { path, from, new } => restore_one(root, path, from, new)
+        .Plant { branch, path } => {
+            if !is_branch_name(branch) { return ("No branch can be called that", "") }
+            let known = asked_git(root, ["rev-parse", "-q", "--verify", "refs/heads/$branch"]).trim().len() > 0
+            let why = run_git(root, if known { ["worktree", "add", path.clone(), branch.clone()] } else { ["worktree", "add", "-b", branch.clone(), path.clone()] }, 900)
+            (if why.len() > 0 && !is_there("$path/.git") { why } else { "" }, "$branch is open in ${leaf_name(path)}")
+        }
+        .Fell { path, force } => fell_one(root, path, force)
+        .Request { on, title, body, draft } => {
+            let why = push_on(root, on)
+            // A hook may have taken its time, and it is asked for whatever is open now.
+            if why.len() == 0 { why = not_as_seen(root, on) }
+            if why.len() > 0 { return (why, "") }
+            let args: Vec<str> = ["gh", "pr", "create", "--title", title.clone(), "--body", body.clone()]
+            if draft { args.push("--draft") }
+            let (well, said, blame) = changed_there(root, args, 180)
+            (if well { "" } else if blame.contains("failed to run command") { "That takes “gh”, which is not on this computer." } else if blame.contains("gh auth login") { "“gh” does not know who you are yet. Say “gh auth login” in a terminal once." } else { cause(said, blame) }, "They are asked to take it over")
+        }
+    }
+}
+
+/// How many files a model is told of, in all they are, and how many names.
+const MOST_SHOWN_TO_IT: u64 = 200
+
+/// What a model is told of what was changed in `files`, so that it can say it in a line; it is cut off where it gets long. Those in `fresh` are new, and
+/// of those in `closed` it only gets the names.
+fn differences(root: str, files: Vec<str>, fresh: Vec<str>, closed: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let said = ""
+    let named = closed.clone()
+    // A folder where a file was would bring everything along that is in it.
+    let open: Vec<str> = Vec.new()
+    for f in files { if open.len() < MOST_SHOWN_TO_IT { if (try std.sys.Fs.stat_os(std.path.OsPath.from_str("$root/$f"))).ok() is .Some(x) && x.kind is .Dir { named.push(f.clone()) } else { open.push(f.clone()) } } }
+    // Without a name git would tell of everything. And what a file with keys says in the end is known to those who have the key, and to git.
+    if open.len() > 0 {
+        let args: Vec<str> = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--"]
+        args.append_cloned(open)
+        said = asked_git(root, args)
+    }
+    let some: fn(Vec<str>) -> str = { all => "${std.text.join([all[i].clone() for i in 0..std.num.min(all.len(), MOST_SHOWN_TO_IT)], ", ")}${if all.len() > MOST_SHOWN_TO_IT { " and ${all.len() - MOST_SHOWN_TO_IT} more" } else { "" }}" }
+    if said.len() > 14_000 { said = "${said[0..said.floor_char_boundary(14_000)]}\n…\n" }
+    if named.len() > 0 { said.push("\nAlso changed, and not shown here: ${some(named)}\n") }
+    if fresh.len() > 0 { said.push("\nNew files: ${some(fresh)}\n") }
+    if files.len() > MOST_SHOWN_TO_IT { said.push("\nAnd ${files.len() - MOST_SHOWN_TO_IT} more files.\n") }
+    said
+}

@@ -8,6 +8,20 @@ fn State.told(s: State) -> str {
     let lines: Vec<str> = [
         "spot ${if s.desk.book.spot is .One { shelf } { s.desk.book.shelves[shelf].agent.name } else { "all" }}"
         "chats ${s.lines.count(|l| l is .Row { .. })}"
+        "standing ${quoted(if s.lines.find_index(|l| l is .Standing { .. }) is .Some(i) && s.lines[i] is .Standing { shelf, at, .. } { "${s.desk.book.shelves[shelf].agent.name}: ${if at is .Some(a) { s.desk.book.chat(a).reply } else { "" }}" } else { "" })}"
+        "marked ${s.desk.marked.len()}"
+        "active ${s.frame.active}"
+        "git ${quoted(if s.git.repo is .Some(r) { "${r.branch}: ${r.standing()}" } else { "" })}"
+        "git-says ${quoted("${s.git.doing}${s.git.why}")}"
+        "commit ${quoted("${s.git.subject}|${s.git.body.replace("\n", " ")}|${s.in_commit().count()}")}"
+        "merge ${quoted(if s.git.merge is .Some(m) { "#${m.number} ${m.title} ${m.state} ${m.checks}" } else { "" })}"
+        "keymap ${quoted(std.text.join(s.keymap.rows(), " | "))}"
+        "rekeying ${quoted("${s.rekeying ?? ""} ${s.key_trouble}".trim())}"
+        "letters ${quoted("${s.letters}|${s.code_letters}")}"
+        "terms ${quoted(std.text.join([if s.term() == .Some(i) { "[${s.terms[i].name()}]" } else { s.terms[i].name() } for i in s.terms_here()], " "))}"
+        "watchword ${"${s.vigil.watchword}".replace("Watchword.", "")}"
+        "outside ${quoted("${if s.outside.bus { "bus" } else { "" }} ${if s.outside.tray { "tray" } else { "" }} ${if s.outside.begins { "begins" } else { "" }} ${s.outside.key} ${s.outside.why}".trim())}"
+        "stars ${quoted(std.text.join([x.1.clone() for x in s.desk.stars], " "))}"
         "query ${quoted(s.desk.book.query)}"
         "chat ${s.open_chat()}"
         "to ${if s.desk.host() < s.desk.book.shelves.len() { s.desk.book.shelves[s.desk.host()].agent.name } else { "" }}"
@@ -27,10 +41,16 @@ fn State.told(s: State) -> str {
         "list ${points(s.shelf.offset()).to_i64()}"
         "page ${points(s.page.offset()).to_i64()}"
         "pan ${s.pan.to_i64()}"
+        "script ${quoted(if s.editor is .Some(e) { "${hermes.leaf_name(e.script.path)} ${e.script.caret.line + 1}:${e.script.caret.at + 1} of ${e.script.lines.len()}${if e.script.is_changed() { ", changed" } else { "" }}${if e.why.len() > 0 { ": ${e.why}" } else { "" }}" } else { "" })}"
+        "star ${quoted(if s.setup is .Some(x) && s.armory(s.keeper(x)) is .Some(i) && s.star_at(s.armories[i].lore) is .Some(n) { "${s.armories[i].lore.stars[n].name}${if s.star_held.is_some() { ", held" } else { "" }}: ${s.armories[i].lore.next_to(n).len()}" } else { "" })}"
+        "sky ${quoted(if s.sky_of.len() > 0 && s.armory(s.sky_of) is .Some(i) { let (w, h, r) = s.sky_size(); std.text.join(["${x.name.replace(" ", "_")}@${(w / 2.0 + x.x * r).to_i64()},${(h / 2.0 + x.y * r).to_i64()}" for x in s.armories[i].lore.stars], " ") } else { "" })}"
+        "scripted ${quoted(if s.editor is .Some(e) { hermes.curtailed(e.script.text(), 40, 900) } else { "" })}"
+        "pulled ${quoted(if s.editor is .Some(e) { hermes.curtailed(e.script.marked(), 40, 900) } else { "" })}"
         "finds ${if s.palette is .Some(p) { p.finds.len() } else { 0 }}"
         "named ${quoted(if s.palette is .Some(p) { std.text.join([f.title.clone() for f in p.finds[0..std.num.min(p.finds.len(), 20)]], " | ") } else { "" })}"
         "found ${if s.palette is .Some(p) { p.finds.count(|f| f.sort is .Said) } else { 0 }}"
         "lit ${s.lit.is_some()}"
+        "hunt ${quoted(if s.hunt is .Some(h) { "${h.query}: ${if h.at is .Some(x) { (h.all.find_index(|y| y == x) ?? 0) + 1 } else { 0 }} of ${h.all.len()}${if h.reads { ", reads" } else { "" }}" } else { "" })}"
         "menu ${s.menu.is_some()}"
         "doubt ${s.doubt.is_some()}"
         "palette ${s.palette.is_some()}"
@@ -52,7 +72,7 @@ fn State.told(s: State) -> str {
         "slats ${if s.setup is .Some(x) { x.slats.len() } else { 0 }}"
         "reading ${s.setup is .Some(x) && x.slats.any(|y| y.kind is .Wait)}"
         "asked ${if s.setup is .Some(x) && s.armory(s.keeper(x)) is .Some(i) { s.armories[i].busy.count(|c| !(c is .Logs { .. } | .Backups)) } else { 0 }}"
-        "says ${quoted(if s.setup is .Some(x) { std.text.join([in_words(y) for y in x.slats[0..std.num.min(x.slats.len(), 40)]], "\n") } else { "" })}"
+        "says ${quoted(if s.setup is .Some(x) { std.text.join([in_words(y) for y in x.slats[0..std.num.min(x.slats.len(), 110)]], "\n") } else { "" })}"
         "bar ${if s.setup is .Some(x) && x.bar is .Some(i) { "$i" } else { "" }}"
         "renewal ${quoted(s.renewal())}"
         "needs ${quoted(std.text.join(s.needs(), " "))}"
@@ -114,6 +134,11 @@ fn State.told(s: State) -> str {
         lines.push("held ${t.held}")
         lines.push("helpers ${quoted(std.text.join(["${h.goal}: ${match h.end { .None => "out, ${h.step} ${h.about}", .Some(.Done { text }) => "done, ${hermes.first_line(text, 80)}", .Some(.Failed { why }) => "failed, $why", .Some(.Stopped) => "called back" }}" for h in t.helpers], "\n"))}")
         lines.push("commands ${quoted(std.text.join(["${hermes.first_line(p.command, 60)}: ${if p.until == 0 { "on" } else if p.ended { "ended" } else { "over" }}, ${p.says.split("\n").len()} lines" for p in t.processes], "\n"))}")
+        lines.push("todo ${quoted(if done_of(t.todos).1 > 0 { "${done_of(t.todos).0} of ${done_of(t.todos).1}: ${if now_of(t.todos) is .Some(i) { t.todos[i].text } else { "" }}" } else { "" })}")
+        lines.push("vow ${quoted(if t.course.vow is .Some(x) { "${"${x.pace}".replace("Pace.", "")}, ${x.what}: ${vow_in_words(x, t.running).0}" } else { "" })}")
+        lines.push("refrain ${quoted(if t.course.refrain is .Some(x) { "${"${x.pace}".replace("Pace.", "")}, ${x.what}, ${x.every}, ${x.times}" } else { "" })}")
+        lines.push("offers ${quoted(s.offered())}")
+        lines.push("ticked ${quoted(if t.questions.find_index(|q| q.several) is .Some(i) { std.text.join(s.picks_of(t.questions[i].id), " | ") } else { "" })}")
         lines.push("steps ${quoted(std.text.join([name.clone() for e in t.entries if e.item is .Tool { name }], " | "))}")
     }
     if s.desk.thread is .Some(t) { for x in ["title ${quoted(t.title)}", "said ${t.entries.len()}", "running ${t.running}", "problem ${quoted(t.problem)}", "asks ${t.questions.len()}"] { lines.push(x.clone()) } }
@@ -181,7 +206,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         ("back", bench.child("title").child("about").child("back"))
         ("start", s.shelf_at().child("body").child("away").child("do"))
     ]
-    for r in 0..3u64 { for (name, key) in [("never", "no"), ("sure-and-said", "said")] { all.push((name.clone(), doubt_box().child("answers").child("r$r").child(key))) } }
+    for r in 0..3u64 { for (name, key) in [("never", "no"), ("sure-and-said", "said"), ("drop", "drop")] { all.push((name.clone(), doubt_box().child("answers").child("r$r").child(key))) } }
     let ear = if s.at_home() { strip.child("words").child("tools").child("ear") } else { box.child("column").child("tools").child("ear") }
     for x in ["no", "done"] { all.push(("ear:$x", ear.child(x))) }
     all.push(("end", main.child("foot").child("stage").child("in").child("top").child("end")))
@@ -192,7 +217,36 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     all.push(("list-seam", window.child("list-seam").child("grip")))
     for t in ["attach", "speak", "talk", "place", "with", "model", "effort"] { all.push((t.clone(), if s.at_home() { strip.child("words").child("tools").child(t) } else { box.child("column").child("tools").child(t) })) }
     for t in ["changes", "files", "terminal", "helpers"] { all.push(("side:$t", bench.child("tabs").child(t))) }
+    for n in 0..s.terms_here().len() {
+        all.push(("term:${n + 1}", bench.child("terms").child("t$n").child("name")))
+        all.push(("end-term:${n + 1}", bench.child("terms").child("t$n").child("end")))
+    }
+    for t in ["text", "code"] { for which in ["own", "other"] { all.push(("letters:$t:$which", look.child("letters-$t").child("row").child(which))) } }
+    all.push(("term:more", bench.child("terms").child("more")))
     for t in ["quiet", "loud"] { all.push(("look:$t", look.child("cards").child(t))) }
+    if s.small {
+        for x in s.desk.book.shelves { all.push(("small:${x.agent.name}", bar.child("a-${x.agent.name}"))) }
+        for t in ["big", "close", "name"] { all.push(("small:$t", bar.child(t))) }
+    }
+    let away = own_id(s, .Elsewhere)
+    for t in ["needs", "done", "alone", "words", "sound", "stay", "begins", "ask", "heeds"] { all.push(("wish:$t", away.child(t).child("switch"))) }
+    for r in 0..3u64 { for t in ["work", "always", "never"] { all.push(("awake:$t", away.child("ways").child("all").child("r$r").child(t))) } }
+    let page = own_id(s, .Keys)
+    for (g, (_, rows)) in [(0u64, KEYS[0]), (1, KEYS[1]), (2, KEYS[2])] { for i in 0..rows.len() { if hermes.meant_by(rows[i].0) is .Some(id) {
+        for c in 0..3u64 { all.push(("key:$id", page.child("columns").child("c$c").child("g$g/$i").child("row").child("keys").child("cap"))) }
+    } } }
+    let about = bench.child("title").child("about")
+    for (name, id) in [("pen", about.child("change")), ("hand", about.child("hand")), ("script:save", about.child("save")), ("script:leave", about.child("leave")), ("script", script_id()), ("script:mine", bench.child("script-why").child("mine")), ("script:theirs", bench.child("script-why").child("theirs")), ("unsaved:to", bench.child("unsaved").child("to")), ("unsaved:save", bench.child("unsaved").child("save"))] { all.push((name.clone(), id)) }
+    let git = bench.child("commit")
+    all.push(("git:branch", bench.child("repo").child("words").child("branch")))
+    for t in ["pull", "push", "again"] { all.push(("git:$t", bench.child("repo").child(t))) }
+    for t in ["subject", "title", "write"] { all.push(("git:$t", git.child("line").child(t))) }
+    for t in ["commit", "push", "yes", "no"] { all.push(("git:do-$t", git.child("do").child(t))) }
+    all.push(("git:ask", git.child("ask").child("yes")))
+    all.push(("git:draft", git.child("draft").child("switch")))
+    all.push(("keys:plain", page.child("say").child("plain")))
+    all.push(("try-telling", away.child("try").child("do")))
+    for t in ["small", "other", "seat", "copy"] { all.push(("ask:$t", away.child("do").child(t))) }
     for i in 0..b.agents() {
         let name = b.shelves[i].agent.name
         let words = window.child("wall").child("captions")
@@ -221,14 +275,15 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
             all.push(("change-project", from.child("side").child("p-change")))
         }
     } }
-    for l in s.lines { if l is .Row { at, .. } && at.shelf < b.shelves.len() && at.chat < b.shelves[at.shelf].chats.len() {
+    all.push(("standing", s.shelf_id().child("standing")))
+    if s.palette is .Some(p) { for i in 0..std.num.min(p.finds.len(), 14) { all.push(("star:$i", ui.key("root").child("frame").child("window").child("palette").child("card").child("box").child("finds").child("f$i").child("inside").child("star"))) } }
+    for l in s.lines { if l.chat() is .Some(at) && at.shelf < b.shelves.len() && at.chat < b.shelves[at.shelf].chats.len() {
         let who = "${b.shelves[at.shelf].agent.name}/${b.chat(at).id}"
         let row = s.shelf_id().child(who)
         all.push(("chat:$who", row))
         all.push(("answer:$who", row.child("inside").child("answers").child("answer")))
         for from in [row.child("inside"), row.child("inside").child("line")] { all.push(("pin:$who", from.child("end").child("pin").child("button"))) }
     } }
-    for x in ["yes", "no"] { for (name, key) in [("count", "counting"), ("seat", "seat")] { all.push(("$name:$x", window.child(key).child("box").child(x))) } }
     for x in ["crown", "reopen", "how", "page"] { all.push((x.clone(), app.child("heir").child("buttons").child(x))) }
     for (name, key) in [("look", "seek"), ("ahead", "switch")] { all.push((name.clone(), app.child("ahead").child(key))) }
     all.push(("seat", app.child("seat").child("yes")))
@@ -254,6 +309,10 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
             let row = list.child("slat").index(n)
             all.push(("slat:${y.key}", if y.kind is .Row { row.child("row") } else if y.kind is .Record { row.child("record").child("line") } else { row }))
             for t in y.tiles { for r in 0..2u64 { all.push(("tile:${t.name.lower()}", row.child("tiles").child("r$r").child("t-${t.name}"))) } }
+            if y.kind is .Sky {
+                all.push(("sky", sky_id(s)))
+                all.push(("star:read", row.child("sky").child("said").child("read")))
+            }
             if y.kind is .Bars { all.push(("plot", row.child("bars").child("plot"))) }
             all.push(("flip:${y.key}", row.child("row").child("inside").child("line").child(if y.single { "dot" } else { "flip" })))
             all.push(("field:${y.key}", if y.kind is .Pad { row.child("pad").child("box").child("writer") } else { row.child("field").child("line").child("box").child("field") }))
@@ -300,6 +359,9 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         let strip = page_id().child("strip").index(i)
         all.push(("strip:$i", strip))
         match s.strips[i] {
+            .Changed { n } => if n < s.bench.files.len() { for x in ["part", "restore"] { all.push(("$x:${s.bench.files[n].path}", strip.child(x))) } }
+            .Leaf { n } => if n < s.leaves.len() { all.push(("leaf:${s.leaves[n].name}", strip)) }
+            .Tree { n } => for x in ["work", "fell"] { all.push(("tree-$x:$n", strip.child(x))) }
             .Turn { n, .. } => all.push(("take-back:$n", strip.child("back")))
             .NoCopies => all.push(("keep-copies", strip.child("keep")))
             .Undone { .. } => all.push(("undone", strip.child("again")))
@@ -324,7 +386,19 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         for i in 0..p.folders.len() { for x in ["drop", "first"] { all.push(("plan:$x:$i", page.child("folders").child("f$i").child(x))) } }
         for i in 0..b.agents() { for r in 0..i + 1 { all.push(("plan:${b.shelves[i].agent.name}", page.child("agents").child("chairs").child("all").child("r$r").child("c-${b.shelves[i].agent.name}").child("tile"))) } }
     }
-    for x in ["page", "text", "data"] { all.push(("as:$x", doubt_box().child(x))) }
+    for x in ["up", "down", "shut"] { all.push(("hunt:$x", main.child("hunt").child("box").child("line").child(x))) }
+    let pursued = main.child("foot").child("above").child("in").child("pursuits")
+    for x in ["no-wait", "rest", "go-on", "drop"] {
+        all.push(("vow:$x", pursued.child("vow").child("line").child(x)))
+        all.push(("refrain:$x", pursued.child("refrain").child(x)))
+    }
+    all.push(("todo", pursued.child("todo")))
+    if s.desk.thread is .Some(t) && t.questions.find_index(|q| q.several) is .Some(i) {
+        let of = main.child("foot").child("above").child("in").child("q${t.questions[i].id}").child("in").child("several")
+        for n in 0..t.questions[i].choices.len() { all.push(("pick:$n", of.child("s$n"))) }
+        all.push(("that", of.child("end").child("that")))
+    }
+    for x in ["page", "print", "word", "text", "data"] { all.push(("as:$x", doubt_box().child(x))) }
     for r in 0..3u64 { for code in ["like", "en", "it", "de", "es", "fr", "pt"] { all.push(("speak:$code", look.child("languages").child("all").child("r$r").child("l-$code"))) } }
     for x in ["dark", "light", "along"] { all.push(("bright:$x", look.child("both").child("bright").child("shine").child(x))) }
     for key in ["source", "differs"] { for i in 0..2u64 { all.push(("$key:$i", bench.child("title").child("about").child(key).child("c$i"))) } }
@@ -353,6 +427,6 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let now = std.sync.wait_clock_ns()
     for (name, question, id) in s.deciding() { if s.meant(question, now) { all.push((name.clone(), id)) } }
     let out: Vec<str> = Vec.new()
-    for (name, id) in all { if scene.rect_of(id) is .Some(r) && r.w > 0.0 && r.h > 0.0 { out.push("at ${name.replace(" ", "_")} ${(r.x + r.w / 2.0).to_i64()} ${(r.y + r.h / 2.0).to_i64()} ${r.w.to_i64()} ${r.h.to_i64()}") } }
+    for (name, id) in all { if scene.rect_of(id) is .Some(r) && r.w > 0.0 && r.h > 0.0 { out.push("at ${name.replace(" ", "_")} ${(if s.is_leftward() { s.w - r.x - r.w / 2.0 } else { r.x + r.w / 2.0 }).to_i64()} ${(r.y + r.h / 2.0).to_i64()} ${r.w.to_i64()} ${r.h.to_i64()}") } }
     std.text.join(out, "\n")
 }

@@ -1,0 +1,397 @@
+/// How programs on one computer talk to each other: D-Bus, as much of it as khorne needs. This is how it is written and read;
+/// what is said over it is in usher.blood. Nothing here knows of sockets.
+namespace hermes
+
+/// A value as it goes over the bus. A list says what can be in it, because there may be nothing in it.
+@derive(std.Eq)
+pub enum Val {
+    Byte(u8)
+    Flag(bool)
+    Short(i16)
+    Word(u16)
+    Int(i32)
+    Count(u32)
+    Long(i64)
+    Big(u64)
+    Real(f64)
+    Text(str)
+    Path(str)
+    /// The description of other values.
+    Kind(str)
+    List { of: str, items: Vec<Val> }
+    Group(Vec<Val>)
+    /// A name with what belongs to it, for lists of such.
+    Pair(Vec<Val>)
+    /// One value of any kind, which it says itself.
+    Any(Vec<Val>)
+}
+
+/// How many values can be in one another.
+const DEEPEST: u64 = 32
+/// The longest message that is taken. Nobody has more than that to say to khorne.
+const LONGEST: u64 = 16_777_216
+
+/// What it is, in the letters of D-Bus.
+pub fn Val.kind(v: Val) -> str {
+    match v {
+        .Byte(_) => "y", .Flag(_) => "b", .Short(_) => "n", .Word(_) => "q", .Int(_) => "i", .Count(_) => "u", .Long(_) => "x", .Big(_) => "t"
+        .Real(_) => "d", .Text(_) => "s", .Path(_) => "o", .Kind(_) => "g", .Any(_) => "v"
+        .List { of, .. } => "a$of"
+        .Group(all) => "(${kinds(all)})"
+        .Pair(all) => "{${kinds(all)}}"
+    }
+}
+
+priv fn kinds(all: Vec<Val>) -> str {
+    let out = ""
+    for v in all { out.push(v.kind()) }
+    out
+}
+
+// Short ways to say something, and to understand it.
+
+pub fn any_of(move v: Val) -> Val { .Any([move v]) }
+/// A name with any value, as they stand in `a{sv}`.
+pub fn prop(name: str, move v: Val) -> Val { .Pair([.Text(name.clone()), any_of(move v)]) }
+pub fn props(move all: Vec<Val>) -> Val { .List { of: "{sv}", items: all } }
+pub fn texts(all: Vec<str>) -> Val { .List { of: "s", items: [Val.Text(x.clone()) for x in all] } }
+
+/// What is in it, when it is of any kind.
+pub fn Val.bare(v: Val) -> Val {
+    if v is .Any(one) && one.len() == 1 { return one[0].bare() }
+    v.clone()
+}
+pub fn Val.str(v: Val) -> Option<str> { match v.bare() { .Text(s) | .Path(s) | .Kind(s) => .Some(s.clone()), _ => .None } }
+pub fn Val.count(v: Val) -> Option<u64> {
+    match v.bare() {
+        .Byte(x) => .Some(x.to_u64()), .Word(x) => .Some(x.to_u64()), .Count(x) => .Some(x.to_u64()), .Big(x) => .Some(x)
+        .Int(x) => if x >= 0 { .Some(x.to_u64()) } else { .None }
+        .Long(x) => if x >= 0 { .Some(x.to_u64()) } else { .None }
+        _ => .None
+    }
+}
+pub fn Val.flag(v: Val) -> bool { v.bare() == .Flag(true) }
+/// What is in a list or a group.
+pub fn Val.all(v: Val) -> Vec<Val> { match v.bare() { .List { items, .. } => items.clone(), .Group(all) | .Pair(all) => all.clone(), _ => Vec.new() } }
+/// What belongs to `name` in a list of names with values.
+pub fn Val.at(v: Val, name: str) -> Option<Val> {
+    for p in v.all() { if p is .Pair(two) && two.len() == 2 && two[0].str() == .Some(name.clone()) { return .Some(two[1].bare()) } }
+    .None
+}
+
+// Writing
+
+/// Everything begins at a place that can be divided by its size.
+priv fn stride(kind: str) -> u64 {
+    if kind.len() == 0 { return 1 }
+    match kind.byte(0) { 'y' | 'g' | 'v' => 1, 'n' | 'q' => 2, 'x' | 't' | 'd' | '(' | '{' => 8, _ => 4 }
+}
+
+priv fn fill_up(mut b: std.bytes.Bytes, to: u64) { while b.len() % to != 0 { b.push_byte(0) } }
+
+priv fn set_down(mut b: std.bytes.Bytes, v: Val) {
+    fill_up(mut b, stride(v.kind()))
+    match v {
+        .Byte(x) => b.push_byte(x)
+        .Flag(x) => b.push_u32_le(if x { 1 } else { 0 })
+        .Short(x) => b.push_u16_le(x.to_u16())
+        .Word(x) => b.push_u16_le(x)
+        .Int(x) => b.push_u32_le(x.to_u32())
+        .Count(x) => b.push_u32_le(x)
+        .Long(x) => b.push_u64_le(x.to_u64())
+        .Big(x) => b.push_u64_le(x)
+        .Real(x) => b.push_u64_le(x.to_bits())
+        .Text(s) | .Path(s) => {
+            // A text ends where there is a 0, so there can be none in it.
+            let t = s.replace("\0", "")
+            b.push_u32_le(t.len().to_u32())
+            b.push_str(t)
+            b.push_byte(0)
+        }
+        .Kind(s) => {
+            b.push_byte(s.len().to_u8())
+            b.push_str(s)
+            b.push_byte(0)
+        }
+        .List { of, items } => {
+            let at = b.len()
+            b.push_u32_le(0)
+            fill_up(mut b, stride(of))
+            let from = b.len()
+            for x in items { set_down(mut b, x) }
+            b.put_u32_le(at, (b.len() - from).to_u32())
+        }
+        .Group(all) | .Pair(all) => for x in all { set_down(mut b, x) }
+        .Any(one) => {
+            if one.len() == 0 { return }
+            set_down(mut b, .Kind(one[0].kind()))
+            set_down(mut b, one[0])
+        }
+    }
+}
+
+// Reading
+
+/// Where somebody is in a message. `back` says that its numbers are written the other way round.
+priv struct Reading { at: u64, back: bool }
+
+/// Where the value that is described from `from` on ends in `kind`.
+priv fn end_of(kind: str, from: u64, deep: u64) -> Option<u64> {
+    if from >= kind.len() || deep > DEEPEST { return .None }
+    match kind.byte(from) {
+        'a' => end_of(kind, from + 1, deep + 1)
+        '(' | '{' => {
+            let shut: u8 = if kind.byte(from) == '(' { ')' } else { '}' }
+            let i = from + 1
+            while i < kind.len() && kind.byte(i) != shut {
+                let .Some(next) = end_of(kind, i, deep + 1) else { return .None }
+                i = next
+            }
+            if i < kind.len() && i > from + 1 { .Some(i + 1) } else { .None }
+        }
+        'y' | 'b' | 'n' | 'q' | 'i' | 'u' | 'x' | 't' | 'd' | 's' | 'o' | 'g' | 'v' | 'h' => .Some(from + 1)
+        _ => .None
+    }
+}
+
+/// The number that is `size` bytes long.
+priv fn Reading.number(mut r: Reading, b: [u8], size: u64) -> Option<u64> {
+    while r.at % size != 0 { r.at += 1 }
+    if r.at + size > b.len() { return .None }
+    let n: u64 = 0
+    for i in 0..size {
+        let x = b[r.at + if r.back { i } else { size - 1 - i }].to_u64()
+        n = n << 8 | x
+    }
+    r.at += size
+    .Some(n)
+}
+
+priv fn Reading.text(mut r: Reading, b: [u8], len: u64) -> Option<str> {
+    // There is a 0 behind it.
+    if len >= LONGEST || r.at + len + 1 > b.len() { return .None }
+    let s = std.text.from_utf8_lossy(b[r.at..r.at + len])
+    r.at += len + 1
+    .Some(s)
+}
+
+/// The value that `kind` describes from `from` on.
+priv fn Reading.take(mut r: Reading, b: [u8], kind: str, from: u64, deep: u64) -> Option<Val> {
+    if deep > DEEPEST || from >= kind.len() { return .None }
+    match kind.byte(from) {
+        'y' => .Some(.Byte((r.number(b, 1)?).to_u8()))
+        'b' => .Some(.Flag(r.number(b, 4)? != 0))
+        'n' => .Some(.Short((r.number(b, 2)?).to_i16()))
+        'q' => .Some(.Word((r.number(b, 2)?).to_u16()))
+        'i' => .Some(.Int((r.number(b, 4)?).to_i32()))
+        // A file somebody hands over is only its place in a list. khorne takes none.
+        'u' | 'h' => .Some(.Count((r.number(b, 4)?).to_u32()))
+        'x' => .Some(.Long((r.number(b, 8)?).to_i64()))
+        't' => .Some(.Big(r.number(b, 8)?))
+        'd' => .Some(.Real(std.f64.from_bits(r.number(b, 8)?)))
+        's' => {
+            let n = r.number(b, 4)?
+            .Some(.Text(r.text(b, n)?))
+        }
+        'o' => {
+            let n = r.number(b, 4)?
+            .Some(.Path(r.text(b, n)?))
+        }
+        'g' => {
+            let n = r.number(b, 1)?
+            .Some(.Kind(r.text(b, n)?))
+        }
+        'v' => {
+            let n = r.number(b, 1)?
+            let of = r.text(b, n)?
+            if end_of(of, 0, 0) != .Some(of.len()) { return .None }
+            .Some(any_of(r.take(b, of, 0, deep + 1)?))
+        }
+        'a' => {
+            let n = r.number(b, 4)?
+            let last = end_of(kind, from, 0)?
+            let of = kind[from + 1..last].clone()
+            let by = stride(of)
+            while r.at % by != 0 { r.at += 1 }
+            if n > b.len() || r.at + n > b.len() { return .None }
+            let until = r.at + n
+            let items: Vec<Val> = Vec.new()
+            while r.at < until {
+                let was = r.at
+                items.push(r.take(b, of, 0, deep + 1)?)
+                if r.at > until || r.at == was { return .None }
+            }
+            .Some(.List { of, items })
+        }
+        '(' | '{' => {
+            while r.at % 8 != 0 { r.at += 1 }
+            let last = end_of(kind, from, 0)? - 1
+            let all: Vec<Val> = Vec.new()
+            let i = from + 1
+            while i < last {
+                all.push(r.take(b, kind, i, deep + 1)?)
+                i = end_of(kind, i, 0)?
+            }
+            .Some(if kind.byte(from) == '(' { .Group(all) } else { .Pair(all) })
+        }
+        _ => .None
+    }
+}
+
+// Messages
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Aim { Call, Answer, Refusal, Signal }
+
+/// Something that is said on the bus.
+@derive(std.Eq)
+pub struct Wire {
+    pub aim: Aim = .Call
+    pub serial: u32 = 0
+    /// Which one it answers.
+    pub to: u32 = 0
+    /// What it is about: an object, one side of it, and what it does or what happened to it.
+    pub path: str = ""
+    pub side: str = ""
+    pub name: str = ""
+    /// What a refusal is called.
+    pub wrong: str = ""
+    pub whom: str = ""
+    pub who: str = ""
+    pub body: Vec<Val> = Vec.new()
+    /// Nobody waits for an answer.
+    pub quiet: bool = false
+}
+
+priv fn field(n: u8, move v: Val) -> Val { .Group([.Byte(n), any_of(move v)]) }
+
+/// The message as it is sent.
+pub fn Wire.bytes(w: Wire) -> std.bytes.Bytes {
+    let body = std.bytes.Bytes.new()
+    for v in w.body { set_down(mut body, v) }
+    let fields: Vec<Val> = Vec.new()
+    if w.path.len() > 0 { fields.push(field(1, .Path(w.path.clone()))) }
+    if w.side.len() > 0 { fields.push(field(2, .Text(w.side.clone()))) }
+    if w.name.len() > 0 { fields.push(field(3, .Text(w.name.clone()))) }
+    if w.wrong.len() > 0 { fields.push(field(4, .Text(w.wrong.clone()))) }
+    if w.to > 0 { fields.push(field(5, .Count(w.to))) }
+    if w.whom.len() > 0 { fields.push(field(6, .Text(w.whom.clone()))) }
+    if w.who.len() > 0 { fields.push(field(7, .Text(w.who.clone()))) }
+    if w.body.len() > 0 { fields.push(field(8, .Kind(kinds(w.body)))) }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('l')
+    out.push_byte(match w.aim { .Call => 1, .Answer => 2, .Refusal => 3, .Signal => 4 })
+    // Nobody has to answer, and no program is started for it that does not run.
+    out.push_byte(if w.quiet { 3 } else { 0 })
+    out.push_byte(1)
+    out.push_u32_le(body.len().to_u32())
+    out.push_u32_le(w.serial)
+    set_down(mut out, .List { of: "(yv)", items: fields })
+    fill_up(mut out, 8)
+    out.push_bytes(body.view_of())
+    out
+}
+
+@derive(std.Eq)
+enum Took {
+    /// It is not all there yet.
+    More
+    /// One message, and how long it was. There is none when it makes no sense or is of a kind nobody knows.
+    One { wire: Option<Wire>, size: u64 }
+    /// This is no message, and whatever follows cannot be told apart.
+    Bad
+}
+
+/// The first message in `b`.
+fn wire_of(b: [u8]) -> Took {
+    if b.len() < 16 { return .More }
+    if !(b[0] == 'l' || b[0] == 'B') || b[3] != 1 { return .Bad }
+    let r = Reading { at: 4, back: b[0] == 'B' }
+    let (.Some(long), .Some(serial), .Some(head)) = (r.number(b, 4), r.number(b, 4), r.number(b, 4)) else { return .Bad }
+    if long > LONGEST || head > LONGEST { return .Bad }
+    let from = 16 + head
+    while from % 8 != 0 { from += 1 }
+    let size = from + long
+    if b.len() < size { return .More }
+    r.at = 12
+    let aim: Aim = match b[1] { 1 => .Call, 2 => .Answer, 3 => .Refusal, 4 => .Signal, _ => return .One { wire: .None, size } }
+    let .Some(fields) = r.take(b[0..size], "a(yv)", 0, 0) else { return .One { wire: .None, size } }
+    let w = Wire { aim, serial: serial.to_u32(), quiet: b[2] & 1 != 0 }
+    let kind = ""
+    for f in fields.all() {
+        if !(f is .Group(two) && two.len() == 2) { continue }
+        let .Group(two) = f else { continue }
+        let s = two[1].str() ?? ""
+        match two[0].count() ?? 0 {
+            1 => w.path = s, 2 => w.side = s, 3 => w.name = s, 4 => w.wrong = s, 6 => w.whom = s, 7 => w.who = s, 8 => kind = s
+            5 => w.to = (two[1].count() ?? 0).to_u32()
+            _ => {}
+        }
+    }
+    r.at = from
+    let i: u64 = 0
+    while i < kind.len() {
+        let (.Some(next), .Some(v)) = (end_of(kind, i, 0), r.take(b[0..size], kind, i, 0)) else { return .One { wire: .None, size } }
+        w.body.push(v)
+        i = next
+    }
+    .One { wire: .Some(w), size }
+}
+
+/// One end of the bus: what is to be sent, and what came of it so far. First both sides say who they are, in lines.
+pub struct Bus {
+    /// What is to be sent.
+    pub out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// What is said as soon as somebody opened.
+    priv later: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv got: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv let_in: bool = false
+    priv last: u32 = 0
+}
+
+/// Begins to talk, as the user `uid`.
+pub fn bus_of(uid: u32) -> Bus {
+    let b = Bus {}
+    let who = ""
+    for c in std.bytes.of_str("$uid") { who.push("3${"0123456789"[(c - '0').to_u64()..(c - '0').to_u64() + 1]}") }
+    b.out.push_byte(0)
+    b.out.push_str("AUTH EXTERNAL $who\r\n")
+    b
+}
+
+/// Says something, and gives the number its answer will have.
+pub fn Bus.say(mut b: Bus, w: Wire) -> u32 {
+    b.last = if b.last == std.u32.MAX { 1 } else { b.last + 1 }
+    let all = Wire { serial: b.last, ..w.clone() }.bytes()
+    if b.let_in { b.out.push_bytes(all.view_of()) } else { b.later.push_bytes(all.view_of()) }
+    b.last
+}
+
+/// Takes what came. False when the other side is no bus, or lets nobody in.
+pub fn Bus.hear(mut b: Bus, bytes: [u8], mut said: Vec<Wire>) -> bool {
+    b.got.push_bytes(bytes)
+    if !b.let_in {
+        let end: Option<u64> = .None
+        for i in 1..b.got.len() { if b.got.byte(i - 1) == '\r' && b.got.byte(i) == '\n' {
+            end = .Some(i + 1)
+            break
+        } }
+        let .Some(n) = end else { return b.got.len() < 4096 }
+        if !(b.got.to_str_range(0, n) ?? "").starts_with("OK ") { return false }
+        b.got.consume(n)
+        b.let_in = true
+        b.out.push_str("BEGIN\r\n")
+        let waiting = std.mem.take(mut b.later)
+        b.out.push_bytes(waiting.view_of())
+    }
+    loop {
+        match wire_of(b.got.view_of()) {
+            .More => return true
+            .Bad => return false
+            .One { wire, size } => {
+                if wire is .Some(w) { said.push(w.clone()) }
+                b.got.consume(size)
+            }
+        }
+    }
+}

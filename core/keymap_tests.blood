@@ -1,0 +1,23 @@
+namespace hermes
+
+test "shortcuts can have other keys" {
+    let m = Keymap {}
+    assert m.of("find") == "Ctrl K" && m.now("Ctrl K") == "Ctrl K" && m.now("Ctrl 1–9") == "Ctrl 1–9" && m.has("Ctrl N") == .Some("new")
+    assert m.set("find", "Ctrl Alt P") == .None && m.now("Ctrl K") == "Ctrl Alt P" && m.has("Ctrl K") == .None && m.is_own("find")
+    // Whatever had these keys has none anymore.
+    assert m.set("find", "Ctrl N") == .Some("new") && m.of("new") == "" && m.now("Ctrl N") == "" && m.has("Ctrl N") == .Some("find")
+    // What it had from the start need not be remembered.
+    assert m.set("new", "Ctrl N") == .Some("find") && m.set("find", "Ctrl K") == .None && m.rows().len() == 0
+    let _ = m.set("quit", "")
+    assert m.rows() == ["quit="] && keymap_of(m.rows()) == m && m.of("quit") == ""
+    assert keymap_of(["nonsense", "nobody=Ctrl K", "find=Ctrl C", "find=Meta X", "new=Alt N"]).rows() == ["new=Alt N"]
+}
+
+test "a combination is written as it is read" {
+    let c = combo_of("Ctrl Shift F")
+    assert c == .Some(Combo { ctrl: true, shift: true, key: "F" }) && c is .Some(x) && x.text() == "Ctrl Shift F" && !x.is_taken()
+    assert combo_of("").is_none() && combo_of("Super K").is_none()
+    for t in ["K", "Shift K", "Ctrl C", "Ctrl 3", "Enter", "F"] { assert combo_of(t) is .Some(y) && y.is_taken() }
+    for t in ["F1", "F12", "Alt K", "Ctrl Enter"] { assert combo_of(t) is .Some(y) && !y.is_taken() }
+    for s in SHORTCUTS { assert combo_of(s.1) is .Some(y) && !y.is_taken() && y.text() == s.1 && [1u64 for o in SHORTCUTS if o.1 == s.1].len() == 1 && [1u64 for o in SHORTCUTS if o.0 == s.0].len() == 1 }
+}

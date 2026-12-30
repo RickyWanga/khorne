@@ -40,6 +40,8 @@ pub struct Ware {
     pub there: bool = false
     /// What it brings, and what it wants to have.
     pub brings: str = ""
+    /// What it says of itself about what it sends to whom.
+    pub tells: str = ""
 }
 
 /// Whether whoever makes Hermes stands for it.
@@ -92,8 +94,9 @@ pub struct Key {
     pub is_set: bool = false
     /// The little of it that may be shown.
     pub shown: str = ""
-    /// Whose it is.
+    /// Whose it is, and what Hermes calls whoever that is.
     pub owner: str = ""
+    pub provider: str = ""
     /// The first one asked for of its owner.
     pub first: bool = false
     pub secret: bool = true
@@ -160,6 +163,9 @@ pub struct Endpoint_ { pub id: str, pub name: str, pub url: str, pub model: str 
 /// What an agent may do without asking, and what it holds on to.
 @derive(std.Eq)
 pub struct Rules {
+    /// What it thinks with.
+    pub model: str = ""
+    pub yard: YardRules = YardRules {}
     /// `manual`: it asks; `smart`: a model decides, and asks when it is not sure; `off`: it asks nobody.
     pub asks: str = "manual"
     /// How long it waits for an answer, in seconds.
@@ -182,6 +188,18 @@ pub struct Rules {
     /// Who steps in when what it thinks with cannot be reached, in this order; and whether they do that when a plan is used up as well.
     pub spares: Vec<Fit> = Vec.new()
     pub spares_for_plan: bool = false
+    /// Whether it says what could be said next, puts chats away by themselves, and after how many days nobody has said anything.
+    pub suggests: bool = true
+    pub tidies: bool = false
+    pub tidy_days: u64 = 3
+    /// Agents may write to each other.
+    pub mingles: bool = true
+    /// What its helpers think with when that is something else, how many there may be at once, how many steps each may take, 0 for as
+    /// many as it takes, and how deep they may send others.
+    pub helper: Fit = Fit {}
+    pub helpers_most: u64 = 10
+    pub helpers_turns: u64 = 0
+    pub helpers_deep: u64 = 1
 }
 
 /// Something the agent would like to remember, and is not sure whether it may.
@@ -211,6 +229,10 @@ pub enum Chore {
     /// Reads one that is not there yet.
     SkillSample { id: str }
     SkillAdd { id: str }
+    /// Begins one of its own: what it is called, and what it is for.
+    SkillNew { name: str, about: str }
+    /// Puts one that was written here into the trash.
+    SkillDrop { name: str, path: str }
     SkillRemove { name: str }
     SkillsUpdate
 
@@ -302,11 +324,63 @@ pub enum Chore {
 
     /// The chats that were put away.
     Away
+    /// Agents may write to each other from now on. Hermes lets them once one of them is said to be looked after as an agent.
+    Mingle { agent: str }
     /// The folders it could work in: the one it is in by itself, and those with something in them that is looked after with git.
     Places
     /// Who does the small jobs around the conversation, such as naming a chat; and somebody else for one of them. Nobody is
     /// whoever the agent thinks with.
     SmallJobs
+    /// All it has learned, as a map.
+    Lore
+    /// Puts all of an agent but its keys into a file; and makes one of such a file.
+    Pack { path: str }
+    Unpack { path: str, name: str }
+    /// Chats with other agents on this computer, the end of one, and one that is brought here; whose setup is on it, what of that would come,
+    /// and that it does.
+    Strays { from: u64 }
+    /// Those that were brought here: Hermes keeps them, and leaves them out where it lists the others.
+    Adopted
+    StrayLook { id: str, name: str, whose: str }
+    StrayTake { id: str, name: str }
+    Formers
+    FormerLook { of: str }
+    FormerTake { of: str }
+    /// Routines that only have to be filled in; and one that was.
+    DraftPlans
+    DraftUse { id: str, values: str }
+    /// Addresses others can call; lets them; a new one; and one less.
+    Bells
+    BellsOn
+    BellAdd { name: str, prompt: str }
+    BellSwitch { name: str, on: bool }
+    BellDrop { name: str }
+    /// Where its commands can run, and where they do; and on which other computer.
+    Yards
+    YardUse { id: str }
+    YardSsh { host: str, user: str, port: u64, key: str }
+    /// Memories elsewhere, what one of them has to be told, and what it was told; which one is used, none when its name is empty; and what one
+    /// is built on is fetched.
+    Annexes
+    AnnexForm { name: str }
+    AnnexSave { name: str, values: str }
+    AnnexUse { name: str }
+    AnnexInstall { name: str }
+    /// Several accounts or keys of the same provider, one more, and one less.
+    Purses
+    PurseAdd { provider: str, name: str, key: str }
+    PurseDrop { provider: str, n: u64 }
+    /// The models on this computer; only what changes while one is on its way; those of others, and in which sizes there is one; and
+    /// something that is done with them.
+    Hearth
+    HearthJobs
+    HearthSearch { query: str }
+    HearthBuilds { repo: str }
+    HearthDo { what: Kindle }
+    /// How Hermes is; to look through everything, and maybe to repair what can be; and to begin anew.
+    Health
+    Examine { mend: bool }
+    Restart
     SmallJobSet { job: str, provider: str, model: str }
 
     /// The passwords that are kept for it, and where else some are kept. None of them is ever told; see [[Chore.call]].
@@ -322,13 +396,13 @@ pub enum Chore {
 }
 
 /// Whether it is about Hermes itself, and so the same for all agents.
-pub fn Chore.is_common(c: Chore) -> bool { c is .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Channel { .. } | .Backups | .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } }
+pub fn Chore.is_common(c: Chore) -> bool { c is .Health | .Examine { .. } | .Restart | .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Channel { .. } | .Backups | .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } }
 
 /// Whether it changes something. These are done one after the other, in the order in which they were asked for.
 pub fn Chore.changes(c: Chore) -> bool {
     !(c is .Skills | .SkillShop | .SkillSearch { .. } | .SkillSample { .. } | .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate | .Plugins | .PluginShop | .PluginAdd { .. } | .PluginUpdate { .. }
         | .Tools | .Makers { .. } | .MakerSetup { .. } | .Servers | .ServerTry { .. } | .ServerSignIn { .. } | .Routines | .Targets | .RoutineRun { .. } | .Accounts | .SignIn { .. } | .Keys | .Endpoints | .Rules | .Memory | .Soul | .About
-        | .Usage { .. } | .Away | .Places | .SmallJobs | .Vault | .VaultPlaces | .Logs { .. } | .Ills | .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Backups | .BackupMake | .BackupRestore { .. })
+        | .Usage { .. } | .Away | .Places | .SmallJobs | .Lore | .Health | .Examine { .. } | .Restart | .Pack { .. } | .Purses | .Adopted | .Strays { .. } | .StrayLook { .. } | .StrayTake { .. } | .Formers | .FormerLook { .. } | .FormerTake { .. } | .Yards | .DraftPlans | .Bells | .BellsOn | .Annexes | .AnnexForm { .. } | .AnnexInstall { .. } | .Hearth | .HearthJobs | .HearthSearch { .. } | .HearthBuilds { .. } | .Vault | .VaultPlaces | .Logs { .. } | .Ills | .Release { .. } | .Watch | .Update | .UpdateNow { .. } | .UpdateStop { .. } | .Backups | .BackupMake | .BackupRestore { .. })
 }
 
 /// Whether Hermes only starts it, and has to be asked how far it has come.
@@ -337,9 +411,10 @@ pub fn Chore.is_long(c: Chore) -> bool { c is .SkillAdd { .. } | .SkillRemove { 
 /// The line of the page it is about: this is where it shows that it is under way, and what went wrong.
 pub fn Chore.row(c: Chore) -> str {
     match c {
-        .SkillSwitch { name, .. } | .SkillLock { name, .. } | .SkillRemove { name } => "skill:$name"
+        .SkillSwitch { name, .. } | .SkillLock { name, .. } | .SkillRemove { name } | .SkillDrop { name, .. } => "skill:$name"
         .SkillAdd { id } | .SkillSample { id } => "ware:$id"
         .SkillsUpdate => "skills"
+        .SkillNew { .. } => "form:skill"
         .PluginSwitch { name, .. } | .PluginUpdate { name } | .PluginRemove { name } => "plugin:$name"
         .PluginAdd { id, .. } => "ware:$id"
         .ToolSwitch { name, .. } => "tool:$name"
@@ -356,6 +431,7 @@ pub fn Chore.row(c: Chore) -> str {
         .EndpointAdd { .. } => "form:endpoint"
         .EndpointUse { id } | .EndpointRemove { id } => "endpoint:$id"
         .MindSet { .. } => "mind"
+        .Mingle { .. } => "rule:agent.bot_mode_protocol"
         .RuleSet { path, .. } => "rule:$path"
         .MemoryForget { which } => "memory:$which"
         .WishAnswer { id, .. } => "wish:$id"
@@ -363,12 +439,42 @@ pub fn Chore.row(c: Chore) -> str {
         .AboutSet { .. } => "form:about"
         .Rename { .. } => "form:name"
         .Create { .. } => "form:agent"
+        .Pack { .. } => "pack"
+        .PurseAdd { .. } => "form:purse"
+        .Yards => "yards"
+        .Strays { .. } => "strays"
+        .StrayLook { id, .. } | .StrayTake { id, .. } => "stray:$id"
+        .FormerLook { of } => "former:$of"
+        .FormerTake { of } => "former-take:$of"
+        .DraftUse { .. } => "form:plan"
+        .Bells | .BellsOn => "bells"
+        .BellAdd { .. } => "form:bell"
+        .BellSwitch { name, .. } | .BellDrop { name } => "bell:$name"
+        .YardUse { id } => "yard:$id"
+        .YardSsh { .. } => "form:ssh"
+        .AnnexSave { .. } => "form:annex"
+        .AnnexForm { name } | .AnnexUse { name } | .AnnexInstall { name } => "annex:$name"
+        .PurseDrop { provider, n } => "purse:$provider/$n"
+        .Hearth | .HearthJobs => "local"
+        .HearthBuilds { repo } => "builds:$repo"
+        .HearthDo { what } => match what {
+            .Get { id } | .SetUp { id } => "fitting:$id"
+            .Use { id } | .Rest { id } | .Drop { id } => "model:$id"
+            .Pause { errand } | .GoOn { errand } => "errand:$errand"
+            .Switch { .. } => "local"
+            .Fetch { paths, .. } => "build:${if paths.len() > 0 { paths[0].clone() } else { "" }}"
+            .Take { .. } => "own-model"
+            .Renew => "local"
+        }
+        .Unpack { .. } => "form:agent"
         .Delete => "delete"
         .Usage { .. } => "usage"
         .Logs { .. } => "log"
         // These have no line of their own.
         .Watch | .Ills => "watch"
         .Release { .. } | .Update => "release"
+        .Health | .Restart => "health"
+        .Examine { .. } => "examine"
         .UpdateNow { .. } | .UpdateStop { .. } => "progress"
         .Channel { .. } => "channel"
         .BackupMake => "backup"
@@ -386,19 +492,31 @@ pub fn Chore.row(c: Chore) -> str {
 pub fn Chore.then(c: Chore) -> Vec<Chore> {
     match c {
         .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate => [.Skills, .SkillShop]
-        .PluginAdd { .. } | .PluginUpdate { .. } | .PluginRemove { .. } => [.Plugins, .PluginShop, .Tools, .Servers]
+        .SkillNew { .. } | .SkillDrop { .. } => [.Skills]
+        .PluginAdd { .. } | .PluginUpdate { .. } | .PluginRemove { .. } => [.Plugins, .PluginShop, .Tools, .Servers, .Annexes]
         .MakerPick { tool, .. } | .MakerKey { tool, .. } | .MakerSetup { tool, .. } => [.Makers { tool: tool.clone() }, .Tools]
         .ServerAdd { name, .. } => [.Servers, .ServerTry { name: name.clone() }]
         .ServerSignIn { name } => [.ServerTry { name: name.clone() }]
         .ServerRemove { .. } => [.Servers]
         .RoutineSwitch { .. } | .RoutineRun { .. } | .RoutineRemove { .. } | .RoutineSave { .. } => [.Routines]
-        .SignIn { .. } | .SignInCode { .. } | .SignOut { .. } => [.Accounts]
+        .SignIn { .. } | .SignInCode { .. } | .SignOut { .. } => [.Accounts, .Purses]
         .KeySet { .. } | .KeyDrop { .. } => [.Keys, .Tools]
+        .PurseAdd { .. } | .PurseDrop { .. } => [.Purses, .Accounts, .Keys]
+        .AnnexSave { .. } | .AnnexUse { .. } | .AnnexInstall { .. } => [.Annexes]
+        .YardUse { .. } | .YardSsh { .. } => [.Yards, .Rules]
+        .DraftUse { .. } => [.Routines]
+        .FormerTake { .. } => [.Skills, .Servers, .Memory, .Rules]
+        .StrayTake { .. } => [.Adopted]
+        .BellsOn | .BellAdd { .. } | .BellDrop { .. } => [.Bells]
         .MemoryForget { .. } | .WishAnswer { .. } => [.Memory]
         .AboutSet { .. } => [.About]
         .Update | .Watch => [.Release { again: true }]
         .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } => [.Backups]
+        .Restart | .Examine { mend: true } => [.Health]
+        .HearthDo { what: .Use { .. } | .SetUp { .. } } => [.HearthJobs, .Hearth, .Rules]
+        .HearthDo { .. } => [.HearthJobs, .Hearth]
         .SmallJobSet { .. } => [.SmallJobs]
+        .Mingle { .. } => [.RuleSet { path: "agent.bot_mode_protocol", value: "true" }]
         .VaultAdd { .. } | .VaultChange { .. } | .VaultDrop { .. } => [.Vault]
         .VaultSwitch { .. } | .VaultOpen { .. } | .VaultShut { .. } => [.VaultPlaces, .Vault]
         _ => Vec.new()
@@ -419,6 +537,10 @@ pub struct Plea {
     pub patience: u64 = 30
 }
 
+@derive(std.Json)
+priv struct Out { output: str }
+@derive(std.Json)
+priv struct Penned { name: str, content: str, profile: str }
 @derive(std.Json)
 priv struct OnOff { name: str, enabled: bool, @std.Json(omit_empty) path: Option<str> }
 @derive(std.Json)
@@ -504,11 +626,15 @@ pub fn Chore.call(c: Chore) -> Option<(str, str)> {
     .Some(match c {
         .Vault => ("vault.list", "{}")
         .VaultPlaces => ("vault.sources", "{}")
+        .Strays { from } => ("session.foreign.list", "{\"offset\":$from,\"limit\":50}")
+        .StrayLook { id, .. } => ("session.foreign.preview", "{\"id\":${std.json.encode(id.clone())}}")
+        .StrayTake { id, .. } => ("session.foreign.import", "{\"id\":${std.json.encode(id.clone())}}")
         .VaultAdd { kind, name, site, secret } => ("vault.add", "{\"kind\":${std.json.encode(kind.clone())},\"label\":${std.json.encode(name.trim())}${if site.trim().len() > 0 { ",\"origin\":${std.json.encode(as_origin(site))}" } else { "" }},\"secret\":${as_object(secret)}}")
         .VaultChange { id, revision, name, site, secret } => ("vault.update", "{\"id\":${std.json.encode(id.clone())},\"expected_revision\":$revision,\"label\":${std.json.encode(name.trim())}${if site.trim().len() > 0 { ",\"origin\":${std.json.encode(as_origin(site))}" } else { "" }},\"secret\":${as_object(secret)}}")
         .VaultDrop { id } => ("vault.remove", "{\"id\":${std.json.encode(id.clone())}}")
         .VaultSwitch { place, on } => ("vault.source.set", "{\"name\":${std.json.encode(place.clone())},\"enabled\":$on}")
         .VaultOpen { place, password } => ("vault.unlock", "{\"name\":${std.json.encode(place.clone())},\"password\":${std.json.encode(password.clone())}}")
+        .Mingle { agent } => ("profiles.configure", "{\"name\":${std.json.encode(agent.clone())},\"ui_meta\":{\"hermes-bots\":{}},\"ui_meta_expected_revisions\":{\"hermes-bots\":0}}")
         .VaultShut { place } => ("vault.lock", "{\"name\":${std.json.encode(place.clone())}}")
         _ => return .None
     })
@@ -527,6 +653,12 @@ pub fn as_origin(site: str) -> str {
     whole[0..end].clone()
 }
 
+/// How a skill begins that somebody writes: Hermes reads what is above the line to know when it is of use.
+fn first_draft(name: str, about: str) -> str {
+    let said = first_line(about, 1000).replace("\\", "\\\\").replace("\"", "\\\"")
+    "---\nname: $name\ndescription: \"$said\"\n---\n\n# ${spoken(name)}\n\n${about.trim()}\n\n## How\n\n1. \n"
+}
+
 /// How it is asked of the gateway of `agent`; none for what is no single request.
 pub fn Chore.plea(c: Chore, agent: str) -> Plea {
     let who = in_address(agent)
@@ -538,6 +670,7 @@ pub fn Chore.plea(c: Chore, agent: str) -> Plea {
         .SkillSearch { query } => Plea { patience: 45, ..look_at("/api/skills/hub/search?limit=40&q=${in_address(query)}") }
         .SkillSample { id } => look_at("/api/skills/hub/preview?identifier=${in_address(id)}")
         .SkillAdd { id } => change_at("POST", "/api/skills/hub/install", std.json.encode(Identified { identifier: id.clone(), profile: agent.clone() }))
+        .SkillNew { name, about } => change_at("POST", "/api/skills", std.json.encode(Penned { name: name.clone(), content: first_draft(name, about), profile: agent.clone() }))
         .SkillRemove { name } => change_at("POST", "/api/skills/hub/uninstall", std.json.encode(Named { name: name.clone(), profile: agent.clone() }))
         .SkillsUpdate => change_at("POST", "/api/skills/hub/update", std.json.encode(For { profile: agent.clone() }))
 
@@ -606,9 +739,50 @@ pub fn Chore.plea(c: Chore, agent: str) -> Plea {
         .About => look_at("/api/profiles")
         .AboutSet { text } => change_at("PUT", "/api/profiles/$who/description", std.json.encode(Described { description: text.trim() }))
         .Rename { to } => Plea { pass: "native-profile-registry", patience: 60, ..change_at("PATCH", "/api/profiles/$who", std.json.encode(NewName { new_name: to.trim() })) }
+        .Pack { path } => Plea { patience: 300, ..change_at("POST", "/api/profiles/$who/export", std.json.encode(Out { output: path.clone() })) }
+        // Whoever asks from here may not do that, but the command may.
+        .Unpack { .. } => look_at("")
         .Create { name, about, soul, like } => Plea { pass: "native-profile-create", patience: 120, ..change_at("POST", "/api/profiles", std.json.encode(NewAgent { name: name.clone(), description: filled_(about), soul: filled_(soul), clone_from: filled_(like) })) }
         .Delete => Plea { pass: "native-profile-registry", patience: 90, ..change_at("DELETE", "/api/profiles/$who", "") }
 
+        .Lore => Plea { patience: 60, ..look_at("/api/learning/graph") }
+        .Health => look_at("/api/status")
+        .Purses => look_at("/api/credentials/pool")
+        .DraftPlans => look_at("/api/cron/blueprints?profile=$who")
+        .DraftUse { id, values } => change_at("POST", "/api/cron/blueprints/instantiate?profile=$who", "{\"blueprint\":${std.json.encode(id.clone())},\"values\":$values}")
+        .Bells => look_at("/api/webhooks")
+        .BellsOn => change_at("POST", "/api/webhooks/enable", "{}")
+        .BellAdd { name, prompt } => change_at("POST", "/api/webhooks", "{\"name\":${std.json.encode(name.clone())},\"description\":\"\",\"events\":[],\"skills\":[],\"deliver\":\"log\",\"prompt\":${std.json.encode(with_what_was_sent(prompt))}}")
+        .BellSwitch { name, on } => change_at("PUT", "/api/webhooks/${in_address(name)}/enabled", "{\"enabled\":$on}")
+        .BellDrop { name } => change_at("DELETE", "/api/webhooks/${in_address(name)}?profile=$who", "")
+        .Yards => Plea { patience: 60, ..look_at("/api/tools/terminal/backends") }
+        .YardUse { id } => change_at("PUT", "/api/tools/terminal/backend", "{\"backend\":${std.json.encode(id.clone())}}")
+        .YardSsh { host, user, port, key } => change_at("PUT", "/api/config", "{\"config\":{\"terminal\":{\"backend\":\"ssh\",\"ssh_host\":${std.json.encode(host.clone())},\"ssh_user\":${std.json.encode(user.clone())},\"ssh_port\":$port,\"ssh_key\":${std.json.encode(key.clone())}}}}")
+        .Annexes => look_at("/api/memory")
+        .AnnexForm { name } => look_at("/api/memory/providers/${in_address(name)}/config")
+        .AnnexSave { name, values } => Plea { patience: 60, ..change_at("PUT", "/api/memory/providers/${in_address(name)}/config", "{\"values\":$values}") }
+        .AnnexUse { name } => change_at("PUT", "/api/memory/provider", "{\"provider\":${std.json.encode(name.clone())}}")
+        .AnnexInstall { name } => Plea { patience: 600, ..change_at("POST", "/api/memory/providers/${in_address(name)}/setup", "{\"values\":{}}") }
+        .PurseAdd { provider, name, key } => change_at("POST", "/api/credentials/pool", "{\"provider\":${std.json.encode(provider.clone())},\"api_key\":${std.json.encode(key.clone())},\"label\":${std.json.encode(name.clone())}}")
+        .PurseDrop { provider, n } => change_at("DELETE", "/api/credentials/pool/${in_address(provider)}/$n?profile=$who", "")
+        .Hearth | .HearthJobs => look_at("/api/local-models/status")
+        .HearthSearch { query } => Plea { patience: 40, ..look_at("/api/local-models/search?limit=30&q=${in_address(query)}") }
+        .HearthBuilds { repo } => Plea { patience: 60, ..look_at("/api/local-models/search/files?repo=${in_address(repo)}") }
+        .HearthDo { what } => match what {
+            .Get { id } => change_at("POST", "/api/local-models/download", "{\"model_id\":${std.json.encode(id.clone())}}")
+            .SetUp { id } => change_at("POST", "/api/local-models/quickstart", "{\"model_id\":${std.json.encode(id.clone())}}")
+            .Pause { errand } => change_at("POST", "/api/local-models/download/pause", "{\"job_id\":${std.json.encode(errand.clone())}}")
+            .GoOn { errand } => change_at("POST", "/api/local-models/download/resume", "{\"job_id\":${std.json.encode(errand.clone())}}")
+            .Use { id } => change_at("POST", "/api/local-models/activate", "{\"model_id\":${std.json.encode(id.clone())}}")
+            .Rest { id } => Plea { patience: 130, ..change_at("POST", "/api/local-models/eject", "{\"model_id\":${std.json.encode(id.clone())}}") }
+            .Drop { id } => change_at("DELETE", "/api/local-models/models/${in_address(id)}", "")
+            .Switch { on } => Plea { patience: 180, ..change_at("POST", "/api/local-models/server", "{\"action\":\"${if on { "start" } else { "stop" }}\"}") }
+            .Fetch { repo, paths } => change_at("POST", "/api/local-models/download-browsed", "{\"repo\":${std.json.encode(repo.clone())},\"paths\":${std.json.encode(paths.clone())}}")
+            .Renew => change_at("POST", "/api/local-models/runtime/install", "{}")
+            .Take { path } => Plea { patience: 300, ..change_at("POST", "/api/local-models/sideload", "{\"path\":${std.json.encode(path.clone())}}") }
+        }
+        .Examine { .. } => change_at("POST", "/api/ops/doctor", "{}")
+        .Restart => change_at("POST", "/api/gateway/restart", "{}")
         .Usage { days } => Plea { patience: 90, ..look_at("/api/analytics/usage?days=$days") }
         .Release { again } => Plea { patience: 60, ..look_at("/api/hermes/update/check${if again { "?force=true" } else { "" }}") }
         .Update => Plea { patience: 60, ..change_at("POST", "/api/hermes/update", "{}") }
@@ -617,13 +791,14 @@ pub fn Chore.plea(c: Chore, agent: str) -> Plea {
         .UpdateStop { action } => Plea { patience: 60, ..change_at("POST", "/api/hermes/update/cancel", std.json.encode(OfAction { action_id: filled_(action), escalate: .None })) }
         .Channel { name } => Plea { patience: 90, ..change_at("POST", "/api/hermes/update/channel", std.json.encode(Followed { channel: name.clone() })) }
         // For these nobody is asked; see squire.blood.
-        .Logs { .. } | .Ills | .Backups | .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } => look_at("")
+        .SkillDrop { .. } | .Logs { .. } | .Ills | .Backups | .BackupMake | .BackupDrop { .. } | .BackupRestore { .. } => look_at("")
+        .Adopted => look_at("/api/sessions?source=claude-code&order=recent&limit=100")
         .Away => look_at("/api/sessions?archived=only&order=recent&limit=100")
         .Places => look_at("/api/chat/workspaces")
         .SmallJobs => look_at("/api/model/auxiliary")
         .SmallJobSet { job, provider, model } => change_at("POST", "/api/model/set", std.json.encode(AssignedJob { task: job.clone(), provider: if provider.len() > 0 { provider.clone() } else { "auto" }, model: model.clone() }))
         // These have no address; see [[Chore.call]].
-        .Vault | .VaultPlaces | .VaultAdd { .. } | .VaultChange { .. } | .VaultDrop { .. } | .VaultSwitch { .. } | .VaultOpen { .. } | .VaultShut { .. } => look_at("")
+        .Strays { .. } | .StrayLook { .. } | .StrayTake { .. } | .Formers | .FormerLook { .. } | .FormerTake { .. } | .Mingle { .. } | .Vault | .VaultPlaces | .VaultAdd { .. } | .VaultChange { .. } | .VaultDrop { .. } | .VaultSwitch { .. } | .VaultOpen { .. } | .VaultShut { .. } => look_at("")
     }
 }
 
@@ -670,6 +845,8 @@ pub enum Outcome {
     Begun { name: str }
     Skills(Vec<Skill>)
     Wares(Vec<Ware>)
+    /// A file that was begun, to be written on.
+    Opened { path: str }
     /// The text of a skill that is not there yet, and later the file it was put into.
     Sample { name: str, text: str }
     Plugins(Vec<Plugin>)
@@ -701,6 +878,25 @@ pub enum Outcome {
     Away(Vec<Chat>)
     Places { own: str, all: Vec<str> }
     SmallJobs(Vec<SmallJob>)
+    Lore(Lore)
+    Health(Health)
+    Checkup(Checkup)
+    Hearth(Hearth)
+    Strays(Strays)
+    /// Something to be read beside the page: how it is known, what it is called, and what stands in it.
+    Told { path: str, name: str, text: str }
+    /// A chat that is here now.
+    Carried { chat: str, name: str }
+    Formers(Vec<str>)
+    DraftPlans(Vec<Draft_Plan>)
+    Bells(Bells)
+    Rung { name: str, url: str, secret: str }
+    Yards(Vec<Yard>)
+    Annexes(Annexes)
+    Asked(Vec<Asked_>)
+    Purses(Vec<Purse>)
+    Hits(Vec<Hit_>)
+    Builds(Vec<Build>)
     Vault(Vec<Login>)
     VaultPlaces(Vec<Vault_>)
 }
@@ -760,6 +956,12 @@ priv fn all_of<T>(c: std.json.Cursor, key: str, take: std.json.Cursor -> T fails
 priv fn strings_of(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } { all_of<str>(c, key) { x => x.as_str()? }? }
 
 /// The part `key` of `c`; an empty one when there is none.
+/// Whether it is said of it: `true`, or a number that is not 0, as a database says it.
+priv fn is_so(c: std.json.Cursor, key: str) -> bool { if (try c.opt_field(key)).ok() is .Some(.Some(v)) { !((try v.raw()).ok() is .Some(r) && std.text.from_utf8_lossy(r).trim() is "0" | "false" | "null") } else { false } }
+
+/// The words of a field; nothing when it is something else.
+priv fn words_at(c: std.json.Cursor, key: str) -> str { if (try c.str_or(key, "")).ok() is .Some(t) { t.clone() } else { "" } }
+
 priv fn part_of(c: std.json.Cursor, key: str) -> std.json.Cursor fails { std.json.Bad } { c.opt_field(key)? ?? std.json.Cursor.new("{}") }
 
 /// Seconds since 1970 of a time in words such as `2026-12-28T08:00:00+01:00`; 0 when there is none.
@@ -780,6 +982,7 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
             .Wares(all_of<Ware>(j, "results") { x => { let id = x.str_or("identifier", "")?; skill_ware(x, there.contains(id))? } }?)
         }
         .SkillSample { id } => .Sample { name: x_name(j.str_or("name", id)?), text: j.str_or("skill_md", "")? }
+        .SkillNew { .. } => .Opened { path: j.str_or("skill_md", "")? }
         .SkillAdd { .. } | .SkillRemove { .. } | .SkillsUpdate | .MakerSetup { .. } => .Begun { name: j.str_or("name", "")? }
 
         .Plugins => .Plugins(all_of<Plugin>(j, "plugins") { x => {
@@ -845,7 +1048,7 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
                 let name = std.text.from_utf8_lossy(f.key_raw)
                 let shown = x.str_or("redacted_value", "")?
                 out.push(Key {
-                    about: first_line(x.str_or("description", "")?, 300), url: x.str_or("url", "")?, is_set: x.bool_or("is_set", false)?, shown: peeled(shown), owner: x.str_or("provider_label", "")?, first: x.bool_or("provider_primary", false)?
+                    about: first_line(x.str_or("description", "")?, 300), url: x.str_or("url", "")?, is_set: x.bool_or("is_set", false)?, shown: peeled(shown), provider: x.opt_str("provider")? ?? "", owner: x.str_or("provider_label", "")?, first: x.bool_or("provider_primary", false)?
                     secret: x.bool_or("is_password", true)?, group: x.str_or("category", "")?, name
                 })
             }
@@ -858,13 +1061,17 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
 
         .Rules => {
             let (a, s, k, m) = (part_of(j, "approvals")?, part_of(j, "security")?, part_of(j, "checkpoints")?, part_of(j, "memory")?)
-            let (ears, mouth) = (part_of(j, "stt")?, part_of(j, "tts")?)
+            let (ears, mouth, d) = (part_of(j, "stt")?, part_of(j, "tts")?, part_of(j, "delegation")?)
             // It was once a switch.
             let saves = if part_of(j, "updates")?.opt_field("pre_update_backup")? is .Some(v) { match v.kind()? { .Str => v.as_str()?.lower(), .Bool => if v.as_bool()? { "full" } else { "off" }, _ => "quick" } } else { "quick" }
             .Rules(Rules {
+                model: words_at(j, "model"), yard: yard_rules_of(part_of(j, "terminal")?)?
                 asks: a.str_or("mode", "manual")?, patience: a.u64_or("timeout", 300)?, allowed: strings_of(j, "command_allowlist")?, hides_secrets: s.bool_or("redact_secrets", true)?, goes_home: s.bool_or("allow_private_urls", false)?
                 keeps_copies: k.bool_or("enabled", false)?, remembers: m.bool_or("memory_enabled", true)?, knows_you: m.bool_or("user_profile_enabled", true)?, asks_to_remember: m.bool_or("write_approval", false)?, saves
                 spares: all_of<Fit>(j, "fallback_providers") { x => Fit { model: x.str_or("model", "")?, provider: x.str_or("provider", "")? } }?, spares_for_plan: part_of(j, "fallback")?.bool_or("on_usage_window", false)?
+                suggests: part_of(j, "display")?.bool_or("prompt_suggestions", true)?, tidies: part_of(j, "sessions")?.bool_or("auto_archive", false)?, tidy_days: std.num.max(part_of(j, "sessions")?.u64_or("auto_archive_days", 3)?, 1)
+                mingles: part_of(j, "agent")?.bool_or("bot_mode_protocol", true)?, helper: Fit { model: d.str_or("model", "")?, provider: d.str_or("provider", "")? }
+                helpers_most: d.u64_or("max_concurrent_children", 10)?, helpers_turns: if d.opt_field("max_iterations")? is .Some(n) && n.kind()? is .Number { d.u64_or("max_iterations", 0)? } else { 0 }, helpers_deep: d.u64_or("max_spawn_depth", 1)?
                 hears: ears.str_or("provider", "")?, tongue: ears.str_or("language", "en")?, streams: ears.bool_or("streaming", false)?, speaks: mouth.str_or("provider", "")?
             })
         }
@@ -880,11 +1087,12 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
             .About { text: "" }
         }
         .Create { name, .. } => .Created { name: j.str_or("name", name)? }
-        .Away => .Away(all_of<Chat>(j, "sessions") { x => {
+        .Pack { .. } => .Fine
+        .Away | .Adopted => .Away(all_of<Chat>(j, "sessions") { x => {
             let title = gist(x.str_or("title", "")?, 120)
             if title.len() == 0 { title = gist(x.str_or("preview", "")?, 120) }
             Chat {
-                id: x.str_or("id", "")?, title: if title.len() > 0 { title } else { UNNAMED }, source: x.str_or("source", "")?, model: x.str_or("model", "")?, archived: true, folder: x.str_or("cwd", "")?, branch: x.str_or("git_branch", "")?
+                id: x.str_or("id", "")?, title: if title.len() > 0 { title } else { UNNAMED }, source: x.str_or("source", "")?, model: x.opt_str("model")? ?? "", archived: !(c is .Adopted) || is_so(x, "archived"), folder: x.str_or("cwd", "")?, branch: x.str_or("git_branch", "")?
                 at: (x.opt_f64("last_activity_at")? ?? x.opt_f64("started_at")? ?? 0.0).to_i64(), ask: gist(x.str_or("preview", "")?, 160), count: x.u64_or("message_count", 0)?
             }
         } }?)
@@ -897,6 +1105,29 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
         } }?)
         .Vault => .Vault(all_of<Login>(j, "items") { x => { let name = x.str_or("label", "")?; Login { id: x.str_or("id", "")?, kind: x.str_or("kind", "login")?, name, site: x.str_or("origin", "")?, who: x.str_or("identifier", "")?, place: x.str_or("backend", "local")?, revision: x.u64_or("revision", 0)? } } }?)
         .VaultPlaces => .VaultPlaces(all_of<Vault_>(j, "sources") { x => { let id = x.str_or("name", "")?; Vault_ { name: x.str_or("display_name", id)?, id, on: x.bool_or("enabled", false)?, open: x.bool_or("unlocked", false)?, there: x.bool_or("installed", false)? } } }?)
+        .Lore => .Lore(lore_of(j)?)
+        .Health => .Health(health_of(j)?)
+        .Purses => .Purses(purses_of(j)?)
+        .Strays { from } => .Strays(strays_of(j, from)?)
+        .StrayLook { id, name, whose } => .Told { path: "stray/$id", name: name.clone(), text: stray_text(j, whose)? }
+        .StrayTake { name, .. } => .Carried { chat: j.str_or("session_id", "")?, name: name.clone() }
+        .DraftPlans => .DraftPlans(draft_plans_of(j)?)
+        .Bells => .Bells(bells_of(j)?)
+        // Hermes begins anew by itself for that.
+        .BellsOn => .Begun { name: j.opt_str("restart_action")? ?? "" }
+        .BellAdd { .. } => .Rung { name: j.str_or("name", "")?, url: j.str_or("url", "")?, secret: j.str_or("secret", "")? }
+        .DraftUse { .. } | .BellSwitch { .. } | .BellDrop { .. } => .Fine
+        .Yards => .Yards(yards_of(j)?)
+        .YardUse { .. } | .YardSsh { .. } => .Fine
+        .Annexes => .Annexes(annexes_of(j)?)
+        .AnnexForm { .. } => .Asked(asked_by(j)?)
+        .AnnexSave { .. } | .AnnexUse { .. } | .AnnexInstall { .. } => .Fine
+        .PurseAdd { .. } | .PurseDrop { .. } => .Fine
+        .Hearth | .HearthJobs => { let h = Hearth {}; h.learn("status", j)?; .Hearth(h) }
+        .HearthSearch { .. } => .Hits(those_like_it(j)?)
+        .HearthBuilds { .. } => .Builds(builds_of(j)?)
+        .HearthDo { .. } => .Fine
+        .Examine { .. } | .Restart => .Begun { name: j.str_or("name", "")? }
         .Usage { days } => .Usage(usage_of(j, days)?)
         .Release { .. } | .Channel { .. } => .Release(release_of(j)?)
         .Watch => .Course(course_of(text) ?? .Still)
@@ -934,6 +1165,20 @@ priv fn skill_ware(x: std.json.Cursor, there: bool) -> Ware fails { std.json.Bad
     Ware { id: x.str_or("identifier", "")?, name: x.str_or("name", "")?, about: first_line(x.str_or("description", "")?, 400), group: x.str_or("category", "")?, by: if repo.len() > 0 && source != "official" { repo } else { source }, trust: x.str_or("trust_level", "community")?, there }
 }
 
+/// `… Disclosure — what is said goes to them.`: the part behind that word, a few sentences of it.
+fn disclosed(about: str) -> str {
+    let at = (try about.find("Disclosure")).ok() ?? return ""
+    let rest = first_line(about[at + 10..about.len()].clone().replace("\n", " "), 900)
+    let i: u64 = 0
+    while i < rest.len() && !(rest.byte(i) >= 'a' && rest.byte(i) <= 'z' || rest.byte(i) >= 'A' && rest.byte(i) <= 'Z' || rest.byte(i) == '`') { i += 1 }
+    rest = rest[i..rest.len()].clone().trim()
+    if rest.len() <= 420 { return rest }
+    // It ends with a sentence.
+    let cut: u64 = 0
+    for n in 80..420u64 { if rest.byte(n) is '.' | ';' && n + 1 < rest.len() && rest.byte(n + 1) == ' ' { cut = n } }
+    if cut > 0 { "${rest[0..cut]}." } else { "${rest[0..rest.floor_char_boundary(420)]}…" }
+}
+
 priv fn plugin_ware(x: std.json.Cursor) -> Ware fails { std.json.Bad } {
     let name = x.str_or("name", "")?
     let title = x.str_or("title", "")?
@@ -945,7 +1190,7 @@ priv fn plugin_ware(x: std.json.Cursor) -> Ware fails { std.json.Bad } {
     if strings_of(caps, "provides_middleware")?.len() > 0 { brings.push("changes what the model is sent") }
     let needs = strings_of(caps, "requires_env")?
     if needs.len() > 0 { brings.push("needs ${std.text.join(needs, ", ")}") }
-    Ware { id: name.clone(), name: if title.len() > 0 { title } else { spoken(name) }, about: first_line(x.str_or("description", "")?, 400), group: x.str_or("category", "")?, by: x.str_or("maintainer", "")?, trust: x.str_or("tier", "community")?, there: x.bool_or("installed", false)?, brings: std.text.join(brings, ", ") }
+    Ware { id: name.clone(), name: if title.len() > 0 { title } else { spoken(name) }, about: first_line(x.str_or("description", "")?, 400), tells: disclosed(x.str_or("description", "")?), group: x.str_or("category", "")?, by: x.str_or("maintainer", "")?, trust: x.str_or("tier", "community")?, there: x.bool_or("installed", false)?, brings: std.text.join(brings, ", ") }
 }
 
 priv fn routine_of(x: std.json.Cursor) -> Routine fails { std.json.Bad } {

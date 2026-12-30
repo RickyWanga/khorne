@@ -4,9 +4,9 @@
 namespace hermes
 
 /// What is seen of a chat that is being worked on while it is not open: the step that is being taken, what that is about, and the
-/// last words.
+/// last words; and what there is to do, as far as that was written down.
 @derive(std.Eq)
-pub struct Glimpse { pub chat: str, pub step: str = "", pub about: str = "", pub words: str = "" }
+pub struct Glimpse { pub chat: str, pub step: str = "", pub about: str = "", pub words: str = "", pub todos: Vec<Todo> = Vec.new() }
 
 /// How many chats of an agent are watched at once, and how much of what is said in them is kept.
 const MOST_WATCHED: u64 = 6
@@ -26,6 +26,7 @@ fn Shelf.glimpse(mut s: Shelf, chat: str, step: Step) {
 }
 
 priv fn Glimpse.take(mut g: Glimpse, step: Step) {
+    if step is .Plans { todos } { return g.todos = todos.clone() }
     let (doing, about) = match step {
         .Started | .Thinking { .. } => ("Thinking", "")
         .Preparing { tool } => ("Preparing ${spoken(tool)}", "")
@@ -59,6 +60,7 @@ fn Shelf.look_back(mut s: Shelf, chat: str, steps: Vec<Step>) {
             g.about = since.about
         }
         g.words.push(since.words)
+        if since.todos.len() > 0 { g.todos = since.todos.clone() }
         s.glimpses[i] = g
     } else { s.glimpses.push(g) }
 }
@@ -112,6 +114,8 @@ pub struct Note {
     pub about: str = ""
     pub time: str = ""
     pub is_group: bool = false
+    /// All that is to be done for it, as far as that was written down.
+    pub todos: Vec<Todo> = Vec.new()
 }
 
 /// Something somebody wants to be allowed or told. What it is may not be known yet.
@@ -213,11 +217,13 @@ priv fn Book.told_of(b: Book, at: At, said: bool) -> Note {
         doing = "${short_name(x.title)} ${if x.tool.len() > 0 { "uses ${b.language.say_tool(x.tool)}" } else { "is speaking" }}"
     } }
     let (step, about) = ("", "")
+    let todos: Vec<Todo> = Vec.new()
     if !said && b.shelves[at.shelf].glimpses.find_index(|g| g.chat == c.id) is .Some(i) {
         let g = b.shelves[at.shelf].glimpses[i]
         doing = last_words(g.words, MOST_TOLD)
         step = g.step.clone()
         about = g.about.clone()
+        todos = g.todos.clone()
     }
     // Who is out for it, and what goes on by itself.
     let busy = b.shelves[at.shelf].busy_with(c.id)
@@ -226,7 +232,7 @@ priv fn Book.told_of(b: Book, at: At, said: bool) -> Note {
         about = std.text.join([first_line(g, 90) for g in busy.goals if g.len() > 0], ", ")
     } else if step.len() == 0 && busy.processes > 0 { step = "${commands_counted(busy.processes)} running" }
     let time = match c.doing { .Working { since } | .Waiting { since } => if since > 0 { ticking(b.real_now(c) - since) } else { "" }, .Idle => if !said && busy.helpers > 0 && busy.since > 0 { ticking(b.real_now(c) - busy.since) } else { day_of(c.local, b.now, false) } }
-    Note { who: b.who(at), shelf, title: c.title.clone(), text: if said { bare(c.reply) } else { doing }, step, about, time, is_group }
+    Note { who: b.who(at), shelf, title: c.title.clone(), text: if said { bare(c.reply) } else { doing }, step, about, time, is_group, todos }
 }
 
 priv fn Book.petition(b: Book, at: At) -> Petition {

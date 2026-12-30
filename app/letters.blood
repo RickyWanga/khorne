@@ -1,0 +1,62 @@
+/// The letters everything is written in. khorne has its own; whoever reads better in another font of this computer can have that, and another
+/// one for code and terminals. What stands large on the window stays as it is.
+namespace khorne
+
+fn State.look_for_fonts(mut s: State, code: bool) {
+    s.for_code = code
+    s.palette = .Some(Palette { what: .Fonts, finds: hermes.find_fonts(s.fonts, "", code) })
+    s.aim = .Palette
+    s.bench.errands.push(.Fonts { letters: s.letters.clone() })
+}
+
+/// Takes in which there are.
+fn State.hear_fonts(mut s: State, all: Vec<(str, bool)>, letters: str, slanted: str) {
+    s.fonts = all.clone()
+    if letters == s.letters && letters.len() > 0 && slanted != s.slanted {
+        s.slanted = slanted.clone()
+        s.relettered = true
+    }
+    if s.palette is .Some(p) && p.what is .Fonts { s.find_again() }
+}
+
+fn State.write_in(mut s: State, name: str, code: bool) {
+    if code { s.code_letters = name.clone() } else {
+        s.letters = name.clone()
+        s.slanted = ""
+        if name.len() > 0 { s.bench.errands.push(.Fonts { letters: name.clone() }) }
+    }
+    s.relettered = true
+    s.epoch += 1
+}
+
+/// The font of each of khorne's faces, as they are to be now: which, by which name or in which file, and how heavy.
+fn State.faces_of_letters(s: State) -> Vec<(u8, str, u8)> {
+    let out: Vec<(u8, str, u8)> = Vec.new()
+    for (face, file) in FONTS {
+        let weight = LETTERS.find_index(|l| l.0 == face)
+        if face == MONO && s.code_letters.len() > 0 { out.push((face, s.code_letters.clone(), 0)) } else if s.letters.len() > 0 && weight is .Some(i) { out.push((face, s.letters.clone(), LETTERS[i].1)) } else if s.letters.len() > 0 && face == SLANTED {
+            // One that has none is not slanted.
+            out.push(if s.slanted.len() > 0 { (face, s.slanted.clone(), 0) } else { (face, s.letters.clone(), 0) })
+        } else { out.push((face, file.clone(), 0)) }
+    }
+    out
+}
+
+/// Which letters there are, on the page that says how khorne looks.
+fn letters_part(mut v: ui.View<Msg>, s: State, k: Ink) {
+    part(mut v, "letters", "Letters", "What stands large stays as it is", k)
+    for (key, name, chosen, code) in [("text", "For reading", s.letters.clone(), false), ("code", "For code, and in terminals", s.code_letters.clone(), true)] {
+        v.col("letters-$key", ui.Box {}) { mut v =>
+            v.row("row", ui.Box { h: .Fixed { pt: 58.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                v.col("name", ui.Box { gap: 1.0 }) { mut v =>
+                    v.text("of", k.say(name), v.style(words(PLAINLY, MEDIUM, k.bright)))
+                    v.text("is", if chosen.len() > 0 { chosen } else { k.say("khorne's own") }, v.style(words(if code { SMALL + 0.4 } else { SMALL + 0.8 }, if code { MONO } else { PLAIN }, k.muted)))
+                }
+                act(mut v, "own", "khorne's own", chosen.len() == 0, .Font { name: "", code }, k)
+                act(mut v, "other", "Another one", chosen.len() > 0, .Fonts { code }, k)
+            }
+            hair(mut v, "line", k.line)
+        }
+    }
+    v.spacer("below-letters", .Fill, .Fixed { pt: 26.0 })
+}

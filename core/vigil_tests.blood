@@ -1,0 +1,160 @@
+/// What is told to somebody who looks elsewhere, tried with agents nobody has.
+namespace hermes
+
+priv fn who_there(chat: str) -> Who { Who { agent: "forge", chat: chat.clone() } }
+
+/// Forge with these chats, on a desk.
+priv fn desk_of(all: [Chat]) -> Desk {
+    let d = Desk { time: 1_000_000 }
+    d.book = three([], all, [])
+    d
+}
+priv fn calls_out(mut d: Desk, chat: str, waits: bool, text: str) {
+    if d.book.at(who_there(chat)) is .Some(at) {
+        d.book.shelves[1].chats[at.chat].doing = if waits { .Waiting { since: 1 } } else { .Idle }
+        if !waits { d.book.shelves[1].news.push(chat.clone()) }
+    }
+    d.calls.push(Call { who: who_there(chat), agent: "Forge", title: "The attic 📦", waits, text: text.clone(), alone: chat == "r" })
+}
+priv fn tells(all: Vec<Cue>) -> Vec<(str, str, str)> { [(title.clone(), text.clone(), std.text.join([x.1.clone() for x in deeds], "|")) for c in all if c is .Tell { title, text, deeds, .. }] }
+priv fn quietly() -> Wishes { Wishes { awake: "never" } }
+
+test "somebody is told who needs them, and what for" {
+    let d = desk_of([chat_ago("a", 1)])
+    let v = Vigil {}
+    calls_out(mut d, "a", true, "")
+    // What it asks may not be known yet.
+    let first = v.look(mut d, quietly(), .English, false)
+    assert tells(first) == [("Forge needs you", "The attic", "Open")]
+    assert v.look(mut d, quietly(), .English, false).len() == 0
+    d.book.shelves[1].wants = [asks_for("a", "rm -r cache")]
+    let then = v.look(mut d, quietly(), .English, false)
+    assert tells(then) == [("Forge needs you", "About a\nrm -r cache", "Open|Allow once|Refuse")] && then[0] is .Tell { urgent, .. } && urgent
+    assert v.answer("forge/a", "once") == .Some((who_there("a"), "qa", "once")) && v.answer("forge/a", "always").is_none() && v.answer("forge/b", "once").is_none() && v.answer("forge/a", "default").is_none()
+    // It was answered somewhere else.
+    d.book.shelves[1].chats[0].doing = .Working { since: 1 }
+    assert v.look(mut d, quietly(), .English, false) == [Cue.Untell { key: "forge/a" }]
+    assert v.look(mut d, quietly(), .English, false).len() == 0 && v.answer("forge/a", "once").is_none()
+}
+
+test "nothing is told to somebody who sees it, or does not want to know" {
+    for (wishes, waits, chat) in [(Wishes { needs: false, ..quietly() }, true, "a"), (Wishes { done: false, ..quietly() }, false, "a"), (Wishes { alone: false, ..quietly() }, false, "r")] {
+        let d = desk_of([chat_ago("a", 1), chat_ago("r", 1)])
+        let v = Vigil {}
+        calls_out(mut d, chat, waits, "x")
+        assert v.look(mut d, wishes, .English, false).len() == 0 && d.calls.len() == 0
+        let e = desk_of([chat_ago("a", 1), chat_ago("r", 1)])
+        calls_out(mut e, chat, waits, "x")
+        assert v.look(mut e, quietly(), .English, true).len() == 0
+        calls_out(mut e, chat, waits, "x")
+        assert v.look(mut e, quietly(), .English, false).len() == 1
+    }
+}
+
+test "what is done is told with how it begins, or without" {
+    let d = desk_of([chat_ago("a", 1), chat_ago("r", 1)])
+    let v = Vigil {}
+    calls_out(mut d, "a", false, "Twelve boxes.")
+    calls_out(mut d, "r", false, "The cellar is dry.")
+    assert tells(v.look(mut d, quietly(), .English, false)) == [("Forge is done", "The attic\nTwelve boxes.", "Open"), ("Forge has done something by itself", "The attic\nThe cellar is dry.", "Open")]
+    let w = Vigil {}
+    calls_out(mut d, "a", false, "Twelve boxes.")
+    let said = w.look(mut d, Wishes { words: false, sound: true, ..quietly() }, .English, false)
+    assert tells(said) == [("Forge is done", "The attic", "Open")] && said[0] is .Tell { sound, urgent, .. } && sound && !urgent
+    // It was read in the meantime.
+    d.book.shelves[1].news.clear()
+    assert w.look(mut d, quietly(), .English, false) == [Cue.Untell { key: "forge/a" }]
+}
+
+test "a question is only answered in passing when nothing is left out" {
+    let q = asks_for("a", "rm -r cache").1
+    let names: fn(Question) -> str = { q => std.text.join([x.0.clone() for x in deeds_for(q)], ",") }
+    assert names(q) == "once,deny"
+    assert names(Question { command: "rm a\nrm b", ..q.clone() }) == "" && names(Question { command: std.text.repeat("x", 300), ..q.clone() }) == "" && names(Question { command: "", ..q.clone() }) == ""
+    assert names(Question { choices: ["always", "deny"], ..q.clone() }) == "deny"
+    let c = Question { approval: false, command: "", text: "Which one?", choices: ["The old (Recommended)", "The new"], ..q.clone() }
+    assert deeds_for(c) == [("The old (Recommended)", "The old"), ("The new", "The new")]
+    assert names(Question { several: true, ..c.clone() }) == "" && names(Question { choices: ["a", "b", "c", "d"], ..c.clone() }) == "" && names(Question { choices: [], ..c.clone() }) == ""
+    assert names(Question { lost: .Some("x"), ..q.clone() }) == ""
+    // One without choices can be answered in words.
+    let d = desk_of([chat_ago("a", 1)])
+    let v = Vigil {}
+    d.book.shelves[1].wants = [("a", Question { choices: [], ..c.clone() })]
+    calls_out(mut d, "a", true, "")
+    assert v.look(mut d, quietly(), .English, false)[0] is .Tell { reply, text, .. } && reply == "Answer" && text == "The attic\nWhich one?"
+    assert v.asked("forge/a") is .Some(x) && x.1.id == "qa"
+}
+
+test "the computer stays awake while somebody works, always, or never" {
+    let d = desk_of([chat_ago("a", 1, .Working { since: 1 })])
+    let v = Vigil {}
+    let wishes = Wishes {}
+    assert v.look(mut d, wishes, .English, true) == [Cue.Awake { why: "An agent is at work" }] && v.look(mut d, wishes, .English, false).len() == 0
+    d.book.shelves[1].chats[0].doing = .Waiting { since: 2 }
+    assert v.look(mut d, wishes, .English, false) == [Cue.Awake { why: "" }]
+    assert v.look(mut d, Wishes { awake: "always" }, .English, false) == [Cue.Awake { why: "khorne is open" }]
+    d.book.shelves[1].chats[0].doing = .Working { since: 1 }
+    assert v.look(mut d, Wishes { awake: "never" }, .English, false) == [Cue.Awake { why: "" }]
+}
+
+test "it is listened for the words an agent is called with" {
+    let d = desk_of([])
+    let v = Vigil.new()
+    let wants = Wishes { heeds: true, ..quietly() }
+    let asked: fn(mut Desk) -> Vec<Heed> = { mut d => [how.clone() for r in d.take_requests() if r is .Tell { agent, order: .Heed { how } } && agent == "default"] }
+    v.by_hand = true
+    assert v.listen(mut d, wants) == (.None, .None) && asked(mut d) == [Heed.Begin { keep: true }] && v.watchword is .Asked
+    assert v.listen(mut d, wants) == (.None, .None) && asked(mut d).len() == 0
+    d.hear(Heard { agent: "default", events: [.Heeding { on: true, words: "hey hermes", why: "", feeds: 1280 }] })
+    // From now on Hermes is given what the microphone hears.
+    assert v.listen(mut d, wants) == (.None, .Some(1280)) && v.watchword is .On
+    d.hear(Heard { agent: "default", events: [.Summoned { agent: "scribe" }] })
+    assert v.listen(mut d, wants) == (.Some("scribe"), .Some(0)) && v.watchword is .Called
+    assert v.called_back(mut d) == .Some(1280) && asked(mut d) == [Heed.Again] && v.called_back(mut d) == .None
+    // Hermes was started anew, and is told once more. Nobody has decided anything about it, so nothing is written down.
+    d.hear(Heard { agent: "default", events: [.Heeding { on: false, words: "", why: "lost", feeds: 0 }] })
+    assert v.listen(mut d, wants) == (.None, .Some(0)) && v.listen(mut d, wants) == (.None, .None) && asked(mut d) == [Heed.Begin { keep: false }]
+    // It cannot be done, and is not asked for again and again.
+    d.hear(Heard { agent: "default", events: [.Heeding { on: false, words: "", why: "No microphone", feeds: 0 }] })
+    for _ in 0..3 { assert v.listen(mut d, wants) == (.None, .None) }
+    assert asked(mut d).len() == 0 && v.watchword is .Refused && d.heeding.why == "No microphone"
+    v.watchword = .On
+    v.by_hand = true
+    assert v.listen(mut d, quietly()) == (.None, .None) && asked(mut d) == [Heed.End { keep: true }] && v.watchword is .Off
+}
+
+test "the menu in the tray" {
+    let d = desk_of([chat_ago("a", 1, .Waiting { since: 1 }), chat_ago("n", 5), chat_ago("w", 2, .Working { since: 1 })])
+    d.book.shelves[1].news = ["n"]
+    let v = Vigil {}
+    let wishes = Wishes { tray: true, ..quietly() }
+    let out = v.look(mut d, wishes, .English, false)
+    assert out.len() == 1 && out[0] is .Post { sign: .Some(s) } && s.glow is .Calls && s.title == "Forge needs you"
+    let .Post { sign: .Some(s) } = out[0].clone() else { return }
+    assert [l.text.clone() for l in s.lines] == ["Needs you", "Forge · About a", "", "New", "Forge · About n", "", "At work", "Forge · About w", "", "Ask something…", "Open khorne", "", "Quit khorne"]
+    assert s.lines[1].key == "open:forge/a" && who_of("forge/a") == .Some(who_there("a")) && who_of("x").is_none()
+    assert v.look(mut d, wishes, .English, false).len() == 0
+    assert v.look(mut d, quietly(), .English, false) == [Cue.Post { sign: .None }]
+    assert v.look(mut d, Wishes { key: true, ..quietly() }, .English, false) == [Cue.Bind { about: "Ask an agent something", want: "LOGO+k" }]
+    assert v.look(mut d, quietly(), .English, false) == [Cue.Bind { about: "", want: "" }]
+}
+
+test "what is over waits a moment, as somebody may be reading it elsewhere" {
+    let second: u64 = 1_000_000_000
+    let d = desk_of([chat_ago("a", 1)])
+    let v = Vigil {}
+    calls_out(mut d, "a", false, "Twelve boxes.")
+    assert v.look(mut d, quietly(), .English, false, 5 * second).len() == 0 && v.holds() && !v.is_over()
+    assert v.look(mut d, quietly(), .English, false, 6 * second).len() == 0
+    assert tells(v.look(mut d, quietly(), .English, false, 7 * second)) == [("Forge is done", "The attic\nTwelve boxes.", "Open")] && !v.holds()
+    // Somebody has read it in the small window meanwhile.
+    let e = desk_of([chat_ago("a", 1)])
+    let w = Vigil {}
+    calls_out(mut e, "a", false, "Twelve boxes.")
+    let _ = w.look(mut e, quietly(), .English, false, 5 * second)
+    e.book.shelves[1].news.clear()
+    assert w.look(mut e, quietly(), .English, false, 9 * second).len() == 0 && w.is_over()
+    // Whoever is needed is told at once.
+    calls_out(mut e, "a", true, "")
+    assert w.look(mut e, quietly(), .English, false, 10 * second).len() == 1
+}

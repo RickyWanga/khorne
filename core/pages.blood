@@ -37,6 +37,11 @@ pub enum Deed {
     Visit { agent: str }
     /// Begins a chat with this in it, to be sent or changed.
     Discuss { text: str }
+    /// Goes to the chat with the agent that is always there.
+    Stand
+    /// Has a file be chosen for this, or a place where one is to be: `agent`.
+    Fetch { what: str }
+    Store { what: str }
 }
 
 @derive(std.Eq)
@@ -67,12 +72,16 @@ pub enum Kind_ {
     Bars
     /// How much of a whole something is.
     Share
+    /// How much of something is left.
+    Gauge
     /// Something out of a log.
     Record
     /// Says large how things are.
     Banner
     /// Something that is under way, and how far it is.
     Going
+    /// The map of what it has learned.
+    Sky
 }
 
 /// A line of a page.
@@ -117,7 +126,7 @@ priv fn Slat.is_named(y: Slat) -> bool {
     let i = (try y.key.find(":")).ok() ?? return y.key == "mind"
     let rest = y.key[i + 1..y.key.len()]
     match y.key[0..i] {
-        "skill" | "ware" | "plugin" | "maker" | "server" | "offer" | "routine" | "account" | "endpoint" | "allowed" | "wish" | "note" | "commit" | "login" | "spare" => true
+        "skill" | "ware" | "plugin" | "maker" | "server" | "offer" | "routine" | "account" | "endpoint" | "allowed" | "wish" | "note" | "commit" | "login" | "spare" | "gauge" | "stray" | "bell" | "fitting" | "hit" | "build" => true
         "share" => rest.starts_with("agent/") || rest.starts_with("model/") && rest.len() > 6 || rest.starts_with("skill/")
         _ => false
     }
@@ -127,10 +136,12 @@ priv fn Slat.is_named(y: Slat) -> bool {
 pub fn Slat.said(y: Slat, l: Language) -> Slat {
     if l is .English || y.kind is .Record { return y.clone() }
     let described = y.key.starts_with("skill:") || y.key.starts_with("ware:") || y.key.starts_with("plugin:")
+    // Here khorne has said it, or the end of it.
+    let own = y.key.starts_with("stray:") || y.key.starts_with("fitting:") || y.key.starts_with("health/")
     Slat {
         // A line can be about something others have made and described.
         title: if y.is_named() && y.title != "Nothing yet" { y.title.clone() } else if y.kind is .Row { l.say_maybe(y.title) } else { l.say(y.title) }
-        about: if y.coded || described { y.about.clone() } else if y.kind is .Row { l.say_maybe(y.about) } else { l.say(y.about) }, trouble: l.say_maybe(y.trouble)
+        about: if y.coded || described { y.about.clone() } else if y.kind is .Row && !own { l.say_maybe(y.about) } else { l.say(y.about) }, trouble: l.say_maybe(y.trouble)
         // What is chosen is compared with this, and nobody reads it. What buttons say is translated where they are drawn.
         note: if y.kind is .Chips { y.note.clone() } else { l.say_note(y.note) }
         tiles: [Tile { name: l.say(t.name), much: t.much.clone(), about: l.say(t.about), ..t.clone() } for t in y.tiles]
@@ -173,6 +184,29 @@ pub struct Armory {
     pub is_first: bool = false
     pub skills: Vec<Skill> = Vec.new()
     pub skill_shop: Vec<Ware> = Vec.new()
+    pub lore: Lore = Lore {}
+    pub health: Health = Health {}
+    pub strays: Strays = Strays {}
+    /// Those of them that were brought here.
+    pub carried: Vec<str> = Vec.new()
+    /// Whose setup is on this computer, whose was looked at last, and whose was taken over.
+    pub formers: Vec<str> = Vec.new()
+    pub former_of: str = ""
+    pub former_took: str = ""
+    pub drafts: Vec<Draft_Plan> = Vec.new()
+    pub bells: Bells = Bells {}
+    pub yards: Vec<Yard> = Vec.new()
+    pub annexes: Annexes = Annexes {}
+    /// What the memory `asked_of` has to be told.
+    pub asked_for: Vec<Asked_> = Vec.new()
+    pub asked_of: str = ""
+    pub purses: Vec<Purse> = Vec.new()
+    pub hearth: Hearth = Hearth {}
+    pub hearth_hits: Vec<Hit_> = Vec.new()
+    pub hearth_for: str = ""
+    pub builds: Vec<Build> = Vec.new()
+    pub builds_of: str = ""
+    pub checkup: Checkup = Checkup {}
     /// Skills of others that were found, and for what.
     pub skill_finds: Vec<Ware> = Vec.new()
     pub found_for: str = ""
@@ -222,6 +256,12 @@ pub struct Armory {
     pub jobs: Vec<SmallJob> = Vec.new()
     pub logins: Vec<Login> = Vec.new()
     pub vaults: Vec<Vault_> = Vec.new()
+    /// Who offers it models, and what is left of its plans; whether there are other agents, and whether they were ever allowed to
+    /// write to each other; and how far the clock on the wall is ahead of the one everybody has. These are put here for the page.
+    pub supplies: Vec<Supply> = Vec.new()
+    pub alone: bool = false
+    pub managed: bool = false
+    pub east: i64 = 0
 }
 
 /// What has to be read for a page.
@@ -231,18 +271,20 @@ pub fn View_.needs(w: View_) -> Vec<Chore> {
         .Plugins => if w.adding { [.PluginShop] } else { [.Plugins] }
         .Tools => if w.open.starts_with("tool:") { [.Makers { tool: w.open[5..w.open.len()].clone() }, .Tools] } else { [.Tools] }
         .Servers => [.Servers]
-        .Routines => [.Routines, .Targets]
-        .Minds => [.Accounts, .Keys, .Endpoints, .Rules, .SmallJobs]
+        .Routines => if w.open == "plans" || w.open.starts_with("plan:") { [.DraftPlans, .Targets] } else { [.Routines, .Targets, .Bells] }
+        .Minds => if w.open.starts_with("local:") { [.HearthBuilds { repo: w.open[6..w.open.len()].clone() }] } else if w.open == "local" { [.Hearth, .Rules] } else { [.Accounts, .Keys, .Endpoints, .Rules, .SmallJobs, .Hearth, .Purses] }
         .Vault => [.Vault, .VaultPlaces]
-        .Rules | .Voice => [.Rules]
-        .Memory => [.Rules, .Memory]
+        .Rules => [.Rules, .Yards]
+        .Voice => [.Rules]
+        .Chats => if w.open == "strays" { [.Strays { from: 0 }] } else { [.Rules, .Formers] }
+        .Memory => if w.open == "map" { [.Lore, .Skills] } else if w.open == "annexes" { [.PluginShop] } else if w.open.starts_with("annex:") { [.AnnexForm { name: w.open[6..w.open.len()].clone() }] } else { [.Rules, .Memory, .Annexes] }
         .Person => [.Soul, .About]
         .Usage => [.Usage { days: w.days }]
         .Logs => [.Logs { level: w.level.clone(), query: w.query.trim() }]
-        .Updates => [.Release { again: false }, .Watch, .Rules]
+        .Updates => [.Health, .Release { again: false }, .Watch, .Rules]
         .Backups => [.Backups]
         // khorne knows these itself.
-        .Look | .Keys | .App => Vec.new()
+        .Look | .Keys | .Elsewhere | .App => Vec.new()
     }
 }
 
@@ -278,6 +320,8 @@ pub fn Armory.begin(mut a: Armory, c: Chore) -> bool {
         .RoutineSwitch { id, on } => for x in mut a.routines { if x.id == id { x.on = on } }
         .EndpointUse { id } => for x in mut a.endpoints { x.used = x.id == id }
         .MindSet { provider, model } => a.mind = Fit { model: model.clone(), provider: provider.clone() }
+        .BellSwitch { name, on } => for b in mut a.bells.all { if b.name == name { b.on = on } }
+        .YardUse { id } => for y in mut a.yards { y.used = y.id == id }
         .RuleSet { path, value } => a.rules.set(path, value)
         .WishAnswer { id, .. } => a.wishes.retain(|w| w.id != id)
         .SignInStop { .. } => a.sign_in = .None
@@ -287,6 +331,8 @@ pub fn Armory.begin(mut a: Armory, c: Chore) -> bool {
         .UpdateStop { .. } => if a.course is .Going(p) { a.course = .Going(Progress { stopping: true, ..p.clone() }) }
         .Channel { name } => a.release.channel = name.clone()
         .BackupDrop { path } => a.backups.retain(|b| b.path != path)
+        .SkillDrop { path, .. } => a.skills.retain(|x| x.path != path)
+        .Mingle { .. } => a.managed = true
         .SmallJobSet { job, provider, model } => for j in mut a.jobs { if j.id == job {
             j.provider = provider.clone()
             j.model = model.clone()
@@ -361,6 +407,44 @@ pub fn Armory.end(mut a: Armory, c: Chore, o: Outcome, over: bool) -> Vec<Chore>
         }
         .Soul { text } => a.soul = text.clone()
         .About { text } => a.about = text.clone()
+        .Lore(l) => a.lore = l.clone()
+        .Health(h) => a.health = h.clone()
+        .Purses(all) => a.purses = all.clone()
+        .Yards(all) => a.yards = all.clone()
+        .DraftPlans(all) => a.drafts = all.clone()
+        .Strays(s) => if s.from == 0 { a.strays = s.clone() } else {
+            a.strays.next = s.next
+            for x in s.all { if !a.strays.all.any(|y| y.id == x.id) { a.strays.all.push(x.clone()) } }
+        }
+        .Carried { .. } => if c is .StrayTake { id, .. } { a.carried.push(id.clone()) }
+        .Formers(all) => a.formers = all.clone()
+        .Told { .. } => match c {
+            .FormerLook { of } => a.former_of = of.clone()
+            .FormerTake { of } => a.former_took = of.clone()
+            _ => {}
+        }
+        // The secret stays until somebody goes elsewhere.
+        .Bells(b) => a.bells = Bells { made: a.bells.made.clone(), ..b.clone() }
+        .Rung { name, url, secret } => a.bells.made = .Some((name.clone(), url.clone(), secret.clone()))
+        .Annexes(all) => a.annexes = all.clone()
+        .Asked(all) => if c is .AnnexForm { name } {
+            a.asked_for = all.clone()
+            a.asked_of = name.clone()
+        }
+        .Hearth(h) => {
+            let was = std.mem.replace(mut a.hearth, h.clone())
+            // What does not change is only told of once.
+            if h.light { a.hearth = Hearth { card: was.card.clone(), room: was.room, memory: was.memory, fitting: was.fitting.clone(), ..h.clone() } }
+        }
+        .Hits(all) => if c is .HearthSearch { query } {
+            a.hearth_hits = all.clone()
+            a.hearth_for = query.clone()
+        }
+        .Builds(all) => if c is .HearthBuilds { repo } {
+            a.builds = all.clone()
+            a.builds_of = repo.clone()
+        }
+        .Checkup(c) => a.checkup = c.clone()
         .Usage(u) => {
             a.usage.retain(|x| x.days != u.days)
             a.usage.push(u.clone())
@@ -388,7 +472,7 @@ pub fn Armory.end(mut a: Armory, c: Chore, o: Outcome, over: bool) -> Vec<Chore>
         if c is .BackupRestore { .. } { a.notes.push((row, "brought back")) }
     }
     if c is .SignIn { .. } | .ServerSignIn { .. } | .SignInCode { .. } && over { a.sign_in = .None }
-    if !c.changes() && !a.known.contains(c) && !(c is .SkillSearch { .. } | .ServerTry { .. } | .Logs { .. }) { a.known.push(c.clone()) }
+    if !c.changes() && !a.known.contains(c) && !(c is .SkillSearch { .. } | .HearthSearch { .. } | .HearthJobs | .ServerTry { .. } | .Logs { .. }) { a.known.push(c.clone()) }
     if wrote { return [.Ills] }
     // Where there was no update nothing is new.
     if over && !(c is .Watch && a.course is .Still) { c.then() } else { Vec.new() }
@@ -397,7 +481,8 @@ pub fn Armory.end(mut a: Armory, c: Chore, o: Outcome, over: bool) -> Vec<Chore>
 /// What has to be read again because it did not work.
 priv fn Chore.undone(c: Chore) -> Vec<Chore> {
     match c {
-        .SkillSwitch { .. } | .SkillLock { .. } => [.Skills]
+        .SkillSwitch { .. } | .SkillLock { .. } | .SkillDrop { .. } => [.Skills]
+        .BellSwitch { .. } => [.Bells]
         .PluginSwitch { .. } => [.Plugins]
         .ToolSwitch { .. } => [.Tools]
         .MakerPick { tool, .. } => [.Makers { tool: tool.clone() }]
@@ -434,6 +519,17 @@ priv fn Rules.set(mut r: Rules, path: str, value: str) {
         "stt.streaming" => r.streams = on
         "tts.provider" => r.speaks = (try c.as_str()).ok() ?? r.speaks.clone()
         "fallback.on_usage_window" => r.spares_for_plan = on
+        "display.prompt_suggestions" => r.suggests = on
+        "sessions.auto_archive" => r.tidies = on
+        "sessions.auto_archive_days" => r.tidy_days = (try c.as_u64()).ok() ?? r.tidy_days
+        "agent.bot_mode_protocol" => r.mingles = on
+        "delegation" => {
+            r.helper.provider = (try c.str_or("provider", "")).ok() ?? ""
+            r.helper.model = (try c.str_or("model", "")).ok() ?? ""
+        }
+        "delegation.max_concurrent_children" => r.helpers_most = (try c.as_u64()).ok() ?? r.helpers_most
+        "delegation.max_iterations" => r.helpers_turns = (try c.as_u64()).ok() ?? 0
+        "delegation.max_spawn_depth" => r.helpers_deep = (try c.as_u64()).ok() ?? r.helpers_deep
         "fallback_providers" => {
             let all: Vec<Fit> = Vec.new()
             let rows = c
@@ -469,12 +565,14 @@ pub fn Armory.line(a: Armory, w: View_, now: i64) -> str {
         .Minds => if a.mind.model.len() > 0 { "It thinks with ${a.mind.model}" } else { "What it thinks with, and what it may use" }
         .Rules => "What it may do without asking"
         .Voice => a.voice_line()
+        .Chats => a.chats_line()
         .Vault => a.vault_line()
-        .Memory => if a.is_known(.Memory) { let n = a.work.len() + a.you.len(); if n == 0 { "It has written nothing down yet" } else { "It has written down ${counted(n, "thing")}" } } else { reading }
+        .Memory => if w.open == "map" { if a.is_known(.Lore) { a.lore_line() } else { reading } } else if a.is_known(.Memory) { let n = a.work.len() + a.you.len(); if n == 0 { "It has written nothing down yet" } else { "It has written down ${counted(n, "thing")}" } } else { reading }
         .Person => if a.about.len() > 0 { a.about.clone() } else { "Its name, and how it should be" }
         .Usage | .Logs | .Updates | .Backups => a.upkeep_line(w.part)
         .Look => "How khorne looks, and how large"
         .Keys => "What can be done without the mouse"
+        .Elsewhere => "What khorne does while you look at something else"
         .App => "khorne $VERSION"
     }
 }
@@ -488,10 +586,12 @@ pub fn View_.addable(w: View_) -> str {
 /// What the field to search a page says while it is empty; empty where there is nothing to search.
 pub fn View_.seeks(w: View_) -> str {
     match w.part {
-        .Skills => if w.adding { "Find a skill" } else { "Filter" }
+        .Skills => if w.open.len() > 0 { "" } else if w.adding { "Find a skill" } else { "Filter" }
         .Plugins => if w.adding { "Find a plugin, or paste its address" } else { "Filter" }
         .Tools => if w.open.len() == 0 { "Filter" } else { "" }
-        .Minds => if (w.open.len() == 0 || w.open.starts_with("key:")) && !w.adding { "Filter" } else { "" }
+        .Minds => if w.open == "local" { "Find a model, here or on Hugging Face" } else if (w.open.len() == 0 || w.open.starts_with("key:")) && !w.adding { "Filter" } else { "" }
+        .Chats => if w.open == "strays" { "Filter" } else { "" }
+        .Memory => if w.open == "map" { "Find in it" } else if w.open == "annexes" { "Filter" } else { "" }
         .Logs => "Find in the log"
         _ => ""
     }
@@ -559,22 +659,23 @@ fn Armory.dressed(a: Armory, move s: Slat) -> Slat {
 /// The lines of a page, from the top. `now` is the time on the wall.
 pub fn Armory.page(a: Armory, w: View_, now: i64) -> Vec<Slat> {
     let out: Vec<Slat> = match w.part {
-        .Skills => if w.adding { a.skill_ware(w) } else { a.skill_rows(w) }
+        .Skills => if w.open == "form:skill" { a.skill_form(w) } else if w.adding { a.skill_ware(w) } else { a.skill_rows(w) }
         .Plugins => if w.adding { a.plugin_ware(w) } else { a.plugin_rows(w) }
         .Tools => if w.open.starts_with("tool:") { a.maker_rows(w.open[5..w.open.len()].clone()) } else { a.tool_rows(w) }
         .Servers => if w.adding { a.server_form(w) } else if w.open.starts_with("server:") { a.offer_rows(w.open[7..w.open.len()].clone()) } else { a.server_rows() }
-        .Routines => if w.adding || w.open.starts_with("form:routine") { a.routine_form(w) } else { a.routine_rows(now) }
-        .Minds => if w.adding { a.endpoint_form(w) } else { a.mind_rows(w) }
-        .Rules => a.rule_rows()
+        .Routines => if w.adding || w.open.starts_with("form:routine") { a.routine_form(w) } else if w.open == "plans" { a.draft_rows(w) } else if w.open.starts_with("plan:") { a.draft_form(w) } else if w.open == "form:bell" { a.bell_form(w) } else { a.routine_rows(now) }
+        .Minds => if w.adding { a.endpoint_form(w) } else if w.open == "local" || w.open.starts_with("local:") { a.hearth_rows(w, now) } else if w.open == "form:purse" { a.purse_form(w) } else { a.mind_rows(w) }
+        .Rules => a.rule_rows(w)
         .Vault => a.vault_rows(w)
         .Voice => a.voice_rows()
-        .Memory => a.memory_rows()
+        .Chats => if w.open == "strays" { a.stray_rows(w, now) } else { a.chat_rows() }
+        .Memory => if w.open == "map" { a.lore_rows() } else if w.open == "annexes" { a.annex_shop(w) } else if w.open.starts_with("annex:") { a.annex_form(w) } else { a.memory_rows() }
         .Person => a.self_rows(w)
         .Usage => a.usage_rows(w, now)
         .Logs => a.log_rows(w, now)
         .Updates => a.update_rows(now)
         .Backups => a.backup_rows(now)
-        .Look | .Keys | .App => Vec.new()
+        .Look | .Keys | .Elsewhere | .App => Vec.new()
     }
     let whole = a.trouble("")
     if whole.len() == 0 { return out }
@@ -615,7 +716,7 @@ priv fn by_name(move all: Vec<Skill>) -> Vec<Skill> {
 /// `autonomous-ai-agents` as `Autonomous AI agents`.
 fn spoken_group(s: str) -> str {
     let words: Vec<str> = Vec.new()
-    for x in s.replace("_", "-").split("-") { if x.len() > 0 { words.push(if x is "ai" | "ml" | "mlops" | "api" | "pdf" | "ui" | "ux" | "mcp" { x.upper() } else { x.clone() }) } }
+    for x in s.replace("_", "-").split("-") { if x.len() > 0 { words.push(if x == "devops" { "DevOps" } else if x is "ai" | "ml" | "mlops" | "api" | "pdf" | "ui" | "ux" | "mcp" { x.upper() } else { x.clone() }) } }
     let all = std.text.join(words, " ")
     if all.len() == 0 { return all }
     let c = all.byte(0)
@@ -625,6 +726,7 @@ fn spoken_group(s: str) -> str {
 priv fn Armory.skill_row(a: Armory, s: Skill) -> Slat {
     let buttons: Vec<Button> = Vec.new()
     if s.origin == "hub" { buttons.push(Button { bad: true, ..button("Remove", .Ask { title: "Remove ${s.name}?", text: "${a.title} does not know how to do this anymore. It can be added again at any time.", yes: "Remove", chore: .SkillRemove { name: s.name.clone() } }) }) }
+    if s.origin == "agent" { buttons.push(Button { bad: true, ..button("Throw away", .Ask { title: "Throw ${s.name} away?", text: "${a.title} does not know how to do this anymore. It goes into the trash, where it can be taken out again.", yes: "Throw it away", chore: .SkillDrop { name: s.name.clone(), path: s.path.clone() } }) }) }
     a.dressed(Slat {
         key: "skill:${s.name}", title: s.name.clone(), about: s.about.clone(), note: if s.times == 0 { "" } else if s.times == 1 { "used once" } else { "used ${s.times} times" }, on: .Some(s.on)
         flip: .Some(.Do { chore: .SkillSwitch { name: s.name.clone(), path: s.path.clone(), on: !s.on } }), deed: .Some(.Show { path: "${s.path}/SKILL.md" }), buttons
@@ -634,6 +736,7 @@ priv fn Armory.skill_row(a: Armory, s: Skill) -> Slat {
 /// What can be added, those of Hermes' makers first.
 priv fn Armory.skill_ware(a: Armory, w: View_) -> Vec<Slat> {
     let out: Vec<Slat> = [back("Skills")]
+    if w.query.trim().len() == 0 { out.push(Slat { kind: .Buttons, key: "own", buttons: [button("Write one yourself", .Open { key: "form:skill" })] }) }
     if !a.is_known(.SkillShop) {
         out.push(waiting("shop"))
         return out
@@ -661,11 +764,23 @@ priv fn Armory.skill_ware(a: Armory, w: View_) -> Vec<Slat> {
     out
 }
 
+/// A skill of one's own: what it is called and what it is for. The rest is written where it is read.
+priv fn Armory.skill_form(a: Armory, w: View_) -> Vec<Slat> {
+    let name = as_agent_name(w.field("skill.name"))
+    [
+        Slat { kind: .Field, key: "skill.name", title: "What it is called", about: "Morning report", note: if name.len() > 0 { "Its folder: $name" } else { "" } }
+        Slat { kind: .Pad, key: "skill.about", title: "When it is of use", about: "Writes down what happened over night, when somebody asks for the morning report.", note: "${a.title} reads this to know when it is of use." }
+        a.dressed(Slat { kind: .Buttons, key: "form:skill", buttons: [first("Begin it", .Hand { form: "skill" }), button("Cancel", .Open { key: "" })] })
+    ]
+}
+
 /// Something that can be added. Of a skill the text can be read first.
 fn Armory.ware_row(a: Armory, x: Ware, skill: bool) -> Slat {
     let add: Chore = if skill { .SkillAdd { id: x.id.clone() } } else { .PluginAdd { id: x.id.clone(), known: true } }
-    let deed: Deed = if x.is_known() { .Do { chore: add } } else {
-        .Ask { title: "Add ${x.name}?", text: in_a_row([if x.by.len() > 0 { "It is by ${x.by}, whom Hermes' makers do not vouch for." } else { "It is by somebody whom Hermes' makers do not vouch for." }, if x.brings.len() > 0 { "It brings: ${x.brings}." } else { "" }, "Hermes looks through it first, and refuses what is dangerous."]), yes: "Add", chore: add }
+    // A memory elsewhere is told what is said in every chat.
+    let told = !skill && x.group == "memory"
+    let deed: Deed = if x.is_known() && !told { .Do { chore: add } } else {
+        .Ask { title: "Add ${x.name}?", text: in_a_row([if x.is_known() { "" } else if x.by.len() > 0 { "It is by ${x.by}, whom Hermes' makers do not vouch for." } else { "It is by somebody whom Hermes' makers do not vouch for." }, if x.brings.len() > 0 { "It brings: ${x.brings}." } else { "" }, if x.tells.len() > 0 { "It says of itself: ${x.tells}" } else if told { "It does not say what it sends, and to whom." } else { "" }, "Hermes looks through it first, and refuses what is dangerous."]), yes: "Add", chore: add }
     }
     a.dressed(Slat {
         key: "ware:${x.id}", title: x.name.clone(), about: x.about.clone(), note: if x.there { "added" } else if x.trust is "builtin" { "" } else if x.trust is "official" { "official" } else if x.is_known() && x.by.len() > 0 { "${x.by}, ${x.trust}" } else { x.by.clone() }
@@ -844,8 +959,9 @@ priv fn Armory.routine_rows(a: Armory, now: i64) -> Vec<Slat> {
     }) for r in a.routines]
     if out.len() == 0 {
         out.push(text_("none", "A routine is something ${a.title} does by itself: look through the mail every morning, check the backups on Sundays, tell you when a page changes."))
-        out.push(Slat { kind: .Buttons, key: "begin", buttons: [first("New routine", .Add { on: true })] })
-    }
+        out.push(Slat { kind: .Buttons, key: "begin", buttons: [first("New routine", .Add { on: true }), button("Take a ready-made one", .Open { key: "plans" })] })
+    } else { out.push(Slat { kind: .Buttons, key: "begin", buttons: [button("Take a ready-made one", .Open { key: "plans" })] }) }
+    if a.is_known(.Bells) { out.append_move(a.bell_rows()) }
     out
 }
 
@@ -865,7 +981,7 @@ priv fn Armory.routine_form(a: Armory, w: View_) -> Vec<Slat> {
     out
 }
 
-priv fn Armory.target_name(a: Armory, t: Target) -> str {
+fn Armory.target_name(a: Armory, t: Target) -> str {
     if t.id == "local" { return "Only here" }
     if !t.id.starts_with("bot-chat:") { return t.name.clone() }
     let whose = t.id[9..t.id.len()].clone()
@@ -880,6 +996,9 @@ priv fn Armory.mind_rows(a: Armory, w: View_) -> Vec<Slat> {
         out.push(head("It thinks with"))
         out.push(a.dressed(Slat { key: "mind", title: if a.mind.model.len() > 0 { a.mind.model.clone() } else { "Nothing yet" }, about: "Unless something else is chosen for a chat", note: a.mind.provider.clone(), buttons: [button("Choose another", .Choose {})], deed: .Some(.Choose {}) }))
         for s in a.spare_rows(w) { out.push(s.clone()) }
+        for s in a.helper_rows() { out.push(s.clone()) }
+        out.push(head("Without anybody else"))
+        out.push(a.dressed(a.hearth_row()))
     }
     let accounts = [x.clone() for x in a.accounts if fits(q, [x.name.clone(), x.id.clone(), "account"])]
     if accounts.len() > 0 || !a.is_known(.Accounts) {
@@ -911,6 +1030,7 @@ priv fn Armory.mind_rows(a: Armory, w: View_) -> Vec<Slat> {
         }
         if q.len() == 0 && !w.all && a.is_known(.Keys) && keys.len() < a.keys.len() { out.push(Slat { kind: .Buttons, key: "all", buttons: [button("Show all ${a.keys.len()}", .All)] }) }
     }
+    if q.len() == 0 && a.is_known(.Purses) && (a.purses.len() > 0 || a.accounts.any(|x| x.is_in) || a.keys.any(|k| k.is_set && k.group == "provider")) { out.append_move(a.purse_rows()) }
     let places = [x.clone() for x in a.endpoints if fits(q, [x.name.clone(), x.url.clone(), x.model.clone()])]
     if places.len() > 0 || q.len() == 0 {
         out.push(head("Places of your own", "A model on this computer, or on another one of yours"))
@@ -927,7 +1047,7 @@ priv fn Armory.mind_rows(a: Armory, w: View_) -> Vec<Slat> {
 }
 
 /// What to do to sign in: a page to go to, and maybe something to type there or here.
-priv fn Armory.push_sign_in(a: Armory, mut out: Vec<Slat>, s: SignIn) {
+fn Armory.push_sign_in(a: Armory, mut out: Vec<Slat>, s: SignIn) {
     if s.code.len() > 0 { out.push(Slat { kind: .Text, key: "text:code", title: "Your browser asks for this code:", note: s.code.clone() }) } else { out.push(text_("code", if s.wants_code { "Your browser shows a page to sign in. If it gives you a code at the end, put it here." } else { "Your browser shows a page to sign in. This goes on by itself once you have." })) }
     if s.wants_code { out.push(Slat { kind: .Field, key: "sign.code", title: "The code", about: "Paste it here", buttons: [first("Go on", .Hand { form: "sign" })] }) }
     let buttons: Vec<Button> = Vec.new()
@@ -951,7 +1071,7 @@ fn Armory.switch_(a: Armory, path: str, title: str, about: str, on: bool) -> Sla
     a.dressed(Slat { key: "rule:$path", title: title.clone(), about: about.clone(), on: .Some(on), flip: .Some(.Do { chore: .RuleSet { path: path.clone(), value: "${!on}" } }) })
 }
 
-priv fn Armory.rule_rows(a: Armory) -> Vec<Slat> {
+priv fn Armory.rule_rows(a: Armory, w: View_) -> Vec<Slat> {
     if !a.is_known(.Rules) { return [waiting("rules")] }
     let r = a.rules
     let out: Vec<Slat> = [head("When a command could do harm")]
@@ -966,6 +1086,7 @@ priv fn Armory.rule_rows(a: Armory) -> Vec<Slat> {
         out.push(Slat { key: "allowed:$x", title: x.clone(), coded: true, buttons: [button("Ask me again", .Do { chore: .RuleSet { path: "command_allowlist", value: std.json.encode(rest) } })] })
     }
     if r.allowed.len() == 0 { out.push(text_("none", "Nothing yet. When it asks and you say “Always”, that kind of command is listed here.")) }
+    out.append_move(a.yard_rows(w))
     out.push(head("Besides"))
     out.push(a.switch_("security.redact_secrets", "Black out keys and passwords", "What looks like a secret is hidden before a model gets to see it.", r.hides_secrets))
     out.push(a.switch_("security.allow_private_urls", "Let it look around your own network", "Pages of your router, your server and the like. Off keeps it on the web outside.", r.goes_home))
@@ -973,10 +1094,23 @@ priv fn Armory.rule_rows(a: Armory) -> Vec<Slat> {
     out
 }
 
+/// The map of what it has learned.
+priv fn Armory.lore_rows(a: Armory) -> Vec<Slat> {
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button("‹ Memory", .Open { key: "" })] }]
+    out.push(if !a.is_known(.Lore) { waiting("lore") } else if a.lore.stars.len() == 0 { text_("none", "It has learned nothing yet. What it writes down, and what it can do once it has done it, will be here.") } else { Slat { kind: .Sky, key: "sky" } })
+    out
+}
+
+priv fn Armory.lore_line(a: Armory) -> str {
+    let minds = a.lore.stars.count(|x| x.mind)
+    let skills = a.lore.stars.len() - minds
+    if skills == 0 { "It has ${counted(minds, "thing")} in mind" } else if minds == 0 { "It has made use of ${counted(skills, "skill")}" } else { "It has made use of ${counted(skills, "skill")}, and has ${counted(minds, "thing")} in mind" }
+}
+
 priv fn Armory.memory_rows(a: Armory) -> Vec<Slat> {
     if !a.is_known(.Memory) || !a.is_known(.Rules) { return [waiting("memory")] }
     let r = a.rules
-    let out: Vec<Slat> = Vec.new()
+    let out: Vec<Slat> = [Slat { key: "map", title: "What it has learned", about: "All it can do and has in mind, as a map of the sky", note: "Look at it", deed: .Some(.Open { key: "map" }) }]
     if a.wishes.len() > 0 {
         out.push(head("It would like to remember"))
         for x in a.wishes { out.push(Slat { kind: .Text, key: "wish:${x.id}", title: x.text.clone(), buttons: [first("Keep it", .Do { chore: .WishAnswer { id: x.id.clone(), yes: true } }), button("Drop it", .Do { chore: .WishAnswer { id: x.id.clone(), yes: false } })] }) }
@@ -993,6 +1127,7 @@ priv fn Armory.memory_rows(a: Armory) -> Vec<Slat> {
             Button { bad: true, ..button("Forget all of it", .Ask { title: "Forget all of it?", text: if which == "memory" { "${counted(all.len(), "thing")} it has written down about its work are gone for good." } else { "${counted(all.len(), "thing")} it has written down about you are gone for good." }, yes: "Forget", chore: .MemoryForget { which: which.clone() } }) }
         ] }))
     }
+    if a.is_known(.Annexes) { out.append_move(a.annex_rows()) }
     out
 }
 
@@ -1017,6 +1152,7 @@ priv fn Armory.self_rows(a: Armory, w: View_) -> Vec<Slat> {
         a.dressed(Slat { kind: .Pad, key: "form:soul", title: "How it should be", about: "You are …", note: "It reads this before every chat: who it is, how it talks, what it cares about.", buttons: if w.field("form:soul").trim() != a.soul.trim() { [first("Save", .Hand { form: "soul" })] } else { Vec.new() } })
         Slat { kind: .Figures, key: "figures", title: "Who stands for it" }
     ]
+    out.push(a.dressed(Slat { key: "pack", title: "Take it along", about: if a.is_first { "Its character, its skills, its memory and its settings in one file. Its chats, keys and passwords are not in it." } else { "Its character, its skills, its memory, its settings and its chats in one file. Keys and passwords are not in it." }, buttons: [button("Save it as a file…", .Store { what: "agent" })] }))
     if !a.is_first { out.push(a.dressed(Slat { kind: .Buttons, key: "delete", buttons: [Button { bad: true, ..button("Delete ${a.title}…", .Ask { title: "Delete ${a.title}?", text: "Its chats, its skills, its memory and its keys are gone for good. This cannot be undone.", yes: "Delete all of it", chore: .Delete }) }] })) }
     out
 }
@@ -1028,6 +1164,8 @@ pub fn Armory.filled(a: Armory, part: Part, open: str) -> Vec<(str, str)> {
         let r = a.routines[i]
         return [("routine.id", r.id.clone()), ("routine.name", r.name.clone()), ("routine.prompt", r.prompt.clone()), ("routine.plan", r.plan.clone()), ("routine.to", r.to.clone())]
     }
+    if open == "form:ssh" { let r = a.rules.yard; return [("ssh.host", r.host.clone()), ("ssh.user", r.user.clone()), ("ssh.port", if r.port == 22 { "" } else { "${r.port}" }), ("ssh.key", r.key.clone())] }
+    if open.starts_with("plan:") { return a.draft_filled(open) }
     a.vault_filled(open)
 }
 
@@ -1047,6 +1185,41 @@ pub fn Armory.handed(a: Armory, form: str, w: View_) -> Result<Chore, str> {
             if prompt.len() == 0 { return .Err("Say what should be done.") }
             if plan.len() == 0 { return .Err("Say when it should be done.") }
             .Ok(.RoutineSave { id: w.field("routine.id"), name: if name.len() > 0 { name } else { gist(prompt, 60) }, prompt, plan, to: w.field("routine.to") })
+        }
+        "plan" => {
+            if a.drafts.find_index(|p| p.id == at[1]) is .Some(i) { for f in a.drafts[i].asks { if f.needed && f.key != "deliver" && w.field("plan.${f.key}").trim().len() == 0 { return .Err("“${f.name}” is needed.") } } }
+            .Ok(.DraftUse { id: at[1].clone(), values: a.draft_values(at[1], w) })
+        }
+        "bell" => {
+            let (name, prompt) = (as_agent_name(w.field("bell.name")), w.field("bell.prompt").trim())
+            if name.len() == 0 { return .Err("It needs a name.") }
+            if a.bells.all.any(|b| b.name == name) { return .Err("There is one of this name already.") }
+            if prompt.len() == 0 { return .Err("Say what should be done.") }
+            .Ok(.BellAdd { name, prompt })
+        }
+        "ssh" => {
+            let (host, user, port) = (w.field("ssh.host").trim(), w.field("ssh.user").trim(), w.field("ssh.port").trim())
+            if host.len() == 0 { return .Err("Say which computer.") }
+            if user.len() == 0 { return .Err("Say who it is there.") }
+            let n = if port.len() == 0 { 22 } else { (try port.parse_u64()).ok() ?? 0 }
+            if n == 0 || n > 65535 { return .Err("A port is a number, such as 22.") }
+            .Ok(.YardSsh { host, user, port: n, key: w.field("ssh.key").trim() })
+        }
+        "annex" => {
+            for f in a.asked_for { if f.needed && !f.is_set && w.field("annex.${f.key}").trim().len() == 0 && a.matters(f, w) { return .Err("“${f.name}” is needed.") } }
+            .Ok(.AnnexSave { name: at[1].clone(), values: a.annex_values(w) })
+        }
+        "purse" => {
+            let (of, key) = (w.field("purse.of"), w.field("purse.key").trim())
+            if key.len() == 0 { return .Err("Paste the key first.") }
+            .Ok(.PurseAdd { provider: of, name: w.field("purse.name").trim(), key })
+        }
+        "skill" => {
+            let (name, about) = (as_agent_name(w.field("skill.name")), w.field("skill.about").trim())
+            if name.len() == 0 { return .Err("It needs a name.") }
+            if about.len() == 0 { return .Err("Say what it is for.") }
+            if a.skills.any(|x| x.name == name) { return .Err("There is one of this name already.") }
+            .Ok(.SkillNew { name, about })
         }
         "endpoint" => {
             let (name, url, model) = (w.field("place.name").trim(), w.field("place.url").trim(), w.field("place.model").trim())
@@ -1075,5 +1248,5 @@ pub fn Armory.handed(a: Armory, form: str, w: View_) -> Result<Chore, str> {
 /// The line a form that lacks something says so on.
 pub fn row_of_form(form: str) -> str {
     let at = form.split("/")
-    match at[0] { "server" | "routine" | "endpoint" | "login" | "name" | "about" | "soul" => "form:${at[0]}", "vault" => "vault:${at[1]}", "sign" => "sign.code", _ => if at.len() == 2 { "key:${at[1]}" } else { "" } }
+    match at[0] { "plan" | "bell" | "ssh" | "annex" | "purse" | "skill" | "server" | "routine" | "endpoint" | "login" | "name" | "about" | "soul" => "form:${at[0]}", "vault" => "vault:${at[1]}", "sign" => "sign.code", _ => if at.len() == 2 { "key:${at[1]}" } else { "" } }
 }

@@ -5,7 +5,7 @@ namespace hermes
 
 /// The pages of the settings.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Part { Skills, Plugins, Tools, Servers, Routines, Minds, Voice, Rules, Vault, Memory, Person, Usage, Logs, Updates, Backups, Look, Keys, App }
+pub enum Part { Skills, Plugins, Tools, Servers, Routines, Minds, Voice, Chats, Rules, Vault, Memory, Person, Usage, Logs, Updates, Backups, Look, Keys, Elsewhere, App }
 
 /// Whose a page is: that of one agent, of all of them together, or of khorne.
 @derive(std.Copy, std.Eq, std.Show)
@@ -13,11 +13,11 @@ pub enum Whose { Agent, All, App }
 
 /// All of them in their order: what each is called in a word, and as a title. What an agent can do comes first, then what it
 /// may and who it is, and what it has done.
-pub const PARTS: [(Part, str, str); 18] = [
+pub const PARTS: [(Part, str, str); 20] = [
     (Part.Skills, "skills", "Skills"), (Part.Plugins, "plugins", "Plugins"), (Part.Tools, "tools", "Tools"), (Part.Servers, "connections", "Connections"), (Part.Routines, "routines", "Routines")
-    (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Rules, "safety", "Safety"), (Part.Vault, "passwords", "Passwords"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Who it is")
-    (Part.Usage, "usage", "Usage"), (Part.Logs, "log", "Log"), (Part.Updates, "updates", "Updates"), (Part.Backups, "backups", "Backups")
-    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Shortcuts"), (Part.App, "app", "This app")
+    (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Chats, "chats", "Chats"), (Part.Rules, "safety", "Safety"), (Part.Vault, "passwords", "Passwords"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Who it is")
+    (Part.Usage, "usage", "Usage"), (Part.Logs, "log", "Log"), (Part.Updates, "updates", "Health and updates"), (Part.Backups, "backups", "Backups")
+    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Shortcuts"), (Part.Elsewhere, "elsewhere", "Elsewhere"), (Part.App, "app", "This app")
 ]
 
 pub fn Part.title(p: Part) -> str {
@@ -25,13 +25,15 @@ pub fn Part.title(p: Part) -> str {
     ""
 }
 
-pub fn Part.whose(p: Part) -> Whose { match p { .Updates | .Backups => .All, .Look | .Keys | .App => .App, _ => .Agent } }
+pub fn Part.whose(p: Part) -> Whose { match p { .Updates | .Backups => .All, .Look | .Keys | .Elsewhere | .App => .App, _ => .Agent } }
 
 /// Whether a page is about Hermes itself, and so the same for all agents.
 pub fn Part.is_common(p: Part) -> bool { p.whose() is .All }
 
 /// What can be set on them, in the words people look for it with. The names of the pages are found anyway.
-const HINTS: [(Part, str); 67] = [
+const HINTS: [(Part, str); 94] = [
+    (Part.Elsewhere, "Notifications, when an agent is done"), (Part.Elsewhere, "Notifications with a sound"), (Part.Elsewhere, "Tray, close the window, background"), (Part.Elsewhere, "Start with the computer, autostart")
+    (Part.Elsewhere, "Keep the computer awake, sleep"), (Part.Elsewhere, "Key from anywhere, small window, always on top")
     (Part.Look, "Language, English, Italiano, Deutsch"), (Part.Look, "Language, Español, Français, Português")
     (Part.Look, "Quiet or loud"), (Part.Look, "Size of the text, zoom"), (Part.Look, "Which champion stands for whom"), (Part.Look, "Theme, colors")
     (Part.App, "Updates of khorne"), (Part.App, "Put khorne among your programs"), (Part.App, "Version, license, source"), (Part.Keys, "Shortcuts, keyboard")
@@ -39,6 +41,7 @@ const HINTS: [(Part, str); 67] = [
     (Part.Servers, "MCP servers"), (Part.Servers, "Sign in to a service"), (Part.Routines, "Schedule, cron, reminders"), (Part.Routines, "What it does by itself")
     (Part.Minds, "Model, what it thinks with"), (Part.Minds, "API keys"), (Part.Minds, "Subscription, account, sign in"), (Part.Minds, "Models on this computer, Ollama"), (Part.Minds, "Provider, address of a model")
     (Part.Minds, "When a model cannot be reached, fallback"), (Part.Minds, "Small jobs, auxiliary models"), (Part.Minds, "Who names the chats"), (Part.Minds, "Who looks at pictures")
+    (Part.Chats, "Suggest what to say next"), (Part.Chats, "Put old chats away, archive"), (Part.Chats, "Agents write to each other"), (Part.Minds, "Helpers, subagents"), (Part.Minds, "How many helpers at once"), (Part.Usage, "What is left of a plan, limits"), (Part.Usage, "Subscription, when it begins anew")
     (Part.Vault, "Login, sign in to a site"), (Part.Vault, "Credit card, payment"), (Part.Vault, "Address"), (Part.Vault, "1Password, Bitwarden"), (Part.Vault, "Two factor codes, one-time codes"), (Part.Vault, "Secrets, vault")
     (Part.Rules, "Keep copies of files, checkpoints"), (Part.Rules, "Take back changes, undo, rollback"), (Part.Look, "Light, bright, day")
     (Part.Voice, "Microphone, dictation"), (Part.Voice, "Language you speak"), (Part.Voice, "Whose voice reads aloud"), (Part.Voice, "Whisper, speech to text")
@@ -46,7 +49,7 @@ const HINTS: [(Part, str); 67] = [
     (Part.Memory, "What it remembers about you"), (Part.Memory, "What it remembers about its work"), (Part.Memory, "Forget something")
     (Part.Person, "Name of the agent"), (Part.Person, "Personality, how it should be"), (Part.Person, "Picture, champion"), (Part.Person, "What it is for"), (Part.Person, "Delete this agent"), (Part.Person, "Rename this agent")
     (Part.Usage, "Tokens"), (Part.Usage, "Cost, money"), (Part.Usage, "Which model was used most"), (Part.Logs, "Errors, what broke"), (Part.Logs, "Warnings")
-    (Part.Updates, "Version of Hermes"), (Part.Updates, "Update Hermes"), (Part.Updates, "Stable or newest"), (Part.Updates, "Backup before an update")
+    (Part.Updates, "Version of Hermes"), (Part.Updates, "Restart Hermes"), (Part.Minds, "Models on this computer, local, llama.cpp"), (Part.Minds, "Several accounts, a second key"), (Part.Rules, "Docker, SSH, where commands run"), (Part.Routines, "Ready-made routines, templates"), (Part.Chats, "Claude Code and Codex, import chats"), (Part.Chats, "Take over the setup of another agent"), (Part.Routines, "Webhooks, let others call it"), (Part.Memory, "Honcho, Mem0, a memory elsewhere"), (Part.Memory, "What it has learned, a map"), (Part.Person, "Save the agent as a file, export"), (Part.Updates, "Memory and disk"), (Part.Updates, "Look through everything"), (Part.Updates, "Repair Hermes"), (Part.Updates, "Update Hermes"), (Part.Updates, "Stable or newest"), (Part.Updates, "Backup before an update")
     (Part.Backups, "Make a backup"), (Part.Backups, "Go back to a backup, restore"), (Part.Backups, "Save everything to a file"), (Part.Look, "Dark"), (Part.App, "Asks GitHub for a newer one")
 ]
 
@@ -57,7 +60,7 @@ pub fn settings_with(query: str, l: Language = .English) -> Vec<(Part, str)> {
     if words.len() == 0 { return out }
     let fits: fn(Vec<str>, str) -> bool = { all, text =>
         let t = folded(text)
-        all.all(|w| t.starts_with(w) || t.contains(" $w"))
+        all.all(|w| t.starts_with(w) || t.contains(" $w") || w.byte(0) >= 0x80 && t.contains(w))
     }
     // Whoever reads it in another language may look for it in that, or in English all the same.
     for (part, _, title) in PARTS { if fits(words, title) || fits(words, l.say(title)) { out.push((part, "")) } }

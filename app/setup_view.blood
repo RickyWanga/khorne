@@ -106,7 +106,7 @@ priv fn banner(mut v: ui.View<Msg>, s: State, x: Setup, w: f32, k: Ink) {
     v.stack("bust", ui.Box { h: .Fixed { pt: if k.loud { band } else { HEAD_HIGH } }, style: v.style(ui.Style { clip_children: true, fade_enter: true }) }) { mut v =>
         for (name, ink) in all {
             let .Some(print) = s.print("${s.print_of(i, "banner")}/$name") else { continue }
-            placed(mut v, name, x, y) { mut v => v.image_inked("figure", ui.Size { w: print.w.to_f32() / s.dots, h: print.h.to_f32() / s.dots }, print.id, ui.Inked { ink }) }
+            placed(mut v, name, x, y) { mut v => v.image_inked("figure", ui.Size { w: print.w.to_f32() / s.dots, h: print.h.to_f32() / s.dots }, print.id, ui.Inked { mirrors: true, ink }) }
         }
         // It comes out of the dark, or out of the color of the band.
         let ground = if k.loud { p.ground } else { k.bg }
@@ -224,8 +224,10 @@ priv fn slat(mut v: ui.View<Msg>, s: State, x: Setup, y: hermes.Slat, top: bool,
             }
         }
         .Tiles => tiles_slat(mut v, y, width, k)
+        .Sky => if s.armory(s.keeper(x)) is .Some(i) { sky_slat(mut v, s, s.armories[i], x, k) }
         .Bars => bars_slat(mut v, x, y, width, k)
         .Share => share_slat(mut v, y, width, k)
+        .Gauge => gauge_slat(mut v, y, width, k)
         .Record => record_slat(mut v, y, width, k)
         .Banner => banner_slat(mut v, y, width, k)
         .Going => going_slat(mut v, y, width, k)
@@ -254,8 +256,11 @@ priv fn bad_button(mut v: ui.View<Msg>, key: str, b: hermes.Button, k: Ink) {
 
 fn trouble(mut v: ui.View<Msg>, text: str, k: Ink) { if text.len() > 0 { v.text_box("trouble", k.say_maybe(text), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 2.0, 0.0, 0.0), ..words(SMALL + 0.4, MEDIUM, k.trouble) })) } }
 
-/// Whether what a line says about itself should be read as a whole. Of many things the beginning is enough.
-priv fn is_wordy(y: hermes.Slat) -> bool { y.key.starts_with("rule:") || y.key.starts_with("asks:") }
+/// Whether what a line says about itself should be read as a whole: what khorne says is. Of what others have written the beginning is enough.
+priv fn is_wordy(y: hermes.Slat) -> bool {
+    for own in ["rule:", "asks:", "former:", "fitting:", "account:", "yard:"] { if y.key.starts_with(own) { return true } }
+    y.key is "pack" | "bells" | "strays"
+}
 
 priv fn row_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
     let off = y.on == .Some(false) && !y.single

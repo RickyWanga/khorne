@@ -28,6 +28,8 @@ pub struct Shelf {
     pub chats: Vec<Chat> = Vec.new()
     /// Whether [[Shelf.chats]] was ever filled.
     pub read: bool = false
+    /// Those of them that were brought here from another agent. Hermes leaves them out where it lists the others.
+    pub adopted: Vec<str> = Vec.new()
     /// Chats that were answered while nobody looked.
     pub news: Vec<str> = Vec.new()
     /// Whose models it can use, and what it works with by itself.
@@ -118,9 +120,14 @@ pub enum Shape {
 /// One line of the sidebar.
 @derive(std.Eq)
 pub enum Line {
+    /// The chat with an agent that is always there, or the way to begin it.
+    Standing { shelf: u64, at: Option<At>, note: str }
     Head { kind: Heading, text: str, count: u64, open: bool }
     Row { at: At, note: str, shape: Shape }
 }
+
+/// The chat a line is about; none for a heading.
+pub fn Line.chat(l: Line) -> Option<At> { match l { .Row { at, .. } => .Some(at), .Standing { at, .. } => at, .Head { .. } => .None } }
 
 pub struct Book {
     pub shelves: Vec<Shelf> = Vec.new()
@@ -139,6 +146,12 @@ pub struct Book {
     pub language: Language = .English
     /// The agents that can be in a group; none when that is not known.
     pub seatable: Vec<str> = Vec.new()
+}
+
+/// The chat with an agent that is always there, if there is one. One that was put away is none anymore.
+pub fn Book.standing(b: Book, shelf: u64) -> Option<At> {
+    let i = b.shelves[shelf].chats.find_index(|c| c.standing && !c.archived) ?? return .None
+    .Some(At { shelf, chat: i })
 }
 
 /// Whether an agent can be in a group.
@@ -272,6 +285,12 @@ pub fn Book.lines(b: Book) -> Vec<Line> {
     b.newest_first(mut put_away)
     if b.query.trim().len() > 0 { return b.found(all) }
     let out: Vec<Line> = Vec.new()
+    // The one that is always there is always in the same place, but for when it needs somebody.
+    if b.spot is .One { shelf } && shelf < b.agents() && b.lens.is_none() {
+        let at = b.standing(shelf)
+        if at is .Some(x) { all.retain(|y| y != x || b.shape(y) is .Card) }
+        if !(at is .Some(x) && b.shape(x) is .Card) { out.push(.Standing { shelf, at, note: if at is .Some(x) { b.note(x, .Dated) } else { "" } }) }
+    }
     // Whoever waits longest comes first. A new question then does not push away the one somebody is about to answer.
     let waiting = [(b.shelves[at.shelf].turn_of(b.chat(at).id), at) for at in all if b.chat(at).doing is .Waiting { .. }]
     waiting.sort_by { (x: (u64, At), y: (u64, At)) -> Ordering => x.0.cmp(y.0) }
@@ -356,7 +375,7 @@ fn Book.real_now(b: Book, c: Chat) -> i64 { b.now - if c.at > 0 && c.local > 0 {
 /// The chat `by` rows after `from` in the list, or its first one.
 pub fn Book.step(b: Book, from: Option<At>, by: i64) -> Option<At> {
     let rows: Vec<At> = Vec.new()
-    for l in b.lines() { if l is .Row { at, .. } { rows.push(at) } }
+    for l in b.lines() { if l.chat() is .Some(at) { rows.push(at) } }
     if rows.len() == 0 { return .None }
     let .Some(f) = from else { return .Some(rows[0]) }
     let .Some(i) = rows.find_index(|r| r == f) else { return .Some(rows[0]) }
@@ -406,10 +425,12 @@ pub fn lasting(seconds: i64) -> str {
     if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m" } else if s < DAY { "${s / 3600}h" } else { "${s / DAY}d" }
 }
 
-/// Small letters without accents, so that `perche` finds `Perché`.
+/// Small letters without accents, so that `perche` finds `Perché`. In Arabic it is the signs above and below that some write and others
+/// do not.
 pub fn folded(s: str) -> str {
     let out = ""
     for c in s.lower().chars() {
+        if c >= 0x64b && c <= 0x652 || c == 0x640 || c == 0x670 { continue }
         let to: str = match c {
             0xe0 | 0xe1 | 0xe2 | 0xe3 | 0xe4 | 0xe5 => "a"
             0xe8 | 0xe9 | 0xea | 0xeb => "e"
@@ -418,6 +439,11 @@ pub fn folded(s: str) -> str {
             0xf9 | 0xfa | 0xfb | 0xfc => "u"
             0xe7 => "c"
             0xf1 => "n"
+            0x451 => "е"
+            0x622 | 0x623 | 0x625 | 0x671 => "ا"
+            0x629 => "ه"
+            0x649 | 0x626 => "ي"
+            0x624 => "و"
             _ => ""
         }
         if to.len() > 0 { out.push(to) } else { std.text.push_char(mut out, c) }

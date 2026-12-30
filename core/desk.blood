@@ -11,11 +11,17 @@ pub struct Desk {
     pub faces: Vec<(str, Vec<u8>)> = Vec.new()
     /// A chat to open as soon as it is in the lists: agent and chat.
     priv awaited: Option<(str, str)> = .None
+    /// The chat somebody has before them in the small window, and those they have read to the end there while they still go on here.
+    priv there: Option<Who> = .None
+    priv heard_out: Vec<Who> = Vec.new()
     /// What the agent of the open chat wants to be seen beside it.
     pub shown: Option<str> = .None
     /// What happened in chats that somebody may want to know wherever they are: agent, chat, and whether it
     /// waits for them.
     pub calls: Vec<Call> = Vec.new()
+    /// Whether it is listened for the words somebody calls an agent with, for which, or why not; and who was called.
+    pub heeding: Heeding = Heeding {}
+    pub summoned: Option<str> = .None
     /// Something to tell that is about no chat.
     pub notice: str = ""
     /// Now, in seconds since 1970.
@@ -40,6 +46,10 @@ pub struct Desk {
     priv known: Map<str, i64> = Map.new()
     /// The message that is sent next was spoken, and its answer will be heard rather than read.
     pub spoken: bool = false
+    /// Models somebody likes best: who offers it, and what it is called.
+    pub stars: Vec<(str, str)> = Vec.new()
+    /// Chats that somebody wants to come back to: they stay new until they are opened, also when khorne was closed in between.
+    pub marked: Vec<Who> = Vec.new()
     /// This Hermes knows nothing of groups.
     priv no_groups: bool = false
     /// Words that could not be sent and go back to whoever has written them, and the chat they are for.
@@ -55,6 +65,9 @@ pub struct Desk {
     /// The answers to calls of others: which, whether it went wrong, and what was said.
     pub called: Vec<(u64, bool, str)> = Vec.new()
 }
+
+@derive(std.Eq)
+pub struct Heeding { pub known: bool = false, pub on: bool = false, pub words: str = "", pub why: str = "", pub feeds: u64 = 0 }
 
 /// What came of taking files back: which are as they were, and which were left alone because somebody else has changed them since.
 @derive(std.Eq, std.Show)
@@ -72,11 +85,27 @@ pub struct Taken {
 
 /// Something that happened in a chat while it may be that nobody looks.
 @derive(std.Eq, std.Show)
-pub struct Call { pub agent: str, pub title: str, pub waits: bool, pub text: str }
+pub struct Call {
+    pub who: Who
+    /// The name of whoever it is, and what the chat is called.
+    pub agent: str
+    pub title: str
+    pub waits: bool
+    pub text: str
+    /// Nobody had asked for it: it was planned.
+    pub alone: bool = false
+}
 
 const MOST_KEPT: u64 = 12
 
 pub fn Desk.new() -> Desk { Desk {} }
+
+/// What was going on when khorne was closed the last time, and what somebody wanted to come back to.
+pub fn Desk.recall_habits(mut d: Desk, h: Habits) {
+    d.left = h.left
+    for x in h.marked { if who_of(x) is .Some(who) { d.marked.push(who) } }
+    for x in h.undone { if who_of(x) is .Some(who) { d.undone.push(who) } }
+}
 
 /// Connects to the agent in `root`, which knows the others.
 pub fn Desk.start(mut d: Desk, root: str) {
@@ -121,9 +150,59 @@ pub fn Desk.host(d: Desk) -> u64 {
 }
 
 /// What came in at `at` was seen, although nobody has opened it.
-pub fn Desk.seen(mut d: Desk, at: At) {
-    let id = d.book.chat(at).id.clone()
-    d.book.shelves[at.shelf].news.retain(|n| n != id)
+pub fn Desk.seen(mut d: Desk, at: At) { d.lay_aside(at.shelf, d.book.chat(at).id.clone()) }
+
+/// Somebody has this chat before them in the small window, or none anymore. What is said in it is not new to them, and nobody has to call them.
+/// `over` is what was going on in it.
+pub fn Desk.looks_there(mut d: Desk, who: Option<Who>, over: bool) {
+    if over && who is .Some(w) && d.book.at(w) is .Some(at) {
+        // Here it may still go on for a moment, and that moment may be after they have gone.
+        d.know(at.shelf, w.chat)
+        if !(d.book.chat(at).doing is .Idle) && !d.heard_out.contains(w) { d.heard_out.push(w.clone()) }
+    }
+    let was = std.mem.replace(mut d.there, who.clone())
+    if was == who { return }
+    if who is .Some(w) && d.book.at(w) is .Some(at) { d.seen(at) }
+    // They have gone, and it still waits for them.
+    if was is .Some(w) && d.book.at(w) is .Some(at) && d.book.chat(at).doing is .Waiting { .. } && !d.heard_out.contains(w) { d.call(at.shelf, w.chat, true, "") }
+}
+priv fn Desk.is_there(d: Desk, shelf: u64, chat: str) -> bool { d.there is .Some(w) && w.chat == chat && w.agent == d.book.shelves[shelf].agent.name }
+/// Whether somebody has seen a chat end in the small window, or does so now. That is so once: the next end is another one.
+priv fn Desk.saw_the_end(mut d: Desk, shelf: u64, chat: str) -> bool {
+    let who = Who { agent: d.book.shelves[shelf].agent.name.clone(), chat: chat.clone() }
+    let heard = d.heard_out.contains(who)
+    d.heard_out.retain(|w| w != who)
+    heard || d.is_there(shelf, chat)
+}
+
+/// What is in a chat is not new anymore.
+priv fn Desk.lay_aside(mut d: Desk, shelf: u64, chat: str) {
+    let who = Who { agent: d.book.shelves[shelf].agent.name.clone(), chat: chat.clone() }
+    if who.agent != GROUPS && (d.book.shelves[shelf].news.contains(chat) || d.marked.contains(who)) { d.ask(who.agent, .Change { chat: chat.clone(), what: .Unread { on: false } }) }
+    d.book.shelves[shelf].news.retain(|n| n != chat)
+    d.marked.retain(|w| w != who)
+}
+
+/// Somebody wants to come back to a chat: it is new until they do.
+pub fn Desk.mark_new(mut d: Desk, at: At) {
+    let who = d.book.who(at)
+    if !d.marked.contains(who) { d.marked.push(who.clone()) }
+    if who.agent != GROUPS { d.ask(who.agent, .Change { chat: who.chat.clone(), what: .Unread { on: true } }) }
+    if !d.book.shelves[at.shelf].news.contains(who.chat) { d.book.shelves[at.shelf].news.push(who.chat) }
+}
+
+/// Opens the chat with an agent that is always there, or an empty one that is to become it.
+pub fn Desk.stand(mut d: Desk, shelf: u64) {
+    if shelf >= d.book.agents() { return }
+    if d.book.standing(shelf) is .Some(at) { return d.look(at) }
+    d.book.spot = .One { shelf }
+    d.begin()
+    let title = short_name(d.book.shelves[shelf].agent.title)
+    d.with { mut t => {
+        t.standing = true
+        t.title = title.clone()
+        t.place = ""
+    } }
 }
 
 /// Has the next chat begin with this agent.
@@ -177,11 +256,12 @@ pub fn Desk.look(mut d: Desk, at: At) {
     let c = d.book.chat(at).to_owned()
     let agent = d.book.shelves[at.shelf].agent.name.clone()
     d.book.spot = .One { shelf: at.shelf }
-    d.book.shelves[at.shelf].news.retain(|n| n != c.id)
+    d.lay_aside(at.shelf, c.id)
     if d.thread is .Some(t) && t.agent == agent && t.chat == c.id { return }
     d.leave()
     let t = if d.kept.find_index(|k| k.agent == agent && k.chat == c.id) is .Some(i) { d.kept.remove(i) ?? Thread.new(agent, c.id, c.title) } else { Thread.new(agent, c.id, c.title) }
     t.title = c.title.clone()
+    t.standing = c.standing
     if agent == GROUPS && t.circle.is_none() { t.circle = .Some(Circle { seats: c.seats.clone() }) }
     if t.model.len() == 0 { t.model = c.model.clone() }
     if t.folder.len() == 0 { t.folder = c.folder.clone() }
@@ -189,6 +269,27 @@ pub fn Desk.look(mut d: Desk, at: At) {
     t.problem = ""
     d.thread = .Some(move t)
     d.ask(agent, .Open { chat: c.id.clone(), live: c.live })
+}
+
+/// Has it be listened for the words an agent is called with. The first one is asked, which knows those of all.
+pub fn Desk.heed(mut d: Desk, how: Heed) {
+    if how is .Begin { .. } | .End { .. } { d.heeding = Heeding {} }
+    if d.book.shelves.len() > 0 { d.ask(d.book.shelves[0].agent.name.clone(), .Heed { how: how.clone() }) }
+}
+
+/// Opens a chat as soon as it is in the lists.
+pub fn Desk.expect(mut d: Desk, who: Who) { d.awaited = .Some((who.agent.clone(), who.chat.clone())) }
+
+/// Says something in a chat that is not open. False when that cannot be done from here.
+pub fn Desk.say_beside(mut d: Desk, who: Who, text: str) -> bool {
+    let .Some(at) = d.book.at(who) else { return false }
+    if !(d.book.shelves[at.shelf].reach is .Up) || d.command(who.agent, text).is_some() { return false }
+    if d.thread is .Some(t) && t.agent == who.agent && t.chat == who.chat { return d.say(text) }
+    d.remember(who.agent, text)
+    d.lay_aside(at.shelf, who.chat)
+    d.book.shelves[at.shelf].chats[at.chat].doing = .Working { since: d.time }
+    d.ask(who.agent, .Say { chat: who.chat.clone(), text: text.clone(), attached: false, enclosed: Vec.new(), spoken: false })
+    true
 }
 
 /// Puts the open chat away.
@@ -251,6 +352,7 @@ pub fn Desk.say(mut d: Desk, text: str, enclosed: Vec<Enclosed> = Vec.new()) -> 
         return true
     }
     let (chat, attached, generation, wish, place) = (t.chat.clone(), t.attached, t.generation, t.wish.clone(), t.place.clone())
+    let standing: Option<str> = if t.standing { .Some(t.title.clone()) } else { .None }
     let now = d.time
     let command = d.command(agent, text)
     if command.is_none() && agent != GROUPS { d.remember(agent, text) }
@@ -261,12 +363,12 @@ pub fn Desk.say(mut d: Desk, text: str, enclosed: Vec<Enclosed> = Vec.new()) -> 
     // A skill is a message like any other. A command only has an answer.
     if command is .Some(c) && !c.is_skill { d.with { mut x => if x.chat.len() == 0 { x.running = true; x.doing = "Sending" } } } else { d.with { mut x => x.say(text, now, [e.path.clone() for e in enclosed]) } }
     if chat.len() == 0 {
-        let title = if text.trim().len() > 0 { gist(bare(text), 80) } else if enclosed.len() == 1 { "A picture" } else { "${enclosed.len()} pictures" }
+        let title = if standing is .Some(name) { name.clone() } else if text.trim().len() > 0 { gist(bare(text), 80) } else if enclosed.len() == 1 { "A picture" } else { "${enclosed.len()} pictures" }
         d.with { mut x => x.title = title.clone() }
         d.begun += 1
         d.beginning = d.begun
         d.beginnings.push((d.begun, title.clone()))
-        d.ask(agent, .Begin { key: d.begun, text: if command.is_some() || !text.starts_with("/") { text.clone() } else { " $text" }, fit: wish, enclosed: enclosed.clone(), spoken: std.mem.take(mut d.spoken), title: if agent == GROUPS { title } else { "" }, seats, folder: place })
+        d.ask(agent, .Begin { key: d.begun, text: if command.is_some() || !text.starts_with("/") { text.clone() } else { " $text" }, fit: wish, enclosed: enclosed.clone(), spoken: std.mem.take(mut d.spoken), title: if standing.is_some() { STANDING } else if agent == GROUPS { title } else { "" }, seats, folder: place })
     } else if command.is_some() { d.ask(agent, .Command { chat: chat.clone(), text: text.trim(), attached, generation }) } else { d.ask(agent, .Say { chat: chat.clone(), text: text.clone(), attached, enclosed: enclosed.clone(), spoken: std.mem.take(mut d.spoken) }) }
     // Whoever goes on with a chat that was put away needs it again.
     if chat.len() > 0 && d.book.find(agent, chat) is .Some(at) && d.book.chat(at).archived { d.change(at, .Restore) }
@@ -496,6 +598,18 @@ pub fn Desk.found_away(mut d: Desk, agent: str, all: Vec<Chat>) {
     for c in move new { d.book.shelves[shelf].chats.push(c) }
 }
 
+/// Takes the chats that were brought here from other agents. They stand among the others, and stay when those are listed again.
+pub fn Desk.found_adopted(mut d: Desk, agent: str, all: Vec<Chat>) {
+    let shelf = d.book.shelf(agent) ?? return
+    let there = [c.id.clone() for c in d.book.shelves[shelf].chats]
+    d.book.shelves[shelf].adopted = [c.id.clone() for c in all]
+    for c in all { if !there.contains(c.id) { d.book.shelves[shelf].chats.push(c.clone()) } }
+    if d.awaited is .Some((who, chat)) && who == agent && d.book.find(agent, chat) is .Some(at) {
+        d.awaited = .None
+        d.look(at)
+    }
+}
+
 /// Changes a project. One of its agents is asked to do that, as the others do not know of it.
 pub fn Desk.reform(mut d: Desk, r: Reform) {
     let id: str = match r { .Found { .. } => "", .Call { id, .. } | .AddFolder { id, .. } | .DropFolder { id, .. } | .BeginIn { id, .. } | .Share { id, .. } | .PutAway { id, .. } | .Forget { id } => id.clone() }
@@ -578,6 +692,28 @@ pub fn Desk.settle(mut d: Desk, at: At, question: str, choice: str) {
     if d.thread is .Some(t) && t.agent == agent && t.chat == c.id && t.questions.any(|x| x.id == question) { return d.choose(question, choice) }
     d.ask(agent, .Settle { chat: c.id.clone(), question: question.clone(), choice: choice.clone() })
 }
+
+/// Has the goal of the open chat, or what is repeated in it, rest, go on or end: `goal.pause`, `loop.stop`. It is shown at once.
+pub fn Desk.steer(mut d: Desk, what: str) {
+    let .Some(t) = d.thread else { return }
+    if t.chat.len() == 0 { return }
+    let (agent, chat) = (t.agent.clone(), t.chat.clone())
+    d.with { mut x => {
+        let pace: Pace = if what.ends_with(".pause") { .Paused } else { .On }
+        match what {
+            "goal.clear" => x.course.vow = .None
+            "loop.stop" => x.course.refrain = .None
+            "goal.pause" | "goal.resume" => if x.course.vow is .Some(y) { x.course.vow = .Some(Vow { pace, why: "", needs_you: false, ..y.clone() }) }
+            "loop.pause" | "loop.resume" => if x.course.refrain is .Some(y) { x.course.refrain = .Some(Refrain { pace, why: "", ..y.clone() }) }
+            "goal.unwait" => if x.course.vow is .Some(y) { x.course.vow = .Some(Vow { waits: false, ..y.clone() }) }
+            _ => {}
+        }
+    } }
+    d.ask(agent, .Steer { chat, what: what.clone() })
+}
+
+/// Nobody wants to say what could be said next.
+pub fn Desk.hush_words(mut d: Desk) { d.with { mut x => x.next_words = "" } }
 
 /// Changes who is in the open group and what it is there for. It is shown at once.
 pub fn Desk.arrange(mut d: Desk, c: Circle) {
@@ -687,8 +823,16 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
                     c.fresh = had[i].fresh
                 }
             }
-            for c in had { if (c.archived || c.fresh > d.time) && !all.any(|x| x.id == c.id) { d.book.shelves[shelf].chats.push(c.clone()) } }
+            for c in had { if (c.archived || c.fresh > d.time || d.book.shelves[shelf].adopted.contains(c.id)) && !all.any(|x| x.id == c.id) { d.book.shelves[shelf].chats.push(c.clone()) } }
             d.book.shelves[shelf].read = true
+            let called = short_name(d.book.shelves[shelf].agent.title)
+            let back: Vec<str> = Vec.new()
+            for c in mut d.book.shelves[shelf].chats {
+                // It is called like the agent, whatever Hermes calls it.
+                if c.standing { c.title = called.clone() }
+                if d.marked.any(|w| w.chat == c.id && w.agent == agent) { back.push(c.id.clone()) }
+            }
+            for id in back { if !d.book.shelves[shelf].news.contains(id) { d.book.shelves[shelf].news.push(id.clone()) } }
             for id in d.unheard(shelf, all) { if !ended.contains(id) { ended.push(id.clone()) } }
             for id in ended {
                 let .Some(i) = all.find_index(|c| c.id == id) else { continue }
@@ -703,7 +847,7 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
             }
             d.with { mut t => if t.agent == agent { for c in all {
                 if c.id != t.chat { continue }
-                if c.title != UNNAMED { t.title = c.title.clone() }
+                if c.title != UNNAMED && !c.standing { t.title = c.title.clone() }
                 if t.folder.len() == 0 { t.folder = c.folder.clone() }
             } } }
             d.join_in(agent)
@@ -735,7 +879,8 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
             d.join_in(agent)
         }
         .Wants { chat, question } => if question is .Some(q) { d.book.shelves[shelf].asks(chat, q) } else { d.book.shelves[shelf].wants.retain(|w| w.0 != chat) }
-        .Titled { chat, title } => {
+        .Titled { chat, title: title_ } => {
+            let title = if title_ == STANDING { short_name(d.book.shelves[shelf].agent.title) } else { title_ }
             for c in mut d.book.shelves[shelf].chats { if c.id == chat { c.title = title.clone() } }
             d.with_chat(agent, chat) { mut t => t.title = title.clone() }
         }
@@ -776,6 +921,8 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
         }
         .Commands(all) => d.book.shelves[shelf].commands = all.clone()
         .Jobs(all) => d.book.shelves[shelf].jobs = all.clone()
+        .Heeding { on, words, why, feeds } => d.heeding = Heeding { known: true, on, words: words.clone(), why: why.clone(), feeds }
+        .Summoned { agent: whom } => d.summoned = .Some(if whom.len() > 0 { whom.clone() } else { agent.clone() })
         .Answered { chat, command, text } => d.with_chat(agent, chat) { mut t => t.answer(command, text) }
         .Unsaid { chat, text, why, again } => {
             let waits = d.thread is .Some(t) && t.agent == agent && t.chat == chat && t.waiting.any(|q| q.id.len() == 0 && q.text.trim() == text.trim())
@@ -905,7 +1052,7 @@ priv fn Desk.overhear(mut d: Desk, shelf: u64, chat: str, step: Step) {
             if text.trim().len() > 0 { c.reply = first_line(bare(unmarked(text)), 200) }
             d.book.shelves[shelf].chats[i] = c
             d.know(shelf, chat)
-            if !is_silent(text) && d.note_news(shelf, chat) { d.call(shelf, chat, false, trouble ?? text) }
+            if !d.saw_the_end(shelf, chat) && !is_silent(text) && d.note_news(shelf, chat) { d.call(shelf, chat, false, trouble ?? text) }
         }
         _ => {}
     }
@@ -964,11 +1111,12 @@ priv fn Desk.mark(mut d: Desk, shelf: u64, chat: str) {
 
 /// Remembers that something happened in a chat.
 priv fn Desk.call(mut d: Desk, shelf: u64, chat: str, waits: bool, text: str) {
+    if d.is_there(shelf, chat) { return }
     let s = d.book.shelves[shelf]
     if s.chats.find_index(|c| c.id == chat) is .Some(i) {
         // In a group it is one of them who needs somebody, and all of them who are done.
         let one = if waits && s.chats[i].seats.find_index(|x| x.stance is .Asking) is .Some(n) { s.chats[i].seats[n].title.clone() } else if s.is_groups() { "Your group" } else { s.agent.title.clone() }
-        d.calls.push(Call { agent: one, title: s.chats[i].title.clone(), waits, text: first_line(bare(unmarked(text)), 140) })
+        d.calls.push(Call { who: Who { agent: s.agent.name.clone(), chat: chat.clone() }, agent: one, title: s.chats[i].title.clone(), waits, text: first_line(bare(unmarked(text)), 140), alone: s.chats[i].is_scheduled() })
     }
 }
 
@@ -988,6 +1136,7 @@ priv fn Desk.over(d: Desk, shelf: u64, now: Vec<(str, Doing)>) -> Vec<str> {
 
 /// Remembers that something new is in a chat nobody looks at, which is `text` as far as that is known.
 priv fn Desk.news(mut d: Desk, shelf: u64, chat: str, text: str) {
+    if d.saw_the_end(shelf, chat) { return }
     if d.thread is .Some(t) && t.chat == chat && t.agent == d.book.shelves[shelf].agent.name { return }
     if d.note_news(shelf, chat) { d.call(shelf, chat, false, text) }
 }

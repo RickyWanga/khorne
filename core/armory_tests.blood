@@ -104,7 +104,7 @@ test "skills to add: from Hermes' makers, and from others" {
     provide { std.sys.Host } {
         let a = stocked()
         let w = View_ { adding: true }
-        assert shown_on(a, w) == "Buttons:  [‹ Skills]\nHead: Autonomous AI agents\nRow: agent-merge-conflict-arbiter [Add]\nRow: antigravity-cli [Add]"
+        assert shown_on(a, w) == "Buttons:  [‹ Skills]\nButtons:  [Write one yourself]\nHead: Autonomous AI agents\nRow: agent-merge-conflict-arbiter [Add]\nRow: antigravity-cli [Add]"
         w.query = "pdf"
         assert shown_on(a, w).ends_with("Head: From others\nWait: ")
         let c: Chore = .SkillSearch { query: "pdf" }
@@ -207,7 +207,8 @@ test "accounts, keys and places" {
         let a = stocked()
         a.mind = Fit { model: "made-up-1", provider: "custom" }
         let all = shown_on(a, View_ { part: .Minds })
-        assert all.starts_with("Head: It thinks with\nRow: made-up-1 (custom) [Choose another]\nHead: When that cannot be reached\nButtons:  [Choose one]\nHead: Accounts\nRow: Nous Portal [Sign in]\nRow: ChatGPT or Codex Subscription (signed in, OpenAI Codex) [Sign out]")
+        assert all.starts_with("Head: It thinks with\nRow: made-up-1 (custom) [Choose another]\nHead: When that cannot be reached\nButtons:  [Choose one]\nHead: Helpers\nRow: They think with the same [Choose another]\n")
+        assert all.contains("\nHead: Accounts\nRow: Nous Portal [Sign in]\nRow: ChatGPT or Codex Subscription (signed in, OpenAI Codex) [Sign out]")
         // The keys of messengers belong elsewhere, and what is rarely needed is not shown at first.
         assert all.contains("Row: OpenRouter [Add]") && !all.contains("TELEGRAM") && !all.contains("NOUS_BASE_URL")
         assert shown_on(a, View_ { part: .Minds, all: true }).contains("NOUS_BASE_URL")
@@ -229,7 +230,7 @@ test "signing in takes a person" {
         assert a.end(c, o, false).len() == 0
         let during = shown_on(a, View_ { part: .Minds })
         assert during.contains("Row: Nous Portal … [Sign in]\nText: Your browser asks for this code: (ABCD-12)\nButtons:  [Copy the code, Open the page again, Never mind]")
-        assert a.end(c, .Fine, true) == [Chore.Accounts]
+        assert a.end(c, .Fine, true) == [Chore.Accounts, Chore.Purses]
         assert !shown_on(a, View_ { part: .Minds }).contains("ABCD-12")
     }
 }
@@ -248,7 +249,7 @@ test "what an agent may do, and what it remembers" {
         assert memories("One\nand more\n§\n\n§\nTwo\n") == ["One\nand more", "Two"]
         a.work = memories("One\n§\nTwo")
         let m = shown_on(a, View_ { part: .Memory })
-        assert m.starts_with("Head: It would like to remember\nText: The printer is in the attic [Keep it, Drop it]\n")
+        assert m.contains("\nHead: It would like to remember\nText: The printer is in the attic [Keep it, Drop it]\n")
         assert m.ends_with("Head: About its work\nText: One\nText: Two\nButtons:  [Open the file, Forget all of it]")
     }
 }
@@ -260,10 +261,26 @@ test "who an agent is" {
         a.soul = "You write."
         let w = View_ { part: .Person, fields: a.filled(.Person, "") }
         // Nothing can be saved as long as nothing was changed.
-        assert shown_on(a, w) == "Field: Its name\nField: What it is for\nPad: How it should be\nFigures: Who stands for it\nButtons:  [Delete Scribe…]"
+        assert shown_on(a, w) == "Field: Its name\nField: What it is for\nPad: How it should be\nFigures: Who stands for it\nRow: Take it along [Save it as a file…]\nButtons:  [Delete Scribe…]"
         w.fill("form:name", "Über Schreiber 2")
         assert shown_on(a, w).starts_with("Field: Its name [Rename]")
         assert a.handed("name", w) == .Ok(.Rename { to: "uber-schreiber-2" })
         assert as_agent_name("  My -- Agent! ") == "my-agent" && as_agent_name("日本") == ""
     }
+}
+
+test "an answer that breaks off anywhere is taken as far as it goes" {
+    let whole = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6;x=1\r\n{\"a\": \r\n19\r\n[1, 2, 3, \"né\", \"four\"]}\r\n0\r\n\r\n"
+    let bytes: fn(str) -> std.bytes.Bytes = { s =>
+        let b = std.bytes.Bytes.new()
+        b.push_str(s)
+        b
+    }
+    let r = reply_of(bytes(whole)) ?? Reply { status: 0, text: "" }
+    assert r.status == 200 && r.text == "{\"a\": [1, 2, 3, \"né\", \"four\"]}"
+    // Before its head is over there is none. After that, whatever came is a beginning of the whole.
+    for n in 0..whole.len() { if whole.is_char_boundary(n) {
+        let said = if reply_of(bytes(whole[0..n].clone())) is .Some(x) { x.text.clone() } else { "-" }
+        assert if n < 47 { said == "-" } else { r.text.starts_with(said) }
+    } }
 }

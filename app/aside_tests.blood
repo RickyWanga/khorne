@@ -165,8 +165,9 @@ test "a chat is put away with a way back, and written down where somebody says" 
     s.on(.Doubt { what: .Some(.Write { who: a.clone(), paper: .Text, clean: true }) })
     s.on(.Sure)
     // A title is no path.
-    assert s.bench.errands.any(|e| e == .ChoosePath { path: "/me/A B the test.md" }) && s.asked_for().len() == 0
-    s.hear_path("/me/there.md")
+    let what: hermes.Purpose = .Chat { who: a.clone(), paper: .Text, clean: true }
+    assert s.bench.errands.any(|e| e == .ChoosePath { path: "/me/A B the test.md", title: "Where the chat is to be", ending: "md", what: what.clone() }) && s.asked_for().len() == 0
+    s.hear_path("/me/there.md", what)
     assert s.asked_for() == [hermes.Order.Write { chat: "a", paper: .Text, clean: true, path: "/me/there.md" }]
     assert file_name("  ..?? ") == ".." || file_name("  ..?? ").len() > 0
     assert file_name("???") == "chat" && file_name("a/b\\c") == "a b c"
@@ -253,6 +254,42 @@ test "a terminal takes the keys when it was asked for, and not because another c
     assert s.terms.len() == 3 && s.aim is .Term && !s.term_called
 }
 
+test "there can be several terminals in a folder" {
+    let s = talking(false)
+    s.cell_w = 8.0
+    s.on(.Side { to: .Terminal })
+    s.bench.folder = "/me/site"
+    s.want_term()
+    s.on(.NewTerm)
+    s.on(.NewTerm)
+    let ids = [t.id for t in s.terms]
+    let seen: fn(State) -> u64 = { s => if s.term() is .Some(i) { s.terms[i].id } else { 0 } }
+    assert ids.len() == 3 && seen(s) == ids[2] && s.strokes.count(|x| x is .Begin { .. }) == 3
+    s.on(.NextTerm { by: 1 })
+    assert seen(s) == ids[0]
+    s.on(.NextTerm { by: -1 })
+    s.on(.ShowTerm { id: ids[1] })
+    assert seen(s) == ids[1]
+    // Another folder has its own, and one finds the same one here when one comes back.
+    s.bench.folder = "/me/other"
+    s.want_term()
+    assert s.terms.len() == 4 && seen(s) == s.terms[3].id
+    s.bench.folder = "/me/site"
+    s.want_term()
+    assert s.terms.len() == 4 && seen(s) == ids[1]
+    // One that has ended is replaced where it was.
+    s.hear_term(.Over { id: ids[1] })
+    s.strike(.Commit { text: "x", composed: false }, 1)
+    assert s.terms.len() == 4 && s.terms[1].id == seen(s) && seen(s) > ids[2]
+    // The one that is ended makes room for the next one, and with the last one the panel goes.
+    s.on(.EndTerm { id: 0 })
+    assert seen(s) == ids[2] && s.strokes[s.strokes.len() - 1] is .End { .. }
+    s.on(.EndTerm { id: ids[0] })
+    assert seen(s) == ids[2] && s.bench.open
+    s.on(.EndTerm { id: 0 })
+    assert !s.bench.open && s.terms.len() == 1
+}
+
 test "one of several files can go back alone" {
     let s = having_changed()
     assert [copy.clone() for x in s.strips if x is .Wrote { copy, .. }] == ["c", "c"]
@@ -303,4 +340,45 @@ test "khorne speaks the language of the computer, says so once, and speaks anoth
     u.remember(hermes.Habits {})
     u.greet_in_own_language()
     assert u.language is .English && u.toast == "" && u.habits().language == "like"
+}
+
+test "how far an agent is with what it has to do" {
+    let all: Vec<hermes.Todo> = [
+        hermes.Todo { id: "1", text: "a", state: .Done }, hermes.Todo { id: "2", text: "b", state: .Now }, hermes.Todo { id: "3", text: "c", state: .Now, under: "2" }
+        hermes.Todo { id: "4", text: "d", state: .Dropped }, hermes.Todo { id: "5", text: "e" }
+    ]
+    // What was dropped does not count, and of what is being done the part says more than the whole.
+    assert done_of(all) == (1, 4) && now_of(all) == .Some(2)
+    assert now_of([all[0].clone(), all[4].clone()]) == .Some(1) && now_of([all[0].clone()]).is_none() && done_of(Vec.new()) == (0, 0)
+}
+
+test "what could be said next stands there as long as nothing else does" {
+    let s = State {}
+    let t = hermes.Thread.new("default", "a", "A")
+    t.next_words = "And then?"
+    s.desk.thread = .Some(move t)
+    s.desk.book.shelves = [hermes.Shelf { agent: hermes.Agent { name: "default", title: "Hermes", home: "/h" } }]
+    s.desk.book.spot = .One { shelf: 0 }
+    assert s.offered() == "And then?"
+    s.on(.Write { text: "x" })
+    assert s.offered() == ""
+    s.on(.Erase { back: .Left })
+    s.on(.TakeWords)
+    assert s.draft.text == "And then?" && s.offered() == ""
+    s.on(.SelectAll)
+    s.on(.Erase { back: .Left })
+    s.on(.DropWords)
+    s.on(.TakeWords)
+    assert s.draft.text == ""
+}
+
+test "several choices are one answer, in the order in which they were offered" {
+    let s = State {}
+    let q = hermes.Question { id: "q", generation: 1, approval: false, several: true, text: "Which?", choices: ["A", "B “x”", "C"] }
+    for c in ["C", "A", "B “x”", "A"] { s.tick("q", c) }
+    assert s.picks_of("q") == ["C", "B “x”"] && answer_of(q, s.picks_of("q")) == "[\"B “x”\",\"C\"]"
+    // What was picked for one question is none for the next.
+    assert s.picks_of("other").len() == 0
+    s.tick("other", "A")
+    assert s.picks_of("other") == ["A"] && s.picks_of("q").len() == 0
 }

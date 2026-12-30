@@ -5,12 +5,14 @@ namespace khorne
 fn inside() -> ui.Id { ui.key("root").child("frame").child("window").child("page").child("cols") }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
+    if s.small { return small(mut v, s) }
     let k = Ink { language: s.language, ..s.look.ink() }
     let f = s.frame
     let m = f.margin()
     let round = if m > 0.0 { CORNER } else { 0.0 }
     let home = s.at_home()
-    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+    // What is read from right to left is laid out like everything else and mirrored at the end; see `facing` for what is not.
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { leftward: s.is_leftward() }) }) { mut v =>
         v.stack("frame", ui.Box { h: .Fill, pad: ui.Insets.all(m) }) { mut v =>
             v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style {
                 bg: .Some(k.bg), radius: round, clip_children: true
@@ -68,7 +70,7 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         // The quiet first page says all of it itself.
         let all = if s.at_home() && !k.loud { hermes.Badge {} } else { b.badge() }
         let n = b.agents()
-        let (new, need, at_work, champions) = (k.say("new"), k.say(if all.waiting == 1 { "needs you" } else { "need you" }), k.say("at work"), k.say("champions"))
+        let (new, need, at_work, champions) = (k.language.say_for(all.news, "new"), k.language.say_for(all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }), k.language.say_for(all.working, "at work"), k.language.say_for(n, "champions"))
         let room = s.inner() - (if k.loud { c.rail + 20.0 } else { 94.0 }) - 104.0 - if s.frame.own { 134.0 } else { 0.0 }
         room -= sight_wide(mut v, s)
         if all.news > 0 { room -= counted(mut v, all.news, new) }
@@ -126,7 +128,7 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.row("find", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 10.0, pad: side(14.0, 0.0, 14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Palette)
             if fits[1] { v.text("text", k.say("Find anything"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) })) } else { icon(mut v, "icon", .Search, 13.0, k.muted) }
-            keycap(mut v, "keys", "Ctrl K", k)
+            if s.keymap.of("find").len() > 0 { keycap(mut v, "keys", s.keymap.of("find"), k) }
         }
         window_buttons(mut v, s.frame, k)
     }
@@ -154,33 +156,18 @@ priv fn count(mut v: ui.View<Msg>, key: str, n: u64, what: str, color: ui.Color,
 
 priv fn keys(mut v: ui.View<Msg>, s: State) {
     let ctrl = ui.Mods { cmd: true }
-    v.key(.Char { ch: 'q' }, ctrl, .Quit)
-    v.key(.Char { ch: ',' }, ctrl, .Settings)
-    v.key(.F { n: 1 }, ui.Mods {}, .Help)
+    // Whoever is about to press new ones means nothing else by them.
+    if s.is_rekeying() { return }
+    own_keys(mut v, s)
     // The same keys are in other places on other keyboards.
     for shift in [false, true] {
         for ch in [0x2bu32, 0x3d] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .Zoom { up: true }) }
         for ch in [0x2du32, 0x5f] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .Zoom { up: false }) }
         v.key(.Char { ch: '/' }, ui.Mods { cmd: true, shift }, .Help)
     }
-    v.key(.Char { ch: 'n' }, ctrl, .Begin)
-    v.key(.Char { ch: 't' }, ctrl, .Speak { key: true })
-    v.key(.Char { ch: 't' }, ui.Mods { cmd: true, shift: true }, .Talk)
-    v.key(.Char { ch: 'k' }, ctrl, .Palette)
-    v.key(.Char { ch: 'l' }, ctrl, .Library)
-    v.key(.Char { ch: 'g' }, ctrl, .Groups)
-    v.key(.Char { ch: 'm' }, ctrl, .Models)
-    v.key(.Char { ch: 'p' }, ctrl, .Projects)
-    v.key(.Char { ch: 'o' }, ctrl, .Places)
-    v.key(.Char { ch: 'h' }, ctrl, .Side { to: .Helpers })
-    if s.desk.current() is .Some(at) && at.shelf < s.desk.book.agents() { v.key(.Char { ch: 's' }, ctrl, .WriteDown { who: s.desk.book.who(at) }) }
     v.key(.Char { ch: 'c' }, ctrl, .Copy { cut: false })
-    v.key(.Char { ch: 'f' }, ctrl, .Seek)
-    v.key(.Char { ch: 'b' }, ctrl, .Panel)
-    v.key(.Char { ch: 'e' }, ctrl, .Beside)
-    v.key(.Char { ch: 'j' }, ctrl, .NextFor { cause: .None })
     // They were two places once.
-    v.key(.Char { ch: 'i' }, ctrl, .Settings)
+    if s.keymap.has("Ctrl I").is_none() { v.key(.Char { ch: 'i' }, ctrl, .Settings) }
     v.key(.Down, ui.Mods { opt: true }, .Step { by: 1 })
     v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
     v.key(.Down, ctrl, .Turn { by: 1 })

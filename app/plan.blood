@@ -187,8 +187,8 @@ fn sight_wide(mut v: ui.View<Msg>, s: State) -> f32 { if s.in_sight_of() is .Som
 /// Lets somebody say where, and then has it written down.
 fn State.write_down(mut s: State, who: hermes.Who, paper: hermes.Paper, clean: bool) {
     let at = s.desk.book.at(who) ?? return
-    s.writing = .Some((who.clone(), paper, clean))
-    s.bench.errands.push(.ChoosePath { path: "${s.home}/${file_name(s.desk.book.chat(at).title)}.${match paper { .Page => "html", .Text => "md", .Data => "json" }}" })
+    let ending: str = match paper { .Page => "html", .Text => "md", .Data => "json", .Print => "pdf", .Word => "docx" }
+    s.bench.errands.push(.ChoosePath { path: "${s.home}/${file_name(s.desk.book.chat(at).title)}.$ending", title: s.language.say("Where the chat is to be"), ending, what: .Chat { who: who.clone(), paper, clean } })
 }
 
 /// A title as something a file can be called.
@@ -201,5 +201,16 @@ fn file_name(title: str) -> str {
     if cut.len() > 0 { cut } else { "chat" }
 }
 
-/// Where it is to be is known, so Hermes is asked for it.
-fn State.hear_path(mut s: State, path: str) { if std.mem.take(mut s.writing) is .Some((who, paper, clean)) { s.desk.write_down(who, paper, clean, path) } }
+/// Where something is to be is known, so it is made. A chat is asked of Hermes for that.
+fn State.hear_path(mut s: State, path: str, what: hermes.Purpose) {
+    match what {
+        .Press { path: from } => s.press_to(from, path)
+        .Pack { agent } => s.chore(agent, .Pack { path: path.clone() })
+        .Chat { who, paper, clean } => {
+            // Hermes knows some chats only by a number.
+            if paper is .Print | .Word && s.desk.book.at(who) is .Some(at) { s.minutes.push((path.clone(), s.desk.book.chat(at).title.clone(), hermes.short_name(s.desk.book.shelves[at.shelf].agent.title))) }
+            s.desk.write_down(who, paper, clean, path)
+        }
+        .Message | .Model { .. } | .Agent => {}
+    }
+}

@@ -46,6 +46,8 @@ pub struct Para {
     pub rows: Vec<Vec<Vec<Words>>> = Vec.new()
     /// For a table: which columns stand to the right.
     pub right: Vec<bool> = Vec.new()
+    /// It is read from right to left, as Arabic is.
+    pub leftward: bool = false
 }
 
 @derive(std.Copy)
@@ -63,7 +65,43 @@ priv struct Reader {
 pub fn paragraphs(text: str) -> Vec<Para> {
     let r = Reader {}
     md.parse_events(text, .Gfm) { batch, mut inlines => for e in batch.events { r.block(batch, mut inlines, e) } }
+    if may_turn(text) { steer(mut r.out) }
     r.out
+}
+
+/// Says of each paragraph whether it is read from right to left. What has such letters is when the whole is, however many names there are in
+/// it that are not. A few words without any go with what is around them, and a longer text in another language stays as it is.
+priv fn steer(mut all: Vec<Para>) {
+    let own: Vec<(u64, u64, Option<bool>)> = Vec.new()
+    let (left, right): (u64, u64) = (0, 0)
+    let first: Option<bool> = .None
+    for p in all {
+        let (l, r): (u64, u64) = (0, 0)
+        let begins: Option<bool> = .None
+        let count: fn(Words) -> (u64, u64) = { w => if w.look.code { (0u64, 0u64) } else { letters_each_way(w.text) } }
+        for w in p.words {
+            let (a, b) = count(w)
+            l += a
+            r += b
+            if begins.is_none() && !w.look.code { begins = begins_leftward(w.text) }
+        }
+        for row in p.rows { for c in row { for w in c {
+            let (a, b) = count(w)
+            l += a
+            r += b
+            if begins.is_none() && !w.look.code { begins = begins_leftward(w.text) }
+        } } }
+        own.push((l, r, begins))
+        left += l
+        right += r
+        if first.is_none() { first = begins }
+    }
+    if left == 0 { return }
+    let whole = first == .Some(true) || left * 2 >= right
+    for i in 0..all.len() {
+        let (l, r, begins) = own[i]
+        all[i].leftward = !(all[i].kind is .Code) && if l > 0 { whole || begins == .Some(true) || l * 2 >= r } else { whole && (r < 40 || all[i].depth > 0 || all[i].kind is .Heading { .. } | .Table) }
+    }
 }
 
 /// `text` the way somebody typed it, for [[paragraphs]]: where they began a new line, there is one.
@@ -322,12 +360,89 @@ priv fn cells(mut inlines: md.Inlines, text: [u8], n: u64) -> Vec<Vec<Vec<Words>
     out
 }
 
-/// Text in one look at its place in a line.
+/// Text in one look at its place in a line: `x` is how far it is from where the line begins, which is on the right when it is read from
+/// right to left.
 @derive(std.Eq)
-pub struct Piece { pub x: f32, pub w: f32, pub text: str, pub look: Look, pub link: Option<str> }
+pub struct Piece {
+    pub x: f32
+    pub w: f32
+    pub text: str
+    pub look: Look
+    pub link: Option<str>
+    /// It is read in the other direction than its line, so it begins at its far end.
+    pub against: bool = false
+}
+
+/// Code gets a little room on both sides.
+priv fn air_of(l: Look) -> f32 { if l.code { 3.0 } else { 0.0 } }
+
+/// Where it ends, with its room.
+pub fn Piece.end(p: Piece) -> f32 { p.x + p.w + air_of(p.look) }
+
+/// How far a line goes.
+pub fn line_end_of(line: Vec<Piece>) -> f32 {
+    let end: f32 = 0.0
+    for p in line { end = std.num.max(end, p.end()) }
+    end
+}
 
 /// Breaks `words` into lines no wider than `width`; a word that is wider is cut.
-pub fn broken(words: Vec<Words>, width: f32, measure: (str, Look) -> f32) -> Vec<Vec<Piece>> {
+pub fn broken(words: Vec<Words>, width: f32, measure: (str, Look) -> f32) -> Vec<Vec<Piece>> { broken_to(words, width, false, measure) }
+
+/// The same for what may be read from right to left. The pieces of a line stay in the order in which they were written.
+pub fn broken_to(words: Vec<Words>, width: f32, leftward: bool, measure: (str, Look) -> f32) -> Vec<Vec<Piece>> {
+    let lines = lines_of(words, width, measure)
+    if !leftward && !words.any(|w| may_turn(w.text)) { return lines }
+    [arranged(l, leftward, measure) for l in lines]
+}
+
+/// Puts the pieces of a line where they are read. One in which the direction changes becomes several.
+pub fn arranged(line: Vec<Piece>, leftward: bool, measure: (str, Look) -> f32) -> Vec<Piece> {
+    let sides = Sides {}
+    // Which piece each character is of, and where in it.
+    let at: Vec<(u64, u64)> = Vec.new()
+    for i in 0..line.len() {
+        // Code is read as code whatever is around it.
+        if line[i].look.code || line[i].look.emoji {
+            sides.push_thing()
+            at.push((i, 0))
+            continue
+        }
+        let t = line[i].text
+        for n in 0..t.len() { if t.is_char_boundary(n) {
+            sides.push(character_at(t, n))
+            at.push((i, n))
+        } }
+    }
+    let levels = sides.levels(leftward)
+    let out: Vec<Piece> = Vec.new()
+    let deep: Vec<u8> = Vec.new()
+    let i: u64 = 0
+    while i < at.len() {
+        let j = i + 1
+        while j < at.len() && at[j].0 == at[i].0 && levels[j] == levels[i] { j += 1 }
+        let p = line[at[i].0]
+        let whole = at[i].1 == 0 && (j == at.len() || at[j].0 != at[i].0)
+        let text = if whole { p.text.clone() } else { p.text[at[i].1..if j < at.len() && at[j].0 == at[i].0 { at[j].1 } else { p.text.len() }].clone() }
+        let thing = p.look.code || p.look.emoji
+        out.push(Piece { x: 0.0, w: if whole { p.w } else { measure(text, p.look) }, text, look: p.look, link: p.link.clone(), against: if thing { leftward && p.look.code } else { (levels[i] == 1) != leftward } })
+        deep.push(levels[i])
+        i = j
+    }
+    let order = order_of(deep)
+    let x: f32 = 0.0
+    let was: Option<Look> = .None
+    for k in 0..order.len() {
+        let n = order[if leftward { order.len() - 1 - k } else { k }]
+        x += air_of(out[n].look) + if was is .Some(l) { air_of(l) } else { 0.0 }
+        out[n].x = x
+        x += out[n].w
+        was = .Some(out[n].look)
+    }
+    out
+}
+
+priv fn lines_of(words: Vec<Words>, width: f32, measure: (str, Look) -> f32) -> Vec<Vec<Piece>> {
     let lines: Vec<Vec<Piece>> = Vec.new()
     let line: Vec<Piece> = Vec.new()
     let x: f32 = 0.0
@@ -347,7 +462,7 @@ pub fn broken(words: Vec<Words>, width: f32, measure: (str, Look) -> f32) -> Vec
             }
             let blank = w.text.byte(i) == ' '
             let j = i
-            while j < w.text.len() && w.text.byte(j) != '\n' && (w.text.byte(j) == ' ') == blank { j += 1 }
+            while j < w.text.len() && w.text.byte(j) != '\n' && (w.text.byte(j) == ' ') == blank && (blank || j == i || w.look.code || !may_break(w.text, j)) { j += 1 }
             let part = w.text[i..j].clone()
             i = j
             let size = measure(part, w.look)
@@ -358,7 +473,7 @@ pub fn broken(words: Vec<Words>, width: f32, measure: (str, Look) -> f32) -> Vec
                 }
                 continue
             }
-            if x > 0.0 && x + gap_w + size > width {
+            if x > 0.0 && x + gap_w + size + 2.0 * air_of(w.look) > width {
                 lines.push(std.mem.take(mut line))
                 x = 0.0
             } else if gap.text.len() > 0 { put(mut line, mut x, gap.text, gap_w, gap) }
@@ -385,7 +500,10 @@ priv fn put(mut line: Vec<Piece>, mut x: f32, text: str, w: f32, from: Words) {
     if n > 0 && line[n - 1].look == from.look && line[n - 1].link == from.link && !from.look.emoji {
         line[n - 1].text.push(text)
         line[n - 1].w += w
-    } else { line.push(Piece { x, w, text: text.clone(), look: from.look, link: from.link.clone() }) }
+    } else {
+        x += air_of(from.look) + if n > 0 { air_of(line[n - 1].look) } else { 0.0 }
+        line.push(Piece { x, w, text: text.clone(), look: from.look, link: from.link.clone() })
+    }
     x += w
 }
 

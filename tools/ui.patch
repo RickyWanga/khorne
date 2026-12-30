@@ -1,6 +1,46 @@
+--- a/ui/canvas.blood
++++ b/ui/canvas.blood
+@@ -821,6 +821,37 @@
+     }
+ }
+ 
++/// khorne: `st` as a mirror at `m / 2` shows it.
++@budget(max_heap_allocs: 0)
++pub fn across(st: ui.engine.StrokeInst, m: f32) -> ui.engine.StrokeInst {
++    let c = std.simd.f32x4.to_array(st.ctrl)
++    let e = std.simd.f32x4.to_array(st.end_w)
++    if std.simd.u32x4.to_array(st.meta)[META_KIND] == ui.engine.STROKE_ARC {
++        let half: f32 = 3.1415927
++        ui.engine.StrokeInst { ctrl: std.simd.f32x4.from_array([m - c[0u64], c[1u64], half - c[2u64], half - c[3u64]]), ..st }
++    } else {
++        ui.engine.StrokeInst {
++            ctrl: std.simd.f32x4.from_array([m - c[0u64], c[1u64], m - c[2u64], c[3u64]])
++            end_w: std.simd.f32x4.from_array([m - e[0u64], e[1u64], e[2u64], e[3u64]])
++            ..st
++        }
++    }
++}
++
++/// khorne: `t` as a mirror at `m / 2` shows it.
++@budget(max_heap_allocs: 0)
++pub fn tri_across(t: ui.engine.TriInst, m: f32) -> ui.engine.TriInst {
++    let a = std.simd.f32x2.to_array(t.a)
++    let b = std.simd.f32x2.to_array(t.b)
++    let c = std.simd.f32x2.to_array(t.c)
++    ui.engine.TriInst {
++        a: std.simd.f32x2.from_array([m - a[0u64], a[1u64]])
++        b: std.simd.f32x2.from_array([m - b[0u64], b[1u64]])
++        c: std.simd.f32x2.from_array([m - c[0u64], c[1u64]])
++        ..t
++    }
++}
++
+ namespace ui
+ 
+ priv const TIME_NS_PER_SEC_F64: f64 = 1_000_000_000.0
 --- a/ui/gpu/abi.blood
 +++ b/ui/gpu/abi.blood
-@@ -1176,6 +1176,45 @@
+@@ -1176,6 +1176,47 @@
      ui.engine.IconRun { kind, weight, ..ir }
  }
  
@@ -20,6 +60,8 @@
 +    pub slope: f32 = 0.0
 +    pub left: f32 = 0.0
 +    pub right: f32 = 0.0
++    /// In a window that is mirrored it is seen in the mirror as well (`Style.leftward`), as nothing stands on it that could be read.
++    pub mirrors: bool = false
 +}
 +
 +namespace ui.engine
@@ -48,13 +90,14 @@
  pub fn image_inst(rect: ui.Rect, clip: ui.Rect, image: ui.ImageId, flags: u32, alpha: f32) -> ui.engine.ImageInst {
 --- a/ui/gpu/encode.blood
 +++ b/ui/gpu/encode.blood
-@@ -817,8 +817,11 @@
+@@ -817,8 +817,12 @@
                  }
                  let flags: u32 = (if overlay { ui.engine.QUAD_OVERLAY } else { 0u32 })
                      | (band << ui.engine.IMAGE_DRAW_BAND_SHIFT)
 -                let inst = ui.engine.image_inst(at, clip, im.image, flags, alpha)
 -                fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(node), mut fb))
-+                let inst = ui.engine.image_inst_inked(at, clip, im.image, flags, alpha, im.how)
++                let how = if im.how.mirrors && shown.mirror() > 0.0 { ui.Inked { u0: im.how.u1, u1: im.how.u0, ..im.how } } else { im.how }
++                let inst = ui.engine.image_inst_inked(at, clip, im.image, flags, alpha, how)
 +                if im.how.slope == 0.0 { fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(node), mut fb)) } else {
 +                    let slot = intern_fb_clip(mut fb, clip, shown.clip_radii_at(node))
 +                    fb.images.push(inst.with_clip_ix(slot).slanted(at, im.how))
@@ -62,6 +105,143 @@
              }
          }
      }
+@@ -943,7 +947,8 @@
+         let grad_border = gradient_border(shown.style[i], state)
+         let rim_w: f32 = if grad_border is .Some(_) { 0.0 } else { border_w }
+         let rim_a: f32 = if grad_border is .Some(_) { 0.0 } else { g.rim_alpha }
+-        let q = ui.engine.gradient_quad(at, clip, flags, eff_radius, g.from, g.to, g.vertical, rim_w, rim_a, alpha)
++        let turned = !g.vertical && shown.is_turned(i)
++        let q = ui.engine.gradient_quad(at, clip, flags, eff_radius, if turned { g.to } else { g.from }, if turned { g.from } else { g.to }, g.vertical, rim_w, rim_a, alpha)
+         let q2 = if asym { q.with_radii(eff_radii[0u64], eff_radii[1u64], eff_radii[2u64], eff_radii[3u64]) } else { q }
+         let q3 = if frost > 0.0 { ui.engine.frosted(q2, frost) } else { q2 }
+         if has_visible_shadow(shown.style[i], alpha) {
+@@ -1222,6 +1227,7 @@
+ priv fn encode_rows(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens.Theme,
+     gctx: GhostTextCtx, first: u64, end: u64, mut slide: u64, mut field_slide: u64, mut bands: DrawBands, mut fb: FrameBuffers) {
+     let n = decl.len()
++    let mirrored = shown.mirror() > 0.0
+     for i in first..end {
+         if shown.rotation_end > 0u64 && (i == shown.rotation_from || i == shown.rotation_end) {
+             emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb)
+@@ -1364,6 +1370,8 @@
+             }
+             let sh = std.simd.f32x2.to_array(run.shift)
+             let shifted_tr = ui.Rect.new(run_tr.x + sh[0u64], run_tr.y + sh[1u64], run_tr.w, run_tr.h)
++            // khorne: a field stands in a mirrored window as it does in any other, with its caret and what is marked in it.
++            let unmirrored = mirrored && (has_field || is_ml_field || was_field)
+             if zoom != 1.0 || zoom_y != 1.0 {
+                 if live && zoom == zoom_y {
+                     if unscaled_origin(decl, shown, i) is .Some((ux, uy)) {
+@@ -1378,6 +1386,10 @@
+                     run.loose = 1.0
+                 }
+             }
++            if unmirrored {
++                run = run.across(tr.x + tr.right())
++                shifted_tr = rect_across(shifted_tr, tr.x + tr.right())
++            }
+             let run_band: u32 = if rgba[3u64] > 0u8 && shifted_tr.w > 0.0 && shifted_tr.h > 0.0 {
+                 band_place_rect(mut bands, overlay, RANK_GLYPH, shifted_tr, run_clip)
+             } else {
+@@ -1562,3 +1574,98 @@
+     if bands.tris_mixed { stable_partition_base_first(mut fb.tris) { t => ui.canvas.tri_is_overlay(t) } }
+     if bands.strokes_mixed { stable_partition_base_first(mut fb.strokes) { s => ui.canvas.stroke_is_overlay(s) } }
+ }
++
++// khorne: what is read from right to left. The window is laid out as always and mirrored when it is finished: what was on the left is
++// on the right, and every text stays as it is. The pointer is met the other way around (`HostEvent.across`), so nobody else has to know.
++
++@inline(always)
++@budget(max_heap_allocs: 0)
++priv fn across4(r: simd<f32, 4>, m: f32) -> simd<f32, 4> {
++    let a = std.simd.f32x4.to_array(r)
++    std.simd.f32x4.from_array([m - a[0u64] - a[2u64], a[1u64], a[2u64], a[3u64]])
++}
++
++/// A clip that is nothing but zeros clips nothing, also in a mirror.
++@inline(always)
++@budget(max_heap_allocs: 0)
++priv fn clip_across4(r: simd<f32, 4>, m: f32) -> simd<f32, 4> {
++    let a = std.simd.f32x4.to_array(r)
++    if a[2u64] == 0.0 && a[3u64] == 0.0 { r } else { across4(r, m) }
++}
++
++/// `r` within a group whose left and right edge are `m` together.
++@inline(always)
++@budget(max_heap_allocs: 0)
++fn rect_across(r: ui.Rect, m: f32) -> ui.Rect { ui.Rect { x: m - r.x - r.w, ..r } }
++
++@budget(max_heap_allocs: 0)
++fn TextRun.across(run: TextRun, m: f32) -> TextRun {
++    let by = std.simd.f32x2.to_array(run.shift)
++    let to = run.align & 3u8
++    TextRun {
++        rect: across4(run.rect, m)
++        shift: std.simd.f32x2.from_array([0.0 - by[0u64], by[1u64]])
++        align: (run.align & 252u8) | (if to == 1u8 { 1u8 } else if to == 2u8 { 0u8 } else { 2u8 })
++        clip: if (run.align & RUN_CLIP_INDEX) != 0u8 { run.clip } else { clip_across4(run.clip, m) }
++        ..run
++    }
++}
++
++/// The finished frame in a mirror; `m` is how wide the window is.
++@budget(max_heap_allocs: 0)
++pub fn FrameBuffers.across(mut fb: FrameBuffers, m: f32) {
++    fb.retire_live()
++    for i in 0..fb.quads.len() {
++        let q = fb.quads[i]
++        q.rect = across4(q.rect, m)
++        q.clip = clip_across4(q.clip, m)
++        let r = std.simd.f16x4.to_array(q.radii)
++        q.radii = std.simd.f16x4.from_array([r[1u64], r[0u64], r[3u64], r[2u64]])
++        if q.kind == QUAD_GRADIENT && !(std.simd.f16x4.to_array(q.shadow)[0u64].to_f32() > 0.5) {
++            let from = q.fill
++            q.fill = q.second_ink
++            q.second_ink = from
++        }
++        fb.quads[i] = q
++    }
++    for i in 0..fb.images.len() {
++        let im = fb.images[i]
++        im.rect = across4(im.rect, m)
++        if (im.flags & IMAGE_SLANTED) != 0u32 {
++            let c = std.simd.f32x4.to_array(im.clip)
++            im.clip = std.simd.f32x4.from_array([m - c[1u64], m - c[0u64], 0.0 - c[2u64], c[3u64]])
++        } else {
++            im.clip = clip_across4(im.clip, m)
++        }
++        fb.images[i] = im
++    }
++    for i in 0..fb.runs.len() { fb.runs[i] = fb.runs[i].across(m) }
++    for i in 0..fb.icons.len() {
++        let ic = fb.icons[i]
++        ic.rect = across4(ic.rect, m)
++        if (ic.kind & ICON_CLIP_INDEX) == 0u8 { ic.clip = clip_across4(ic.clip, m) }
++        fb.icons[i] = ic
++    }
++    for i in 0..fb.strokes.len() { fb.strokes[i] = ui.canvas.across(fb.strokes[i], m) }
++    for i in 0..fb.tris.len() { fb.tris[i] = ui.canvas.tri_across(fb.tris[i], m) }
++    for i in 0..fb.clips.len() {
++        let c = fb.clips[i]
++        c.rect = clip_across4(c.rect, m)
++        let r = std.simd.f32x4.to_array(c.radii)
++        c.radii = std.simd.f32x4.from_array([r[1u64], r[0u64], r[3u64], r[2u64]])
++        fb.clips[i] = c
++    }
++}
++
++/// How wide the window is if it is mirrored, and otherwise 0.
++@budget(max_heap_allocs: 0)
++fn Shown.mirror(shown: Shown) -> f32 {
++    if shown.style.len() > 0u64 && shown.style[0u64].leftward && shown.presented.len() > 0u64 {
++        shown.presented[0u64].x * 2.0 + shown.presented[0u64].w
++    } else { 0.0 }
++}
++
++/// What a group draws by hand is turned with it.
++@inline(always)
++@budget(max_heap_allocs: 0)
++fn Shown.is_turned(shown: Shown, i: u64) -> bool { i < shown.style.len() && shown.style[i].direction == .RightToLeft }
 --- a/ui/gpu/paint_rect.blood
 +++ b/ui/gpu/paint_rect.blood
 @@ -22,6 +22,8 @@
@@ -73,7 +253,21 @@
  }
  
  @budget(max_heap_allocs: 0)
-@@ -122,7 +124,7 @@
+@@ -88,6 +90,13 @@
+     let scale = s.scale_at(i)
+     let local = p.at.scaled_xy(scale, s.scale_y_at(i))
+     let rect = local.offset(box.x + p.pin_x.offset(box.w - local.w), box.y + p.pin_y.offset(box.h - local.h))
++    // khorne: see `FrameBuffers.across`.
++    if own_clip {
++        if s.mirror() > 0.0 {
++            let tr = button_text_rect_in(box, s.style[i].pad, s.cell_medium)
++            rect = rect_across(rect, tr.x + tr.right())
++        }
++    } else if s.is_turned(i) { rect = rect_across(rect, box.x + box.right()) }
+     let base_r = s.clip_radii_at(i)
+     let (clip, clip_r) = if own_clip {
+         ui.engine.clip_rounded_to(s.clip[i], base_r, box, resolve_corner_radii(s.style[i], box))
+@@ -122,7 +131,7 @@
      // A zero-size or transparent mark still edits the outer group.
      v.memo_edit(node.to_u64())
      let (border_w, border_color) = normalized_border(mark)
@@ -82,6 +276,94 @@
          let norm = ui.PaintRect { border_w, border_color, ..mark }
          v.decl.paints.push(ui.engine.PaintAt { node, mark: norm })
      }
+--- a/ui/gpu/paint_text.blood
++++ b/ui/gpu/paint_text.blood
+@@ -137,8 +137,12 @@
+             run_tr.w *= it.scale
+             run_tr.h *= it.scale
+         }
++        // khorne: see `FrameBuffers.across`.
++        let turned = shown.is_turned(i)
++        let shift_x = if turned { 0.0 - it.shift_x } else { it.shift_x }
++        if turned { run_tr = rect_across(run_tr, box.x + box.right()) }
+         if !ui.paint_bounds_ok(run_tr) { continue }
+-        let shifted_tr = ui.Rect.new(run_tr.x + it.shift_x * scale, run_tr.y + it.shift_y * scale_y, run_tr.w, run_tr.h)
++        let shifted_tr = ui.Rect.new(run_tr.x + shift_x * scale, run_tr.y + it.shift_y * scale_y, run_tr.w, run_tr.h)
+         if !ui.paint_bounds_ok(shifted_tr) { continue }
+         let pad = 16.0 * (it.size_pt / 13.0)
+         if !touches_clip(shifted_tr, run_clip, pad) { continue }
+@@ -146,25 +150,26 @@
+         fb.glyph_layers |= if overlay { 2u8 } else { 1u8 }
+         let pol_bit: u8 = if it.ink_lin < bg_lin { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK }
+         let trim_bit: u8 = if (it.flags & PT_FLAG_TRIM_CAP) != 0u8 { ui.engine.RUN_TRIM_CAP } else { 0u8 }
+-        let align: u8 = (it.align & 3u8) | trim_bit | pol_bit | overlay_bit
++        let to = it.align & 3u8
++        let align: u8 = (if !turned || to == 1u8 { to } else if to == 2u8 { 0u8 } else { 2u8 }) | trim_bit | pol_bit | overlay_bit
+         let run = ui.engine.text_run(
+             run_tr, run_clip, it.byte_off, it.byte_len, it.size_pt, it.face, align,
+             it.rgb[0u64], it.rgb[1u64], it.rgb[2u64], a_u8,
+         )
+-        let sx = it.shift_x * scale
++        let sx = shift_x * scale
+         let sy = it.shift_y * scale_y
+         if scale * it.scale != 1.0 || scale_y * it.scale != 1.0 {
+             if it.scale == 1.0 && rest_box is .Some((bx, by)) {
+                 let rest_w = box.w / scale
+                 let rest_h = box.h / scale
+-                let rest_x = bx + it.x + px.offset(rest_w - it.w)
++                let rest_x = if turned { bx + rest_w - it.x - px.offset(rest_w - it.w) - it.w } else { bx + it.x + px.offset(rest_w - it.w) }
+                 let rest_y = by + it.y + py.offset(rest_h - it.h)
+                 run.rect = std.simd.f32x4.from_array([rest_x, rest_y, run_tr.w, run_tr.h])
+                 run = run.shifted(run_tr.x - rest_x + sx, run_tr.y - rest_y + sy, 0.0)
+             } else {
+                 run = run.shifted(sx, sy, 1.0)
+             }
+-        } else if it.shift_x != 0.0 || it.shift_y != 0.0 {
++        } else if shift_x != 0.0 || it.shift_y != 0.0 {
+             run = run.shifted(sx, sy, 0.0)
+         }
+         if it.fade_y != 0.0 { run.fade_y = it.fade_y * scale_y }
+--- a/ui/host/text.blood
++++ b/ui/host/text.blood
+@@ -540,9 +540,15 @@
+ ) -> WrapCursor needs { HostTextProbe } {
+     let sp_ix = hi
+     let i = lo
++    // khorne: a space between letters of another font is one of that font, and may be wider than the usual one.
++    let (before, other) = (hi, hi)
+     while i < hi {
+         let next = ui.next_utf8_cluster(bytes, i, hi)
+-        if is_ascii_space_cluster(bytes, i, next) { sp_ix = i; break }
++        if is_ascii_space_cluster(bytes, i, next) {
++            if sp_ix == hi { sp_ix = i }
++            if before < i && bytes[before] >= 0xcdu8 && next < hi && bytes[next] >= 0xcdu8 { other = i; break }
++        }
++        before = i
+         i = next
+     }
+     let space_w = if sp_ix < hi {
+@@ -550,6 +556,10 @@
+     } else {
+         host_single_cluster_fallback(mc)
+     }
++    if other < hi {
++        let end = ui.next_utf8_cluster(bytes, other + 1u64, hi)
++        space_w = std.num.max<f32>(space_w, host_measure_cached(mc, bytes, before, end, mut cache) - host_measure_cached(mc, bytes, before, other, mut cache) - host_measure_cached(mc, bytes, other + 1u64, end, mut cache))
++    }
+     WrapCursor {
+         lo, hi, pos: lo, line_lo: lo, line_hi: lo, cur_w: 0.0, spaces: 0u64,
+         word_lo: lo, word_hi: lo, word_w: 0.0, space_w, lim,
+--- a/ui/linux/protocols_linux.c
++++ b/ui/linux/protocols_linux.c
+@@ -13,6 +13,8 @@
+ WL_PRIVATE __attribute__((weak)) const struct wl_interface zwp_tablet_tool_v2_interface = {
+     .name = "zwp_tablet_tool_v2", .version = 1,
+ };
++#undef WL_PRIVATE
++#include "third_party/xdg-activation-v1-protocol.c"
+ #if UI_LINUX_HAS_TEXT_INPUT && __has_include("third_party/text-input-unstable-v3-protocol.c")
+ #undef WL_PRIVATE
+ #include "third_party/text-input-unstable-v3-protocol.c"
 --- a/ui/linux/shaders.wgsl.inc
 +++ b/ui/linux/shaders.wgsl.inc
 @@ -784,6 +784,13 @@
@@ -158,7 +440,7 @@
      if (drive_ticks && now >= s->next_tick_ns) {
          push(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
          s->next_tick_ns = now + TICK_NS;
-@@ -2106,6 +2120,41 @@
+@@ -2106,6 +2120,55 @@
      return 1uLL;
  }
  
@@ -177,6 +459,20 @@
 +    return s && s->kind == UI_SURFACE_WAYLAND ? wayland_window_op(s, op) : 0u;
 +}
 +uint64_t blood_ui_open_maximized(uint64_t on) { wayland_open_maximized(on != 0u); return 1u; }
++// khorne: comes to the front, with a token of whoever was used last. Without one the compositor may only say that it wants to.
++uint64_t blood_ui_activate(uint64_t host, const uint8_t *token, uint64_t len) {
++    BORROW_SHELL(s, host);
++    char text[UI_TOKEN_CAP];
++    if (!s || s->dead || len >= sizeof text) return 0u;
++    memcpy(text, token, len);
++    text[len] = 0;
++    return s->kind == UI_SURFACE_WAYLAND ? wayland_activate(s, text) : x11_activate(s);
++}
++// khorne: a token for a window of somebody else, who gets it from khorne. Says how long it is.
++uint64_t blood_ui_token(uint64_t host, uint8_t *out, uint64_t cap) {
++    BORROW_SHELL(s, host);
++    return s && !s->dead && s->kind == UI_SURFACE_WAYLAND ? wayland_token(s, out, cap) : 0u;
++}
 +// khorne: where files are held over the window, as `x << 32 | y` with one more in each; 0 where none are. Those that
 +// were let go count until they are taken.
 +uint64_t blood_ui_held(uint64_t host) {
@@ -200,7 +496,7 @@
  uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
  uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
      return blood_linux_post_event(host, kind, mods, a, b);
-@@ -2241,11 +2290,13 @@
+@@ -2241,11 +2304,13 @@
      if (scale_milli > 1600uLL) scale_milli = 1600uLL;
      float next_ui = (float)scale_milli / 1000.0f;
      if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1u;
@@ -214,7 +510,7 @@
      return 1u;
  }
  
-@@ -2578,6 +2629,12 @@
+@@ -2578,6 +2643,14 @@
  uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
      (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
  }
@@ -222,6 +518,8 @@
 +uint64_t blood_ui_window_state(uint64_t host) { (void)host; return 0u; }
 +uint64_t blood_ui_window_op(uint64_t host, uint64_t op) { (void)host; (void)op; return 0u; }
 +uint64_t blood_ui_open_maximized(uint64_t on) { (void)on; return 0u; }
++uint64_t blood_ui_activate(uint64_t host, const uint8_t *token, uint64_t len) { (void)host; (void)token; (void)len; return 0u; }
++uint64_t blood_ui_token(uint64_t host, uint8_t *out, uint64_t cap) { (void)host; (void)out; (void)cap; return 0u; }
 +uint64_t blood_ui_held(uint64_t host) { (void)host; return 0u; }
 +uint64_t blood_ui_dropped(uint64_t host, uint8_t *out, uint64_t cap) { (void)host; (void)out; (void)cap; return 0u; }
  uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
@@ -229,7 +527,15 @@
      return blood_linux_post_event(host, kind, mods, a, b);
 --- a/ui/linux/shell_linux.h
 +++ b/ui/linux/shell_linux.h
-@@ -47,6 +47,21 @@
+@@ -11,6 +11,7 @@
+ #include "third_party/xdg-shell-client-protocol.h"
+ #include "third_party/xdg-decoration-unstable-v1-client-protocol.h"
+ #include "third_party/cursor-shape-v1-client-protocol.h"
++#include "third_party/xdg-activation-v1-client-protocol.h"
+ #if UI_LINUX_HAS_TEXT_INPUT
+ #include "third_party/text-input-unstable-v3-client-protocol.h"
+ #endif
+@@ -47,6 +48,26 @@
  #include <xkbcommon/xkbcommon-compose.h>
  #include <xkbcommon/xkbcommon-keysyms.h>
  
@@ -247,12 +553,20 @@
 +#define UI_WINDOW_UNHAND     4u
 +#define UI_WINDOW_TAKES      5u
 +#define UI_WINDOW_TAKES_NONE 6u
++// khorne: the menu the system has for a window; and a panel that takes all that is typed, or only once it was clicked.
++#define UI_WINDOW_MENU       7u
++#define UI_TOKEN_CAP         256u
++#define UI_WINDOW_KEYS_ALL   8u
++#define UI_WINDOW_KEYS_SOME  9u
 +
  #ifndef UI_LINUX_A11Y_ENABLED
  #define UI_LINUX_A11Y_ENABLED 0
  #endif
-@@ -147,6 +162,12 @@
+@@ -145,8 +166,15 @@
+     struct wl_keyboard   *wl_kbd;
+     struct wl_pointer    *wl_ptr;
      struct wp_cursor_shape_manager_v1 *cur_mgr;
++    struct xdg_activation_v1 *activation; // khorne: lets a window come to the front
      struct wp_cursor_shape_device_v1 *cur_dev;
      uint32_t              cur_kind;
 +    // khorne: what a window that draws its own frame has to know.
@@ -264,16 +578,25 @@
      uint32_t              ptr_serial;
      bool                  ptr_inside;
      bool                  ptr_down;
-@@ -176,7 +197,28 @@
+@@ -155,6 +183,7 @@
+     int32_t               out_y[MAX_OUTPUTS];
+     int32_t               out_w_px[MAX_OUTPUTS];
+     int32_t               out_h_px[MAX_OUTPUTS];
++    int32_t               bounds_h; // khorne: how high a window can be here, in points; 0 as long as the desktop has not said so
+     int32_t               out_scale[MAX_OUTPUTS];
+     int32_t               out_transform[MAX_OUTPUTS];
+     uint32_t              out_name[MAX_OUTPUTS];
+@@ -176,7 +205,28 @@
      int32_t                           ti_preedit_pend_end;
      char                              ti_commit_pend[UI_IME_BUF_CAP];
      uint32_t                          ti_commit_pend_len;
+-#endif
 +    // khorne: where what is typed goes, as it was said last; whether the compositor listens, and was asked to write.
 +    UiImeCursor                       ti_want;
 +    int32_t                           ti_at[4];
 +    bool                              ti_entered;
 +    bool                              ti_on;
- #endif
++#endif
 +    // khorne: files that are held over the window, and those that were let go there, as a list of addresses.
 +    bool                  takes_none;
 +    bool                  held;
@@ -293,7 +616,7 @@
      struct wl_callback   *frame_cb;
      bool                  frame_skipped;
      bool                  configured;
-@@ -185,6 +227,14 @@
+@@ -185,6 +235,14 @@
      bool                  acked_full; // the last acked configure was fullscreen
      double                ptr_x, ptr_y;
      bool                  axis_fine;
@@ -308,7 +631,7 @@
  
      // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
      struct xkb_context   *xkb_ctx;
-@@ -320,11 +370,19 @@
+@@ -320,11 +378,21 @@
  UI_LINUX_INTERNAL bool     open_wayland(LinuxShell *s);
  UI_LINUX_INTERNAL bool     wayland_wait(LinuxShell *s, uint64_t host, int timeout);
  UI_LINUX_INTERNAL void     wayland_dispatch_pending(LinuxShell *s);
@@ -325,12 +648,22 @@
 +UI_LINUX_INTERNAL uint64_t wayland_window_frame(LinuxShell *s, uint64_t pt);
 +UI_LINUX_INTERNAL uint64_t wayland_window_state(const LinuxShell *s);
 +UI_LINUX_INTERNAL uint64_t wayland_window_op(LinuxShell *s, uint64_t op);
++UI_LINUX_INTERNAL uint64_t wayland_activate(LinuxShell *s, const char *token);
++UI_LINUX_INTERNAL uint64_t wayland_token(LinuxShell *s, uint8_t *out, uint64_t cap);
  UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
  UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
  UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
+@@ -344,6 +412,7 @@
+ UI_LINUX_INTERNAL void     x11_set_visible(LinuxShell *s);
+ UI_LINUX_INTERNAL uint64_t x11_set_window_level(LinuxShell *s, uint64_t level);
+ UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s);
++UI_LINUX_INTERNAL uint64_t x11_activate(LinuxShell *s); // khorne
+ UI_LINUX_INTERNAL void     x11_set_title(LinuxShell *s);
+ UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind);
+ UI_LINUX_INTERNAL uint64_t fill_x11_display(LinuxShell *s, bool at_pointer, UiDisplayMetrics *out);
 --- a/ui/linux/text_linux.c
 +++ b/ui/linux/text_linux.c
-@@ -20,6 +20,8 @@
+@@ -20,10 +20,12 @@
  #include <ft2build.h>
  #include FT_FREETYPE_H
  #include FT_TRUETYPE_TABLES_H
@@ -339,17 +672,30 @@
  #include <hb.h>
  #include <hb-ft.h>
  
-@@ -44,6 +46,9 @@
+-#define FONT_CACHE   96u
++#define FONT_CACHE   224u
+ // The glyph map is open-addressed; GLYPH_BITS sizes it, a power of two.
+ #define GLYPH_BITS   14u
+ #define GLYPH_CAP    (1u << GLYPH_BITS)
+@@ -44,12 +46,17 @@
  #define GLYPH_SINGLE_BIN_PX 128u
  // The fallback face takes the slot after the last registrable one.
  #define FALLBACK_SLOT UI_FACE_SLOTS
 +// khorne: and after it come the faces for what neither it nor the face asked for has.
-+#define MORE_FACES 12u
++#define MORE_FACES 72u
 +#define MORE_SLOT(i) (FALLBACK_SLOT + 1u + (uint32_t)(i))
  
  // Where a face slot's glyphs come from: a font file and the face inside it.
  typedef struct {
-@@ -72,12 +77,13 @@
+     char path[PATH_CAP];
+     int  index;
+     bool set;
++    // khorne: how much larger it is drawn than the font it stands in for.
++    float scale;
+ } FaceFile;
+ 
+ // One face at one pixel size. key is (slot << 16) | (pixel size in quarter pixels).
+@@ -72,12 +79,13 @@
      bool     used;
  } GlyphEntry;
  
@@ -365,7 +711,7 @@
  } Shaped;
  
  // One cached shaped run: keyed by (font_key, fb_key, byte_len, bytes[0..byte_len]).
-@@ -107,6 +113,8 @@
+@@ -107,6 +115,8 @@
      float        scale;
      FaceFile     faces[UI_FACE_SLOTS];
      FaceFile     fallback;
@@ -374,7 +720,27 @@
      SizedFont    fonts[FONT_CACHE];
      uint64_t     clock;
      GlyphEntry   glyphs[GLYPH_CAP];
-@@ -257,7 +265,7 @@
+@@ -115,6 +125,8 @@
+     uint32_t     dirty_y0, dirty_y1;
+     // Set when a glyph did not fit: ui_text_begin_frame starts the atlas over.
+     bool         atlas_full;
++    // khorne: what `ui_linux_spoken` said when these were shaped.
++    uint32_t     spoken;
+     hb_buffer_t *buf;
+     Shaped      *shaped;
+     uint32_t     shaped_cap;
+@@ -242,6 +254,10 @@
+ }
+ 
+ bool ui_text_begin_frame(UiText *t) {
++    if (t && t->spoken != ui_linux_spoken()) {
++        t->spoken = ui_linux_spoken();
++        forget_shapes(t);
++    }
+     if (!t || !t->atlas_full) return false;
+     forget_glyphs(t);
+     return true;
+@@ -257,7 +273,7 @@
      if (memchr(name, '/', (size_t)spec_len)) {
          // A spec with a slash is a font file; it counts only when FreeType opens a face in it.
          FT_Face probe = NULL;
@@ -383,25 +749,33 @@
              FT_Done_Face(probe);
              snprintf(found.path, sizeof(found.path), "%s", name);
              found.set = true;
-@@ -276,22 +284,40 @@
+@@ -276,22 +292,48 @@
      return found.set;
  }
  
 +// khorne: which of t's further faces has cp; -1 when no font here does.
-+static int more_face(UiText *t, uint32_t cp) {
-+    FaceFile f = { .set = true };
-+    if (!ui_linux_face_for(cp, f.path, sizeof(f.path), &f.index)) return -1;
++static int more_face(UiText *t, uint32_t cp, uint32_t slot) {
++    UiLinuxStandIn f;
++    if (!ui_linux_stand_in(cp, slot, &f)) return -1;
 +    for (uint32_t i = 0; i < t->more_n; i++) {
-+        if (t->more[i].index == f.index && strcmp(t->more[i].path, f.path) == 0) return (int)i;
++        if (t->more[i].index == f.index && t->more[i].scale == f.scale && strcmp(t->more[i].path, f.path) == 0) return (int)i;
 +    }
 +    if (t->more_n >= MORE_FACES) return -1;
-+    t->more[t->more_n] = f;
++    FaceFile *x = &t->more[t->more_n];
++    snprintf(x->path, sizeof(x->path), "%s", f.path);
++    x->index = f.index;
++    x->scale = f.scale;
++    x->set = true;
 +    return (int)t->more_n++;
 +}
 +
  // Slot 'slot' at 'size_milli', made on first use and kept in a small LRU; a slot nobody filled
  // is the regular sans.
 +static SizedFont *get_font_q4(UiText *t, uint32_t slot, uint32_t px_q4);
++// khorne: the further face 'm' as large as it has to be beside 'f'.
++static SizedFont *more_font(UiText *t, uint32_t m, const SizedFont *f) {
++    return m < t->more_n ? get_font_q4(t, MORE_SLOT(m), (uint32_t)lroundf((float)(f->key & 0xFFFFu) * t->more[m].scale)) : NULL;
++}
  static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
      // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
      if (!t || size_milli == 0u) return NULL;
@@ -428,7 +802,7 @@
      uint32_t key = (slot << 16) | px_q4;
      uint32_t free_ix = FONT_CACHE, cold = FONT_CACHE;
      for (uint32_t i = 0; i < FONT_CACHE; i++) {
-@@ -311,7 +337,7 @@
+@@ -311,7 +353,7 @@
      SizedFont *f = &t->fonts[free_ix < FONT_CACHE ? free_ix : cold];
      if (f->used) drop_font(f);
      FT_Face face = NULL;
@@ -437,48 +811,263 @@
      if (FT_Set_Char_Size(face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
          FT_Done_Face(face);
          return NULL;
-@@ -493,12 +519,21 @@
-             .gid = info[i].codepoint, .cluster = info[i].cluster,
-             .adv = (float)pos[i].x_advance / 64.0f,
-             .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
--            .fb = false,
-+            .fb = 0u,
-         };
-+        uint32_t cp = g.gid == 0 ? ui_utf8_scalar_at(s, len, g.cluster) : 0u;
-         if (g.gid == 0 && fb) {
-             FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(s, len, g.cluster));
-             if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
--                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = true };
-+                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = 1u };
-+            }
+@@ -446,6 +488,73 @@
+     return need;
+ }
+ 
++// khorne: one glyph HarfBuzz has made with 'f', or the same letter from another font when 'f' has none for it.
++static Shaped glyph_from(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, const hb_glyph_info_t *info, const hb_glyph_position_t *pos, uint8_t from) {
++    Shaped g = {
++        .gid = info->codepoint, .cluster = info->cluster,
++        .adv = (float)pos->x_advance / 64.0f,
++        .dx = (float)pos->x_offset / 64.0f, .dy = (float)pos->y_offset / 64.0f,
++        .fb = from,
++    };
++    uint32_t cp = g.gid == 0 ? ui_utf8_scalar_at(s, len, g.cluster) : 0u;
++    if (g.gid == 0 && fb) {
++        FT_UInt fg = FT_Get_Char_Index(fb->ft, cp);
++        if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++            g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = 1u };
 +        }
-+        if (g.gid == 0 && cp > 0x7Fu) {
-+            int m = more_face(t, cp);
-+            SizedFont *mf = m >= 0 ? get_font_q4(t, MORE_SLOT(m), f->key & 0xFFFFu) : NULL;
-+            FT_UInt mg = mf ? FT_Get_Char_Index(mf->ft, cp) : 0u;
-+            if (mg && FT_Load_Glyph(mf->ft, mg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
-+                g = (Shaped){ .gid = mg, .cluster = g.cluster, .adv = (float)mf->ft->glyph->advance.x / 64.0f, .fb = (uint8_t)(2 + m) };
++    }
++    if (g.gid == 0 && cp > 0x7Fu) {
++        int m = more_face(t, cp, f->key >> 16);
++        SizedFont *mf = m >= 0 ? more_font(t, (uint32_t)m, f) : NULL;
++        FT_UInt mg = mf ? FT_Get_Char_Index(mf->ft, cp) : 0u;
++        if (mg && FT_Load_Glyph(mf->ft, mg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++            g = (Shaped){ .gid = mg, .cluster = g.cluster, .adv = (float)mf->ft->glyph->advance.x / 64.0f, .fb = (uint8_t)(2 + m) };
++        }
++    }
++    return g;
++}
++
++// khorne: which font has a letter: 0 'f', 1 'fb', and further ones from 2 on.
++typedef struct { UiText *t; SizedFont *f, *fb; } FaceAsk;
++static int face_of_letter(void *p, uint32_t cp) {
++    const FaceAsk *a = p;
++    if (FT_Get_Char_Index(a->f->ft, cp)) return 0;
++    int m = ui_linux_has_stand_in(cp) ? more_face(a->t, cp, a->f->key >> 16) : -1;
++    if (m < 0 && a->fb && FT_Get_Char_Index(a->fb->ft, cp)) return 1;
++    if (m < 0) m = more_face(a->t, cp, a->f->key >> 16);
++    return m >= 0 && m < 250 ? 2 + m : 0;
++}
++
++// khorne: a text in several fonts or directions. Letters that join are shaped together, and each knows what is beside it.
++static uint32_t shape_spans(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, const UiLinuxSpan *spans, uint32_t parts, float *width_px) {
++    uint32_t n = 0u;
++    float w = 0.0f;
++    for (uint32_t k = 0; k < parts; k++) {
++        const UiLinuxSpan *p = &spans[k];
++        SizedFont *use = p->face == 0 ? f : (p->face == 1 ? fb : more_font(t, (uint32_t)p->face - 2u, f));
++        uint8_t from = use ? (uint8_t)p->face : 0u;
++        if (!use) use = f;
++        hb_buffer_clear_contents(t->buf);
++        hb_buffer_add_utf8(t->buf, (const char *)s, (int)len, p->from, (int)(p->to - p->from));
++        hb_buffer_set_direction(t->buf, p->leftward ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
++        hb_buffer_guess_segment_properties(t->buf);
++        hb_shape(use->hb, t->buf, NULL, 0);
++        unsigned int count = 0;
++        const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
++        const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(t->buf, &count);
++        uint32_t room = ensure_shaped(t, n + (uint32_t)count);
++        for (unsigned int i = 0; i < count && n < room; i++) {
++            t->shaped[n] = (Shaped){
++                .gid = info[i].codepoint, .cluster = info[i].cluster, .adv = (float)pos[i].x_advance / 64.0f,
++                .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f, .fb = from,
++            };
++            w += t->shaped[n++].adv;
++        }
++    }
++    *width_px = w;
++    return n;
++}
++
+ // Shapes 'len' bytes; a glyph 'f' lacks comes from the fallback face. Answers the glyph count
+ // and, through width_px, their whole advance, and returns the glyphs in *out_glyphs.
+ static uint32_t shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, float *width_px, const Shaped **out_glyphs) {
+@@ -477,33 +586,31 @@
              }
          }
-         t->shaped[i] = g;
-@@ -572,7 +607,8 @@
+     }
++    UiLinuxSpan spans[UI_LINUX_TURNS];
++    FaceAsk ask = { .t = t, .f = f, .fb = fb };
++    uint32_t parts = ui_linux_spans(s, len, face_of_letter, &ask, spans, UI_LINUX_TURNS);
++    unsigned int count = 0;
++    uint32_t n = 0u;
++    float w = 0.0f;
++    if (parts) {
++        n = shape_spans(t, f, fb, s, len, spans, parts, &w);
++        count = n;
++        goto kept;
++    }
+     hb_buffer_clear_contents(t->buf);
+     // HarfBuzz's UTF-8 entry points take int lengths; a run longer than int can hold is cut there.
+     int hb_len = len > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)len;
+     hb_buffer_add_utf8(t->buf, (const char *)s, hb_len, 0, hb_len);
+     hb_buffer_guess_segment_properties(t->buf);
+     hb_shape(f->hb, t->buf, NULL, 0);
+-    unsigned int count = 0;
+     const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
+     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(t->buf, &count);
+-    uint32_t n = ensure_shaped(t, (uint32_t)count);
+-    float w = 0.0f;
++    n = ensure_shaped(t, (uint32_t)count);
+     for (uint32_t i = 0; i < n; i++) {
+-        Shaped g = {
+-            .gid = info[i].codepoint, .cluster = info[i].cluster,
+-            .adv = (float)pos[i].x_advance / 64.0f,
+-            .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
+-            .fb = false,
+-        };
+-        if (g.gid == 0 && fb) {
+-            FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(s, len, g.cluster));
+-            if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
+-                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = true };
+-            }
+-        }
+-        t->shaped[i] = g;
+-        w += g.adv;
++        t->shaped[i] = glyph_from(t, f, fb, s, len, &info[i], &pos[i], 0u);
++        w += t->shaped[i].adv;
+     }
++kept:
+     *width_px = w;
+     if (cacheable && victim && count <= SHAPE_CACHE_MAX_GLYPHS && n == count) {
+         size_t glyph_bytes = (size_t)n * sizeof(Shaped);
+@@ -572,7 +679,8 @@
      float pen = x_px;
      for (uint32_t i = i0; i < i1; i++) {
          const Shaped *g = &shaped[i];
 -        emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
-+        SizedFont *from = g->fb == 0u ? f : (g->fb == 1u ? fb : get_font_q4(t, MORE_SLOT(g->fb - 2u), f->key & 0xFFFFu));
++        SizedFont *from = g->fb == 0u ? f : (g->fb == 1u ? fb : more_font(t, g->fb - 2u, f));
 +        if (from) emit_glyph(t, em, from, g->gid, pen + g->dx, base_px, g->dy);
          pen += g->adv;
      }
  }
+@@ -591,7 +699,21 @@
+         ell = FT_Get_Char_Index(f->ft, 0x2026u);
+         if (ell && FT_Load_Glyph(f->ft, ell, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) ell_adv = (float)f->ft->glyph->advance.x / 64.0f;
+         float w = 0.0f;
++        UiLinuxTurn turns[UI_LINUX_TURNS];
++        bool leftward = false;
+         keep = 0;
++        if (ui_linux_turns(s, len, turns, UI_LINUX_TURNS, &leftward) && leftward) {
++            // khorne: it ends on the left, so that is where something is left out.
++            uint32_t first = n;
++            while (first > 0u && w + shaped[first - 1u].adv <= box_w - ell_adv) w += shaped[--first].adv;
++            float at = box_x + box_w - w;
++            float line = ((tr->align & UI_RUN_TRIM_CAP) != 0u && f->cap_px > 0.0f)
++                ? (tr->rect[1] * sc + (tr->rect[3] * sc + f->cap_px) * 0.5f)
++                : (tr->rect[1] * sc + (tr->rect[3] * sc + f->ascent_px - f->descent_px) * 0.5f);
++            emit_range(t, em, f, fb, shaped, first, n, at, line);
++            if (ell) emit_glyph(t, em, f, ell, at - ell_adv, line, 0.0f);
++            return;
++        }
+         while (keep < n && w + shaped[keep].adv <= box_w - ell_adv) w += shaped[keep++].adv;
+         tw = w + ell_adv;
+     }
+@@ -624,15 +746,47 @@
+         while (p1 < len && s[p1] != '\n') p1++;
+         float pw = 0.0f;
+         const Shaped *shaped = NULL;
++        UiLinuxTurn turns[UI_LINUX_TURNS];
++        bool leftward = false;
++        if (p1 > p0 && ui_linux_turns(s + p0, p1 - p0, turns, UI_LINUX_TURNS, &leftward)) {
++            // khorne: words are put into lines in the order in which they are read, and only then each line is turned as it is written.
++            uint32_t a = p0;
++            while (a < p1) {
++                if (base + f->descent_px > bottom + 0.5f || lines >= MAX_LINES) return;
++                uint32_t b = a, fits = a;
++                float tw = 0.0f;
++                while (b < p1) {
++                    uint32_t e = b;
++                    while (e < p1 && s[e] == ' ') e++;
++                    while (e < p1 && s[e] != ' ') e++;
++                    (void)shape(t, f, fb, s + a, e - a, &tw, &shaped);
++                    if (tw > box_w && fits > a) break;
++                    fits = b = e;
++                }
++                uint32_t n1 = shape(t, f, fb, s + a, fits - a, &tw, &shaped);
++                uint8_t to = tr->align & 0x03u;
++                float ox = box_x + (leftward && to == 0u ? 0.0f : (to == 1u ? fmaxf(box_w - tw, 0.0f) * 0.5f : (to == 2u ? fmaxf(box_w - tw, 0.0f) : 0.0f)));
++                emit_range(t, em, f, fb, shaped, 0, n1, ox, base);
++                lines++;
++                base += pitch;
++                a = fits;
++                if (a < p1 && s[a] == ' ') a++;
++            }
++            if (p1 >= len) break;
++            p0 = p1 + 1;
++            continue;
++        }
+         uint32_t n = p1 > p0 ? shape(t, f, fb, s + p0, p1 - p0, &pw, &shaped) : 0u;
+         uint32_t start = 0;
+         do {
+             if (base + f->descent_px > bottom + 0.5f || lines >= MAX_LINES) return;
+             float w = 0.0f;
+-            uint32_t i = start, brk = UINT32_MAX;
++            uint32_t i = start, brk = UINT32_MAX, soft = UINT32_MAX;
+             while (i < n) {
+                 float a = shaped[i].adv;
+                 bool space = s[p0 + shaped[i].cluster] == ' ';
++                // khorne: between the characters of Chinese and Japanese.
++                if (i > start && ui_linux_may_break(s + p0, p1 - p0, shaped[i].cluster)) soft = i;
+                 if (w + a > box_w && i > start) {
+                     // HostText.wrap consumes the first space if none in this run fit.
+                     if (space && brk != i - 1u) brk = i;
+@@ -644,7 +798,14 @@
+             }
+             uint32_t end = i, next = i;
+             if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1; }
+-            emit_range(t, em, f, fb, shaped, start, end, box_x, base);
++            else if (i < n && soft != UINT32_MAX && soft > start) { end = next = soft; }
++            float ox = box_x;
++            if ((tr->align & 0x03u) == 2u) {
++                float tw = 0.0f;
++                for (uint32_t k = start; k < end; k++) tw += shaped[k].adv;
++                ox += fmaxf(box_w - tw, 0.0f);
++            }
++            emit_range(t, em, f, fb, shaped, start, end, ox, base);
+             lines++;
+             base += pitch;
+             start = next;
+@@ -700,6 +861,10 @@
+         bool has_ref = false;
+         // Glyphs are clipped to the run's rect, where it is drawn, cut by its clip when it has one.
+         float cx = tr->rect[0] + shift_x, cy = tr->rect[1] + shift_y, cw = tr->rect[2], ch = tr->rect[3];
++        // khorne: a line is as high as the letters of its own font, and those of others, or accents on capitals, reach further. Only what is
++        // around it cuts them off.
++        float far = (float)tr->size_milli / 16.0f * ui_run_scale(tr);
++        cx -= far * 0.2f; cw += far * 0.4f; cy -= far * 0.6f; ch += far * 1.2f;
+         if (clip_indexed) {
+             uint32_t ref_ix = 0u;
+             memcpy(&ref_ix, &tr->clip, sizeof(ref_ix));
 --- a/ui/linux/ui_linux.h
 +++ b/ui/linux/ui_linux.h
-@@ -116,6 +116,8 @@
+@@ -116,6 +116,26 @@
  #define UI_FACE_TABULAR_MONO 6u
  #define UI_FACE_USER         16u
  #define UI_FACE_SLOTS   256u
 +// khorne: the font file for a character that neither a face nor the fallback has (khorne_fonts.c).
-+bool ui_linux_face_for(uint32_t cp, char *path, size_t cap, int *index);
++typedef struct { char path[1024]; int index; float scale; } UiLinuxStandIn;
++// khorne: the font for a character that the one in 'slot' lacks, as heavy as that, and how much larger or smaller it has to be drawn.
++bool ui_linux_stand_in(uint32_t cp, uint32_t slot, UiLinuxStandIn *out);
++// khorne: whether that is asked first, before the toolkit's own second font.
++bool ui_linux_has_stand_in(uint32_t cp);
++// khorne: goes up when these fonts may be others.
++uint32_t ui_linux_spoken(void);
++// khorne: a part of a text in one direction and one font; 'face' is what 'face_of' has said of its letters, and 0 the font that was asked for.
++typedef struct { uint32_t from, to; int face; bool leftward; } UiLinuxSpan;
++typedef int (*UiLinuxFaceOf)(void *ctx, uint32_t cp);
++// khorne: the parts of a text as they stand from left to right. 0 when it is one, from left to right and in the font that was asked for.
++uint32_t ui_linux_spans(const uint8_t *s, uint32_t len, UiLinuxFaceOf face_of, void *ctx, UiLinuxSpan *out, uint32_t cap);
++// khorne: a part of a text that is written in one direction, from byte 'from' to 'to'; 'first' is its first letter that is no mark or space.
++typedef struct { uint32_t from, to, first; bool leftward; } UiLinuxTurn;
++// khorne: its parts as they stand from left to right. 0 when all of it is written from left to right, which most is.
++uint32_t ui_linux_turns(const uint8_t *s, uint32_t len, UiLinuxTurn *out, uint32_t cap, bool *leftward);
++// khorne: whether a line may end before byte 'i' although there is no space, as in Chinese and Japanese.
++bool ui_linux_may_break(const uint8_t *s, uint32_t len, uint32_t i);
++#define UI_LINUX_TURNS 96u
  // TextRun.align: bits 0..1 horizontal align (0..2), bit 2 trim cap, bit 3 banded (clip lane 1
  // holds draw band), bits 4..5 backdrop polarity, bit 6 clip-indexed, bit 7 overlay.
  #ifndef UI_RUN_ON_LIGHT
@@ -800,7 +1389,7 @@
  static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) { (void)d; (void)p; (void)axis; (void)v; }
  static const struct wl_pointer_listener ptr_l = {
      .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
-@@ -723,9 +920,14 @@
+@@ -723,31 +920,83 @@
      s->pending_w = w;
      s->pending_h = h;
      s->pending_full = false;
@@ -815,7 +1404,15 @@
      }
  }
  static void top_close(void *d, struct xdg_toplevel *t) {
-@@ -739,15 +941,61 @@
+     (void)t;
+     ui_linux_push((LinuxShell *)d, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
+ }
+-static const struct xdg_toplevel_listener top_l = { .configure = top_configure, .close = top_close };
++static void top_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) { (void)t; (void)w; ((LinuxShell *)d)->bounds_h = h; }
++static const struct xdg_toplevel_listener top_l = { .configure = top_configure, .close = top_close, .configure_bounds = top_bounds };
+ 
+ static uint32_t wayland_points(const LinuxShell *s, uint32_t size) {
+     long pt = lroundf((float)size / ui_scale_of(s));
      return pt < 1L ? 1u : (pt > 16384L ? 16384u : (uint32_t)pt);
  }
  
@@ -826,13 +1423,13 @@
 +// Tells the compositor which part of the surface is the window, and where the pointer reaches it: the
 +// window and a border to resize it by, not the shadow. Both take effect with the next frame.
 +static void wayland_apply_frame(LinuxShell *s) {
-+    if (!s->xdg_surf || !s->wl_comp || s->frame_pt <= 0) return;
++    if (!s->wl_comp || s->frame_pt <= 0) return;
 +    float us = ui_scale_of(s);
 +    int32_t m = (int32_t)lroundf((float)wayland_frame(s) * us);
 +    int32_t w = (int32_t)lroundf((float)s->w_pt * us), h = (int32_t)lroundf((float)s->h_pt * us);
 +    int32_t grip = m < 10 ? m : 10;
 +    if (w <= 2 * m || h <= 2 * m) return;
-+    xdg_surface_set_window_geometry(s->xdg_surf, m, m, w - 2 * m, h - 2 * m);
++    if (s->xdg_surf) xdg_surface_set_window_geometry(s->xdg_surf, m, m, w - 2 * m, h - 2 * m);
 +    struct wl_region *r = wl_compositor_create_region(s->wl_comp);
 +    if (!r) return;
 +    wl_region_add(r, m - grip, m - grip, w - 2 * (m - grip), h - 2 * (m - grip));
@@ -866,19 +1463,19 @@
 -        set_size(s, wayland_points(s, s->pending_w), wayland_points(s, s->pending_h));
 +        uint32_t m = 2u * (uint32_t)wayland_frame(s);
 +        set_size(s, wayland_points(s, s->pending_w) + m, wayland_points(s, s->pending_h) + m);
-     }
++    }
 +    if (shrinks && s->back_w > 0u) {
 +        // The compositor never saw it at another size, so what it proposes means nothing.
 +        uint32_t m = 2u * (uint32_t)wayland_frame(s);
 +        set_size(s, s->back_w + m, s->back_h + m);
 +        s->back_w = s->back_h = 0u;
-+    }
+     }
 +    wayland_apply_frame(s);
 +    if (other) ui_linux_request_repaint(s);
  }
  static const struct xdg_surface_listener surf_l = { .configure = surf_configure };
  
-@@ -764,18 +1012,63 @@
+@@ -764,18 +1013,63 @@
      *len_out = (uint32_t)n;
  }
  
@@ -943,7 +1540,7 @@
      s->ime_preedit_len = 0u;
      s->ime_preedit[0] = '\0';
      if (had) (void)ui_linux_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = mono_ns() });
-@@ -807,14 +1100,15 @@
+@@ -807,14 +1101,15 @@
          if (s->ti_commit_pend_len > 0u) {
              ui_linux_ime_queue_commit_locked(s, (const uint8_t *)s->ti_commit_pend, s->ti_commit_pend_len, s->ime_preedit_len > 0u, ts);
          }
@@ -964,7 +1561,21 @@
      if (s->ti_pending_preedit) {
          uint32_t plen = s->ti_preedit_pend_len;
          if (plen > 0u) memcpy(s->ime_preedit, s->ti_preedit_pend, plen);
-@@ -914,7 +1208,8 @@
+@@ -901,10 +1196,12 @@
+         s->wl_comp = wl_registry_bind(reg, name, &wl_compositor_interface, bind_ver);
+         if (s->wl_comp) s->wl_comp_ver = bind_ver;
+     } else if (strcmp(iface, xdg_wm_base_interface.name) == 0 && !s->xdg_base) {
+-        s->xdg_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, ver < 2u ? ver : 2u);
++        s->xdg_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, ver < 4u ? ver : 4u);
+         if (s->xdg_base) xdg_wm_base_add_listener(s->xdg_base, &wm_l, s);
+     } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0 && !s->deco_mgr) {
+         s->deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
++    } else if (strcmp(iface, xdg_activation_v1_interface.name) == 0 && !s->activation) {
++        s->activation = wl_registry_bind(reg, name, &xdg_activation_v1_interface, 1);
+     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
+         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
+ #if UI_LINUX_HAS_TEXT_INPUT
+@@ -914,7 +1211,8 @@
      } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
          WlClipState *cs = wl_clip_find(s);
          if (cs && !cs->mgr) {
@@ -974,7 +1585,7 @@
              cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
              if (cs->mgr) {
                  cs->mgr_ver = bind_ver;
-@@ -1004,6 +1299,12 @@
+@@ -1004,6 +1302,12 @@
      xdg_toplevel_set_app_id(s->xdg_top, app_id);
      toplevel_min_size(s);
      if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
@@ -987,7 +1598,7 @@
      if (s->deco_mgr) {
          s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(s->deco_mgr, s->xdg_top);
          if (s->deco) {
-@@ -1019,6 +1320,10 @@
+@@ -1019,6 +1323,10 @@
  
  UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
      wl_clip_release(s);
@@ -998,13 +1609,22 @@
  #if UI_LINUX_HAS_TEXT_INPUT
      if (s->ti) { zwp_text_input_v3_destroy(s->ti); s->ti = NULL; }
      if (s->ti_mgr) { zwp_text_input_manager_v3_destroy(s->ti_mgr); s->ti_mgr = NULL; }
-@@ -1285,6 +1590,55 @@
+@@ -1037,6 +1345,7 @@
+     release_wl_keyboard(s);
+     release_wl_pointer(s);
+     if (s->cur_mgr) { wp_cursor_shape_manager_v1_destroy(s->cur_mgr); s->cur_mgr = NULL; }
++    if (s->activation) { xdg_activation_v1_destroy(s->activation); s->activation = NULL; }
+     s->cur_kind = UI_CURSOR_DEFAULT;
+     s->ptr_serial = 0u;
+     if (s->wl_seat) {
+@@ -1285,6 +1594,134 @@
      if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
  }
  
 +// khorne: from here on the window draws its own frame, with 'pt' points around it for the shadow.
++static bool wayland_is_panel(const LinuxShell *s) { const WaylandRegistry *reg = wayland_registry(s); return reg && reg->surface; }
 +UI_LINUX_INTERNAL uint64_t wayland_window_frame(LinuxShell *s, uint64_t pt) {
-+    if (s->dead || !s->xdg_top || pt > 64u) return 0;
++    if (s->dead || !(s->xdg_top || wayland_is_panel(s)) || pt > 64u) return 0;
 +    int32_t was = wayland_frame(s);
 +    s->frame_pt = (int32_t)pt;
 +    // The room is added to the window, not taken from it.
@@ -1016,13 +1636,38 @@
 +    ui_linux_request_repaint(s);
 +    return 1;
 +}
++// The upper half says how high a low window can become where it was put, in points: below the middle of the screen, or, a panel, below
++// the upper part of it; 0 when that is not known.
 +UI_LINUX_INTERNAL uint64_t wayland_window_state(const LinuxShell *s) {
-+    return !s->dead && s->xdg_top && s->frame_pt > 0 ? (uint64_t)(s->top_state | UI_STATE_OWN_FRAME) : 0u;
++    if (s->dead || s->frame_pt <= 0) return 0u;
++    // Nobody says of a panel whether it is the one that is used.
++    if (!s->xdg_top) {
++        UiDisplayMetrics m;
++        memset(&m, 0, sizeof m);
++        uint64_t room = fill_wayland_display((LinuxShell *)s, &m) && m.frame[3] > 100.0f ? (uint64_t)(m.frame[3] * 0.82f) : 0u;
++        return room << 32 | UI_STATE_OWN_FRAME | (s->focused ? UI_STATE_ACTIVE : 0u);
++    }
++    uint64_t room = s->bounds_h > 100 ? (uint64_t)(s->bounds_h / 2 + 60) : 0u;
++    return room << 32 | (uint64_t)(s->top_state | UI_STATE_OWN_FRAME);
 +}
 +// What a title bar does. The compositor takes the pointer for a move or a resize, and no release ever
 +// comes, so the button counts as let go outside the window.
 +UI_LINUX_INTERNAL uint64_t wayland_window_op(LinuxShell *s, uint64_t op) {
-+    if (s->dead || !s->xdg_top) return 0;
++    if (s->dead) return 0;
++    if (op == UI_WINDOW_KEYS_ALL || op == UI_WINDOW_KEYS_SOME) {
++        WaylandRegistry *reg = wayland_registry(s);
++        if (!reg || !reg->surface) return 0;
++        reg->request.keyboard = op == UI_WINDOW_KEYS_ALL ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
++                                                         : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
++        // It hangs from the upper part of the screen, so that it grows downwards.
++        reg->request.anchors = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
++        UiDisplayMetrics m;
++        memset(&m, 0, sizeof m);
++        reg->request.top = fill_wayland_display(s, &m) ? (int32_t)(m.frame[3] * 0.18f) : 140;
++        layer_apply(s, reg);
++        ui_linux_request_repaint(s);
++        return 1;
++    }
 +    if (op == UI_WINDOW_TAKES || op == UI_WINDOW_TAKES_NONE) {
 +        s->takes_none = op == UI_WINDOW_TAKES_NONE;
 +        return 1;
@@ -1031,6 +1676,15 @@
 +#if UI_LINUX_HAS_TEXT_INPUT
 +        ti_unhand(s);
 +#endif
++        return 1;
++    }
++    if (!s->xdg_top) return 0;
++    if (op == UI_WINDOW_MENU) {
++        // It is opened where the pointer is, counted from the edge of the window and not of its shadow.
++        float us = ui_scale_of(s), m = (float)wayland_frame(s);
++        if (!s->wl_seat) return 0;
++        xdg_toplevel_show_window_menu(s->xdg_top, s->wl_seat, s->press_serial, (int32_t)lroundf(((float)s->ptr_x - m) * us), (int32_t)lroundf(((float)s->ptr_y - m) * us));
++        if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
 +        return 1;
 +    }
 +    bool grabs = op == UI_WINDOW_MOVE || op >= UI_WINDOW_RESIZE;
@@ -1051,10 +1705,54 @@
 +    return 1;
 +}
 +
++static void token_done(void *d, struct xdg_activation_token_v1 *t, const char *token) { (void)t; snprintf(d, UI_TOKEN_CAP, "%s", token); }
++static const struct xdg_activation_token_v1_listener token_l = { .done = token_done };
++// khorne: asks the compositor for a token. The answer comes over a line of its own, so that nothing else happens meanwhile.
++UI_LINUX_INTERNAL uint64_t wayland_token(LinuxShell *s, uint8_t *out, uint64_t cap) {
++    if (!s->activation || !s->wl_surf) return 0;
++    char got[UI_TOKEN_CAP] = { 0 };
++    struct wl_event_queue *line = wl_display_create_queue(s->wl_dpy);
++    if (!line) return 0;
++    struct xdg_activation_v1 *a = wl_proxy_create_wrapper(s->activation);
++    if (a) {
++        wl_proxy_set_queue((struct wl_proxy *)a, line);
++        struct xdg_activation_token_v1 *t = xdg_activation_v1_get_activation_token(a);
++        wl_proxy_wrapper_destroy(a);
++        if (t) {
++            const WlClipState *cs = wl_clip_find(s);
++            xdg_activation_token_v1_add_listener(t, &token_l, got);
++            if (cs && cs->has_serial && s->wl_seat) xdg_activation_token_v1_set_serial(t, cs->last_serial, s->wl_seat);
++            xdg_activation_token_v1_set_surface(t, s->wl_surf);
++            xdg_activation_token_v1_commit(t);
++            if (wl_display_roundtrip_queue(s->wl_dpy, line) < 0) got[0] = 0;
++            xdg_activation_token_v1_destroy(t);
++        }
++    }
++    wl_event_queue_destroy(line);
++    uint64_t len = (uint64_t)strlen(got);
++    if (len == 0 || len > cap) return 0;
++    memcpy(out, got, len);
++    return len;
++}
++
++// khorne: comes to the front. Without a token of somebody it can only say that it would like to, with one of its own; GNOME then
++// tells whoever is there that it is ready.
++UI_LINUX_INTERNAL uint64_t wayland_activate(LinuxShell *s, const char *token) {
++    if (!s->activation || !s->wl_surf) return 0;
++    char own[UI_TOKEN_CAP] = { 0 };
++    if (!token[0]) {
++        if (!wayland_token(s, (uint8_t *)own, sizeof own - 1u)) return 0;
++        token = own;
++    }
++    xdg_activation_v1_activate(s->activation, token, s->wl_surf);
++    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
++    return 1;
++}
++
  UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s) {
      if (s->dead || !s->xdg_base) return 0;
      // A shown window leaves the state it is in, so a refused request can be made again. A hidden one
-@@ -1342,24 +1696,8 @@
+@@ -1342,24 +1779,8 @@
  #if UI_LINUX_HAS_TEXT_INPUT
  UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor next) {
      if (!s->ti) return 0u;
@@ -1083,7 +1781,7 @@
  #endif
 --- a/ui/linux/wgpu_linux.c
 +++ b/ui/linux/wgpu_linux.c
-@@ -2192,6 +2192,8 @@
+@@ -2192,11 +2192,13 @@
  #include <fontconfig/fontconfig.h>
  #include <ft2build.h>
  #include FT_FREETYPE_H
@@ -1092,6 +1790,12 @@
  #include <hb.h>
  #include <hb-ft.h>
  
+ #define MEASURE_PATH_CAP  1024u
+-#define MEASURE_FONT_CAP  64u
++#define MEASURE_FONT_CAP  224u
+ #define MEASURE_REG_CAP   256u
+ 
+ typedef struct {
 @@ -2289,7 +2291,7 @@
      memset(out, 0, sizeof(*out));
      if (memchr(name, '/', len) != NULL) {
@@ -1110,16 +1814,99 @@
      if (FT_Set_Char_Size(ft_face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
          bool selected = false;
          if (ft_face->num_fixed_sizes > 0 && ft_face->available_sizes) {
-@@ -2566,6 +2568,18 @@
+@@ -2394,6 +2396,42 @@
+     return slot;
+ }
+ 
++// khorne: the fonts that stand in for others, as when a text is drawn.
++#define MEASURE_MORE 72
++typedef struct { MeasureSizedFont *f, *fb; uint32_t px_q4, slot; } MeasureAsk;
++static struct { MeasureFaceFile file; float scale; } g_measure_more[MEASURE_MORE];
++static int g_measure_more_n;
++static uint32_t g_measure_spoken;
++
++static int ui_measure_stand_in(uint32_t cp, uint32_t slot) {
++    UiLinuxStandIn x;
++    if (!ui_linux_stand_in(cp, slot, &x)) return -1;
++    for (int i = 0; i < g_measure_more_n; i++) {
++        if (g_measure_more[i].file.face_ix == x.index && g_measure_more[i].scale == x.scale && strcmp(g_measure_more[i].file.path, x.path) == 0) return i;
++    }
++    if (g_measure_more_n == MEASURE_MORE || strlen(x.path) >= MEASURE_PATH_CAP) return -1;
++    MeasureFaceFile *f = &g_measure_more[g_measure_more_n].file;
++    snprintf(f->path, sizeof(f->path), "%s", x.path);
++    f->path_hash = ui_measure_fnv1a((const uint8_t *)x.path, strlen(x.path));
++    f->face_ix = x.index;
++    f->set = true;
++    g_measure_more[g_measure_more_n].scale = x.scale;
++    return g_measure_more_n++;
++}
++
++static MeasureSizedFont *ui_measure_more(int i, uint32_t px_q4) {
++    return i < g_measure_more_n ? ui_measure_get_sized_locked(&g_measure_more[i].file, (uint32_t)lroundf((float)px_q4 * g_measure_more[i].scale)) : NULL;
++}
++
++static int ui_measure_face_of(void *p, uint32_t cp) {
++    const MeasureAsk *a = p;
++    if (FT_Get_Char_Index(a->f->ft, cp)) return 0;
++    int m = ui_linux_has_stand_in(cp) ? ui_measure_stand_in(cp, a->slot) : -1;
++    if (m < 0 && a->fb && FT_Get_Char_Index(a->fb->ft, cp)) return 1;
++    if (m < 0) m = ui_measure_stand_in(cp, a->slot);
++    return m >= 0 ? 2 + m : 0;
++}
++
+ static const MeasureRegFace *ui_measure_find_reg_locked(const UiText *t, uint8_t face) {
+     for (uint32_t i = 0u; i < MEASURE_REG_CAP; i++) {
+         if (g_measure.reg_faces[i].used &&
+@@ -2497,6 +2535,10 @@
+     pthread_mutex_lock(&g_measure_mu);
+     const MeasureRegFace *reg = (!custom_family && face >= UI_FACE_USER)
+         ? ui_measure_find_reg_locked(t, face) : NULL;
++    if (g_measure_spoken != ui_linux_spoken()) {
++        g_measure_spoken = ui_linux_spoken();
++        memset(g_measure.widths, 0, sizeof(g_measure.widths));
++    }
+     if (cacheable) {
+         // System faces and unregistered user faces resolve to shared sys_faces entries (id 0);
+         // registered user faces carry a monotonic id on MeasureRegFace that changes on rebind.
+@@ -2550,15 +2592,26 @@
+     }
+     if (fb == f) fb = NULL;
+ 
++    // khorne: each part in one direction and one font is shaped by itself, as when it is drawn.
++    UiLinuxSpan spans[UI_LINUX_TURNS];
++    MeasureAsk ask = { .f = f, .fb = fb && fb->used ? fb : NULL, .px_q4 = px_q4, .slot = face };
++    uint32_t parts = ui_linux_spans(text, (uint32_t)text_len, ui_measure_face_of, &ask, spans, UI_LINUX_TURNS);
++    if (!parts) spans[0] = (UiLinuxSpan){ .from = 0u, .to = (uint32_t)text_len };
++    double w_px = 0.0;
++    for (uint32_t part = 0; part < (parts ? parts : 1u); part++) {
++    MeasureSizedFont *use = spans[part].face == 0 ? f : (spans[part].face == 1 ? fb : ui_measure_more(spans[part].face - 2, px_q4));
++    if (!use) use = f;
+     hb_buffer_clear_contents(g_measure.buf);
+-    hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, 0, (int)text_len);
++    hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, spans[part].from, (int)(spans[part].to - spans[part].from));
++    if (parts) hb_buffer_set_direction(g_measure.buf, spans[part].leftward ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+     hb_buffer_guess_segment_properties(g_measure.buf);
+-    hb_shape(f->hb, g_measure.buf, NULL, 0);
++    hb_shape(use->hb, g_measure.buf, NULL, 0);
+     unsigned int count = 0;
+     const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
+     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
+-    double w_px = 0.0;
+     for (unsigned int i = 0; i < count; i++) {
++        // What there is no font for is as wide as the box that is drawn for it.
++        if (parts) { w_px += (double)pos[i].x_advance / 64.0; continue; }
+         if (info[i].codepoint == 0u && fb && fb->used) {
+             FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster));
+             if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
+@@ -2566,8 +2619,20 @@
                  continue;
              }
          }
 +        // khorne: as when it is drawn.
 +        uint32_t cp = info[i].codepoint == 0u ? ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster) : 0u;
-+        MeasureFaceFile more = { .set = true };
-+        if (cp > 0x7Fu && ui_linux_face_for(cp, more.path, sizeof(more.path), &more.face_ix)) {
-+            more.path_hash = ui_measure_fnv1a((const uint8_t *)more.path, strlen(more.path));
-+            MeasureSizedFont *mf = ui_measure_get_sized_locked(&more, px_q4);
++        int more = cp > 0x7Fu ? ui_measure_stand_in(cp, face) : -1;
++        if (more >= 0) {
++            MeasureSizedFont *mf = ui_measure_more(more, px_q4);
 +            FT_UInt mg = mf ? FT_Get_Char_Index(mf->ft, cp) : 0u;
 +            if (mg != 0u && FT_Load_Glyph(mf->ft, mg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
 +                w_px += (double)mf->ft->glyph->advance.x / 64.0;
@@ -1128,10 +1915,54 @@
 +        }
          w_px += (double)pos[i].x_advance / 64.0;
      }
++    }
      float out_pt = w_px > 0.0 ? (float)(w_px / (double)sc) : 0.0f;
+     if (cacheable) {
+         ui_measure_width_store(
+--- a/ui/linux/x11_linux.c
++++ b/ui/linux/x11_linux.c
+@@ -1708,6 +1708,24 @@
+     return 1;
+ }
+ 
++// khorne: asks the window manager to bring it to the front.
++UI_LINUX_INTERNAL uint64_t x11_activate(LinuxShell *s) {
++    if (!s->xcb) return 0;
++    xcb_client_message_event_t cm;
++    memset(&cm, 0, sizeof(cm));
++    cm.response_type = XCB_CLIENT_MESSAGE;
++    cm.format = 32;
++    cm.window = s->xwin;
++    cm.type = intern(s->xcb, "_NET_ACTIVE_WINDOW");
++    // 2 is what a pager says of itself: somebody wants it, wherever they are.
++    cm.data.data32[0] = 2;
++    xcb_send_event(s->xcb, 0, s->xroot,
++                   XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
++                   (const char *)&cm);
++    xcb_flush(s->xcb);
++    return 1;
++}
++
+ // Core X11 "cursor" font glyph indices (<X11/cursorfont.h> XC_*; mask is glyph + 1),
+ // kept inline so builds only require libxcb without Xlib headers.
+ static uint16_t x11_cursor_glyph(uint32_t kind) {
+--- a/ui/routing/projection.blood
++++ b/ui/routing/projection.blood
+@@ -621,6 +621,11 @@
+             let scale_y = shown.scale_y_at(node)
+             if scale != 1.0 || scale_y != 1.0 { moved = ui.canvas.scaled(moved, scale, scale_y) }
+             let local = decl.canvas_clip[i].scaled_xy(scale, scale_y)
++            // khorne: see `FrameBuffers.across`.
++            if shown.is_turned(node) {
++                moved = ui.canvas.across(moved, at.w)
++                if !is_no_clip(local) { local = rect_across(local, at.w) }
++            }
+             let no_local = is_no_clip(local)
+             let (eff, eff_r) = if no_local {
+                 (clip, clip_r)
 --- a/ui/slab/field.blood
 +++ b/ui/slab/field.blood
-@@ -219,6 +219,13 @@
+@@ -219,7 +219,16 @@
      shown.field_text.clear()
      shown.field_preedit_node = ui.NO_NODE
      shown.ime_cursor = ui.ImeCursor.inactive()
@@ -1140,14 +1971,86 @@
 +        let i = p.node.to_u64()
 +        if !p.mark.caret || i >= decl.id.len() || i >= shown.presented.len() || decl.id[i] != eph.focus { continue }
 +        let (group, at) = (shown.presented[i], p.mark.at)
++        if shown.is_turned(i) { at = rect_across(at, group.w) }
 +        shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(group.x + at.x, group.y + at.y, at.w, at.h), 0u32, 0u32)
 +    }
      if fields.len == 0 { return }
++    let mirrored = shown.mirror() > 0.0
      let selection_color = ui.Color.srgb(88u8, 132u8, 255u8, 0.32)
      for f in fields {
+         let i = f.node.to_u64()
+@@ -335,7 +344,7 @@
+             }
+             let u16_lo = ui.edit_utf16(bytes, text_at.to_u64(), lo.to_u64(), lo.to_u64())
+             let u16_hi = if lo == hi { u16_lo } else { ui.edit_utf16(bytes, text_at.to_u64(), hi.to_u64(), hi.to_u64()) }
+-            shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(at.x + cx, at.y + oy, 1.5, h), u16_lo, u16_hi)
++            shown.ime_cursor = ui.ImeCursor.at(rect_across_if(mirrored, ui.Rect.new(at.x + cx, at.y + oy, 1.5, h), tr), u16_lo, u16_hi)
+             continue
+         }
+         let line_w = field_line_width(decl, laid, f, stops)
+@@ -343,6 +352,9 @@
+         let scroll = if focused && line_w > room && room > 0.0 {
+             let want = caret_x_raw - room + margin
+             if want <= 0.0 { 0.0 } else if want > line_w - room { line_w - room } else { want }
++        } else if line_w > room && room > 0.0 && field_begins_leftward(bytes, text_at, value_len) {
++            // khorne: what is read from right to left begins at its right end.
++            line_w - room
+         } else { 0.0 }
+         let min_w = if value_len > 0u32 && (line_w > tr.w || scroll > 0.0) {
+             std.num.max<f32>(line_w + 4.0, tr.w + scroll + 4.0)
+@@ -373,8 +385,28 @@
+         })
+         let u16_lo = ui.edit_utf16(bytes, text_at.to_u64(), sel_lo.to_u64(), sel_lo.to_u64())
+         let u16_hi = if sel_lo == sel_hi { u16_lo } else { ui.edit_utf16(bytes, text_at.to_u64(), sel_hi.to_u64(), sel_hi.to_u64()) }
+-        shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(at.x + cx, at.y + oy, 1.5, h), u16_lo, u16_hi)
++        shown.ime_cursor = ui.ImeCursor.at(rect_across_if(mirrored, ui.Rect.new(at.x + cx, at.y + oy, 1.5, h), tr), u16_lo, u16_hi)
++    }
++}
++
++/// khorne: where something of a field is, whose text is in `tr`, before a window is mirrored in which it stands as it does in any other.
++@budget(max_heap_allocs: 0)
++priv fn rect_across_if(mirrored: bool, r: ui.Rect, tr: ui.Rect) -> ui.Rect { if mirrored { rect_across(r, tr.x + tr.right()) } else { r } }
++
++/// khorne: whether the first letter in `bytes[at..at+len]` that says so is written from right to left.
++@budget(max_heap_allocs: 0)
++fn field_begins_leftward(bytes: [u8], at: u32, len: u32) -> bool {
++    let i = at.to_u64()
++    let end = i + field_span_avail(bytes, at, len).to_u64()
++    while i < end {
++        let (cp, step) = ui.utf8_scalar(bytes, i, end)
++        if step == 0u64 { return false }
++        let c = ui.bidi_class(cp)
++        if c == ui.tokens.BIDI_R || c == ui.tokens.BIDI_AL { return true }
++        if c == ui.tokens.BIDI_L { return false }
++        i += step
+     }
++    false
+ }
+ 
+ @budget(max_heap_allocs: 0)
+@@ -1008,7 +1040,8 @@
+         return sync_field_eph(mut w, id, fallback) || canceled
+     }
+     let tr = df.text_rect
+-    let base_x = (x - tr.x) - df.slide_dx
++    let met = if w.slab.shown.mirror() > 0.0 { tr.x + tr.right() - x } else { x }
++    let base_x = (met - tr.x) - df.slide_dx
+     let rstops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
+     if field_stops_valid(rstops, route.first_stop, route.stop_count) {
+         let line_w = if df.value_len == 0u32 { 0.0 } else { field_stops_width(rstops, route.first_stop, route.stop_count) }
 --- a/ui/slab/slab.blood
 +++ b/ui/slab/slab.blood
-@@ -1002,7 +1002,7 @@
+@@ -356,6 +356,9 @@
+ @derive(Eq, Hash, Copy)
+ pub struct Style {
+     direction: ui.Direction = .Inherit
++    /// khorne: on the root, the finished window is mirrored, for what is read from right to left. Texts stay as they are and go to the
++    /// other side. A part with `direction: .RightToLeft` is turned once more, so in such a window it stands as it does in any other.
++    leftward: bool = false
+     pad: ui.Insets = ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, specified: false }
+     radius: f32 = 0.0
+     /// Optional per-corner radii `[tl, tr, br, bl]` in points. When present, overrides `radius`.
+@@ -1002,7 +1005,7 @@
  
  /// Node `node` shows uploaded image `image`, stretched over its rect.
  @derive(Eq, Copy)
@@ -1156,9 +2059,90 @@
  
  /// Node `node` carries shared tag `tag`: the node that takes the tag next grows out of its rect.
  @derive(Eq, Copy)
+--- a/ui/text/soft_breaks.blood
++++ b/ui/text/soft_breaks.blood
+@@ -16,6 +16,8 @@
+     let left = bytes[pos - 1]
+     let right = bytes[pos]
+     if right <= 32u8 || left <= 32u8 { return false }
++    // khorne: between the characters of Chinese and Japanese, which have no spaces.
++    if left >= 0x80u8 || right >= 0xe2u8 { return ui.breaks_between(bytes, lo, pos, hi) }
+     if left >= 'a' && left <= 'z' && right >= 'a' && right <= 'z' { return false }
+     if pos >= b.end {
+         b.link = false
+@@ -46,3 +48,33 @@
+     }
+     right != '/' && right != '.' && right != ',' && right != '?' && right != '!' && right != ')' && right != ']'
+ }
++
++/// khorne: one character, and how many bytes it has.
++@budget(max_heap_allocs: 0)
++priv fn wide_char(bytes: [u8], i: u64, hi: u64) -> u32 {
++    let b = bytes[i].to_u32()
++    if b < 0xe0u32 || i + 2 >= hi { return b }
++    if b >= 0xf0u32 { return if i + 3 < hi { (b & 7u32) << 18 | (bytes[i + 1].to_u32() & 63u32) << 12 | (bytes[i + 2].to_u32() & 63u32) << 6 | (bytes[i + 3].to_u32() & 63u32) } else { b } }
++    (b & 15u32) << 12 | (bytes[i + 1].to_u32() & 63u32) << 6 | (bytes[i + 2].to_u32() & 63u32)
++}
++
++@budget(max_heap_allocs: 0)
++priv fn is_wide_char(c: u32) -> bool {
++    c >= 0x2e80u32 && c <= 0x9fffu32 || c >= 0xf900u32 && c <= 0xfaffu32 || c >= 0xff00u32 && c <= 0xffefu32 || c >= 0x20000u32 && c <= 0x3ffffu32
++}
++
++/// khorne: whether a line may end between the two characters that meet at `pos`. The same as core/breaks.blood.
++@budget(max_heap_allocs: 0)
++fn breaks_between(bytes: [u8], lo: u64, pos: u64, hi: u64) -> bool {
++    let from = pos - 1
++    while from > lo && (bytes[from] & 0xc0u8) == 0x80u8 { from -= 1 }
++    let a = wide_char(bytes, from, hi)
++    let b = wide_char(bytes, pos, hi)
++    if !is_wide_char(a) && !is_wide_char(b) { return false }
++    // Marks that end something do not begin a line, and those that begin something do not end one.
++    if b == 0x3001u32 || b == 0x3002u32 || b == 0xff0cu32 || b == 0xff0eu32 || b == 0x30fbu32 || b == 0xff1au32 || b == 0xff1bu32 || b == 0xff1fu32 || b == 0xff01u32 ||
++        b == 0xff09u32 || b == 0x300du32 || b == 0x300fu32 || b == 0x3011u32 || b == 0x3009u32 || b == 0x300bu32 || b == 0x3005u32 || b == 0x30fcu32 || b == 0x201du32 || b == 0x2019u32 || b == 0x2026u32 ||
++        b == 0x3063u32 || b == 0x3083u32 || b == 0x3085u32 || b == 0x3087u32 || b == 0x30c3u32 || b == 0x30e3u32 || b == 0x30e5u32 || b == 0x30e7u32 ||
++        b == 0x30a1u32 || b == 0x30a3u32 || b == 0x30a5u32 || b == 0x30a7u32 || b == 0x30a9u32 || b == ',' || b == '.' || b == ':' || b == ';' || b == '?' || b == '!' || b == ')' || b == ']' || b == '%' { return false }
++    !(a == 0xff08u32 || a == 0x300cu32 || a == 0x300eu32 || a == 0x3010u32 || a == 0x3008u32 || a == 0x300au32 || a == 0x201cu32 || a == 0x2018u32 || a == '(' || a == '[')
++}
 --- a/ui/view.blood
 +++ b/ui/view.blood
-@@ -2903,6 +2903,12 @@
+@@ -561,6 +561,11 @@
+     v.decl.styles[v.decl.style[parent].to_u64()].direction == .RightToLeft
+ }
+ 
++/// khorne: whether the finished window is mirrored (`Style.leftward`).
++pub fn View.is_mirrored<Msg>(v: ui.View<Msg>) -> bool {
++    v.decl.style.len() > 0 && v.decl.styles[v.decl.style[0].to_u64()].leftward
++}
++
+ // Resolve when attaching a style: the same StyleId can appear under either direction.
+ priv fn directed_slot<Msg>(mut v: ui.View<Msg>, slot: u32, leaf: bool, font: ui.Font) -> u32 {
+     let dir = v.decl.styles[slot.to_u64()].direction
+@@ -570,7 +575,8 @@
+     if leaf {
+         // Containers mirror their children's boxes in grow_w. Leaves inset the ink here.
+         st.pad = ui.Insets { left: st.pad.right, right: st.pad.left, ..st.pad }
+-        if st.text_align == .None && font.align == .Left { st.text_align = .Some(.Right) }
++        // khorne: a part that is turned is so in everything.
++        st.text_align = match st.text_align ?? font.align { .Left => .Some(.Right), .Center => .Some(.Center), .Right => .Some(.Left) }
+     }
+     v.decl.intern_style(ui.engine.NO_SLOT, st)
+ }
+@@ -2557,6 +2563,13 @@
+ 
+ priv fn simple_field_declare_spec<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec) -> Option<str> {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
++    // khorne: what is written from right to left begins at the right.
++    let shown = if value.len() > 0 { value } else { label }
++    let st = v.decl.styles[slot.to_u64()]
++    if st.text_align is .None && font.align is .Left && ui.engine.field_begins_leftward(std.bytes.of_str(shown).view_of(), 0u32, shown.len().to_u32()) {
++        st.text_align = .Some(.Right)
++        slot = v.decl.intern_style(ui.engine.NO_SLOT, st)
++    }
+     simple_field_declare(mut v, key, label, spec.w, spec.h, font, slot, value)
+ }
+ 
+@@ -2903,6 +2916,12 @@
      v.decl.images.push(ui.engine.ImageAt { node, image })
  }
  
@@ -1171,3 +2155,80 @@
  /// A native subview placeholder slot (`WKWebView`, `NSView`, etc.) sized like a leaf. Phase 3
  /// resolves its rect, corner radii, clip, visibility, and overlay layer into `Shown.surfaces`
  /// and emits accessibility role `Role.Embed`.
+--- a/ui/window/core.blood
++++ b/ui/window/core.blood
+@@ -187,6 +187,8 @@
+     priv has_auto_loose: bool = false
+     /// True while `sync_moving_run_loose` has stamped `1.0` into `fb.runs` awaiting `restore_auto_loose`.
+     priv loose_applied: bool = false
++    /// khorne: how wide the window is, as long as it is mirrored (`Style.leftward`), and otherwise 0.
++    mirror: f32 = 0.0
+ }
+ 
+ /// Constructs a headless `ShellCore` (`handle == 0`). Live non-zero handles are only minted
+@@ -270,12 +272,17 @@
+ /// Grow for a new high-water mark before entering the zero-allocation encoder.
+ pub fn ShellCore.encode(mut c: ui.engine.ShellCore, decl: ui.engine.Decl, shown: ui.engine.Shown, kind: ui.engine.FrameKind) {
+     c.cancel_ime = c.cancel_ime || shown.cancel_ime
+-    if c.ime_cursor != shown.ime_cursor {
+-        c.ime_cursor = shown.ime_cursor
+-        c.ime_dirty = true
+-    }
++    let was = c.ime_cursor
++    c.ime_cursor = shown.ime_cursor
+     c.fb.ensure_for(decl, shown)
+     ui.engine.encode_gpu(decl, shown, c.theme, mut c.fb)
++    // khorne: see `FrameBuffers.across`.
++    c.mirror = shown.mirror()
++    if c.mirror > 0.0 {
++        c.fb.across(c.mirror)
++        if c.ime_cursor.active != 0u32 { c.ime_cursor.x = c.mirror - c.ime_cursor.x - c.ime_cursor.w }
++    }
++    if c.ime_cursor != was { c.ime_dirty = true }
+     ui.engine.grow_vec(mut c.last_runs, c.fb.runs.cap())
+     c.runs_fresh = true
+     c.loose_applied = false
+@@ -473,6 +480,15 @@
+     ui.engine.PresentArgs { flags: ui.engine.shell_flag(active) | kind_bits, sidebar_w_milli }
+ }
+ 
++/// khorne: `ev` as it is met in a window that is mirrored and as wide as `m`; 0 is one that is not.
++@budget(max_heap_allocs: 0)
++fn HostEvent.across(ev: ui.engine.HostEvent, m: f32) -> ui.engine.HostEvent {
++    if !(m > 0.0) { return ev }
++    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
++        ui.engine.HostEvent { a: (m * 16.0).to_i32() - ev.a, ..ev }
++    } else if ev.kind == ui.engine.EV_SCROLL { ui.engine.HostEvent { a: 0 - ev.a, ..ev } } else { ev }
++}
++
+ /// This event as the input a frame takes, if it maps directly. Desktop, iOS, and Web hosts share
+ /// one `EV_SCROLL` wire (content-motion sign: `+a` content right, `+b` content down); this decoder
+ /// negates `EV_SCROLL` into `ui.Input.Wheel`'s viewport-offset sign (`+dx` right, `+dy` down).
+@@ -854,7 +870,7 @@
+ }
+ 
+ fn RouteDriver.begin_step<Msg: std.Clone>(mut sh: ui.Window, ev: HostEvent, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost } {
+-    provide { LiveMeasureTextHost } { RouteDriver.begin_step_measured(mut sh, ev, mut w) }
++    provide { LiveMeasureTextHost } { RouteDriver.begin_step_measured(mut sh, ev.across(sh.core.mirror), mut w) }
+ }
+ 
+ fn RouteDriver.after_step_draw_measured<Msg: std.Clone>(move d: RouteDriver, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
+--- a/ui/window/surface.blood
++++ b/ui/window/surface.blood
+@@ -165,7 +165,7 @@
+         } else {
+             ui.engine.clip_rounded_to(
+                 node_clip, node_r,
+-                ta.clip.scaled_xy(shown.scale_at(node), shown.scale_y_at(node)).offset(at.x, at.y),
++                (if shown.is_turned(node) { rect_across(ta.clip.scaled_xy(shown.scale_at(node), shown.scale_y_at(node)), at.w) } else { ta.clip.scaled_xy(shown.scale_at(node), shown.scale_y_at(node)) }).offset(at.x, at.y),
+                 [0.0, 0.0, 0.0, 0.0],
+             )
+         }
+@@ -178,6 +178,7 @@
+         cache.clip_ix = ui.engine.NO_CLIP
+     }
+     let tri = ui.canvas.tri_scaled(ta.tri, shown.scale_at(node), shown.scale_y_at(node))
++    if shown.is_turned(node) { tri = ui.canvas.tri_across(tri, at.w) }
+     if !ui.canvas.tri_in_clip(tri, at.x, at.y, cache.eff) { return }
+     let clip_ix: u32 = if cache.has_slot {
+         cache.clip_ix

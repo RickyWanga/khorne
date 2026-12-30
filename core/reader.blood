@@ -14,7 +14,7 @@ const MOST_SIDE: u32 = 2400
 const MOST_FILES: u64 = 40_000
 
 /// What `errands` ask for, until they are closed.
-pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, place: Place) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, place: Place) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
     // The file that is looked at, and when it was last changed.
     let watched: Option<(str, i64)> = .None
     // The files below the folder that was searched last.
@@ -81,21 +81,34 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
                 .Ok(s) => .Failed { why: "${leaf_name(path)} is too big to go with a message (${weight(s.len)})" }
                 .Err(_) => .Failed { why: "${leaf_name(path)} is not there" }
             }
-            .Choose { folder } => {
-                let said = ran("zenity", ["--file-selection", "--multiple", "--separator=\n", "--title=Files for the message", "--filename=$folder/"], 3600) ?? continue
-                .Chosen { paths: [p.clone() for p in said.split("\n") if p.trim().len() > 0] }
+            .Choose { folder, title, many, what } => {
+                let args: Vec<str> = ["--file-selection", "--separator=\n", "--title=$title", "--filename=$folder/"]
+                if many { args.push("--multiple") }
+                let said = ran("zenity", args, 3600) ?? continue
+                .Chosen { paths: [p.clone() for p in said.split("\n") if p.trim().len() > 0], what: what.clone() }
             }
             .ChooseFolder { folder } => {
                 let said = ran("zenity", ["--file-selection", "--directory", "--title=A folder to work in", "--filename=$folder/"], 3600) ?? continue
                 if said.trim().len() == 0 { continue }
                 .ChosenFolder { path: said.trim() }
             }
-            .ChoosePath { path } => {
-                let said = ran("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title=Where the chat is to be", "--filename=$path"], 3600) ?? continue
+            .ChoosePath { path, title, ending, what } => {
+                let said = ran("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title=$title", "--filename=$path"], 3600) ?? continue
                 if said.trim().len() == 0 { continue }
-                .ChosenPath { path: said.trim() }
+                .ChosenPath { path: named_right(said.trim(), ending), what: what.clone() }
+            }
+            .ReadWhole { path } => whole_file(path)
+            .Keep { path, text, since, anyway } => {
+                let (at, why) = keep_text(path, text, since, anyway)
+                // What was just written is known already.
+                if why.len() == 0 && watched is .Some(w) && w.0 == path { watched = .Some((path.clone(), at)) }
+                .Kept { path: path.clone(), since: at, why }
             }
             .Write { path, text } => if (try std.sys.write_text(path, text)).is_ok() { .Wrote_ { path: path.clone() } } else { .Failed { why: "${leaf_name(path)} could not be written there" } }
+            .Press { path, text, page, folder, style, titled, tongue, leftward } => {
+                let why = pressed(path, text, page, folder, style, titled, tongue, leftward, place)
+                if why.len() == 0 { .Wrote_ { path: path.clone() } } else { .Failed { why } }
+            }
             .ThrowAway { paths } => {
                 let gone: Vec<str> = Vec.new()
                 for p in paths { if ran("gio", ["trash", "--", p.clone()], 10).is_some() { gone.push(p.clone()) } }
@@ -118,10 +131,30 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
                 if (try std.sys.Fs.write(path, png.clone())).is_err() { continue }
                 .Enclosed(Enclosed { path, data: std.enc.base64_str(png.view_of(), .Standard) })
             }
-            .Tell { title, text, urgent } => {
-                let _ = ran("notify-send", ["--app-name=khorne", "--icon=khorne", if urgent { "--urgency=critical" } else { "--urgency=normal" }, "--", title.clone(), text.clone()], 10)
-                continue
+            .Another { file, args, token } => {
+                if another(file, args, token) { continue }
+                .Failed { why: "khorne could not be opened once more" }
             }
+            .Small { file, token, called } => {
+                if ask_small(place, file, token, called) { continue }
+                .Failed { why: "khorne could not be opened once more" }
+            }
+            .Show { file, what, token } => {
+                if summon(place, BUS_NAME, if what.len() > 0 { .Show { what: what.clone() } } else { .Come }, token) || another(file, if what.len() > 0 { ["--open", what.clone()] } else { Vec.new() }, token) { continue }
+                .Failed { why: "khorne could not be opened once more" }
+            }
+            .Repo { folder } => .Repo { folder: folder.clone(), repo: look_at_repo(folder) }
+            .Merge { root } => .Merge { root: root.clone(), merge: look_for_merge(root) }
+            .InRepo { root, deed } => {
+                let (why, said) = do_in_repo(root, deed)
+                .InRepo { root: root.clone(), deed: deed.clone(), why, said }
+            }
+            .Differences { root, files, fresh, closed } => .Differences { root: root.clone(), text: differences(root, files, fresh, closed) }
+            .Fonts { letters } => .Fonts {
+                all: fonts_in(ran("fc-list", [":", "family", "spacing"], 10) ?? ""), letters: letters.clone()
+                slanted: if letters.len() > 0 { (ran("fc-match", ["-f", "%{file}", "$letters:italic"], 10) ?? "").trim() } else { "" }
+            }
+            .Begins { file, on } => .Begins { on: begins(file, on, place) }
             // Without what curl may be told in ~/.curlrc. If it does not work, it is tried again the next time khorne is opened.
             .Ping { url, body } => {
                 if ran("curl", ["-q", "-fsS", "-m", "4", "-o", "/dev/null", "-A", "khorne", "-H", "content-type: application/json", "--data-raw", body.clone(), "--", url.clone()], 5).is_none() { continue }
@@ -145,12 +178,12 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
             .Reveal { path } => {
                 // Whatever shows folders here knows how to point at one of its files. If nothing does, the folder is opened.
                 if ran("dbus-send", ["--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:${address_of(path)}", "string:"], 10).is_some() { continue }
-                if ran("setsid", ["-f", "xdg-open", above(path)], 10).is_some() { continue }
+                if let_loose(["xdg-open", above(path)]) { continue }
                 .Failed { why: "Could not show the folder of ${leaf_name(path)}" }
             }
             .Launch { path } => {
                 // It is let go of, as some of these programs run for as long as their window is open.
-                if ran("setsid", ["-f", "xdg-open", path.clone()], 10).is_some() { continue }
+                if let_loose(["xdg-open", path.clone()]) { continue }
                 .Failed { why: "Could not open ${leaf_name(path)} with another program" }
             }
         }
@@ -159,6 +192,21 @@ pub fn reader(errands: std.sync.Channel<Errand>, out: std.sync.Sink<Fetched>, pl
         if out.send(answer) is .Err(_) { break }
     }
     if made { let _ = try std.sys.Fs.remove_tree(place.scratch) }
+}
+
+/// The families `fc-list` tells of, each once and by the first of its names: `Fira Code,Fira Code Light:spacing=100`.
+pub fn fonts_in(said: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = Vec.new()
+    for l in said.split("\n") {
+        let parts = l.split(":")
+        let name = parts[0].split(",")[0].trim()
+        // Those that are only for pictures and for old programs nobody would want to read.
+        if name.len() == 0 || name.starts_with(".") || name.ends_with(".pcf") { continue }
+        let even = l.contains("spacing=100") || l.contains("spacing=90") || name.contains("Mono") || name.contains("Code")
+        if out.find_index(|o| o.0 == name) is .Some(i) { out[i].1 = out[i].1 || even } else { out.push((name, even)) }
+    }
+    out.sort_by { (a: (str, bool), b: (str, bool)) -> Ordering => a.0.lower().cmp(b.0.lower()) }
+    out
 }
 
 /// What the desktop says of its colors: 1 is dark, 2 is light, and 0 says that it does not matter. Nobody has asked for light then.
@@ -275,6 +323,52 @@ fn read_doc(path: str) -> Doc needs { std.sys.Fs } {
         }
     }
     d
+}
+
+/// The most that is changed by hand.
+const MOST_CHANGED: u64 = 4_000_000
+
+/// Where a file really is that `path` may only be a link to. It is written there, or a file of its own would take the place of the link.
+fn led_to(path: str) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    for _ in 0u64..40 {
+        let next = (try std.sys.Fs.read_link(at)).ok() ?? return at
+        at = if next.starts_with("/") { next } else { "${above(at)}/$next" }
+    }
+    at
+}
+
+/// All of a file, as long as it is text and nothing but text: what could not be read must not be lost when it is written.
+fn whole_file(path: str) -> Fetched needs { std.sys.Fs } {
+    let since = changed_at(led_to(path))
+    match try start_of(path, MOST_CHANGED + 1) {
+        .Ok(bytes) => {
+            if bytes.len() > MOST_CHANGED { return not_whole(path, "It is too long to be changed here") }
+            let text = std.text.from_utf8_lossy(bytes.view_of())
+            if text.contains("\0") || text.len() != bytes.len() || text.contains("\u{FFFD}") && std.bytes.of_str(text) != bytes { return not_whole(path, "It is not only text, so it cannot be changed here") }
+            .Whole { path: path.clone(), text, since, why: "" }
+        }
+        .Err(e) => {
+            let why = e.kind.message()
+            .Whole { path: path.clone(), text: "", since: 0, why }
+        }
+    }
+}
+
+priv fn not_whole(path: str, why: str) -> Fetched { .Whole { path: path.clone(), text: "", since: 0, why: why.clone() } }
+
+/// Writes it back into the same file, which stays whose it is and what may be done with it. Says when that was, or why it did not work.
+fn keep_text(path_: str, text: str, since: i64, anyway: bool) -> (i64, str) needs { std.sys.Fs } {
+    let path = led_to(path_)
+    let at = changed_at(path)
+    if !anyway && at != since && !(whole_file(path) is .Whole { text: now, why: "", .. } && now == text) { return (since, "changed") }
+    match try std.sys.write_text(path, text) {
+        .Ok(_) => (changed_at(path), "")
+        .Err(e) => {
+            let why = e.kind.message()
+            (since, why)
+        }
+    }
 }
 
 priv fn start_of(path: str, most: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -471,10 +565,132 @@ fn pages_in(about: str) -> u64 {
     1
 }
 
+/// Browsers that can work without a window.
+const BROWSERS: [str; 7] = ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave", "brave-browser", "microsoft-edge-stable"]
+
+/// The place somebody has chosen for a file. What it is can only be told by its ending, so it gets the right one; and as nobody was asked about that
+/// name, a file that has it already is left alone.
+fn named_right(chosen: str, ending: str) -> str needs { std.sys.Fs } {
+    let low = leaf_name(chosen).lower()
+    // Words are words, whatever they are called.
+    if low.ends_with(".$ending") || ending == "tar.gz" && low.ends_with(".tgz") || ending is "md" | "json" && low.contains(".") { return chosen.clone() }
+    let to = "$chosen.$ending"
+    let n: u64 = 2
+    while (try std.sys.Fs.stat_os(std.path.OsPath.from_str(to))).is_ok() {
+        to = "$chosen-$n.$ending"
+        n += 1
+    }
+    to
+}
+
+/// What pandoc is told about the pictures in a text. It would put any file into the document that is named as one, whatever it is, and fetch those
+/// that are elsewhere: so the first become the words that stand for them, and the others a link.
+const ONLY_PICTURES: str = "local fine = { png = 1, jpg = 1, jpeg = 1, gif = 1, svg = 1, webp = 1, bmp = 1, tif = 1, tiff = 1 }
+function Image(i)
+  local words = #i.caption > 0 and i.caption or { pandoc.Str(i.src) }
+  if i.src:match('^%a[%w+.-]+:') and not i.src:match('^file:') then return pandoc.Link(words, i.src) end
+  local ending = i.src:lower():match('%.(%w+)$')
+  if not ending or not fine[ending] then return words end
+end
+"
+
+/// Makes a file of a text for others, and says why that did not work.
+fn pressed(path: str, text: str, page: str, folder: str, style: Vec<u8>, titled: bool, tongue: str, leftward: bool, place: Place) -> str needs { std.sys.Fs, std.sys.Process } {
+    let _ = try std.sys.Fs.create_dir_mode(place.scratch, 448)
+    if path.lower().ends_with(".html") { return if (try std.sys.write_text(path, with_pictures(page))).is_ok() { "" } else { "${leaf_name(path)} could not be written there" } }
+    let box = "${place.scratch}/press"
+    let _ = try std.sys.Fs.create_dir_mode(box, 448)
+    let (sheet, words) = ("$box/page.html", "$box/text.md")
+    if (try std.sys.write_text(sheet, page)).is_err() || (try std.sys.write_text(words, if leftward { told_for_word(with_tags_kept(text)) } else { with_tags_kept(text) })).is_err() { return "There is no room for it on this computer" }
+    let pdf = path.lower().ends_with(".pdf")
+    let made = "$box/page.${if pdf { "pdf" } else { "docx" }}"
+    let _ = try std.sys.Fs.remove(made)
+    if pdf {
+        for browser in BROWSERS {
+            let c = std.sys.command(browser)
+            c.args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--no-pdf-header-footer", "--virtual-time-budget=4000", "--user-data-dir=${place.scratch}/browser", "--print-to-pdf=$made", "file://$sheet"]
+            c.stdout = .Null
+            c.stderr = .Null
+            c.timeout_ns = 60 * SECOND
+            let _ = try std.sys.Process.run_status(c)
+            if is_made(made) { break }
+        }
+    } else {
+        let filter = "$box/pictures.lua"
+        if (try std.sys.write_text(filter, ONLY_PICTURES)).is_err() { return "There is no room for it on this computer" }
+        let args: Vec<str> = ["--from=gfm+tex_math_dollars+fenced_divs", "--to=docx", "--lua-filter=$filter", "--resource-path=$folder:/", "--output=$made", "--metadata=lang:$tongue", words]
+        if leftward { args.push("--metadata=dir:rtl") }
+        if titled { args.push("--shift-heading-level-by=-1") }
+        if style.len() > 0 && (try std.sys.Fs.write("$box/style.docx", style.clone())).is_ok() { args.push("--reference-doc=$box/style.docx") }
+        let _ = ran("pandoc", args, 60)
+    }
+    // What an office makes of the page is not as good, and better than nothing.
+    if !is_made(made) { let _ = ran("soffice", ["-env:UserInstallation=file://${place.scratch}/office", "--headless", "--convert-to", if pdf { "pdf:writer_web_pdf_Export" } else { "docx:Office Open XML Text" }, "--outdir", box, sheet], 120) }
+    if !is_made(made) { return if pdf { "A PDF takes Chrome, Chromium, Brave or LibreOffice." } else { "A Word document takes pandoc or LibreOffice." } }
+    // It may be on another disk.
+    if ran("cp", ["--", made.clone(), path.clone()], 60).is_none() { return "${leaf_name(path)} could not be written there" }
+    let _ = try std.sys.Fs.remove(made)
+    ""
+}
+
+/// Has what looks like a tag stay what it is, a word between two brackets: pandoc would leave it out. In code it stays anyway.
+fn with_tags_kept(text: str) -> str {
+    let out: Vec<str> = Vec.new()
+    let fence = ""
+    for l in text.split("\n") {
+        let t = l.trim()
+        if fence.len() > 0 || t.starts_with("```") || t.starts_with("~~~") {
+            if fence.len() == 0 { fence = t[0..3].clone() } else if t.starts_with(fence) { fence = "" }
+            out.push(l.clone())
+            continue
+        }
+        let line = ""
+        let ticks = false
+        for i in 0..l.len() {
+            let c = l.byte(i)
+            if c == '`' { ticks = !ticks }
+            let next: u8 = if i + 1 < l.len() { l.byte(i + 1) } else { 0 }
+            let letter = next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z' || next == '/' || next == '!'
+            // An address between two brackets is a link.
+            let link = l[l.floor_char_boundary(i)..l.len()].starts_with("<http") || l[l.floor_char_boundary(i)..l.len()].starts_with("<mailto")
+            if c == '<' && letter && !ticks && !link && (i == 0 || l.byte(i - 1) != '\\') { line.push("\\") }
+            if l.is_char_boundary(i) {
+                let j = i + 1
+                while j < l.len() && !l.is_char_boundary(j) { j += 1 }
+                line.push(l[i..j])
+            }
+        }
+        out.push(line)
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn is_made(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() is .Some(s) && s.len > 0 }
+
+/// A page with its pictures in it, so that it can be sent as one file.
+priv fn with_pictures(page: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let rest = page.clone()
+    while (try rest.find("<img src=\"file://")).ok() is .Some(at) {
+        let from = at + 17
+        let end = (try rest[from..rest.len()].clone().find("\"")).ok() ?? break
+        let address = rest[from..from + end].clone()
+        let path = unescaped(address)
+        let kind: str = match ending(path) { "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif", "svg" => "image/svg+xml", "avif" => "image/avif", _ => "" }
+        let bytes: Option<std.bytes.Bytes> = if kind.len() > 0 { (try start_of(path, MOST_PICTURE)).ok() } else { .None }
+        out.push(rest[0..at])
+        out.push("<img src=\"")
+        out.push(if bytes is .Some(b) && b.len() > 0 && b.len() < MOST_PICTURE { "data:$kind;base64,${std.enc.base64_str(b.view_of(), .Standard)}" } else { "file://$address" })
+        rest = rest[from + end..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
 /// Draws an HTML file with a browser that nobody sees, in a profile of its own.
 priv fn web_page(path: str, wide: u64, place: Place) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process } {
     let shot = "${place.scratch}/page.png"
-    for browser in ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave", "brave-browser", "microsoft-edge-stable"] {
+    for browser in BROWSERS {
         let _ = try std.sys.Fs.remove(shot)
         let c = std.sys.command(browser)
         c.args = ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--window-size=$wide,4000", "--force-device-scale-factor=1.5", "--virtual-time-budget=4000", "--user-data-dir=${place.scratch}/browser", "--screenshot=$shot", "file://$path"]
@@ -518,20 +734,25 @@ fn cut_below(mut p: image.Image) {
 
 // Repositories
 
-priv fn git(folder: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+priv fn git(folder: str, args: Vec<str>, seconds: u64 = 20) -> Option<str> needs { std.sys.Process } {
     // Looking must not get in the way of who works in it.
     let all: Vec<str> = ["--no-optional-locks", "-c", "core.quotepath=off", "-C", folder.clone()]
     for a in args { all.push(a.clone()) }
-    ran("git", all, 20)
+    ran("git", all, seconds)
 }
 
-priv fn compare(folder: str) -> Fetched needs { std.sys.Process } {
-    let .Some(root) = git(folder, ["rev-parse", "--show-toplevel"]) else { return .Compared { folder: folder.clone(), root: "", branch: "", files: Vec.new() } }
+priv fn compare(folder: str) -> Fetched needs { std.sys.Fs, std.sys.Process } {
+    let .Some(root) = git(folder, ["rev-parse", "--show-toplevel"]) else { return .Compared { folder: folder.clone(), root: "", branch: "", files: Vec.new(), whole: true } }
     let root = root.trim()
-    let branch = (git(root, ["symbolic-ref", "--short", "-q", "HEAD"]) ?? "").trim()
+    let branch = (git(root, ["symbolic-ref", "-q", "HEAD"]) ?? "").trim().replace("refs/heads/", "")
     if branch.len() == 0 { branch = (git(root, ["rev-parse", "--short", "HEAD"]) ?? "").trim() }
-    let files = changed_files(git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]) ?? "", git(root, ["diff", "HEAD", "--numstat", "-z", "--no-renames"]) ?? "")
-    .Compared { folder: folder.clone(), root, branch, files }
+    // What somebody does within a repository in there is seen in there.
+    let status = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"], 60)
+    let files = changed_files(status ?? "", git(root, ["diff", "HEAD", "--numstat", "-z", "--no-renames", "--ignore-submodules=dirty"], 60) ?? "")
+    // Whether one is a repository of its own is only told by looking. Others may have gone on in there, and then it is not for whoever commits here
+    // to take that back without having thought about it.
+    for c in mut files { if c.mark is 'A' | 'M' && !c.path.ends_with("/") && (try std.sys.Fs.stat_os(std.path.OsPath.from_str("$root/${c.path}"))).ok() is .Some(x) && x.kind is .Dir { c.path.push("/") } }
+    .Compared { folder: folder.clone(), root, branch, files, whole: status.is_some() }
 }
 
 /// Puts together what `git status` and `git diff --numstat` say, both with `-z`.
@@ -545,9 +766,19 @@ fn changed_files(status: str, numbers: str) -> Vec<Changed> {
         if p.len() < 4 { continue }
         let (x, y) = (p.byte(0), p.byte(1))
         // Where it came from follows as a part of its own.
-        if x == 'R' || x == 'C' { i += 1 }
-        let mark: u8 = if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') { 'U' } else if x == '?' || x == 'A' { 'A' } else if x == 'R' { 'R' } else if x == 'D' || y == 'D' { 'D' } else { 'M' }
-        out.push(Changed { path: p[3..p.len()].clone(), mark })
+        let from = ""
+        if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+            from = if i < parts.len() { parts[i].clone() } else { "" }
+            i += 1
+        }
+        // It was added, and is not there anymore: nothing has come of it. One that was called otherwise first is gone from there.
+        if y == 'D' && (x == 'A' || x == 'C') { continue }
+        if y == 'D' && x == 'R' {
+            out.push(Changed { path: from, mark: 'D' })
+            continue
+        }
+        let mark: u8 = if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') { 'U' } else if x == '?' || x == 'A' || y == 'A' || x == 'C' || y == 'C' { 'A' } else if x == 'R' || y == 'R' { 'R' } else if x == 'D' || y == 'D' { 'D' } else { 'M' }
+        out.push(Changed { path: p[3..p.len()].clone(), mark, from: if mark == 'R' { from } else { "" } })
     }
     for n in numbers.split("\0") {
         let f = n.split("\t")

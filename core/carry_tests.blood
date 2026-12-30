@@ -1,0 +1,21 @@
+namespace hermes
+
+test "chats that were brought here from other agents" {
+    provide { std.sys.Host } {
+        let c: Chore = .Adopted
+        let said = c.understood("x", 200, "{\"sessions\":[{\"id\":\"a\",\"source\":\"claude-code\",\"title\":\"Boxes\",\"preview\":null,\"model\":null,\"git_branch\":null,\"cwd\":\"/attic\",\"started_at\":17.5,\"last_activity_at\":null,\"message_count\":4,\"archived\":0}],\"total\":1}")
+        assert said is .Away(all) && all.len() == 1 && all[0].title == "Boxes" && !all[0].archived && all[0].at == 17
+        let d = Desk.new()
+        d.book.shelves.push(Shelf { agent: Agent { name: "x", title: "X", home: "/x" }, chats: [Chat { id: "b", title: "Other" }] })
+        if said is .Away(all) { d.found_adopted("x", all) }
+        assert [y.id.clone() for y in d.book.shelves[0].chats] == ["b", "a"]
+    }
+}
+
+test "what one has begun with others" {
+    let j = std.json.Cursor.new("{\"sessions\":[{\"id\":\"h1\",\"source\":\"codex\",\"label\":\"Codex\",\"title\":\"\",\"cwd\":\"/me/attic\",\"mtime\":100.5,\"turn_count\":3,\"excerpt\":\"Where is it?\\nand more\"},{\"id\":\"h2\",\"source\":\"claude\",\"title\":\"Boxes\",\"cwd\":null,\"mtime\":90.0,\"turn_count\":1,\"excerpt\":\"\"}],\"next_offset\":2,\"host\":\"here\"}")
+    let s = (try strays_of(j, 0)).ok() ?? Strays {}
+    assert s.next == .Some(2) && s.all[0].name == "Where is it?" && s.all[0].whose == "Codex" && s.all[1].name == "Boxes" && s.all[1].whose == "Claude Code" && s.all[1].folder == ""
+    let t = (try stray_text(std.json.Cursor.new("{\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"},{\"role\":\"assistant\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"Yes?\"}],\"truncated\":true}"), "Codex")).ok() ?? ""
+    assert t == "*What was said before is not shown here.*\n\n#### You\n\nHi\n\n#### Codex\n\nYes?\n"
+}

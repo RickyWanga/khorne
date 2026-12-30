@@ -1,0 +1,64 @@
+/// The mark of khorne in the tray, drawn in the size that is asked for: a K across two plates. While all is quiet it is of bone on dark
+/// plates, and red while somebody is at work. When somebody is needed the plates light up, as they do in the icon.
+namespace hermes
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Glow { Calm, AtWork, Calls }
+
+/// The parts of assets/icon.svg, which is 128 by 128 with an edge of 5 around it.
+const LEFT_PLATE: [(f32, f32); 4] = [(5.0, 5.0), (67.5, 5.0), (49.5, 123.0), (5.0, 123.0)]
+const RIGHT_PLATE: [(f32, f32); 4] = [(74.5, 5.0), (123.0, 5.0), (123.0, 123.0), (56.5, 123.0)]
+const STEM: [(f32, f32); 4] = [(29.0, 24.0), (59.6, 24.0), (47.4, 104.0), (29.0, 104.0)]
+const ARMS: [(f32, f32); 7] = [(91.6, 24.0), (112.0, 24.0), (80.0, 62.0), (113.0, 104.0), (93.4, 104.0), (63.7, 76.0), (66.7, 56.0)]
+
+const BLOOD: u32 = 0xda1530
+const BONE: u32 = 0xefe4d2
+const DARK: u32 = 0x3b3235
+const GAP: u32 = 0x070304
+
+priv fn is_inside(shape: [(f32, f32)], x: f32, y: f32) -> bool {
+    let inside = false
+    let j = shape.len() - 1
+    for i in 0..shape.len() {
+        let ((ax, ay), (bx, by)) = (shape[i], shape[j])
+        if (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax { inside = !inside }
+        j = i
+    }
+    inside
+}
+
+/// The color at a point of it; none outside of its round corners.
+priv fn color_there(x: f32, y: f32, glow: Glow) -> Option<u32> {
+    let (r, near, far): (f32, f32, f32) = (27.0, 5.0, 123.0)
+    let (dx, dy) = (std.num.max(std.num.max(near + r - x, x - (far - r)), 0.0), std.num.max(std.num.max(near + r - y, y - (far - r)), 0.0))
+    if dx * dx + dy * dy > r * r { return .None }
+    let (left, right, stem, arms) = match glow { .Calls => (BLOOD, BONE, BONE, BLOOD), .AtWork => (DARK, DARK, BLOOD, BLOOD), .Calm => (DARK, DARK, BONE, BONE) }
+    if is_inside(STEM, x, y) { return .Some(stem) }
+    if is_inside(ARMS, x, y) { return .Some(arms) }
+    if is_inside(LEFT_PLATE, x, y) { return .Some(left) }
+    if is_inside(RIGHT_PLATE, x, y) { return .Some(right) }
+    .Some(GAP)
+}
+
+/// It, `px` by `px` pixels large.
+pub fn mark(px: u64, glow: Glow) -> Pixmap {
+    let argb: Vec<u8> = Vec.new()
+    let step = 118.0 / px.to_f32()
+    for y in 0..px { for x in 0..px {
+        // Each pixel is looked at in sixteen places.
+        let (n, r, g, b): (u32, u32, u32, u32) = (0, 0, 0, 0)
+        for i in 0..16u64 {
+            let c = color_there(5.0 + (x.to_f32() + (i % 4).to_f32() * 0.25 + 0.125) * step, 5.0 + (y.to_f32() + (i / 4).to_f32() * 0.25 + 0.125) * step, glow) ?? continue
+            n += 1
+            r += c >> 16 & 0xff
+            g += c >> 8 & 0xff
+            b += c & 0xff
+        }
+        let by = std.num.max(n, 1)
+        for part in [n * 255 / 16, r / by, g / by, b / by] { argb.push(part.to_u8()) }
+    } }
+    Pixmap { w: px, h: px, argb }
+}
+
+/// It in the sizes trays have.
+pub fn marks(glow: Glow) -> Vec<Pixmap> { [mark(px, glow) for px in [22u64, 24, 32, 44, 48, 64]] }

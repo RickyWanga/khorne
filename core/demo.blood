@@ -37,7 +37,7 @@ pub fn demo(scene: str) -> Desk {
     d.book.shelves[0].chats[0].doing = .Working { since: DEMO_NOW - 163 }
     d.book.shelves[0].chats[0].live = true
     d.book.shelves[0].watched.push("chat-1")
-    d.book.shelves[0].glimpses.push(Glimpse { chat: "chat-1", step: "Terminal", about: "du --inodes /srv", words: "The thumbnails are left out from tonight on, and 88 GB of the last snapshot are free again. I am counting once more to be sure that nothing else has grown." })
+    d.book.shelves[0].glimpses.push(Glimpse { chat: "chat-1", step: "Terminal", about: "du --inodes /srv", words: "The thumbnails are left out from tonight on, and 88 GB of the last snapshot are free again. I am counting once more to be sure that nothing else has grown.", todos: demo_todos(5) })
     for i in 0..9u64 { d.book.shelves[0].chats.push(Chat { source: "cron", ..made_up(60 + i, "Morning report", 12 + 24 * i.to_i64()) }) }
     for (i, ask, reply) in [(2u64, "Our landlord wants to raise the rent from March. Draft a polite reply that asks for the numbers behind it.", "Here is a draft. It thanks them, asks for the statement of costs, and names the notice period."), (0, "The backup last night took almost four hours.", "The photo server started to write thumbnails two days ago, and the backup reads every one of them."), (1, "Rename the photos from Lisbon by the date they were taken.", "Done: 412 photos have new names. Three have no date and are in a folder of their own.")] {
         d.book.shelves[0].chats[i].ask = ask.clone()
@@ -61,7 +61,17 @@ pub fn demo(scene: str) -> Desk {
     for i in 0..3u64 {
         d.book.shelves[i].reach = .Up
         d.book.shelves[i].read = true
+        d.book.shelves[i].agent.managed = true
+        d.book.shelves[i].own = Fit { model: "made-up-1", provider: "attic" }
+        d.book.shelves[i].supplies = [
+            Supply { slug: "attic", name: "Attic", models: ["made-up-1", "made-up-1-mini", "made-up-2"], rations: [Ration { time: "Session", used: 0.62, until: DEMO_NOW + 2 * 3600 }, Ration { time: "Weekly", used: 0.31, until: DEMO_NOW + 4 * DAY }] }
+            Supply { slug: "open-route", name: "Open Route", models: ["somebody-elses-large", "somebody-elses-small"] }
+            Supply { slug: "cellar", name: "Cellar", models: ["quiet-thinker", "quick-draw"], rations: [Ration { time: "Weekly", used: 0.93, until: DEMO_NOW + 3 * DAY }] }
+        ]
     }
+    d.stars = [("attic", "made-up-2"), ("cellar", "quiet-thinker")]
+    // Hermes was written to by another one.
+    d.book.shelves[0].chats.push(Chat { standing: true, reply: "I have told Scribe that chapter two can go to the printer.", ..made_up(90, "Hermes", 3) })
     if scene.starts_with("many") {
         for (name, title, chats) in [("atlas", "Atlas", ["Trains to Lisbon in March", "A week in the Dolomites"]), ("ledger", "Ledger", ["The books of November", "What the car costs"]), ("warden", "Warden", ["Who logged in last night", "Renew the certificates"]), ("quill", "Quill", ["Ideas for the newsletter", "The talk in one page"])] {
             let i = d.book.shelves.len()
@@ -125,9 +135,31 @@ pub fn demo(scene: str) -> Desk {
             d.go(.One { shelf: 0 })
             d.begin()
         }
+        "standing" => {
+            d.stand(0)
+            d.with { mut t => t.open(Opening { chat: "chat-90", items: [
+                .User { text: "Chapter two is ready. May it go to the printer, or do you want to read it first?", at: DEMO_NOW - 11100, by: "scribe" }
+                .Agent { text: "It may go. I have read it this morning, and the dates are right now. Two copies are enough, the third one was never fetched." }
+                .User { text: "Good. And ask Forge for labels with numbers on them, ten on a page.", at: DEMO_NOW - 10900, row: 3 }
+                tool("m1", "message_agent", "forge", 420, "")
+                .Agent { text: "I have asked. The answer comes here." }
+                .User { text: "Ten fit on a page. I can print them tonight. Shall they have the name of the box as well?", at: DEMO_NOW - 10800, by: "forge" }
+                .Agent { text: "Only the numbers. The names are in the list." }
+            ], attached: true, model: "made-up-1" }, DEMO_NOW) }
+        }
         "forge" => {
             d.go(.One { shelf: 1 })
             d.begin()
+        }
+        // Somebody who writes Arabic.
+        "arabic" | "arabic/narrow" => {
+            d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })
+            d.with { mut t => t.open(Opening { chat: "chat-1", items: [
+                .User { text: "استغرق النسخ الاحتياطي قرابة أربع ساعات الليلة الماضية، وكان يستغرق 20 دقيقة. ما الذي تغيّر؟", at: DEMO_NOW - 3600 }
+                tool("1", "terminal", "du -sh /srv/*", 5200, "212G\t/srv/photos\n88G\t/srv/thumbnails")
+                .Agent { text: "بدأ خادم الصور بكتابة **الصور المصغّرة** قبل يومين، والنسخ يقرؤها كلها:\n\n- مجلد `photos` فيه 48 210 ملفًا (212 GB).\n- مجلد `/srv/thumbnails` فيه 1 301 446 ملفًا.\n\n> Docker هو الذي يعيد إنشاءها عند الحاجة.\n\n| المجلد | الملفات | الحجم |\n|---|---:|---:|\n| photos | 48 210 | 212 GB |\n| thumbnails | 1 301 446 | 88 GB |\n\nيكفي أن يُستثنى المجلد:\n\n```sh\necho /srv/thumbnails >> exclude.txt\n```\n\nIt is one line, and it can be taken out again at any time." }
+                .User { text: "نفّذ ذلك، ثم اكتب لي تقريرًا قصيرًا.", at: DEMO_NOW - 170, row: 4 }
+            ], attached: true, model: "made-up-1", folder: "/home/me/server/backup" }, DEMO_NOW) }
         }
         "scribe" => {
             d.go(.One { shelf: 2 })
@@ -336,5 +368,6 @@ pub fn demo_armory(agent: str, title: str) -> Armory {
     a.wishes = [Wishful { id: "w1", text: "The printer in the hallway only takes paper from the lower tray." }]
     a.about = "Keeps the house and its computers in order"
     a.soul = "You look after a household and its computers.\n\nSay what you found first, and how you found it after that. When something can wait, let it wait. Never delete what cannot be brought back without asking.\n\nYou may be dry. You may not be vague."
+    a.know_more()
     a
 }

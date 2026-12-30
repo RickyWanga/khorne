@@ -41,7 +41,7 @@ race() { # NAME
     magick "$box/race-$1.png" -quality 84 "$out/race-$1.webp"
     ls -l "$out/race-$1.mp4" "$out/race-$1.webp"
 }
-for what in ${*:-inside find setup group library voice project undo looks race}; do
+for what in ${*:-inside find setup group library voice project undo small tongues looks race}; do
     case "$what" in
     inside) take inside home:loud 1240x775 1860:1162 10.5; take inside home:loud 560x840 small840:1260 10.5 ;;
     find) take find question:loud 860x640 1290:960 3; take find question:loud 560x620 small840:930 3 ;;
@@ -51,6 +51,13 @@ for what in ${*:-inside find setup group library voice project undo looks race};
     voice) take voice chat:loud 860x640 1290:960 3.5; take voice chat:loud 560x620 small840:930 3.5 ;;
     project) shot project project:light 860x640 1290x960 ;;
     undo) shot undo undo/ask 860x640 1290x960 ;;
+    small)
+        # It lies over whatever somebody was doing.
+        build/khorne-release --demo small/answer --shot "$box/small.png" --size 592x544
+        magick "$box/small.png" -crop 1080x984+52+52 +repage \( -size 1080x984 xc:black -fill white -draw "roundrectangle 0,0 1079,983 24,24" \) -alpha off -compose CopyOpacity -composite -resize 900x "$box/window.png"
+        magick -size 1290x960 radial-gradient:'#4a1620-#12070a' \( "$box/window.png" -background black -shadow 70x34+0+22 \) -gravity center -compose Over -composite "$box/window.png" -gravity center -compose Over -composite -quality 84 "$out/small.webp"
+        ls -l "$out/small.webp" ;;
+    tongues) shot tongues arabic/narrow:ar:light 1032x768 1290x960 ;;
     looks) shot loud home:loud 1240x775 1860x1162; shot quiet home 1240x775 1860x1162 ;;
     race) race khorne; race hermes ;;
     esac

@@ -1,0 +1,307 @@
+/// Looking for words in the open chat: in all of it, also in what was said before the first message that was read so far, and in
+/// what commands have answered. What was found is lit where it stands.
+namespace khorne
+
+/// What stands in an entry of the chat, as it is drawn: the texts of each of its paragraphs. It is made once for each time the entry
+/// changes, as there may be thousands of them.
+priv struct Imprint { key: u64, rev: u64, parts: Vec<Vec<str>> }
+
+/// One place where it is: in which entry, in which part of that, and how many are before it there.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Trace { pub key: u64, pub part: u64, pub n: u64 }
+
+pub struct Hunt {
+    pub query: str = ""
+    /// The chat it is about.
+    chat: str = ""
+    priv known: Vec<Imprint> = Vec.new()
+    pub all: Vec<Trace> = Vec.new()
+    /// The one that is looked at.
+    pub at: Option<Trace> = .None
+    /// Not all of the chat was looked through yet.
+    pub reads: bool = false
+    /// Goes up whenever something else is lit.
+    pub turn: u64 = 0
+    /// For how many frames it is still brought into sight: heights are only known once something was drawn.
+    priv frames: u64 = 0
+    /// Nothing was gone to yet for what is looked for now.
+    priv fresh: bool = false
+}
+
+/// How many entries are looked through before the window is drawn again.
+const AT_ONCE: u64 = 60
+
+fn hunt_field() -> ui.Id { inside().child("main").child("hunt").child("box").child("line").child("field") }
+
+/// Opens the search in the open chat. Where none is open, or something else is looked at, it is about that.
+fn State.hunt_here(mut s: State) {
+    // The keys are on their way into the file that is changed.
+    if s.aim is .Script && s.at_script() { return s.on(.Scrawl { x: .Seek { words: .Some("") } }) }
+    let there = s.desk.thread is .Some(t) && t.entries.len() > 0
+    if s.setup.is_some() || s.library.open || s.at_home() || !there { return s.on(.Seek) }
+    if s.hunt.is_none() { s.hunt = .Some(Hunt { chat: s.open_chat() }) }
+    s.aim = .Hunt
+}
+
+fn State.end_hunt(mut s: State) {
+    if s.hunt.is_none() { return }
+    s.hunt = .None
+    s.epoch += 1
+    s.aim = .Writer
+}
+
+fn State.hunt_for(mut s: State, text: str) {
+    let .Some(h) = std.mem.take(mut s.hunt) else { return }
+    h.query = text.clone()
+    h.all = Vec.new()
+    h.at = .None
+    h.turn += 1
+    h.fresh = true
+    s.hunt = .Some(move h)
+    s.track()
+}
+
+/// Goes to the next one, further up or, with `by` above 0, further down.
+fn State.next_trace(mut s: State, by: i64) {
+    let .Some(h) = s.hunt else { return }
+    let n = h.all.len().to_i64()
+    if n == 0 { return }
+    let now: i64 = if h.at is .Some(x) { (h.all.find_index(|y| y == x) ?? 0).to_i64() } else { n }
+    let to = h.all[((now + by + n) % n).to_u64()]
+    s.go_to_trace(to)
+}
+
+priv fn State.go_to_trace(mut s: State, x: Trace) {
+    let .Some(h) = std.mem.take(mut s.hunt) else { return }
+    h.at = .Some(x)
+    h.frames = 14
+    h.turn += 1
+    h.fresh = false
+    s.hunt = .Some(move h)
+    s.goal = .None
+    s.follow = false
+    let .Some(t) = s.desk.thread else { return }
+    let rows = t.rows()
+    let entry = t.entries.find_index(|e| e.key == x.key) ?? return
+    let i = rows.find_index(|r| entry >= r.first && entry <= r.last) ?? return
+    // What an agent has done on the way to an answer is folded.
+    if t.entries[entry].item is .Tool { .. } | .Thought { .. } && !s.unfolded.contains(rows[i].key) { let _ = s.unfolded.insert(rows[i].key) }
+    if i < s.list.len() {
+        let top = s.list.rows.top(i)
+        // One that can be seen already stays where it is.
+        if top < s.list.offset() || top + s.list.rows.height(i) > s.list.offset() + s.list.view { let _ = s.list.scroll_to(top - s.list.view / 5) }
+    }
+}
+
+/// What an entry says, part by part.
+fn parts_in(i: hermes.Item) -> Vec<Vec<str>> {
+    match i {
+        .Agent { text, .. } => [p.texts() for p in hermes.paragraphs(hermes.with_formulas(hermes.with_media(text)))]
+        .User { text, .. } | .Answer { text, .. } => [p.texts() for p in hermes.paragraphs(hermes.typed(text))]
+        .Thought { text } => [p.texts() for p in hermes.paragraphs(text)]
+        // The command itself, and what came of it.
+        .Tool { about, result, .. } => [[about.clone()], [result.clone()]]
+        _ => Vec.new()
+    }
+}
+
+/// Keeps what was found in line with the chat, and reads more of it as long as there is more.
+fn State.track(mut s: State) {
+    if s.hunt is .Some(h) && (h.chat != s.open_chat() || s.desk.thread.is_none()) { return s.end_hunt() }
+    let .Some(h) = std.mem.take(mut s.hunt) else { return }
+    let .Some(t) = s.desk.thread else { return }
+    // What is looked at first is what was said last.
+    let known: Vec<Imprint> = Vec.new()
+    let (new, left): (u64, u64) = (0, 0)
+    let next = h.known.len()
+    let same = h.known.len() == t.entries.len()
+    for n in 0..t.entries.len() {
+        let e = t.entries[t.entries.len() - 1 - n]
+        // They are in the same order as before, with new ones at both ends.
+        let had: Option<u64> = .None
+        for back in 0..std.num.min(next, 200) { if h.known[next - 1 - back].key == e.key { had = .Some(next - 1 - back); break } }
+        if had is .Some(i) && h.known[i].rev == e.rev {
+            known.push(std.mem.replace(mut h.known[i], Imprint { key: 0, rev: 0, parts: Vec.new() }))
+            next = i
+            continue
+        }
+        same = false
+        if new >= AT_ONCE {
+            left += 1
+            continue
+        }
+        new += 1
+        known.push(Imprint { key: e.key, rev: e.rev, parts: parts_in(e.item) })
+    }
+    known.reverse()
+    h.known = known
+    let some = h.query.trim().len() > 0
+    let reading = t.reading
+    h.reads = some && (left > 0 || t.older.is_some())
+    if !same || h.fresh {
+        let all: Vec<Trace> = if some { found_in(h.known, h.query) } else { Vec.new() }
+        if all != h.all {
+            h.all = all
+            h.turn += 1
+        }
+        if h.at is .Some(x) && !h.all.contains(x) { h.at = .None }
+    }
+    // The first one that is gone to is the last that is not below what is seen.
+    let first: Option<Trace> = if h.fresh && h.at.is_none() && h.all.len() > 0 {
+        let below = s.first_below()
+        let upto = h.all.count(|x| s.is_before(x.key, below))
+        .Some(h.all[if upto > 0 { upto - 1 } else { h.all.len() - 1 }])
+    } else { .None }
+    if !h.reads { h.fresh = false }
+    let more = h.reads
+    s.hunt = .Some(move h)
+    if left > 0 { s.later.push((1, .Nothing)) } else if more && !reading { s.read_on() }
+    if first is .Some(x) { s.go_to_trace(x) }
+}
+
+/// Reads the messages before the first one, for the sake of what may be in them.
+priv fn State.read_on(mut s: State) {
+    let was = s.follow
+    s.desk.earlier()
+    s.follow = was
+}
+
+/// Which entry is the first below what is seen of the chat.
+priv fn State.first_below(s: State) -> u64 {
+    let .Some(t) = s.desk.thread else { return 0 }
+    let (rows, at) = (t.rows(), s.list.shown())
+    if at.end >= rows.len() { t.entries.len() } else { rows[at.end].first }
+}
+
+/// Whether the entry with this key comes before number `n`. Those that were read later have higher keys and stand further up.
+priv fn State.is_before(s: State, key: u64, n: u64) -> bool { if s.desk.thread is .Some(t) { (t.entries.find_index(|e| e.key == key) ?? n) < n } else { false } }
+
+priv fn found_in(known: Vec<Imprint>, query: str) -> Vec<Trace> {
+    let out: Vec<Trace> = Vec.new()
+    for x in known { for i in 0..x.parts.len() {
+        let n: u64 = 0
+        for text in x.parts[i] { for _ in hermes.traces(text, query) {
+            out.push(Trace { key: x.key, part: i, n })
+            n += 1
+        } }
+    } }
+    out
+}
+
+/// Brings what is looked at into sight, once it is known where it is. True when another frame is needed for that.
+fn State.bring_near(mut s: State, scene: ui.Scene<Msg>) -> bool {
+    let (x, frames): (Trace, u64) = if s.hunt is .Some(h) && h.at is .Some(x) && h.frames > 0 { (x, h.frames - 1) } else { return false }
+    let .Some(t) = s.desk.thread else { return false }
+    let rows = t.rows()
+    let entry = t.entries.find_index(|e| e.key == x.key) ?? return false
+    let i = rows.find_index(|r| entry >= r.first && entry <= r.last) ?? return false
+    let column = list_id().child("row").index(i).child("said").child("column")
+    let all: Vec<ui.Id> = Vec.new()
+    for text in [column.child("agent").child("text"), column.child("user").child("bubble").child("in").child("text"), column.child("answer").child("text"), column.child("steps").index(entry).child("thought")] {
+        for of in [text.index(x.part).child("text"), text.index(x.part).child("code").child("code"), text.index(x.part).child("table")] { all.push(of.child("lit")) }
+    }
+    for of in ["tool", "result"] { all.push(column.child("steps").index(entry).child(of).child("code").child("lit")) }
+    all.push(column.child("steps").index(entry).child("lit"))
+    if scene.rect_of(list_id()) is .Some(l) { for id in all { if scene.rect_of(id.child("here")) is .Some(r) {
+        if r.y < l.y + 40.0 || r.y > l.y + l.h - 70.0 { let _ = s.list.scroll_by(r.y - l.y - l.h * 0.36) } else if frames < 10 { frames = 0 }
+        break
+    } } }
+    if std.mem.take(mut s.hunt) is .Some(h) {
+        h.frames = frames
+        s.hunt = .Some(move h)
+    }
+    frames > 0
+}
+
+/// How what is found changes the look of the chat, for what is kept drawn.
+fn State.hunt_stamp(s: State) -> u64 { if s.hunt is .Some(h) && h.query.trim().len() > 0 { (h.turn + 1) << 47 } else { 0 } }
+
+/// Which bytes of `texts[i]` are to be lit, and whether it is the one that is looked at. They are numbered through all of `texts`.
+fn State.lit_in(s: State, entry: u64, part: u64, texts: Vec<str>, i: u64) -> Vec<(u64, u64, bool)> {
+    let .Some(h) = s.hunt else { return Vec.new() }
+    if h.query.trim().len() == 0 { return Vec.new() }
+    let key = if s.desk.thread is .Some(t) && entry < t.entries.len() { t.entries[entry].key } else { return Vec.new() }
+    let n: u64 = 0
+    for k in 0..i { n += hermes.traces(texts[k], h.query).len() }
+    let out: Vec<(u64, u64, bool)> = Vec.new()
+    for (a, b) in hermes.traces(texts[i], h.query) {
+        out.push((a, b, h.at == .Some(Trace { key, part, n })))
+        n += 1
+    }
+    out
+}
+
+/// Lights what was found in lines of words: `lines` are those `text` was broken into. It says where the one is that is looked at.
+fn light_words(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines: Vec<Vec<hermes.Piece>>, left: f32, y: f32, hand: Hand, on_red: bool, k: Ink) -> Option<(f32, f32)> {
+    let out: Option<(f32, f32)> = .None
+    let at: u64 = 0
+    for i in 0..lines.len() {
+        let line = line_text(lines[i])
+        // Blanks at which a line was broken are in none of them.
+        let from = (try text.find_from(line, at)).ok() ?? at
+        at = from + line.len()
+        for (a, b, here) in lit {
+            if b <= from || a >= at { continue }
+            let (m, z) = (std.num.max(a, from) - from, std.num.min(b, at) - from)
+            for (x, to) in spans_of(lines[i], m, z, |t, look| wide(mut v, t, look, hand)) {
+                light(mut v, left + x, y + i.to_f32() * hand.high, to - x, hand.high, here, on_red, k)
+                if here && out.is_none() { out = .Some((left + x, y + i.to_f32() * hand.high)) }
+            }
+        }
+    }
+    out
+}
+
+/// The same for lines of code, which lie below each other from `y` on.
+fn light_code(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines: Vec<(u64, u64)>, n: u64, left: f32, y: f32, advance: f32, k: Ink) -> Option<(f32, f32)> {
+    let out: Option<(f32, f32)> = .None
+    for i in 0..n {
+        let (from, at) = lines[i]
+        for (a, b, here) in lit {
+            if b <= from || a >= at { continue }
+            let x = std.text.str_width(text[from..std.num.max(a, from)]).to_f32() * advance
+            let to = std.text.str_width(text[from..std.num.min(b, at)]).to_f32() * advance
+            light(mut v, left + x, y + i.to_f32() * CODE_LINE, to - x, CODE_LINE, here, false, k)
+            if here && out.is_none() { out = .Some((left + x, y + i.to_f32() * CODE_LINE)) }
+        }
+    }
+    out
+}
+
+/// Marks where the one is that is looked at, for [[State.bring_near]]. Nothing can be painted after that, so it comes last.
+fn mark_lit(mut v: ui.View<Msg>, at: Option<(f32, f32)>) { if at is .Some((x, y)) { placed(mut v, "lit", x, y) { mut v => v.rect("here", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }), ..square(1.0) }) } } }
+
+priv fn light(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, here: bool, on_red: bool, k: Ink) {
+    // What is looked at is red, but for where everything is red already.
+    let fill = if here && !on_red { k.red.with_alpha(if k.paper { 0.42 } else { 0.85 }) } else { k.bone.with_alpha(if here { 0.55 } else { 0.16 }) }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, y + 1.0, w + 2.0, h - 2.0), fill })
+}
+
+/// The search, below the title of the chat.
+fn hunt_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(h) = s.hunt else { return }
+    let some = h.query.trim().len() > 0
+    v.col("hunt", ui.Box { pad: side(s.column_at(), 0.0, 0.0, 8.0) }) { mut v => v.col("box", ui.Box { w: .Fixed { pt: s.column() }, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0 }) }) { mut v =>
+        v.row("line", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 4.0, pad: side(13.0, 0.0, 6.0, 0.0) }) { mut v =>
+            icon(mut v, "icon", .Search, 14.0, k.faint)
+            v.field("field", k.say("Find in this chat"), h.query, ui.FieldSpec {
+                h: .Fixed { pt: 38.0 }
+                style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(9.0, 10.0, 8.0, 8.0), caret_ink: .Some(k.glow), ..words(PLAINLY + 0.4, PLAIN, if h.query.len() > 0 { k.bright } else { k.faint }) })
+            }) { move t => .HuntFor { text: t } }
+            v.on_key(.Enter, ui.Mods {}, .NextTrace { by: -1 })
+            v.on_key(.Enter, ui.Mods { shift: true }, .NextTrace { by: 1 })
+            v.on_key(.Up, ui.Mods {}, .NextTrace { by: -1 })
+            v.on_key(.Down, ui.Mods {}, .NextTrace { by: 1 })
+            v.on_key(.Escape, ui.Mods {}, .EndHunt)
+            if some {
+                if h.reads { spinner(mut v, "reads", 11.0, k.faint) }
+                let n = h.all.len()
+                let at: Option<u64> = if h.at is .Some(x) { h.all.find_index(|y| y == x) } else { .None }
+                v.text("count", k.say(if n == 0 { if h.reads { "Reading…" } else { "Nothing" } } else if at is .Some(i) { "${i + 1} of $n" } else if n == 1 { "Once" } else { "$n times" }), v.style(ui.Style { pad: side(8.0, 0.0, 8.0, 0.0), ..words(SMALL, MEDIUM, if n == 0 && !h.reads { k.trouble } else { k.muted }) }))
+                plain_button(mut v, "up", .Up, 13.0, if n > 0 { k.muted } else { k.line }, .NextTrace { by: -1 }, k)
+                plain_button(mut v, "down", .Open, 13.0, if n > 0 { k.muted } else { k.line }, .NextTrace { by: 1 }, k)
+            }
+            plain_button(mut v, "shut", .Close, 13.0, k.muted, .EndHunt, k)
+        }
+    } }
+}

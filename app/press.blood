@@ -1,0 +1,251 @@
+/// A text on paper: how it looks when it is printed, sent to somebody as a PDF, or opened in a browser. It is set like a report and not
+/// like a screen: black on white, in the fonts of khorne, with only a little red.
+namespace khorne
+
+/// What a text can be made into for others.
+const SHAPES: [(str, str, str); 3] = [("pdf", "As a PDF…", "to send or to print"), ("docx", "As a Word document…", "to go on writing"), ("html", "As a web page…", "for any browser")]
+
+/// Which fonts it is set in: what they are called, how heavy and slanted they are, where they are in the program, and which letters they are for
+/// besides Latin ones. What is not in a text is not taken along.
+const TYPES: [(str, str, str, str); 14] = [
+    ("Hanken", "400;font-style:normal", "hanken-regular.ttf", ""), ("Hanken", "500;font-style:normal", "hanken-medium.ttf", ""), ("Hanken", "700;font-style:normal", "hanken-strong.ttf", "")
+    ("Hanken", "400;font-style:italic", "hanken-italic.ttf", ""), ("League", "400;font-style:normal", "league.ttf", ""), ("Mono", "400;font-style:normal", "geistmono.ttf", "")
+    ("Hanken", "400;font-style:normal", "cyrillic-regular.ttf", CYRILLIC), ("Hanken", "700;font-style:normal", "cyrillic-strong.ttf", CYRILLIC), ("Hanken", "400;font-style:italic", "cyrillic-italic.ttf", CYRILLIC), ("League", "400;font-style:normal", "cyrillic-head.ttf", CYRILLIC)
+    ("Hanken", "400;font-style:normal", "arabic-regular.ttf", ARABIC), ("Hanken", "500;font-style:normal", "arabic-medium.ttf", ARABIC), ("Hanken", "700;font-style:normal", "arabic-strong.ttf", ARABIC), ("League", "400;font-style:normal", "arabic-head.ttf", ARABIC)
+]
+const CYRILLIC: str = "U+0400-052F"
+const ARABIC: str = "U+0600-08FF,U+FB50-FDFF,U+FE70-FEFE"
+
+/// What the letters of the east, and all others khorne has no font for, are set in: whatever the computer has for that language.
+priv fn others_for(tongue: str) -> str {
+    let own: str = match tongue {
+        "ja" => "'Noto Sans CJK JP','Noto Sans JP','Hiragino Sans','Yu Gothic',Meiryo,"
+        "ko" => "'Noto Sans CJK KR','Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',"
+        "zh-Hans" => "'Noto Sans CJK SC','Noto Sans SC','PingFang SC','Microsoft YaHei',"
+        "zh-Hant" => "'Noto Sans CJK TC','Noto Sans TC','PingFang TC','Microsoft JhengHei',"
+        "he" => "'Noto Sans Hebrew',Arial,"
+        _ => ""
+    }
+    "'Noto Sans',${own}sans-serif"
+}
+
+/// The foot of a page: what it is called where one begins to read, and the number where one ends.
+const FEET: str = "@page{size:A4;margin:21mm 20mm 22mm 20mm;@bottom-BEGIN{content:var(--name);font:400 7.6pt Hanken,OTHERS;color:#8c7f7b}@bottom-END{content:counter(page) \" / \" counter(pages);font:400 7.6pt Hanken,OTHERS;color:#8c7f7b}}"
+
+const PRINTED: str = "*{box-sizing:border-box}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font:400 10.4pt/1.52 Hanken,var(--others);color:#191213;background:#fff;overflow-wrap:break-word}
+h1.t{font:400 42pt/.95 League,Impact,sans-serif;text-transform:uppercase;margin:0 0 5mm;padding-top:.13em;letter-spacing:-.2pt;overflow-wrap:break-word}
+h1.t::after{content:'';display:block;width:17mm;height:1.3mm;background:#c4122b;margin-top:4.5mm}
+h1,h2,h3,h4{break-after:avoid;line-height:1.22;margin:8mm 0 2.2mm}h1{font-size:20pt}h2{font-size:15.5pt}h3{font-size:12.4pt}h4{font-size:10.6pt;color:#5f5250}
+p{margin:0 0 2.7mm;orphans:3;widows:3}p.close{margin-bottom:1mm}a{color:#a30f26;text-decoration-thickness:.4pt;text-underline-offset:1.6pt}
+.i{position:relative;padding-inline-start:5.6mm}.i>.m{position:absolute;inset-inline-start:0;width:4.6mm;color:#c4122b;font-weight:700;white-space:nowrap}
+.q{border-inline-start:.9mm solid #e2d8d5;padding-inline-start:4.4mm;color:#5a4d4b}.c{border-inline-start:.9mm solid #c4122b;padding-inline-start:4.4mm}.c b.w{color:#c4122b;display:block;font-size:8.6pt;letter-spacing:.3pt}
+code,pre{font:400 8.7pt/1.52 Mono,monospace;direction:ltr;unicode-bidi:isolate}code{background:#f4efed;padding:.3mm 1mm}pre{background:#f7f3f2;border-left:.9mm solid #c4122b;margin:1mm 0 4mm;padding:3mm 4mm;white-space:pre-wrap;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;margin:1.5mm 0 4.6mm;font-size:9.4pt;line-height:1.42}th{text-align:start;font-weight:700;border-bottom:.5mm solid #191213}td{border-bottom:.2mm solid #ddd3d0}th,td{padding-block:1.5mm;padding-inline:0 3mm;vertical-align:top}.r{text-align:end}tr{break-inside:avoid}thead{display:table-header-group}
+img{max-width:100%;max-height:215mm;display:block;margin:2mm 0 4mm;break-inside:avoid}hr{border:0;border-top:.3mm solid #d8ccc9;margin:6mm 0}
+.leftward h1.t{line-height:1.3;padding-top:0;letter-spacing:0}.east body{line-height:1.72}.east h1.t{font:700 27pt/1.34 Hanken,var(--others);letter-spacing:0}.east h1,.east h2,.east h3,.east h4{line-height:1.4}
+.k{color:#b00f26}.s{color:#6b4a12}.n{color:#9c3d0c}.f{color:#3b1a1f}.o{color:#8a7d79}
+@media screen{body{max-width:46rem;margin:3.5rem auto;padding:0 1.5rem;font-size:16px}h1.t{font-size:64px}h1{font-size:30px}h2{font-size:23px}h3{font-size:19px}h4{font-size:16px}.east h1.t{font-size:42px}code,pre{font-size:13.4px}table{font-size:14.5px}img{max-height:none}}"
+
+priv fn escaped(t: str) -> str { t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// What is read from left to right within Arabic, told apart: a browser would turn the gap in `48 210` around, and the number with it.
+priv fn told_apart(t: str) -> str {
+    let out = ""
+    // They come in the order in which they stand, and a browser finds that out by itself.
+    let parts = hermes.stretches_of(t, .Some(true))
+    parts.sort_by(|a, b| a.from.cmp(b.from))
+    for x in parts {
+        let part = escaped(t[x.from..x.to].clone())
+        out.push(if x.leftward || part.trim().len() == 0 { part } else { "<bdi dir=ltr>$part</bdi>" })
+    }
+    out
+}
+
+/// Words as a browser reads them.
+priv fn set(words: Vec<hermes.Words>, leftward: bool) -> str {
+    let out = ""
+    for w in words {
+        if w.look.image { continue }
+        let t = (if leftward && !w.look.code { std.text.join([told_apart(l) for l in w.text.split("\n")], "\n") } else { escaped(w.text) }).replace("\n", "<br>")
+        if w.look.code { t = "<code>$t</code>" }
+        if w.look.italic { t = "<i>$t</i>" }
+        if w.look.bold { t = "<b>$t</b>" }
+        if w.look.gone { t = "<s>$t</s>" }
+        // A link into this computer leads nowhere for anybody else.
+        if w.link is .Some(to) && (to.starts_with("https://") || to.starts_with("http://") || to.starts_with("mailto:")) { t = "<a href=\"${escaped(to)}\">$t</a>" }
+        out.push(t)
+    }
+    out
+}
+
+priv fn plain_words(words: Vec<hermes.Words>) -> str { std.text.join([w.text.clone() for w in words if !w.look.image], "") }
+
+/// Code in its colors.
+priv fn set_code(code: str, lang: str) -> str {
+    let out = ""
+    let lexer = syntax.start(lang)
+    let lines = code.split("\n")
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        let spans: Vec<syntax.Span> = Vec.new()
+        syntax.lex_line(mut lexer, lines[i], mut spans)
+        let l = lines[i]
+        let at: u64 = 0
+        for t in spans {
+            let (a, b) = (std.num.min(t.start, l.len()), std.num.min(t.end, l.len()))
+            if a < at || b <= a || !l.is_char_boundary(a) || !l.is_char_boundary(b) { continue }
+            out.push(escaped(l[at..a].clone()))
+            let c: str = match t.tone { .Keyword | .Operator | .Deletion => "k", .StringLit => "s", .Number | .Constant => "n", .Comment | .Info | .Punctuation => "o", .Function | .Type | .Property | .Parameter => "f", _ => "" }
+            let piece = escaped(l[a..b].clone())
+            out.push(if c.len() > 0 { "<span class=$c>$piece</span>" } else { piece })
+            at = b
+        }
+        out.push(escaped(l[at..l.len()].clone()))
+    }
+    out
+}
+
+/// The title of a text: its first heading or, when it does not begin with one, how it is called.
+fn title_of(text: str, name: str) -> str {
+    let all = hermes.paragraphs(without_front(text))
+    let own = if all.len() > 0 && all[0].kind is .Heading { level: 1 } { plain_words(all[0].words).trim() } else { "" }
+    if own.len() > 0 { own } else { name.clone() }
+}
+
+/// Without what stands above it for machines.
+fn without_front(text: str) -> str {
+    if !text.starts_with("---\n") { return text.clone() }
+    let end = (try text.find("\n---\n")).ok() ?? return text.clone()
+    text[end + 5..text.len()].clone()
+}
+
+/// The language a text is in, for whoever sets it.
+fn tongue_for(text: str, name: str, language: hermes.Language) -> str {
+    let w = hermes.writing_of("$name\n$text")
+    // Names and quotes may be more than the rest, and it is still read from the right.
+    if is_leftward(text) { return if w.hebrew > w.arabic { "he" } else { "ar" } }
+    w.tongue(language)
+}
+
+/// Whether most of a text is read from right to left, or its title is.
+fn is_leftward(text: str) -> bool {
+    if !hermes.may_turn(text) { return false }
+    let paras = [p.leftward for p in hermes.paragraphs(text) if !(p.kind is .Code | .Rule | .Picture)]
+    paras.len() > 0 && (paras[0] || paras.count(|x| x) * 2 > paras.len())
+}
+
+/// A text as a page. `folder` is where the pictures are that it names, `fonts` are the ones it brings along.
+fn page_of(text: str, name: str, folder: str, home: str, language: hermes.Language, fonts: str) -> str {
+    let title = title_of(text, name)
+    let paras = hermes.paragraphs(hermes.with_formulas(hermes.with_media(without_front(text))))
+    let first: u64 = if paras.len() > 0 && paras[0].kind is .Heading { level: 1 } { 1 } else { 0 }
+    let (tongue, leftward) = (tongue_for(text, title, language), is_leftward(text))
+    let others = others_for(tongue)
+    let feet = FEET.replace("OTHERS", others).replace("BEGIN", if leftward { "right" } else { "left" }).replace("END", if leftward { "left" } else { "right" })
+    let look: str = if leftward { " dir=rtl class=leftward" } else if tongue is "ja" | "ko" | "zh-Hans" | "zh-Hant" { " class=east" } else { "" }
+    let headline = hermes.without_emoji(title)
+    let out = "<!doctype html>\n<html lang=\"$tongue\"$look><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>${escaped(title)}</title><style>$fonts\n:root{--name:\"${title.replace("\\", "").replace("\"", "'").replace("<", "‹").replace("\n", " ")}\";--others:$others}\n$feet\n$PRINTED</style></head><body>\n<h1 class=t>${if leftward { told_apart(headline) } else { escaped(headline) }}</h1>\n"
+    for i in first..paras.len() {
+        let p = paras[i]
+        // A paragraph in another language goes its own way.
+        let way: str = if p.leftward == leftward || p.kind is .Code | .Rule | .Picture { "" } else if p.leftward { " dir=rtl" } else { " dir=ltr" }
+        let inside = match p.kind {
+            .Heading { level } => { let n = std.num.clamp(level, 1, 4); "<h$n$way>${set(p.words, p.leftward)}</h$n>" }
+            .Code => "<pre>${set_code(p.code, p.lang)}</pre>"
+            .Rule => "<hr>"
+            .Picture => "<img src=\"${as_address(hermes.full_path(p.code, folder, home))}\" alt=\"${escaped(plain_words(p.words))}\">"
+            .Table => {
+                let rows = ""
+                for r in 0..p.rows.len() {
+                    let cell: str = if r == 0 { "th" } else { "td" }
+                    let cells = std.text.join(["<$cell${if c < p.right.len() && p.right[c] { " class=r" } else { "" }}>${set(p.rows[r][c], p.leftward)}</$cell>" for c in 0..p.rows[r].len()], "")
+                    rows.push(if r == 0 { "<thead><tr>$cells</tr></thead><tbody>" } else { "<tr>$cells</tr>" })
+                }
+                "<table$way>$rows</tbody></table>"
+            }
+            .Text => {
+                let close = i + 1 < paras.len() && paras[i + 1].tight
+                let words = if p.callout.len() > 0 && !(i > first && paras[i - 1].callout == p.callout) { "<b class=w>${escaped(language.say(p.callout.clone().upper()))}</b>${set(p.words, p.leftward)}" } else { set(p.words, p.leftward) }
+                "<p${if close { " class=close" } else { "" }}$way>$words</p>"
+            }
+        }
+        let holds = if p.callout.len() > 0 { "c" } else if p.quoted { "q" } else { "" }
+        let deep = if p.depth > 0 { "margin-inline-start:${(p.depth - 1) * 6}mm" } else { "" }
+        if p.depth > 0 { inside = "<div class=i style=\"$deep\"$way>${if p.mark.len() > 0 { "<span class=m>${escaped(p.mark)}</span>" } else { "" }}$inside</div>" }
+        out.push(if holds.len() > 0 { "<div class=$holds$way>$inside</div>\n" } else { "$inside\n" })
+    }
+    out.push("</body></html>\n")
+    out
+}
+
+/// A path as an address.
+fn as_address(path: str) -> str {
+    let parts = [hermes.in_address(x) for x in path.split("/")]
+    "file://${std.text.join(parts, "/")}"
+}
+
+/// The fonts of khorne for a page that takes them along: those `text` has letters for.
+fn fonts_for_a_page(text: str) -> str needs { Shell } {
+    let out = ""
+    let w = hermes.writing_of(text)
+    for (family, weight, file, letters) in TYPES {
+        if letters == CYRILLIC && w.cyrillic == 0 || letters == ARABIC && w.arabic == 0 { continue }
+        out.push("@font-face{font-family:$family;font-weight:$weight;${if letters.len() > 0 { "unicode-range:$letters;" } else { "" }}src:url(data:font/ttf;base64,${std.enc.base64_str(packed(file).view_of(), .Standard)})}\n")
+    }
+    out
+}
+
+/// The Word document whose looks one in this language takes over.
+fn word_for(tongue: str) -> str { match tongue { "ar" | "he" => "word-rtl.docx", "zh-Hans" => "word-zh.docx", "zh-Hant" => "word-tw.docx", "ko" => "word-ko.docx", _ => "word.docx" } }
+
+/// Asks where a text is to go that is made into something for others: a file beside the chat, or a chat.
+fn State.press(mut s: State, path: str, shape: str) {
+    s.bench.errands.push(.ChoosePath { path: "${hermes.above(path)}/${stem_of(path)}.$shape", title: s.language.say("Where it is to be"), ending: shape.clone(), what: .Press { path: path.clone() } })
+}
+
+fn stem_of(path: str) -> str {
+    let name = hermes.leaf_name(path)
+    if path.ends_with("/SKILL.md") { return hermes.leaf_name(hermes.above(path)) }
+    let end = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { end = i } }
+    name[0..end].clone()
+}
+
+/// Makes it, once it is known where. What is being changed by hand goes as it is on the screen.
+fn State.press_to(mut s: State, path: str, to: str) {
+    let text = if s.editor is .Some(e) && e.script.path == path { e.script.text() } else if s.bench.doc is .Some(d) && d.path == path { d.text.clone() } else { "" }
+    if text.len() == 0 { return s.desk.notice = "There is nothing in it to be saved" }
+    s.presses.push(Pressing { path: to.clone(), text, name: stem_of(path), folder: hermes.above(path) })
+    s.say_shortly("Saving ${hermes.leaf_name(to)}…")
+}
+
+/// Takes in a chat that Hermes has written down: as it is, or to be made into something for others.
+fn State.paper_came(mut s: State, path: str, text: str) {
+    if !path.lower().ends_with(".pdf") && !path.lower().ends_with(".docx") { return s.bench.errands.push(.Write { path: path.clone(), text: text.clone() }) }
+    let (title, who): (str, str) = if s.minutes.find_index(|m| m.0 == path) is .Some(i) { (s.minutes[i].1.clone(), s.minutes[i].2.clone()) } else { ("", "Hermes") }
+    s.minutes.retain(|m| m.0 != path)
+    let said = hermes.minutes_of(text, title, who, s.desk.book.now - s.desk.time, s.language)
+    s.presses.push(Pressing { path: path.clone(), text: said, name: stem_of(path), folder: s.home.clone() })
+}
+
+/// Whether its first heading is what the whole is called: it is the only one of its size.
+fn is_titled(text: str) -> bool {
+    let all = hermes.paragraphs(text)
+    all.len() > 0 && all[0].kind is .Heading { level: 1 } && all.count(|p| p.kind is .Heading { level: 1 }) == 1
+}
+
+/// A file that is in the program.
+fn packed(name: str) -> Vec<u8> needs { Shell } {
+    let bytes = std.bytes.of_str(name)
+    let none = std.buf.filled<u8>(1, 0u8)
+    let n = Shell.asset(bytes.view_of(), mut std.buf.slice_mut<u8>(mut none, 0, 1))
+    if n == 0 { return Vec.new() }
+    let into = std.buf.filled<u8>(n, 0u8)
+    let _ = Shell.asset(bytes.view_of(), mut std.buf.slice_mut<u8>(mut into, 0, n))
+    [into[i] for i in 0..n]
+}
+
+/// Something that is to be set, as soon as the fonts are at hand.
+@derive(std.Eq)
+pub struct Pressing { pub path: str, pub text: str, pub name: str, pub folder: str }

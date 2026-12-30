@@ -14,18 +14,26 @@ pub enum Language {
     Spanish
     French
     Portuguese
+    Russian
+    Arabic
+    /// With the simple characters, and with those that are written in Taiwan and Hong Kong.
+    Chinese
+    Taiwanese
+    Japanese
     /// For whoever translates: what is known stands in ‹ ›, and what was looked for and not found in ¿ ?.
     Marked
 }
 
 /// Those one can choose: what a computer calls them, and what they call themselves.
-pub const LANGUAGES: [(Language, str, str); 6] = [(.English, "en", "English"), (.Italian, "it", "Italiano"), (.German, "de", "Deutsch"), (.Spanish, "es", "Español"), (.French, "fr", "Français"), (.Portuguese, "pt", "Português")]
+pub const LANGUAGES: [(Language, str, str); 11] = [(.English, "en", "English"), (.Italian, "it", "Italiano"), (.German, "de", "Deutsch"), (.Spanish, "es", "Español"), (.French, "fr", "Français"), (.Portuguese, "pt", "Português"), (.Russian, "ru", "Русский"), (.Arabic, "ar", "العربية"), (.Chinese, "zh", "简体中文"), (.Taiwanese, "zh-tw", "繁體中文"), (.Japanese, "ja", "日本語")]
 
 /// The language a computer means with `it_IT.UTF-8`, or with `it:en`; none when khorne does not speak it.
 pub fn language_of(code: str) -> Option<Language> {
     if code == "marked" { return .Some(.Marked) }
     let short = ""
-    for c in code.lower().chars() { if c >= 'a' && c <= 'z' { std.text.push_char(mut short, c) } else { break } }
+    let low = code.lower().replace("_", "-")
+    if low.starts_with("zh") && (low.contains("tw") || low.contains("hk") || low.contains("mo") || low.contains("hant")) { return .Some(.Taiwanese) }
+    for c in low.chars() { if c >= 'a' && c <= 'z' { std.text.push_char(mut short, c) } else { break } }
     for (l, own, _) in LANGUAGES { if own == short { return .Some(l) } }
     .None
 }
@@ -45,20 +53,80 @@ fn Language.known(l: Language, said: str) -> str {
         .Spanish => in_spanish(said)
         .French => in_french(said)
         .Portuguese => in_portuguese(said)
+        .Russian => in_russian(said)
+        .Arabic => in_arabic(said)
+        .Chinese => in_chinese(said)
+        .Taiwanese => in_taiwanese(said)
+        .Japanese => in_japanese(said)
     }
+}
+
+/// It is written from right to left.
+pub fn Language.is_leftward(l: Language) -> bool { l is .Arabic }
+
+/// Its sentences follow each other without a space, and end with a dot of their own.
+pub fn Language.is_dense(l: Language) -> bool { l is .Chinese | .Taiwanese | .Japanese }
+
+/// Which of the forms of a word goes with a number. Where that is more than one for many, a translation has all of them one after the
+/// other: `{} файл|{} файла|{} файлов`. In Arabic these are one, two, a few, and many.
+fn Language.form_for(l: Language, n: u64) -> u64 {
+    match l {
+        .Russian => if n % 10 == 1 && n % 100 != 11 { 0 } else if n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) { 1 } else { 2 }
+        .Arabic => if n == 1 { 0 } else if n == 2 { 1 } else if n % 100 >= 3 && n % 100 <= 10 { 2 } else { 3 }
+        _ => 0
+    }
+}
+
+/// What stands between two things in a row.
+pub fn Language.comma(l: Language) -> str { match l { .Arabic => "، ", .Chinese | .Taiwanese => "，", .Japanese => "、", _ => ", " } }
+
+/// Picks it. What is no whole number, such as `1.3 M`, goes with the last one.
+fn Language.fitting_form(l: Language, said: str, parts: Vec<str>, kinds: str) -> str {
+    if !(l is .Russian | .Arabic) || !said.contains("|") { return said.clone() }
+    let all = said.split("|")
+    let k = all.len() - 1
+    for i in 0..parts.len() {
+        if i < kinds.len() && kinds.byte(i) != '#' { continue }
+        if (try parts[i].replace(" ", "").replace(",", "").parse_u64()).ok() is .Some(n) { k = std.num.min(l.form_for(n), k) } else if kinds.len() == 0 { continue }
+        break
+    }
+    all[k].clone()
 }
 
 /// What khorne has to say, in this language.
 pub fn Language.say(l: Language, text: str) -> str {
     if l is .English || text.len() == 0 { return text.clone() }
-    l.found(text, true) ?? l.in_parts_of(text, true) ?? if l is .Marked && has_words(text) { "¿$text?" } else { text.clone() }
+    // Several sentences are each said by themselves, or a hole of the first would take in all that follows it.
+    let each: Option<str> = if l.known(text).len() == 0 { l.each_sentence(text) } else { .None }
+    each ?? l.found(text, true) ?? l.in_parts_of(text, true) ?? if l is .Marked && has_words(text) { "¿$text?" } else { text.clone() }
+}
+
+/// Sentences of khorne's own, one after the other. None when one of them is not known: then it may be one that has a dot in it.
+priv fn Language.each_sentence(l: Language, text: str) -> Option<str> {
+    if !text.contains(". ") { return .None }
+    let parts = text.split(". ")
+    let out = ""
+    for i in 0..parts.len() {
+        let part = if i + 1 < parts.len() { "${parts[i]}." } else { parts[i].clone() }
+        let said = if has_words(part) { l.found(part, true) ?? return .None } else if l.is_dense() && part.ends_with(".") { "${part[0..part.len() - 1]}。" } else { part }
+        if i > 0 && !l.is_dense() { out.push(" ") }
+        out.push(said)
+    }
+    .Some(out)
 }
 
 /// The same when it is known what stands in the holes of `form`. Those that are so short that much of what others say looks like them, as
 /// `read {}` does, are said only here, and not found in a text.
 pub fn Language.say_with(l: Language, form: str, holes: [str]) -> str {
-    let (said, put) = (l.known(form), holes.to_vec())
+    let put = holes.to_vec()
+    let said = l.fitting_form(l.known(form), put, "")
     if l is .Marked { if said.len() > 0 { "‹${put_into(form, put)}›" } else { "¿${put_into(form, put)}?" } } else { put_into(if said.len() > 0 { said } else { form }, put) }
+}
+
+/// A word that stands beside a number which is drawn by itself: `champions`, `new`.
+pub fn Language.say_for(l: Language, n: u64, word: str) -> str {
+    let said = l.fitting_form(l.known(word), ["$n"], "")
+    if said.len() > 0 && !(l is .Marked) { said } else { l.say(word) }
 }
 
 /// What an agent uses, in the middle of a sentence: `web search`. In German it stays large.
@@ -79,7 +147,7 @@ pub fn Language.say_note(l: Language, text: str) -> str { if l is .English || te
 
 /// Several things in a row, some of which are only said now and then.
 priv fn Language.in_parts_of(l: Language, text: str, sure: bool) -> Option<str> {
-    for (between, own) in [(". ", ". "), (", and ", match l { .Italian | .Portuguese => " e ", .German => ", und ", .Spanish => " y ", .French => ", et ", _ => ", and " }), (" · ", " · "), (", ", ", ")] {
+    for (between, own) in [(". ", if l.is_dense() { "。" } else { ". " }), (", and ", match l { .Italian | .Portuguese => " e ", .German => ", und ", .Spanish => " y ", .French => ", et ", .Russian => " и ", .Arabic => " و", .Chinese | .Taiwanese => "，", .Japanese => "、", _ => ", and " }), (" · ", " · "), (", ", l.comma())] {
         if !text.contains(between) { continue }
         let parts = text.split(between)
         let said: Vec<str> = Vec.new()
@@ -90,7 +158,7 @@ priv fn Language.in_parts_of(l: Language, text: str, sure: bool) -> Option<str> 
             let whole: Option<str> = if between == ". " && i + 1 < parts.len() { l.found("$part.", sure) } else { .None }
             if part.trim().len() == 0 { said.push(part.clone()) } else if whole is .Some(x) {
                 any = true
-                said.push(if x.ends_with(".") { x[0..x.len() - 1].clone() } else { x })
+                said.push(if x.ends_with(".") { x[0..x.len() - 1].clone() } else if x.ends_with("。") { x[0..x.len() - 3].clone() } else { x })
             } else if l.found(part, sure) is .Some(x) {
                 any = true
                 said.push(x)
@@ -123,27 +191,38 @@ priv fn has_words(text: str) -> bool {
 priv fn Language.found(l: Language, text: str, sure: bool) -> Option<str> {
     let whole = l.known(text)
     if whole.len() > 0 { return .Some(if l is .Marked { "‹$text›" } else { whole }) }
+    // The way back to another page says what that is called.
+    if text.starts_with("‹ ") { return .Some("‹ ${l.say("${text["‹ ".len()..text.len()]}")}") }
+    if l.keys_in(text) is .Some(keys) { return .Some(keys) }
     for i in 0..FORMS.len() {
         let (form, kinds, short) = FORMS[i]
         if short && !sure { continue }
         let .Some(parts) = parts_of(form, text) else { continue }
-        // Where a number, a time or names belong nothing else can be.
-        let fits = true
-        for n in 0..parts.len() { if kinds.byte(n) == '#' && !is_number(parts[n]) || kinds.byte(n) == '@' && !is_time(parts[n]) || kinds.byte(n) == '&' && !is_names(parts[n]) { fits = false } }
+        // Where a number, a time or names belong nothing else can be, and what stands before the first word is no sentence of its own.
+        let fits = !(form.byte(0) == '{' && parts[0].contains(". "))
+        for n in 0..parts.len() { if kinds.byte(n) == '#' && !is_number(parts[n]) || kinds.byte(n) == '@' && !is_time(parts[n]) || kinds.byte(n) == '&' && !is_names(parts[n]) || kinds.byte(n) == '%' && !is_span(parts[n]) { fits = false } }
         if !fits { continue }
-        let said = l.known(form)
+        let said = l.fitting_form(l.known(form), parts, kinds)
         if said.len() == 0 { continue }
         let put: Vec<str> = Vec.new()
-        for n in 0..parts.len() { put.push(match kinds.byte(n) { '~' => l.say(parts[n]), '?' => l.say_maybe(parts[n]), '@' => l.say_time(parts[n]), '&' => l.say_names(parts[n]), _ => parts[n].clone() }) }
-        return .Some(if l is .Marked { "‹${put_into(form, put)}›" } else { put_into(said, put) })
+        for n in 0..parts.len() { put.push(match kinds.byte(n) { '~' | '%' => l.say(parts[n]), '?' => l.say_maybe(parts[n]), '@' => l.say_time(parts[n]), '&' => l.say_names(parts[n]), _ => parts[n].clone() }) }
+        // Whoever translates sees what was put in as it is, as it may be something that should have been said itself.
+        return .Some(if l is .Marked { "‹${put_into(form, [if kinds.byte(n) == '-' && has_words(parts[n]) { "{${put[n]}}" } else { put[n].clone() } for n in 0..put.len()])}›" } else { put_into(said, put) })
     }
-    if is_time(text) && has_letters(text) { .Some(begun_like(text, l.say_time(text))) } else { .None }
+    if is_time(text) && has_letters(text) { return .Some(begun_like(text, l.say_time(text))) }
+    // A word or a form that is known without its end is known with it.
+    for (end, own) in [(".", if l.is_dense() { "。" } else { "." }), ("…", "…")] {
+        if text.len() > end.len() + 2 && text.ends_with(end) && !text.ends_with("..") && l.found("${text[0..text.len() - end.len()]}", sure) is .Some(x) { return .Some("$x$own") }
+    }
+    .None
 }
 
 /// Elsewhere days and months are written small, but not at the beginning of a line where they stood large.
 priv fn begun_like(text: str, said: str) -> str {
-    let c = said.byte(0)
-    if text.byte(0) >= 'A' && text.byte(0) <= 'Z' && c >= 'a' && c <= 'z' { "${said[0..1].clone().upper()}${said[1..said.len()]}" } else { said.clone() }
+    if said.len() == 0 || text.byte(0) < 'A' || text.byte(0) > 'Z' { return said.clone() }
+    let n: u64 = 1
+    while n < said.len() && !said.is_char_boundary(n) { n += 1 }
+    "${said[0..n].clone().upper()}${said[n..said.len()]}"
 }
 
 priv fn has_letters(text: str) -> bool {
@@ -151,15 +230,18 @@ priv fn has_letters(text: str) -> bool {
     false
 }
 
-/// `3`, `1 204`, `1.3 M` or `12.5 k`.
+/// `3`, `1 204`, `1.3 M`, `12.5 k` or `2.0 TB`.
 priv fn is_number(text: str) -> bool {
     if text.len() == 0 || text.byte(0) < '0' || text.byte(0) > '9' { return false }
-    for i in 0..text.len() { if !(text.byte(i) >= '0' && text.byte(i) <= '9' || text.byte(i) is '.' | ',' | ' ' | 'k' | 'M' | 'B' | 'G' || text.byte(i) >= 0x80) { return false } }
+    for i in 0..text.len() { if !(text.byte(i) >= '0' && text.byte(i) <= '9' || text.byte(i) is '.' | ',' | ' ' | 'k' | 'K' | 'M' | 'B' | 'G' | 'T' || text.byte(i) >= 0x80) { return false } }
     true
 }
 
 /// `Hermes, Forge and Scribe`, or `2 of them`; not a list of what else there is, as `2 new answers, and Hermes`.
 priv fn is_names(text: str) -> bool { !text.contains(", and ") && (text.ends_with(" of them") || !is_number(text.split(" ")[0])) }
+
+/// `10 minutes`, `2 h` or `04:12`: a length of time, and nothing behind it.
+priv fn is_span(text: str) -> bool { text.len() > 0 && text.byte(0) >= '0' && text.byte(0) <= '9' && !text.contains(", ") }
 
 /// `14:20`, `yesterday`, `Mon 10:00`, `3 December`.
 fn is_time(text: str) -> bool {
@@ -230,14 +312,49 @@ fn put_into(form: str, parts: Vec<str>) -> str {
     out
 }
 
+/// What the keys of a keyboard are called where that is not what they are called in English.
+const KEY_NAMES: [(Language, str); 11] = [
+    (.English, "Ctrl|Alt|Shift|Enter|Space|Tab|Esc|Insert|Del|Backspace|Home|End|PgUp|PgDn")
+    (.Italian, "Ctrl|Alt|Maiusc|Invio|Spazio|Tab|Esc|Ins|Canc|Backspace|Home|Fine|PagSu|PagGiù")
+    (.German, "Strg|Alt|Umsch|Eingabe|Leertaste|Tab|Esc|Einfg|Entf|Rücktaste|Pos1|Ende|Bild↑|Bild↓")
+    (.Spanish, "Ctrl|Alt|Mayús|Intro|Espacio|Tab|Esc|Insert|Supr|Retroceso|Inicio|Fin|RePág|AvPág")
+    (.French, "Ctrl|Alt|Maj|Entrée|Espace|Tab|Échap|Inser|Suppr|Retour arrière|Début|Fin|Page↑|Page↓")
+    (.Portuguese, "Ctrl|Alt|Shift|Enter|Espaço|Tab|Esc|Insert|Delete|Backspace|Home|End|PgUp|PgDn")
+    (.Russian, "Ctrl|Alt|Shift|Enter|Пробел|Tab|Esc|Insert|Del|Backspace|Home|End|PgUp|PgDn")
+    (.Arabic, "Ctrl|Alt|Shift|Enter|المسافة|Tab|Esc|Insert|Del|Backspace|Home|End|PgUp|PgDn")
+    (.Chinese, "Ctrl|Alt|Shift|Enter|空格|Tab|Esc|Insert|Del|Backspace|Home|End|PgUp|PgDn")
+    (.Taiwanese, "Ctrl|Alt|Shift|Enter|空白鍵|Tab|Esc|Insert|Del|Backspace|Home|End|PgUp|PgDn")
+    (.Japanese, "Ctrl|Alt|Shift|Enter|スペース|Tab|Esc|Insert|Del|Backspace|Home|End|PgUp|PgDn")
+]
+
+/// `Ctrl Shift F` and its like. `Home` and `End` by themselves are words like any other.
+priv fn Language.keys_in(l: Language, text: str) -> Option<str> {
+    let words = text.split(" ")
+    let held = words.len() > 1 && words[0] is "Ctrl" | "Alt" | "Shift"
+    if words.len() > 4 || !held && !words.all(|w| w is "Enter" | "Space" | "Tab" | "Esc" | "Insert" | "Del" | "Backspace" | "PgUp" | "PgDn" | "Ctrl" | "Alt" | "Shift") { return .None }
+    let english = KEY_NAMES[0].1.split("|")
+    let own: Vec<str> = Vec.new()
+    for (x, all) in KEY_NAMES { if x == l { own = all.split("|") } }
+    let out: Vec<str> = Vec.new()
+    for w in words {
+        if english.find_index(|e| e == w) is .Some(n) { out.push(if n < own.len() { own[n].clone() } else { w.clone() }) } else if w.len() < 8 && !(w.len() > 3 && w.byte(1) >= 'a' && w.byte(1) <= 'z') { out.push(w.clone()) } else { return .None }
+    }
+    .Some(if l is .Marked { "‹$text›" } else { std.text.join(out, " ") })
+}
+
 /// Days and months: those of a week and of a year, short and then long, and those around today.
-const TIMES: [(Language, str); 6] = [
+const TIMES: [(Language, str); 11] = [
     (.English, "Mon Tue Wed Thu Fri Sat Sun Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February March April May June July August September October November December yesterday tomorrow now today Yesterday Today")
     (.Italian, "lun mar mer gio ven sab dom gen feb mar apr mag giu lug ago set ott nov dic lunedì martedì mercoledì giovedì venerdì sabato domenica gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre ieri domani adesso oggi Ieri Oggi")
     (.German, "Mo Di Mi Do Fr Sa So Jan Feb März Apr Mai Juni Juli Aug Sept Okt Nov Dez Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag Januar Februar März April Mai Juni Juli August September Oktober November Dezember gestern morgen jetzt heute Gestern Heute")
     (.Spanish, "lun mar mié jue vie sáb dom ene feb mar abr may jun jul ago sept oct nov dic lunes martes miércoles jueves viernes sábado domingo enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre ayer mañana ahora hoy Ayer Hoy")
     (.French, "lun. mar. mer. jeu. ven. sam. dim. janv. févr. mars avr. mai juin juill. août sept. oct. nov. déc. lundi mardi mercredi jeudi vendredi samedi dimanche janvier février mars avril mai juin juillet août septembre octobre novembre décembre hier demain maintenant aujourd’hui Hier Aujourd’hui")
     (.Portuguese, "seg ter qua qui sex sáb dom jan fev mar abr mai jun jul ago set out nov dez segunda terça quarta quinta sexta sábado domingo janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro ontem amanhã agora hoje Ontem Hoje")
+    (.Russian, "пн вт ср чт пт сб вс янв фев мар апр мая июн июл авг сен окт ноя дек понедельник вторник среда четверг пятница суббота воскресенье январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь вчера завтра сейчас сегодня Вчера Сегодня")
+    (.Arabic, "الاثنين الثلاثاء الأربعاء الخميس الجمعة السبت الأحد يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر الاثنين الثلاثاء الأربعاء الخميس الجمعة السبت الأحد يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر أمس غدًا الآن اليوم أمس اليوم")
+    (.Chinese, "周一 周二 周三 周四 周五 周六 周日 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 星期一 星期二 星期三 星期四 星期五 星期六 星期日 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 昨天 明天 现在 今天 昨天 今天")
+    (.Taiwanese, "週一 週二 週三 週四 週五 週六 週日 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 星期一 星期二 星期三 星期四 星期五 星期六 星期日 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 昨天 明天 現在 今天 昨天 今天")
+    (.Japanese, "月 火 水 木 金 土 日 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 月曜日 火曜日 水曜日 木曜日 金曜日 土曜日 日曜日 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 昨日 明日 今 今日 昨日 今日")
 ]
 
 priv fn is_month(w: str) -> bool { w is "January" | "February" | "March" | "April" | "May" | "June" | "July" | "August" | "September" | "October" | "November" | "December" }
@@ -251,6 +368,7 @@ pub fn Language.say_time(l: Language, text: str) -> str {
     let own: Vec<str> = Vec.new()
     for (x, all) in TIMES { if x == l { own = all.split(" ") } }
     let out: Vec<str> = Vec.new()
+    if l.is_dense() { return eastern_time(words, english, own) }
     for i in 0..words.len() {
         // `Tuesday, 15 December`
         let comma = words[i].ends_with(",")
@@ -258,7 +376,10 @@ pub fn Language.say_time(l: Language, text: str) -> str {
         let number = i > 0 && (try words[i - 1].parse_u64()).ok().is_some()
         // The month of May is as short as it is long. Behind a number the short one is meant.
         let at: Option<u64> = if w == "May" { .Some(if number { 11 } else { 30 }) } else { english.find_index(|e| e == w) }
-        let said = "${if at is .Some(n) { own[n].clone() } else { w }}${if comma { "," } else { "" }}"
+        let month = if at is .Some(n) { own[n].clone() } else { w.clone() }
+        // `15 декабря`, but `декабрь 2026`
+        if l is .Russian && number && is_month(w) && w != "May" { month = if month.ends_with("ь") || month.ends_with("й") { "${month[0..month.len() - 2]}я" } else { "$monthа" } }
+        let said = "$month${if comma { if l is .Arabic { "،" } else { "," } } else { "" }}"
         // In German a day has a dot.
         if number && at.is_some() && l is .German && out.len() > 0 { out[out.len() - 1] = "${out[out.len() - 1]}." }
         // `24 de diciembre`, and `marzo de 2026`
@@ -269,9 +390,30 @@ pub fn Language.say_time(l: Language, text: str) -> str {
     std.text.join(out, " ")
 }
 
+/// The largest comes first there, and a day says that it is one: `2026年12月19日 星期六 04:20`.
+priv fn eastern_time(words: Vec<str>, english: Vec<str>, own: Vec<str>) -> str {
+    let (year, month, day, rest): (str, str, str, Vec<str>) = ("", "", "", Vec.new())
+    // `850 MB` is no day.
+    if !words.any(|w| { let x = w.replace(",", ""); english.find_index(|e| e == x) is .Some(n) && (n >= 7 && n < 19 || n >= 26 && n < 38) }) { return std.text.join([{ let x = w.replace(",", ""); if english.find_index(|e| e == x) is .Some(n) { own[n].clone() } else { w.clone() } } for w in words], " ") }
+    for i in 0..words.len() {
+        let w = words[i].replace(",", "")
+        let number = (try w.parse_u64()).ok()
+        if number.is_some() && w.len() == 4 { year = "$w年" } else if number.is_some() { day = "$w日" } else if english.find_index(|e| e == w) is .Some(n) { if n >= 7 && n < 19 || n >= 26 && n < 38 { month = own[n].clone() } else { rest.push(own[n].clone()) } } else { rest.push(w) }
+    }
+    let date = "$year$month$day"
+    if date.len() == 0 { return std.text.join(rest, " ") }
+    let all: Vec<str> = [date]
+    for r in rest { all.push(r.clone()) }
+    std.text.join(all, " ")
+}
+
 /// `Hermes, Forge and Scribe` with the word for `and`.
 pub fn Language.say_names(l: Language, text: str) -> str {
     if text.ends_with(" of them") { return l.say(text) }
-    let and = match l { .English => return text.clone(), .Marked => return "‹$text›", .Italian => " e ", .German => " und ", .Spanish => " y ", .French => " et ", .Portuguese => " e " }
-    text.replace(" and ", and)
+    let and = match l { .English => return text.clone(), .Marked => return "‹$text›", .Italian => " e ", .German => " und ", .Spanish => " y ", .French => " et ", .Portuguese => " e ", .Russian => " и ", .Arabic => " و", .Chinese | .Taiwanese => "和", .Japanese => "、" }
+    if l is .Arabic { return text.replace(", ", "، ").replace(" and ", and) }
+    if !l.is_dense() { return text.replace(" and ", and) }
+    // Beside a Latin name there is a space, but for Japanese.
+    let latin = (try text.find(" and ")).ok() is .Some(i) && i > 0 && text.byte(i - 1) < 0x80
+    text.replace(", ", "、").replace(" and ", if latin && !(l is .Japanese) { " $and " } else { and })
 }

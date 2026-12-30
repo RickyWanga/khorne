@@ -1,0 +1,505 @@
+/// Changing a file by hand, beside the chat, where it is looked at otherwise. What happens to the text is in core/script.blood; here is
+/// where it stands on the window, what the keys do, and how it gets back into the file.
+namespace khorne
+
+/// What somebody does to a file that is being changed.
+@derive(std.Eq)
+pub enum Scrawl {
+    /// Begins to change the one that is looked at.
+    Begin
+    Type { text: str }
+    /// What an input method is putting together.
+    Compose { text: str, caret: u64 }
+    Break
+    Indent { back: bool }
+    Erase { to: hermes.Move }
+    Go { to: hermes.Move, select: bool }
+    Climb { by: i64, select: bool }
+    Put { at: hermes.Spot_, select: bool }
+    Word { at: hermes.Spot_ }
+    Line { line: u64 }
+    All
+    Undo
+    Redo
+    Copy { cut: bool }
+    Paste
+    Roll { by: f32 }
+    /// The pointer pulls a selection, or lets go of it.
+    Pull { on: bool }
+    /// Looks for words in it.
+    Seek { words: Option<str> }
+    Next { back: bool }
+    Save
+    /// The same, although somebody else has changed the file since.
+    SaveAnyway
+    /// Is done with it. What was changed and not saved is asked about.
+    Leave
+    /// Lets go of what was changed, and goes on.
+    Drop { after: After }
+}
+
+/// What comes once it is settled what becomes of what was changed: nothing more, the window is closed, khorne ends, or the file that is
+/// looked at is changed.
+@derive(std.Copy, std.Eq)
+pub enum After { Leave, Shut, End, Begin }
+
+/// The file that is being changed, and where it stands on the window.
+pub struct Desk_ {
+    pub script: hermes.Script
+    /// How much of it is above what is seen.
+    pub top: f32 = 0.0
+    /// What each piece of it is, for as many changes as that was looked at.
+    pub tones: Vec<Vec<syntax.Span>> = Vec.new()
+    pub toned: u64 = 0
+    pub lang: str = ""
+    /// It is no code, so each of its lines is read the way its words are.
+    pub prose: bool = false
+    pub pulls: bool = false
+    pub words: Option<str> = .None
+    pub why: str = ""
+    /// Somebody else has changed the file since it was read.
+    pub overtaken: bool = false
+    pub saving: bool = false
+    /// What comes as soon as it is saved.
+    pub after: Option<After> = .None
+}
+
+fn script_id() -> ui.Id { body_id().child("script") }
+fn script_find_id() -> ui.Id { bench_id().child("script-find").child("field") }
+
+/// The file on the screen that is being changed, if it is.
+fn State.at_script(s: State) -> bool { s.editor is .Some(e) && s.bench.open && s.bench.doc is .Some(d) && d.path == e.script.path }
+
+/// Whether something was changed by hand and is in no file yet.
+fn State.is_unsaved(s: State) -> bool { s.editor is .Some(e) && e.script.is_changed() }
+
+/// Whether this file can be changed by hand.
+fn State.can_change(s: State, d: hermes.Doc) -> bool { d.path.starts_with("/") && !d.path.starts_with(OF_HELPER) && d.why.len() == 0 && (d.kind is .Text | .Markdown | .Table || d.kind is .Web && d.text.len() > 0) }
+
+priv fn State.with_editor(mut s: State, change: |mut Desk_| -> ()) {
+    let .Some(e) = std.mem.take(mut s.editor) else { return }
+    change(mut e)
+    s.editor = .Some(move e)
+}
+
+/// Takes in the whole of a file that somebody wants to change.
+fn State.hear_whole(mut s: State, path: str, text: str, since: i64, why: str) {
+    if !(s.bench.doc is .Some(d) && d.path == path) { return }
+    if why.len() > 0 { return s.desk.notice = why.clone() }
+    let e = Desk_ { script: hermes.script_of(path, text, since), lang: hermes.kind_of(path).1, prose: hermes.kind_of(path).0 is .Markdown || hermes.kind_of(path).1.len() == 0 }
+    if s.at_script() && s.editor is .Some(old) {
+        // It was only read anew.
+        if old.script.is_changed() { return }
+        e.top = old.top
+        e.words = old.words.clone()
+        e.script.put(old.script.caret, false)
+    } else {
+        // Where it was read before is where it is gone on with.
+        let (all, above) = (points(s.page.rows.total()), points(s.page.offset()))
+        e.script.fit(s.code_cols())
+        if s.sheet.lines.len() > 0 { e.top = above } else if all > 1.0 { e.top = above / all * e.script.rows().to_f32() * CODE_LINE }
+        e.script.put(hermes.Spot_ { line: e.script.line_in(((e.top + 6.0) / CODE_LINE).to_u64()) }, false)
+        s.aim = .Script
+    }
+    s.editor = .Some(e)
+    s.tone_it()
+}
+
+/// Looks whether the file was changed by somebody else, as an agent does while one writes.
+fn State.compare_script(mut s: State) {
+    if s.pens.len() > 0 && s.bench.doc is .Some(d) && d.path == s.pens {
+        s.pens = ""
+        return s.scrawl(.Begin)
+    }
+    let .Some(e) = s.editor else { return }
+    let .Some(d) = s.bench.doc else { return }
+    if d.path != e.script.path || e.saving || d.modified == e.script.since || d.why.len() > 0 { return }
+    if !e.script.is_changed() { return s.bench.errands.push(.ReadWhole { path: d.path.clone() }) }
+    s.with_editor { mut e =>
+        e.overtaken = true
+        e.why = OVERTAKEN
+    }
+}
+
+/// Lets go of what nobody changes anymore, and of the keys where there is nothing to write in.
+fn State.tidy_script(mut s: State) {
+    if !s.at_script() && s.editor is .Some(e) && !e.script.is_changed() && !e.saving { s.editor = .None }
+    if s.was is .Script && !s.at_script() { s.was = s.rest() }
+}
+
+const OVERTAKEN: str = "It was changed by somebody else meanwhile"
+
+/// Takes in what came of writing it.
+fn State.hear_kept(mut s: State, path: str, since: i64, why: str) {
+    let after: Option<After> = .None
+    s.with_editor { mut e =>
+        if e.script.path != path { return }
+        e.saving = false
+        e.overtaken = why == "changed"
+        e.why = if why == "changed" { OVERTAKEN } else { why.clone() }
+        if why.len() == 0 {
+            e.script.keep(since)
+            after = e.after
+        }
+        e.after = .None
+    }
+    if why.len() > 0 {
+        // It is asked about where it can be seen.
+        if !s.at_script() { s.on(.Show { path: path.clone(), diff: "" }) }
+        return
+    }
+    s.bench.reread(path)
+    // Somebody may have gone on writing until it was there.
+    if after is .Some(a) { if s.is_unsaved() { s.doubt_unsaved(a) } else { s.go_after(a) } }
+}
+
+/// Goes on once nothing can be lost anymore.
+priv fn State.go_after(mut s: State, a: After) {
+    s.editor = .None
+    s.composing = Composing {}
+    s.was = s.rest()
+    s.aim = if a is .Begin { .Stay } else { s.rest() }
+    match a {
+        .Leave => {}
+        .Shut => s.on(.Shut)
+        .End => s.on(.Goodbye)
+        .Begin => s.scrawl(.Begin)
+    }
+}
+
+/// Says what each piece of it is, in the colors of code.
+priv fn State.tone_it(mut s: State) {
+    s.with_editor { mut e =>
+        e.toned = e.script.rev
+        e.tones.clear()
+        if e.lang.len() == 0 || e.script.lines.len() > MOST_COLORED { return }
+        let lexer = syntax.start(e.lang)
+        for l in e.script.lines {
+            let spans: Vec<syntax.Span> = Vec.new()
+            syntax.lex_line(mut lexer, l, mut spans)
+            e.tones.push(spans)
+        }
+    }
+}
+
+/// The room for the numbers of its lines, the same as where it is only looked at.
+priv fn gutter_of(lines: u64, cw: f32) -> f32 { "${std.num.max(lines, 99)}".len().to_f32() * cw + 30.0 }
+
+/// How many letters fit into a line of it.
+fn State.code_cols(s: State) -> u64 {
+    let lines = if s.editor is .Some(e) { e.script.lines.len() } else { std.num.max(s.sheet.lines.len(), 99) }
+    let cw = if s.code_w > 0.0 { s.code_w } else { 8.0 }
+    (std.num.max(s.page_w() - gutter_of(lines, cw) - 22.0, 40.0) / cw).to_u64()
+}
+
+/// Has its lines be broken where the window ends.
+fn State.fit_script(mut s: State) {
+    let cols = s.code_cols()
+    s.with_editor { mut e => e.script.fit(cols) }
+}
+
+/// Keeps the caret where it can be seen.
+priv fn State.show_caret(mut s: State) {
+    let h = s.script_h
+    s.with_editor { mut e =>
+        let y = e.script.row_of(e.script.caret).0.to_f32() * CODE_LINE
+        let room = std.num.max(h - 3.0 * CODE_LINE, CODE_LINE)
+        if y < e.top + CODE_LINE { e.top = std.num.max(y - CODE_LINE, 0.0) } else if y > e.top + room { e.top = y - room }
+    }
+}
+
+/// Does it.
+fn State.scrawl(mut s: State, x: Scrawl) {
+    match x {
+        .Begin => {
+            let .Some(d) = s.bench.doc else { return }
+            if s.is_unsaved() && !(s.editor is .Some(e) && e.script.path == d.path) { return s.doubt_unsaved(.Begin) }
+            return s.bench.errands.push(.ReadWhole { path: d.path.clone() })
+        }
+        .Copy { cut } => {
+            let .Some(e) = s.editor else { return }
+            // With nothing selected it is the whole line.
+            if !e.script.is_marked() { s.with_editor { mut e => e.script.mark_line(e.script.caret.line) } }
+            if s.editor is .Some(e) { s.clips.push(.Write(e.script.marked())) }
+            if cut { s.with_editor { mut e => e.script.write("") } }
+        }
+        .Paste => return s.clips.push(.Read)
+        .Save | .SaveAnyway => {
+            let .Some(e) = s.editor else { return }
+            if e.saving { return }
+            let (path, since, text) = (e.script.path.clone(), e.script.since, "")
+            s.with_editor { mut e =>
+                text = e.script.send()
+                e.saving = true
+                e.why = ""
+            }
+            return s.bench.errands.push(.Keep { path, text, since, anyway: x is .SaveAnyway })
+        }
+        .Leave => return if s.is_unsaved() { s.doubt_unsaved(.Leave) } else { s.go_after(.Leave) }
+        .Drop { after } => {
+            s.doubt = .None
+            return s.go_after(after)
+        }
+        .Seek { words } => {
+            // Only where the field was not there yet it is gone to.
+            if words.is_some() && s.editor is .Some(e) && e.words.is_none() || words.is_none() { s.aim = if words.is_some() { .Within } else { .Script } }
+            s.with_editor { mut e =>
+                e.words = words.clone()
+                if words is .Some(w) && w.len() > 0 {
+                    e.script.put(e.script.range().0, false)
+                    let _ = e.script.find(w, false)
+                }
+            }
+        }
+        .Next { back } => s.with_editor { mut e => if e.words is .Some(w) { let _ = e.script.find(w, back) } }
+        .Pull { on } => return s.with_editor { mut e => e.pulls = on }
+        .Compose { text, caret } => return s.composing = Composing { text: text.clone(), caret: std.num.min(caret, text.len()) }
+        .Roll { by } => {
+            let h = s.script_h
+            return s.with_editor { mut e => e.top = std.num.clamp(e.top + by, 0.0, std.num.max(e.script.rows().to_f32() * CODE_LINE + 40.0 - h * 0.6, 0.0)) }
+        }
+        _ => {
+            s.composing = Composing {}
+            s.with_editor { mut e => match x {
+                .Type { text } => e.script.write(text)
+                .Break => e.script.break_line()
+                .Indent { back } => e.script.indent(back)
+                .Erase { to } => e.script.erase(to)
+                .Go { to, select } => e.script.go(to, select)
+                .Climb { by, select } => e.script.climb(by, select)
+                .Put { at, select } => e.script.put(at, select)
+                .Word { at } => e.script.mark_word(at)
+                .Line { line } => e.script.mark_line(line)
+                .All => e.script.mark_all()
+                .Undo => e.script.undo()
+                .Redo => e.script.redo()
+                _ => {}
+            } }
+        }
+    }
+    if s.editor is .Some(e) && e.toned != e.script.rev { s.tone_it() }
+    s.fit_script()
+    s.show_caret()
+}
+
+/// Asks what is to become of what was changed and not saved, before it goes on.
+fn State.doubt_unsaved(mut s: State, after: After) {
+    if s.editor is .Some(e) { s.doubt = .Some(.Unsaved { path: e.script.path.clone(), after }) }
+    s.aim = .Doubt
+}
+
+/// Saves it, and goes on then.
+fn State.save_and(mut s: State, after: After) {
+    s.with_editor { mut e => e.after = .Some(after) }
+    s.scrawl(.Save)
+}
+
+// Drawing it
+
+/// What can be done with it, in the place of what can be done with a file one only looks at.
+fn script_tools(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(e) = s.editor else { return }
+    let changed = e.script.is_changed()
+    if e.saving { spinner(mut v, "spinner", 12.0, k.glow) }
+    v.text("how", k.say(if e.saving { "Saving…" } else if changed { "Not saved yet" } else { "Saved" }), v.style(words(SMALL, MEDIUM, if changed { k.glow } else { k.faint })))
+    if changed { small_button(mut v, "save", .Done, "Save", .Scrawl { x: .Save }, k) }
+    small_button(mut v, "leave", if changed { .Close } else { .Done }, if changed { "Leave it" } else { "Done" }, .Scrawl { x: .Leave }, k)
+}
+
+/// Below its name: what went wrong, and where words are looked for.
+fn script_head(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(e) = s.editor else { return }
+    if e.why.len() > 0 { v.row("script-why", ui.Box { align: .Center, gap: 10.0, pad: side(PAGE_EDGE, 2.0, PAGE_EDGE, 8.0) }) { mut v =>
+        v.text_box("text", k.say_maybe(e.why), .Fill, .Hug, v.style(words(PLAINLY - 0.4, PLAIN, k.trouble)))
+        if e.overtaken {
+            small_button(mut v, "mine", .Done, "Keep mine", .Scrawl { x: .SaveAnyway }, k)
+            small_button(mut v, "theirs", .Undo, "Take theirs", .Scrawl { x: .Drop { after: .Begin } }, k)
+        }
+    } }
+    if e.words is .Some(w) { v.row("script-find", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 6.0, pad: side(PAGE_EDGE, 0.0, 24.0, 4.0) }) { mut v =>
+        v.field("field", k.say("Find in this file"), w, ui.FieldSpec {
+            h: .Fixed { pt: 32.0 }, style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), border_w: 1.0, pad: side(11.0, 7.0, 10.0, 6.0), caret_ink: .Some(k.glow), ..words(PLAINLY, PLAIN, k.bright) })
+        }) { move t => .Scrawl { x: .Seek { words: .Some(t) } } }
+        v.on_key(.Enter, ui.Mods {}, .Scrawl { x: .Next { back: false } })
+        v.on_key(.Enter, ui.Mods { shift: true }, .Scrawl { x: .Next { back: true } })
+        v.on_key(.Escape, ui.Mods {}, .Scrawl { x: .Seek { words: .None } })
+        plain_button(mut v, "up", .Up, 13.0, k.muted, .Scrawl { x: .Next { back: true } }, k)
+        plain_button(mut v, "down", .Open, 13.0, k.muted, .Scrawl { x: .Next { back: false } }, k)
+        plain_button(mut v, "shut", .Close, 11.0, k.faint, .Scrawl { x: .Seek { words: .None } }, k)
+    } }
+}
+
+/// Above another file: that there is one with changes that are not saved.
+fn unsaved_strip(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(e) = s.editor else { return }
+    v.row("unsaved", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0, pad: side(PAGE_EDGE, 0.0, 24.0, 0.0), style: v.style(ui.Style { bg: .Some(k.well) }) }) { mut v =>
+        v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.glow) }), ..square(6.0) })
+        label(mut v, "text", k.say("${hermes.leaf_name(e.script.path)} is not saved yet"), words(SMALL, MEDIUM, k.text))
+        small_button(mut v, "to", .Pen, "Back to it", .Show { path: e.script.path.clone(), diff: "" }, k)
+        small_button(mut v, "save", .Done, "Save", .Scrawl { x: .Save }, k)
+    }
+}
+
+fn script_view(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(e) = s.editor else { return }
+    let x = e.script
+    let f = font(CODE, MONO)
+    let cw = v.measure_text("MMMMMMMMMM", f) / 10.0
+    let gutter = gutter_of(x.lines.len(), cw)
+    // The first line stands a little below the edge, as it does in what is only looked at.
+    let up = e.top - 12.0
+    let high = std.num.max(s.script_h, 200.0)
+    let first = x.line_in((e.top / CODE_LINE).to_u64())
+    let last = x.line_in(((e.top + high) / CODE_LINE).to_u64())
+    let (a, b) = x.range()
+    let here = s.focused && s.was is .Script
+    // Code stands as it does everywhere. Notes in Arabic have their numbers on the right, as everything else then.
+    let from_right = e.prose && s.is_leftward()
+    let room = std.num.max(s.script_w - gutter - 22.0, 40.0)
+    // Rows in which something is read from right to left, by where they are, and where their letters stand.
+    let odd: Vec<Odd> = Vec.new()
+    v.stack("script", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true, direction: facing(v, from_right) }) }) { mut v =>
+        v.stack("words", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            for n in first..last + 1 {
+                let l = x.lines[n]
+                let parts = hermes.rows_of(l, x.cols)
+                let y0 = x.top_of(n).to_f32() * CODE_LINE - up
+                if n == x.caret.line && !x.is_marked() { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y0, 6000.0, parts.len().to_f32() * CODE_LINE), fill: k.hover.with_alpha(0.45) }) }
+                let number = "${n + 1}"
+                line(mut v, number, gutter - 14.0 - number.len().to_f32() * cw, y0, gutter, CODE_LINE, f, if n == x.caret.line { k.muted } else { k.faint.with_alpha(0.65) })
+                let on = hermes.line_of(parts, x.caret.at)
+                for i in 0..parts.len() {
+                    let (from, to) = parts[i]
+                    let y = y0 + i.to_f32() * CODE_LINE
+                    if y < -CODE_LINE || y > high { continue }
+                    let way = if e.prose { hermes.reads_leftward(l) ?? from_right } else { false }
+                    if way || from_right || hermes.may_turn(l[from..to]) {
+                        let r = row_in(mut v, l, from, to, way, way != from_right, room, f)
+                        r.draw(mut v, gutter, y, CODE_LINE, f, k.text)
+                        if a != b && n >= a.line && n <= b.line {
+                            let last = i + 1 == parts.len()
+                            let end = if n == b.line { if last { b.at } else { std.num.min(b.at, to) } } else if last { to + 1 } else { to }
+                            for (x0, x1) in r.spans(mut v, if n == a.line { a.at } else { 0 }, end, f) { if x1 > x0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(gutter + x0, y, x1 - x0, CODE_LINE), fill: k.select }) } }
+                            r.draw(mut v, gutter, y, CODE_LINE, f, k.text)
+                        }
+                        if n == x.caret.line && i == on && here { caret_of(mut v, s.composing, gutter + x_at(r.stops, x.caret.at), y, cw, f, k) }
+                        odd.push(Odd { row: x.top_of(n) + i, line: n, stops: r.stops })
+                        continue
+                    }
+                    piece_of(mut v, l, from, to, if n < e.tones.len() && e.toned == x.rev { e.tones[n].clone() } else { Vec.new() }, gutter, y, cw, f, k)
+                    if a != b && n >= a.line && n <= b.line {
+                        let begin = if n == a.line { std.num.clamp(a.at, from, to) } else { from }
+                        let end = if n == b.line { std.num.clamp(b.at, from, to) } else { to }
+                        let x0 = gutter + hermes.columns_of(l, from, begin).to_f32() * cw
+                        // That the end of a line is selected as well can be seen.
+                        let more: f32 = if n < b.line && i + 1 == parts.len() { 0.6 } else { 0.0 }
+                        let w = (hermes.columns_of(l, begin, end).to_f32() + more) * cw
+                        if w > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0, y, w, CODE_LINE), fill: k.select }) }
+                        if end > begin { stroke_of(mut v, l, begin, end, x0, y, cw, f, k.bright) }
+                    }
+                    if n == x.caret.line && i == on && here { caret_of(mut v, s.composing, gutter + hermes.columns_of(l, from, x.caret.at).to_f32() * cw, y, cw, f, k) }
+                }
+            }
+        }
+        let whole = x.rows().to_f32() * CODE_LINE + 52.0
+        if whole > s.script_h && s.script_h > 40.0 {
+            let bar = std.num.max(s.script_h * s.script_h / whole, 28.0)
+            v.row("bar", ui.Box { h: .Fill, justify: .End, pad: side(0.0, std.num.clamp(e.top / (whole - s.script_h), 0.0, 1.0) * (s.script_h - bar - 8.0) + 4.0, 2.0, 0.0) }) { mut v =>
+                v.rect("thumb", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: bar }, style: v.style(ui.Style { bg: .Some(k.faint.with_alpha(0.3)) }) })
+            }
+        }
+    }
+    let turned = from_right != s.is_leftward()
+    let turns = e.prose && (hermes.reads_leftward(x.lines[x.caret.line]) ?? from_right)
+    v.on_input { move i => scribbled(if turned { met_turned(move i) } else { i }, s, gutter, cw, odd, turns) }
+}
+
+/// A row in which something is read from right to left: which one it is, of which line, and where its letters stand.
+priv struct Odd { row: u64, line: u64, stops: Vec<(u64, f32)> }
+
+/// Where one writes, and what an input method is putting together there. That stands over what comes after it until it is done.
+priv fn caret_of(mut v: ui.View<Msg>, c: Composing, x: f32, y: f32, cw: f32, f: ui.Font, k: Ink) {
+    let w = std.text.str_width(c.text).to_f32() * cw
+    if w > 0.0 {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, CODE_LINE), fill: k.raised })
+        line(mut v, c.text, x, y, w + 8.0, CODE_LINE, f, k.bright)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y + CODE_LINE - 3.0, w, 1.5), fill: k.glow })
+    }
+    let at = if w > 0.0 { std.text.str_width(c.text[0..c.caret]).to_f32() * cw } else { 0.0 }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + at, y + 1.0, 1.6, CODE_LINE - 2.0), fill: k.glow, caret: true })
+}
+
+/// A row of code in its colors.
+priv fn piece_of(mut v: ui.View<Msg>, l: str, from: u64, to: u64, tones: Vec<syntax.Span>, x: f32, y: f32, cw: f32, f: ui.Font, k: Ink) {
+    let at = from
+    for t in tones {
+        let (a, b) = (std.num.max(t.start, at), std.num.min(t.end, to))
+        if b <= a || !l.is_char_boundary(a) || !l.is_char_boundary(b) { continue }
+        stroke_of(mut v, l, at, a, x + hermes.columns_of(l, from, at).to_f32() * cw, y, cw, f, k.text)
+        stroke_of(mut v, l, a, b, x + hermes.columns_of(l, from, a).to_f32() * cw, y, cw, f, tone(t.tone, k))
+        at = b
+    }
+    stroke_of(mut v, l, at, to, x + hermes.columns_of(l, from, at).to_f32() * cw, y, cw, f, k.text)
+}
+
+/// A piece of it in one color.
+priv fn stroke_of(mut v: ui.View<Msg>, l: str, a: u64, b: u64, x: f32, y: f32, cw: f32, f: ui.Font, color: ui.Color) {
+    if b <= a { return }
+    let text = l[a..b].clone().replace("\t", "    ")
+    if text.trim().len() > 0 { code_text(mut v, text, x, y, std.text.str_width(text).to_f32() * cw + 12.0, f, cw, color) }
+}
+
+priv fn to_it(move x: Scrawl) -> ui.Reply<Msg> { .Send(.Scrawl { x }) }
+
+/// What a key or the mouse means to it.
+priv fn scribbled(move e: ui.InputEvent, s: State, edge: f32, cw: f32, odd: Vec<Odd>, turns: bool) -> ui.Reply<Msg> {
+    let .Some(d) = s.editor else { return .Pass }
+    let x = d.script
+    let m = e.mods
+    let row = (std.num.max(e.y - 12.0 + d.top, 0.0) / CODE_LINE).to_u64()
+    let col = std.num.max(e.x - edge, 0.0) / cw
+    let shown = std.num.min(row, x.rows() - 1)
+    let spot = if odd.find_index(|o| o.row == shown) is .Some(i) { hermes.Spot_ { line: odd[i].line, at: nearest(odd[i].stops, e.x - edge) } } else { x.spot_at(shown, col) }
+    match e.kind {
+        .Focus => .Send(.Focus { on: true })
+        .Blur => .Send(.Focus { on: false })
+        .Text { text } => .Send(.Typed { text: text.clone() })
+        .Composing { text, caret } => to_it(.Compose { text: text.clone(), caret })
+        .Down { button: .Left, clicks } => {
+            let p = spot
+            if clicks >= 3 { to_it(.Line { line: p.line }) } else if clicks == 2 { to_it(.Word { at: p }) } else { .Send(.PutScript { at: p, select: m.shift }) }
+        }
+        .Move => if d.pulls { to_it(.Put { at: spot, select: true }) } else { .Pass }
+        .Up { .. } | .Cancel => if d.pulls { to_it(.Pull { on: false }) } else { .Pass }
+        .Wheel { dy, precise, .. } => to_it(.Roll { by: dy * if precise { 1.0 } else { 3.0 } })
+        .Key { key, .. } => match key {
+            .Enter => to_it(.Break)
+            .Space if !m.cmd => to_it(.Type { text: " " })
+            .Tab => to_it(.Indent { back: m.shift })
+            .Backspace => to_it(.Erase { to: if m.cmd { .WordLeft } else { .Left } })
+            .Delete => to_it(.Erase { to: if m.cmd { .WordRight } else { .Right } })
+            .Left | .Right => to_it(.Go { to: if (key is .Left) == turns { if m.cmd { .WordRight } else { .Right } } else if m.cmd { .WordLeft } else { .Left }, select: m.shift })
+            .Home => to_it(.Go { to: if m.cmd { .Start } else { .LineStart }, select: m.shift })
+            .End => to_it(.Go { to: if m.cmd { .End } else { .LineEnd }, select: m.shift })
+            // With Ctrl or Alt these lead to another chat or agent.
+            .Up if !m.cmd && !m.opt => to_it(.Climb { by: -1, select: m.shift })
+            .Down if !m.cmd && !m.opt => to_it(.Climb { by: 1, select: m.shift })
+            .PageUp => to_it(.Climb { by: -24, select: m.shift })
+            .PageDown => to_it(.Climb { by: 24, select: m.shift })
+            .Escape => to_it(.Leave)
+            .Char { ch } if m.cmd && !m.opt => match ch {
+                's' => to_it(.Save)
+                'a' => to_it(.All)
+                'c' => to_it(.Copy { cut: false })
+                'x' => to_it(.Copy { cut: true })
+                'v' => to_it(.Paste)
+                'z' => to_it(if m.shift { .Redo } else { .Undo })
+                'y' => to_it(.Redo)
+                'f' if !m.shift => to_it(.Seek { words: .Some(if x.is_marked() && !x.marked().contains("\n") { x.marked() } else { "" }) })
+                _ => .Pass
+            }
+            _ => .Pass
+        }
+        _ => .Pass
+    }
+}

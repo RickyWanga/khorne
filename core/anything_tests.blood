@@ -1,0 +1,70 @@
+/// Whatever Hermes says, khorne has to go on: names, answers and results are written by people, by models and by programs. Here they
+/// are put together at random, out of what has been in the way of somebody.
+namespace hermes
+
+const BITS: [str; 75] = [
+    "…", "é", "à", "日本", "Привет", "👍🏽", "👨‍👩‍👧", "🇮🇹", "—", "“", "\u{a0}", "\u{200b}", "\n", "\n", "\n\n", "\t", "+", "-", " ", " ", ".", ",", ": ", "@@ -1 +1 @@", "```", "`", "**"
+    "$$", "](", "![", " · Dec 29 03:46", "[SILENT]", "[CRON_FAILURE]", "waiting on you: ", "/a/ü.md", "MEDIA:", "error: ", "§", "{\"output\": \"…\"}", "@"
+    "\x1b", "\x1b[", "\x1b[31", "\x1b]0;", "\x07", "\x1b\\", "\\", "\\(", "\\)", "\\[", "\\]", "\\frac", "\\hat", "\\text", "{", "}", "^", "_", "$$$$", "--- ", " ---", " TASK ", "  (", "[IMPORTANT:", "Output:\n", "<img src=", "> ", "| ", "|--|\n", "1. ", "# ", "🧑‍🚀", "،", "٣", "\u{202e}"
+]
+
+priv fn anything(mut random: std.Tape, most: u64) -> str { std.text.join([BITS[random.pick(BITS.len())].clone() for _ in 0..random.pick(most)], "") }
+
+/// What stands in the fields of an event.
+priv fn some_value(mut random: std.Tape, depth: u64) -> str {
+    match random.pick(if depth > 2 { 6 } else { 9 }) {
+        0 | 1 | 2 => std.json.encode(anything(mut random, 24))
+        3 => "${random.pick(5000)}"
+        4 => if random.pick(2) == 0 { "true" } else { "false" }
+        5 => "null"
+        6 | 7 => "[${std.text.join([some_value(mut random, depth + 1) for _ in 0..random.pick(4)], ",")}]"
+        _ => some_object(mut random, depth + 1)
+    }
+}
+
+const FIELDS: [str; 58] = [
+    "text", "name", "tool_id", "status", "error", "result", "inline_diff", "context", "labels", "duration_s", "question", "choices", "prompt_id", "command", "description", "multi_select", "jobs", "kind", "todos", "content"
+    "id", "parent", "control", "goal", "loop", "title", "paused_reason", "last_reason", "subgoals", "prompt", "interval_seconds", "next_due_at", "usage", "context_percent", "pending", "queue_held", "admission_id", "display_kind", "display_metadata"
+    "display_text", "persisted_turn", "user_row_id", "subagent_id", "goal", "summary", "model", "provider", "cwd", "session_id", "changes", "session_ids", "url", "task_id", "is_error", "files_modified", "output", "input_id", "last_verdict"
+]
+
+priv fn some_object(mut random: std.Tape, depth: u64) -> str {
+    "{${std.text.join(["\"${FIELDS[random.pick(FIELDS.len())]}\":${some_value(mut random, depth)}" for _ in 0..random.pick(9)], ",")}}"
+}
+
+const EVENTS: [str; 34] = [
+    "message.start", "message.delta", "message.delta", "message.interim", "reasoning.delta", "tool.generating", "tool.start", "tool.complete", "tool.complete", "tool.complete", "approval.request", "clarify.request", "clarify.request"
+    "approval.settled", "request.cancel", "message.complete", "message.complete", "session.usage", "session.info", "session.info", "session.title", "btw.complete", "preview.open", "cron.changed", "sessions.changed", "projects.changed"
+    "subagent.start", "subagent.thinking", "subagent.tool", "subagent.complete", "todo.updated", "session.control.update", "prompt.suggestion", "session.replay_gap"
+]
+
+test "whatever Hermes says is taken in" (seed: u64, mut random: std.Tape) {
+    let d = Desk.new()
+    d.time = 1000
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: anything(mut random, 9), home: "/h", is_default: true }]), .Chats([Chat { id: "a", title: anything(mut random, 9), live: true }, Chat { id: "b", title: anything(mut random, 9), source: "cron" }])] })
+    d.look(At { shelf: 0, chat: 0 })
+    let l = Link.new("test", true)
+    l.tell(.Open { chat: "a", live: true })
+    for n in 0..random.pick(24) {
+        let said: Vec<Event> = Vec.new()
+        let whose = if random.pick(5) == 0 { "b" } else { "a" }
+        // An answer now and then, to whatever was asked.
+        let frame = if random.pick(5) == 0 { "{\"jsonrpc\":\"2.0\",\"id\":${random.pick(12)},\"${if random.pick(3) == 0 { "error" } else { "result" }}\":${some_object(mut random, 0)}}" } else {
+            "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"${EVENTS[random.pick(EVENTS.len())]}\",\"session_id\":\"$whose\",\"execution_generation\":1,\"seq\":$n,\"payload\":${some_object(mut random, 0)}}}"
+        }
+        l.hear(frame, 1000 + n, mut said)
+        d.hear(Heard { agent: "default", events: said })
+        let _ = (d.take_requests(), d.book.brief())
+    }
+    if d.thread is .Some(t) { for r in t.rows() { let _ = (t.summary(r), r.says()) } }
+    let _ = (d.find(anything(mut random, 4), false), d.book.next_for([.Asks, .News], .None))
+}
+
+test "words of any kind can be shown" (seed: u64, mut random: std.Tape) {
+    let said = anything(mut random, 40)
+    let clean = printable(said)
+    assert !clean.contains("\x1b") && printable(clean) == clean
+    let _ = (with_formulas(said), told_back(said), gist(said, 20), curtailed(said, 3, 40), first_line(said, 12), as_message(said), blame_of(said), without_emoji(said))
+    for p in paragraphs(said) { let _ = p.words.len() }
+}

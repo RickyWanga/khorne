@@ -53,45 +53,76 @@ fn State.mark_stamp(s: State, beside: bool, block: u64) -> u64 {
 
 fn line_text(l: Vec<hermes.Piece>) -> str { std.text.join([q.text.clone() for q in l], "") }
 
-/// Where in a line byte `at` is drawn.
+/// How far into `q` its first `part` bytes go, from where it begins in the line.
+priv fn inside_piece(q: hermes.Piece, part: u64, measure: (str, hermes.Look) -> f32) -> f32 {
+    let w = if part == 0 { 0.0 } else if part >= q.text.len() { q.w } else { measure(q.text[0..part].clone(), q.look) }
+    if q.against { q.w - w } else { w }
+}
+
+/// Where in a line its byte `at` is drawn, from where the line begins.
 fn x_of(l: Vec<hermes.Piece>, at: u64, measure: (str, hermes.Look) -> f32) -> f32 {
-    let (n, shift): (u64, f32) = (0, 0.0)
-    let end: f32 = 0.0
+    let n: u64 = 0
+    for i in 0..l.len() {
+        let q = l[i]
+        // Between two pieces it stands at the one that is read like the line.
+        if at < n + q.text.len() || at == n + q.text.len() && (i + 1 == l.len() || !q.against || l[i + 1].against) { return if at == n + q.text.len() && i + 1 == l.len() { hermes.line_end_of(l) } else { q.x + inside_piece(q, at - n, measure) } }
+        n += q.text.len()
+    }
+    0.0
+}
+
+/// What of a line lies between its bytes `a` and `b`: from and to. What is read in two directions can be in several places. With a `b` that is
+/// behind its end the line goes on, which is seen.
+fn spans_of(l: Vec<hermes.Piece>, a: u64, b: u64, measure: (str, hermes.Look) -> f32) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = Vec.new()
+    let n: u64 = 0
     for q in l {
-        if q.look.code { shift += 3.0 }
-        if at <= n + q.text.len() {
-            let part = at - n
-            return q.x + shift + if part == 0 { 0.0 } else if part >= q.text.len() { q.w } else { measure(q.text[0..part].clone(), q.look) }
+        let (from, to) = (std.num.max(a, n), std.num.min(b, n + q.text.len()))
+        if from < to {
+            let (x, z) = (q.x + inside_piece(q, from - n, measure), q.x + inside_piece(q, to - n, measure))
+            let (x, z) = (std.num.min(x, z), std.num.max(x, z))
+            // Pieces that follow each other are one.
+            if out.len() > 0 && std.f32.abs(out[out.len() - 1].1 - x) < 7.0 { out[out.len() - 1].1 = z } else { out.push((x, z)) }
         }
         n += q.text.len()
-        if q.look.code { shift += 3.0 }
-        end = q.x + shift + q.w
     }
-    end
+    if b > n {
+        let end = hermes.line_end_of(l)
+        if out.len() > 0 && std.f32.abs(out[out.len() - 1].1 - end) < 4.0 { out[out.len() - 1].1 = end + 5.0 } else { out.push((end, end + 5.0)) }
+    }
+    out
 }
 
 /// The byte of a line nearest to `x`.
 fn byte_at(l: Vec<hermes.Piece>, x: f32, measure: (str, hermes.Look) -> f32) -> u64 {
-    let (n, shift): (u64, f32) = (0, 0.0)
-    for q in l {
-        if q.look.code { shift += 3.0 }
-        if x < q.x + shift + q.w {
-            let was: f32 = 0.0
-            let i: u64 = 0
-            while i < q.text.len() {
-                let j = i + 1
-                while j < q.text.len() && !q.text.is_char_boundary(j) { j += 1 }
-                let to = if j >= q.text.len() { q.w } else { measure(q.text[0..j].clone(), q.look) }
-                if x < q.x + shift + (was + to) / 2.0 { return n + i }
-                was = to
-                i = j
-            }
-            return n + q.text.len()
+    let whole = line_text(l).len()
+    if l.len() == 0 || x <= 0.0 { return 0 }
+    if x >= hermes.line_end_of(l) { return whole }
+    // The piece it is in, or the nearest one.
+    let (best, best_n, near): (u64, u64, f32) = (0, 0, 1.0e9)
+    let n: u64 = 0
+    for i in 0..l.len() {
+        let far = if x < l[i].x { l[i].x - x } else if x > l[i].x + l[i].w { x - l[i].x - l[i].w } else { 0.0 }
+        if far < near {
+            near = far
+            best = i
+            best_n = n
         }
-        n += q.text.len()
-        if q.look.code { shift += 3.0 }
+        n += l[i].text.len()
     }
-    n
+    let q = l[best]
+    let within = if q.against { q.x + q.w - x } else { x - q.x }
+    let was: f32 = 0.0
+    let i: u64 = 0
+    while i < q.text.len() {
+        let j = i + 1
+        while j < q.text.len() && !q.text.is_char_boundary(j) { j += 1 }
+        let to = if j >= q.text.len() { q.w } else { measure(q.text[0..j].clone(), q.look) }
+        if within < (was + to) / 2.0 { return best_n + i }
+        was = to
+        i = j
+    }
+    best_n + q.text.len()
 }
 
 /// The word around byte `at` of `t`.
@@ -108,7 +139,7 @@ priv fn in_word(c: u8) -> bool { c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a
 // What is on the screen
 
 /// Text as it is drawn: where, and in which lines.
-struct Block { id: ui.Id, place: Place, high: f32, top: f32 = 0.0, left: f32 = 0.0, look: Lines, mark: str = "", tight: bool = false }
+struct Block { id: ui.Id, place: Place, high: f32, top: f32 = 0.0, left: f32 = 0.0, look: Lines, mark: str = "", tight: bool = false, leftward: bool = false }
 enum Lines { Words { lines: Vec<Vec<hermes.Piece>>, hand: Hand }, Code { lines: Vec<str>, advance: f32 } }
 
 fn Block.count(b: Block) -> u64 { match b.look { .Words { lines, .. } => lines.len(), .Code { lines, .. } => lines.len() } }
@@ -119,8 +150,8 @@ priv fn block_of(p: hermes.Para, id: ui.Id, place: Place, width: f32, loud: bool
     match p.kind {
         .Text | .Heading { .. } => {
             let hand = hand_of(p, loud)
-            let lines = hermes.broken(p.words, width, |x, look| hand.wide(x, look, |t, f| measure(t, f)))
-            .Some(Block { id: id.child("text"), place, high: hand.high, look: .Words { lines, hand }, mark: if p.mark == "•" { "-" } else { p.mark.clone() }, tight: p.tight })
+            let lines = hermes.broken_to(p.words, width, p.leftward, |x, look| hand.wide(x, look, |t, f| measure(t, f)))
+            .Some(Block { id: id.child("text"), place, high: hand.high, look: .Words { lines, hand }, mark: if p.mark == "•" { "-" } else { p.mark.clone() }, tight: p.tight, leftward: p.leftward })
         }
         .Code => {
             let advance = measure("MMMMMMMMMM", font(CODE, MONO)) / 10.0
@@ -210,7 +241,8 @@ fn State.find_place(s: State, scene: ui.Scene<Msg>, t: Touch, measure: (str, ui.
     let r = rects[i]
     if b.count() == 0 { return .None }
     let line = std.num.min((std.num.max(t.y - r.y - b.top, 0.0) / b.high).to_u64(), b.count() - 1)
-    let x = t.x - r.x - b.left
+    // What is read in the other direction than the window begins at its far end.
+    let x = if b.leftward != s.is_leftward() { r.x + r.w - t.x } else { t.x - r.x } - b.left
     let at = match b.look {
         .Words { lines, hand } => byte_at(lines[line], x, |t, look| hand.wide(t, look, |x, f| measure(x, f)))
         .Code { lines, advance } => column_byte(lines[line], x / advance)
@@ -254,15 +286,17 @@ fn State.marked_text(s: State, measure: (str, ui.Font) -> f32) -> str {
     }
     let out: Vec<str> = Vec.new()
     for b in all {
-        let part = ""
+        let (part, touched) = ("", false)
         for n in 0..b.count() {
             let text = b.text(n)
             let .Some((from, to)) = s.marked(m.beside, b.place.block, b.place.para, n, text.len()) else { continue }
+            touched = true
             // What stands before an item of a list goes with it.
             if n == 0 && from == 0 && b.mark.len() > 0 { part.push("${b.mark} ") } else if part.len() > 0 { part.push(if b.look is .Code { .. } { "\n" } else { " " }) }
             part.push(text[std.num.min(from, text.len())..std.num.min(to, text.len())])
         }
-        if part.len() == 0 && !(b.look is .Code { .. }) { continue }
+        // An empty line of code counts when it lies within, and not because there is code somewhere else in the message.
+        if part.len() == 0 && !(touched && b.look is .Code { .. }) { continue }
         // Lines of a file follow each other, paragraphs have a line between them.
         if out.len() > 0 { out.push(if b.tight || (m.beside && s.sheet.lines.len() > 0) { "\n" } else { "\n\n" }) }
         out.push(part)

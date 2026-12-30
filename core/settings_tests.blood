@@ -4,11 +4,11 @@ namespace hermes
 priv fn pages_for(query: str) -> str { std.text.join([if hint.len() > 0 { "${part.title()}: $hint" } else { part.title() } for (part, hint) in settings_with(query)], " | ") }
 
 test "every page is in the settings once, and belongs to somebody" {
-    assert PARTS.len() == 18
+    assert PARTS.len() == 20
     for (part, key, title) in PARTS {
         assert [x.0 for x in PARTS].count(|p| p == part) == 1 && [x.1.clone() for x in PARTS].count(|k| k == key) == 1 && part.title() == title
     }
-    assert [x.0 for x in PARTS].count(|p| p.whose() is .Agent) == 13 && [x.0 for x in PARTS].count(|p| p.is_common()) == 2 && Part.Look.whose() is .App
+    assert [x.0 for x in PARTS].count(|p| p.whose() is .Agent) == 14 && [x.0 for x in PARTS].count(|p| p.is_common()) == 2 && Part.Look.whose() is .App
     for (_, hint) in HINTS { assert hint.len() < 48 }
 }
 
@@ -19,7 +19,7 @@ test "what can be set is found by what people call it" {
     assert pages_for("ZOOM") == "Look: Size of the text, zoom"
     assert pages_for("cron") == "Routines: Schedule, cron, reminders"
     // A page that is called that comes by its name, and those that have to do with it after it.
-    assert pages_for("backup") == "Backups | Updates: Backup before an update"
+    assert pages_for("backup") == "Backups | Health and updates: Backup before an update"
     // Only what begins with it: nobody who looks for a key wants to go to the monkeys.
-    assert pages_for("up") == "Updates | This app: Updates of khorne"
+    assert pages_for("up") == "Health and updates | This app: Updates of khorne"
 }

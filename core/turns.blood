@@ -1,0 +1,227 @@
+/// Which way text is read. Arabic and Hebrew are read from right to left, and numbers and Latin words within them from left to right. This
+/// is what the Unicode standard says about it (UAX 9), except that a sign stays with the number behind it, and what belongs to a command or a
+/// path with that: `/steer`, `~/.local/bin`, `C++`. So does a number with gaps in it, and its unit: `48 210`, `212 GB`. When a text is drawn, `ui_linux_turns` in tools/ui-fonts.c finds the same parts, so whatever changes here changes there as well.
+namespace hermes
+
+/// A part of a text that is read in one direction.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Stretch { pub from: u64, pub to: u64, pub leftward: bool }
+
+// What a character is for that: a letter of one kind or the other, a digit, what may stand between two of them or beside one, what is put
+// onto the letter before it, or none of these.
+const SIDE_NONE: u8 = 0
+const SIDE_RIGHTWARD: u8 = 1
+const SIDE_LEFTWARD: u8 = 2
+const SIDE_DIGIT: u8 = 3
+const SIDE_BETWEEN: u8 = 4
+const SIDE_SIGN: u8 = 5
+const SIDE_ONTO: u8 = 6
+
+priv fn side_of(c: u64) -> u8 {
+    if c < 0x80 {
+        if c >= '0' && c <= '9' { return SIDE_DIGIT }
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' { return SIDE_RIGHTWARD }
+        return if c is '.' | ',' | ':' | '/' { SIDE_BETWEEN } else if c is '+' | '-' | '%' | '$' | '#' { SIDE_SIGN } else { SIDE_NONE }
+    }
+    if c >= 0x300 && c <= 0x36f || c >= 0x591 && c <= 0x5bd || c >= 0x610 && c <= 0x61a || c >= 0x64b && c <= 0x65f || c == 0x670 || c >= 0x6d6 && c <= 0x6dc || c == 0x200d || c == 0xfe0f { return SIDE_ONTO }
+    if c >= 0x660 && c <= 0x669 || c >= 0x6f0 && c <= 0x6f9 || c == 0x66b || c == 0x66c { return SIDE_DIGIT }
+    if c == 0x60c || c == 0xa0 { return SIDE_BETWEEN }
+    if c == 0x2212 || c == 0xb0 || c == 0xb1 || c == 0x66a || c >= 0x20a0 && c <= 0x20cf || c >= 0xa2 && c <= 0xa5 { return SIDE_SIGN }
+    if c == 0x200f || c == 0x61c || c >= 0x590 && c <= 0x8ff || c >= 0xfb1d && c <= 0xfdff || c >= 0xfe70 && c <= 0xfefe { return SIDE_LEFTWARD }
+    if c == 0x200e { return SIDE_RIGHTWARD }
+    if c >= 0x2000 && c <= 0x2bff || c >= 0xa1 && c <= 0xbf && c != 0xaa && c != 0xb5 && c != 0xba || c >= 0x3000 && c <= 0x3004 || c >= 0x1f000 && c <= 0x1faff || c == 0xd7 || c == 0xf7 { return SIDE_NONE }
+    SIDE_RIGHTWARD
+}
+
+/// Brackets go in pairs: 1 opens what 2 closes, and so on.
+priv fn bracket_of(c: u64) -> u8 { match c { '(' => 1, ')' => 2, '[' => 3, ']' => 4, '{' => 5, '}' => 6, _ => 0 } }
+
+/// Whether any of it could be read from right to left. Most text is not, and that is quickly seen.
+pub fn may_turn(t: str) -> bool {
+    for i in 0..t.len() { let b = t.byte(i); if b >= 0xd6 && b <= 0xe0 || b == 0xef { return true } }
+    false
+}
+
+/// How many letters of `t` are read from right to left, and how many from left to right.
+fn letters_each_way(t: str) -> (u64, u64) {
+    let (left, right): (u64, u64) = (0, 0)
+    for i in 0..t.len() { if t.is_char_boundary(i) { let s = side_of(character_at(t, i)); if s == SIDE_LEFTWARD { left += 1 } else if s == SIDE_RIGHTWARD { right += 1 } } }
+    (left, right)
+}
+
+/// Whether its first letter is one that is read from right to left; none when it has no letter.
+pub fn begins_leftward(t: str) -> Option<bool> {
+    for i in 0..t.len() { if t.is_char_boundary(i) { let s = side_of(character_at(t, i)); if s == SIDE_LEFTWARD { return .Some(true) } else if s == SIDE_RIGHTWARD { return .Some(false) } } }
+    .None
+}
+
+/// Whether there are letters of both kinds in it.
+pub fn is_of_both(t: str) -> bool {
+    if !may_turn(t) { return false }
+    let (left, right) = letters_each_way(t)
+    left > 0 && right > 0
+}
+
+/// Whether a line somebody has written is read from right to left. Names that are not may well be in it; none when it has no letters.
+pub fn reads_leftward(t: str) -> Option<bool> {
+    if !may_turn(t) { return begins_leftward(t) }
+    let (left, right) = letters_each_way(t)
+    if left == 0 { return if right == 0 { .None } else { .Some(false) } }
+    .Some(begins_leftward(t) == .Some(true) || left * 2 >= right)
+}
+
+/// `t` as it has to be drawn within something that is read in that direction. A text goes by its first letter otherwise, so what begins with
+/// the other kind gets a sign before it that nobody sees.
+pub fn steered(t: str, leftward: bool) -> str {
+    // Marks alone go with what is around them: brackets open the other way then.
+    if leftward && t.len() > 0 && begins_leftward(t).is_none() { for i in 0..t.len() { if bracket_of(t.byte(i).to_u64()) > 0 { return "\u{200f}$t" } } }
+    if !may_turn(t) || letters_each_way(t).0 == 0 || begins_leftward(t) == .Some(leftward) { return t.clone() }
+    if leftward { "\u{200f}$t" } else { "\u{200e}$t" }
+}
+
+/// What the characters of a text are for its directions, and which of them are brackets.
+struct Sides { kinds: Vec<u8> = Vec.new(), brackets: Vec<u8> = Vec.new(), clings: Vec<u8> = Vec.new() }
+
+/// What stays with a Latin word: 1 before it, 2 behind it, and 3 on both sides. 4 is a space.
+priv fn clings_of(c: u64) -> u8 { match c { ' ' | 0x202f | 0x2009 => 4, '/' | '#' | '+' | '_' | '*' | '=' | '$' | 92 => 3, '~' | '.' | '@' | '-' | '&' | '<' => 1, _ => 0 } }
+
+fn Sides.push(mut s: Sides, c: u64) {
+    let k = side_of(c)
+    s.kinds.push(if k == SIDE_ONTO { if s.kinds.len() > 0 { s.kinds[s.kinds.len() - 1] } else { SIDE_NONE } } else { k })
+    s.brackets.push(bracket_of(c))
+    s.clings.push(clings_of(c))
+}
+/// Something that is no text, or a name nobody reads letter by letter.
+fn Sides.push_thing(mut s: Sides) {
+    s.kinds.push(SIDE_NONE)
+    s.brackets.push(0)
+    s.clings.push(0)
+}
+
+/// How deep each character lies: what is even is read from left to right, what is odd from right to left, and what is deeper within the rest.
+fn Sides.levels(s: Sides, leftward: bool) -> Vec<u8> {
+    let k = s.kinds.clone()
+    let n = k.len()
+    let own = if leftward { SIDE_LEFTWARD } else { SIDE_RIGHTWARD }
+    // `/steer`, `~/.local/bin`, `C++` and `main()`
+    let is_word: fn(u8) -> bool = { x => x == SIDE_LEFTWARD || x == SIDE_RIGHTWARD || x == SIDE_DIGIT }
+    let was = k.clone()
+    for i in 0..n {
+        if was[i] != SIDE_RIGHTWARD { continue }
+        if i == 0 || was[i - 1] != SIDE_RIGHTWARD {
+            let j = i
+            while j > 0 && s.clings[j - 1] & 1 != 0 { j -= 1 }
+            if j < i && (j == 0 || !is_word(was[j - 1])) { for x in j..i { k[x] = SIDE_RIGHTWARD } }
+        }
+        if i + 1 < n && was[i + 1] != SIDE_RIGHTWARD {
+            let j = i + 1
+            while j < n && s.clings[j] & 2 != 0 { j += 1 }
+            if j == i + 1 && j + 1 < n && s.brackets[j] == 1 && s.brackets[j + 1] == 2 { j += 2 }
+            if j == n || !is_word(was[j]) { for x in i + 1..j { k[x] = SIDE_RIGHTWARD } }
+        }
+    }
+    // `48 210`, and then `212 GB`: a gap before three digits, and one before a short word behind a number.
+    for i in 1..n {
+        if s.clings[i] != 4 || was[i - 1] != SIDE_DIGIT { continue }
+        let (digits, letters): (u64, u64) = (i + 1, i + 1)
+        while digits < n && was[digits] == SIDE_DIGIT { digits += 1 }
+        while letters < n && was[letters] == SIDE_RIGHTWARD { letters += 1 }
+        if digits == i + 4 { k[i] = SIDE_DIGIT } else if letters > i + 1 && letters < i + 5 && (letters == n || !is_word(was[letters])) { k[i] = SIDE_RIGHTWARD }
+    }
+    // `12.50` and `10:30` are one number, and `-5` and `12 %` as well.
+    for i in 0..n {
+        let digit_before = i > 0 && k[i - 1] == SIDE_DIGIT
+        let digit_after = i + 1 < n && k[i + 1] == SIDE_DIGIT
+        if k[i] == SIDE_BETWEEN { k[i] = if digit_before && digit_after { SIDE_DIGIT } else { SIDE_NONE } }
+        else if k[i] == SIDE_SIGN { k[i] = if digit_before || digit_after && (i == 0 || k[i - 1] == SIDE_NONE) { SIDE_DIGIT } else { SIDE_NONE } }
+    }
+    // A number belongs to the Latin word before it.
+    let last = own
+    for i in 0..n { if k[i] == SIDE_LEFTWARD || k[i] == SIDE_RIGHTWARD { last = k[i] } else if k[i] == SIDE_DIGIT && last == SIDE_RIGHTWARD { k[i] = SIDE_RIGHTWARD } }
+    // Both brackets of a pair go the same way: that of the whole if anything within them does, or else that of what is before them.
+    let open: Vec<u64> = Vec.new()
+    let pairs: Vec<(u64, u64)> = Vec.new()
+    for i in 0..n {
+        let b = s.brackets[i]
+        if b == 0 { continue }
+        if b % 2 == 1 { open.push(i); continue }
+        let at = open.len()
+        while at > 0 && s.brackets[open[at - 1]] + 1 != b { at -= 1 }
+        if at > 0 {
+            pairs.push((open[at - 1], i))
+            open.truncate(at - 1)
+        }
+    }
+    pairs.sort_by(|a, b| a.0.cmp(b.0))
+    for (a, b) in pairs {
+        let (same, other) = (false, false)
+        for i in a + 1..b { let x = if k[i] == SIDE_DIGIT { SIDE_LEFTWARD } else { k[i] }; if x == own { same = true } else if x != SIDE_NONE { other = true } }
+        if !same && !other { continue }
+        let to = own
+        if !same {
+            let i = a
+            while i > 0 && k[i - 1] == SIDE_NONE { i -= 1 }
+            let before = if i == 0 { own } else if k[i - 1] == SIDE_DIGIT { SIDE_LEFTWARD } else { k[i - 1] }
+            to = before
+        }
+        k[a] = to
+        k[b] = to
+    }
+    // A mark or a space goes with what is on both sides of it, or with the whole.
+    let i: u64 = 0
+    while i < n {
+        if k[i] != SIDE_NONE { i += 1; continue }
+        let j = i
+        while j < n && k[j] == SIDE_NONE { j += 1 }
+        let before = if i == 0 { own } else if k[i - 1] == SIDE_DIGIT { SIDE_LEFTWARD } else { k[i - 1] }
+        let after = if j == n { own } else if k[j] == SIDE_DIGIT { SIDE_LEFTWARD } else { k[j] }
+        for x in i..j { k[x] = if before == after { before } else { own } }
+        i = j
+    }
+    [if x == SIDE_LEFTWARD { 1u8 } else if x == SIDE_DIGIT || leftward { 2 } else { 0 } for x in k]
+}
+
+/// The order in which parts of these levels stand from left to right.
+fn order_of(levels: Vec<u8>) -> Vec<u64> {
+    let out = [i for i in 0..levels.len()]
+    for l in [2u8, 1] {
+        let i: u64 = 0
+        while i < out.len() {
+            if levels[out[i]] < l { i += 1; continue }
+            let j = i
+            while j < out.len() && levels[out[j]] >= l { j += 1 }
+            let (a, b) = (i, j - 1)
+            while a < b {
+                let x = out[a]
+                out[a] = out[b]
+                out[b] = x
+                a += 1
+                b -= 1
+            }
+            i = j
+        }
+    }
+    out
+}
+
+/// The parts of `t` as they stand from left to right. Where nothing else says so it is read as its first letter is.
+pub fn stretches_of(t: str, leftward: Option<bool> = .None) -> Vec<Stretch> {
+    if t.len() == 0 { return Vec.new() }
+    let sides = Sides {}
+    let at: Vec<u64> = Vec.new()
+    for i in 0..t.len() { if t.is_char_boundary(i) {
+        sides.push(character_at(t, i))
+        at.push(i)
+    } }
+    at.push(t.len())
+    let own = leftward ?? begins_leftward(t) ?? false
+    let levels = sides.levels(own)
+    let parts: Vec<Stretch> = Vec.new()
+    let deep: Vec<u8> = Vec.new()
+    for i in 0..levels.len() {
+        if i > 0 && levels[i] == levels[i - 1] { parts[parts.len() - 1].to = at[i + 1]; continue }
+        parts.push(Stretch { from: at[i], to: at[i + 1], leftward: levels[i] == 1 })
+        deep.push(levels[i])
+    }
+    [parts[i] for i in order_of(deep)]
+}

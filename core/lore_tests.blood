@@ -1,0 +1,62 @@
+namespace hermes
+
+/// The same sky for the same numbers.
+priv fn sky(n: u64, turns: Vec<u64>) -> Lore {
+    let l = Lore {}
+    let groups: Vec<str> = ["ops", "art", "ai", "home", "x"]
+    for i in 0..n {
+        let t = turns[i % turns.len()] + i * 7
+        let mind = t % 6 == 0
+        let uses = t % 4 * (t / 4 % 60)
+        l.stars.push(Star { id: "s$i", name: "star $i", group: groups[t / 3 % 5].clone(), mind, uses, at: 1_700_000_000 - (t % 41 * (t / 5 % 30)).to_i64() * 86_400, r: if mind { 3.4 } else { 2.3 + 1.16 * std.f32.ln(1.0 + uses.to_f32()) } })
+    }
+    l
+}
+
+priv fn away(s: Star) -> f32 { std.f32.sqrt(s.x * s.x + s.y * s.y) }
+
+test "every star has a place of its own" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let turns: Vec<u64> = Vec.new()
+    for _ in 0..40 { turns.push(random.pick(5000)) }
+    let l = sky(random.pick(200), turns)
+    l.place(1_700_000_000)
+    let sum: u64 = 0
+    for x in l.sectors { sum += x.n }
+    assert sum == l.stars.count(|s| !s.mind)
+    for s in l.stars { assert std.f32.is_finite(s.x) && away(s) <= 0.99 && (away(s) < HEART) == s.mind }
+    // Nothing is in the way of what the rings say they are.
+    for s in l.stars { assert s.mind || std.f32.abs(std.f32.atan2(s.x, -s.y)) > 0.17 }
+    // What was used today is closer than what was used a year ago.
+    for a in l.stars { for b in l.stars { if !a.mind && !b.mind && b.at < a.at - 200 * 86_400 { assert away(a) < away(b) + 0.02 } } }
+    let again = l.clone()
+    again.place(1_700_000_000)
+    assert again == l
+}
+
+test "few of them lie on each other" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let turns: Vec<u64> = Vec.new()
+    for _ in 0..40 { turns.push(random.pick(5000)) }
+    let l = sky(random.pick(200), turns)
+    l.place(1_700_000_000)
+    let close: u64 = 0
+    for i in 0..l.stars.len() { for k in i + 1..l.stars.len() {
+        let a = l.stars[i]
+        let b = l.stars[k]
+        let d = std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) * SKY
+        if d < (a.r + b.r) * 0.7 { close += 1 }
+    } }
+    assert close * 12 <= l.stars.len() + 12
+}
+
+test "what Hermes says of it is understood" {
+    let j = std.json.Cursor.new("{\"nodes\":[{\"id\":\"pdf\",\"label\":\"pdf\",\"kind\":\"skill\",\"timestamp\":1699999000,\"category\":\"office\",\"useCount\":9,\"createdBy\":null},{\"id\":\"night\",\"label\":\"night\",\"kind\":\"skill\",\"timestamp\":1690000000,\"category\":\"ops\",\"useCount\":0,\"createdBy\":\"agent\"},{\"id\":\"memory:memory:0:a\",\"label\":\"The attic…\",\"kind\":\"memory\",\"memorySource\":\"memory\",\"timestamp\":1,\"category\":\"memory\",\"useCount\":0,\"createdBy\":\"memory\"},{\"id\":\"memory:profile:1:b\",\"label\":\"Likes it short\",\"kind\":\"memory\",\"memorySource\":\"profile\",\"timestamp\":null,\"category\":\"memory\"}],\"edges\":[{\"source\":\"night\",\"target\":\"pdf\"},{\"source\":\"memory:memory:0:a\",\"target\":\"pdf\"},{\"source\":\"gone\",\"target\":\"pdf\"}],\"clusters\":[],\"memory\":[{\"source\":\"memory\",\"body\":\"The attic is cold.\"},{\"source\":\"profile\",\"body\":\"Likes it short\"}],\"stats\":{}}")
+    let l = (try lore_of(j)).ok() ?? Lore {}
+    l.place(1_700_000_000)
+    assert l.stars.len() == 4 && l.links == [(1u64, 0u64), (2, 0)] && l.stars[2].text == "The attic is cold." && l.stars[3].you && !l.stars[2].you && l.stars[1].own && !l.stars[0].own
+    assert [s.name.clone() for s in l.sectors] == ["office", "ops"] && l.next_to(0) == [1u64, 2] && l.often(5) == [0u64]
+    assert l.nearest(l.stars[1].x + 0.01, l.stars[1].y, 0.05) == .Some(1) && l.nearest(0.7, -0.7, 0.0) == .None
+    // The oldest was used some 116 days ago: the circle ends with half a year.
+    assert l.rings.len() == 5 && l.rings[4].1 == "half a year" && away(l.stars[0]) < 0.3 && away(l.stars[1]) > l.rings[3].0
+}

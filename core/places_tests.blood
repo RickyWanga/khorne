@@ -51,7 +51,7 @@ test "a chat for which helpers are out is worked on, although its agent is silen
     d.book.shelves[0].busy = [Busy { chat: "trip", helpers: 2, goals: ["Find trains", "Find a room"], since: DEMO_NOW - 94 }, Busy { chat: "pages", processes: 1 }]
     let lines: Vec<str> = Vec.new()
     d.book.spot = .One { shelf: 0 }
-    for l in d.book.lines() { lines.push(match l { .Head { text, .. } => "$text:", .Row { at, note, .. } => "${d.book.chat(at).id} $note" }) }
+    for l in d.book.lines() { if l is .Standing { .. } { continue }; lines.push(match l { .Standing { .. } => "", .Head { text, .. } => "$text:", .Row { at, note, .. } => "${d.book.chat(at).id} $note" }) }
     assert lines[0] == "Working:" && lines[1] == "trip 2 helpers" && lines[2] == "Today:" && lines.count(|l| l.starts_with("trip")) == 1
     let x = d.book.scene(0)
     assert x.mood is .Working && x.word == "2 helpers out" && x.time == "01:34" && x.line == "About trip"

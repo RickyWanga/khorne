@@ -1,0 +1,219 @@
+/// The models that run on this computer: which are here, which would fit, what is on its way, and what others offer. Hermes keeps an
+/// engine for them, llama.cpp. No input or output; squire.blood asks for it.
+namespace hermes
+
+/// One that is here. `room` is how much of a chat it can have in mind, as Hermes says it: `64K`.
+@derive(std.Eq)
+pub struct Held { pub id: str, pub size: u64 = 0, pub in_memory: bool = false, pub loads: bool = false, pub percent: u64 = 0, pub room: str = "" }
+
+/// One that was picked for computers like this one.
+@derive(std.Eq)
+pub struct Kindling { pub id: str, pub name: str, pub about: str = "", pub how: str = "", pub size: u64 = 0, pub fits: bool = true, pub best: bool = false, pub sees: bool = false, pub held: str = "", pub needs_newer: bool = false }
+
+/// One that is on its way, or something else that takes a while.
+@derive(std.Eq)
+pub struct Errand_Of { pub id: str, pub kind: str = "", pub name: str = "", pub phase: str = "", pub state: str = "running", pub said: str = "", pub done: u64 = 0, pub all: u64 = 0, pub left: u64 = 0, pub speed: u64 = 0, pub can_pause: bool = false, pub can_go_on: bool = false, pub why: str = "", pub begun: i64 = 0 }
+
+/// One that somebody has put on Hugging Face, and the sizes there are of it. `fit` is `fits-gpu`, `needs-ram`, `too-big` or `unknown`.
+@derive(std.Eq)
+pub struct Hit_ { pub repo: str, pub times: u64 = 0, pub closed: bool = false }
+@derive(std.Eq)
+pub struct Build { pub name: str, pub paths: Vec<str>, pub size: u64 = 0, pub fit: str = "unknown" }
+
+@derive(std.Eq)
+pub struct Hearth {
+    pub on: bool = false
+    pub runs: bool = false
+    pub engine: bool = false
+    pub card: str = ""
+    /// The memory of the graphics card, and of the computer.
+    pub room: u64 = 0
+    pub memory: u64 = 0
+    /// The one this agent thinks with.
+    pub used: str = ""
+    pub held: Vec<Held> = Vec.new()
+    pub fitting: Vec<Kindling> = Vec.new()
+    pub errands: Vec<Errand_Of> = Vec.new()
+    /// Only what changes while something is on its way was asked for.
+    pub light: bool = false
+}
+
+/// What can be done.
+@derive(std.Eq)
+pub enum Kindle {
+    /// Fetches one; or has everything done that is needed to use it.
+    Get { id: str }
+    SetUp { id: str }
+    Pause { errand: str }
+    GoOn { errand: str }
+    /// The agent thinks with it from now on.
+    Use { id: str }
+    /// Takes it out of the memory of the graphics card, until it is needed again.
+    Rest { id: str }
+    Drop { id: str }
+    Switch { on: bool }
+    Fetch { repo: str, paths: Vec<str> }
+    /// One that is on this computer already.
+    Take { path: str }
+    /// Fetches the engine that is the newest.
+    Renew
+}
+
+/// Takes in what one of the questions about it was answered with: `status`, `hardware`, `catalog` or `jobs`.
+fn Hearth.learn(mut h: Hearth, what: str, j: std.json.Cursor) fails { std.json.Bad } {
+    match what {
+        "status" => {
+            h.on = j.bool_or("enabled", false)?
+            h.runs = j.bool_or("server_running", false)?
+            h.engine = j.bool_or("runtime_installed", false)?
+            h.used = j.opt_str("active_model_id")? ?? ""
+            let (loaded, loading, placed) = (part_of(j, "loaded_models")?, part_of(j, "loading")?, part_of(j, "placement")?)
+            h.held = all_of<Held>(j, "models") { x => Held { id: x.str_or("id", "")?, size: x.u64_or("size_bytes", 0)? } }?
+            for m in mut h.held {
+                let state = loaded.opt_str(m.id)? ?? ""
+                m.in_memory = state is "loaded" | "ready"
+                m.loads = state == "loading"
+                if loading.opt_field(m.id)? is .Some(x) { m.percent = x.u64_or("percent", 0)? }
+                if placed.opt_field(m.id)? is .Some(x) {
+                    let granted = x.str_or("granted_window_label", "")?
+                    m.room = if granted.len() > 0 { granted } else { x.str_or("window_label", "")? }
+                }
+            }
+        }
+        "hardware" => {
+            h.card = j.opt_str("gpu_name")? ?? ""
+            h.room = j.u64_or("vram_total_bytes", 0)?
+            h.memory = j.u64_or("ram_total_bytes", 0)?
+        }
+        "catalog" => h.fitting = all_of<Kindling>(j, "models") { x => Kindling {
+            id: x.str_or("id", "")?, name: x.str_or("display_name", "")?, about: x.str_or("description", "")?, how: x.str_or("fit_summary", "")?, size: x.u64_or("size_bytes", 0)?, fits: x.bool_or("fits", true)?
+            best: x.bool_or("recommended", false)?, sees: x.bool_or("vision", false)?, held: x.opt_str("downloaded_model_id")? ?? "", needs_newer: x.bool_or("needs_engine", false)?
+        } }?
+        _ => h.errands = all_of<Errand_Of>(j, "jobs") { x => Errand_Of {
+            id: x.str_or("job_id", "")?, kind: x.str_or("kind", "")?, name: x.str_or("target", "")?, phase: x.str_or("phase", "")?, state: x.str_or("status", "")?, said: x.str_or("detail", "")?, done: x.u64_or("done_bytes", 0)?, all: x.opt_u64("total_bytes")? ?? 0
+            left: x.opt_u64("eta_seconds")? ?? 0, speed: std.num.max(x.opt_f64("bytes_per_sec")? ?? 0.0, 0.0).to_u64(), can_pause: x.bool_or("can_pause", false)?, can_go_on: x.bool_or("can_resume", false)?, why: x.opt_str("error")? ?? "", begun: (x.opt_f64("started_at")? ?? 0.0).to_i64()
+        } }?
+    }
+}
+
+fn those_like_it(j: std.json.Cursor) -> Vec<Hit_> fails { std.json.Bad } { all_of<Hit_>(j, "hits") { x => Hit_ { repo: x.str_or("repo", "")?, times: x.u64_or("downloads", 0)?, closed: x.bool_or("gated", false)? } }? }
+fn builds_of(j: std.json.Cursor) -> Vec<Build> fails { std.json.Bad } { all_of<Build>(j, "files") { x => Build { name: x.str_or("label", "")?, paths: strings_of(x, "paths")?, size: x.u64_or("total_bytes", 0)?, fit: x.str_or("fit", "unknown")? } }? }
+
+/// Something is on its way, so that it is worth looking again soon.
+pub fn Hearth.is_busy(h: Hearth) -> bool { h.errands.any(|e| e.state == "running") || h.held.any(|m| m.loads) }
+
+/// How long something still takes: `12 minutes left`.
+fn left_in_words(seconds: u64) -> str {
+    if seconds == 0 { "" } else if seconds < 90 { "${counted(seconds, "second")} left" } else if seconds < 5400 { "${counted((seconds + 30) / 60, "minute")} left" } else { "${counted((seconds + 1800) / 3600, "hour")} left" }
+}
+
+/// `Qwen3.8-27B-UD-Q4_K_M` as somebody would say it.
+fn model_name(id: str) -> str {
+    let words = id.replace("_", " ").split("-")
+    let out: Vec<str> = Vec.new()
+    // The letters at its end say how it was made smaller, and that is said by its size.
+    for w in words { if w is "UD" | "GGUF" || w.len() > 1 && w.byte(0) == 'Q' && w.byte(1) >= '0' && w.byte(1) <= '9' && w.contains(" ") { break }; out.push(w.clone()) }
+    if out.len() == 0 { id.clone() } else { std.text.join(out, " ") }
+}
+
+priv fn kindle(k: Kindle) -> Deed { .Do { chore: .HearthDo { what: k.clone() } } }
+
+/// The line about them on the page of all models.
+fn Armory.hearth_row(a: Armory) -> Slat {
+    let h = a.hearth
+    let names = [model_name(m.id) for m in h.held]
+    Slat {
+        key: "local", title: "Models on this computer", about: if !a.is_known(.Hearth) { "They cost nothing, and nobody else hears what you say" } else if names.len() == 0 { "None is here yet. They cost nothing, and nobody else hears what you say." } else { std.text.join(names, ", ") }
+        note: if h.is_busy() { "One is on its way" } else if h.used.len() > 0 { "in use" } else { "" }, calls: h.is_busy(), buttons: [button(if names.len() == 0 { "Set one up" } else { "Look at them" }, .Open { key: "local" })]
+    }
+}
+
+/// The page about them.
+fn Armory.hearth_rows(a: Armory, w: View_, now: i64) -> Vec<Slat> {
+    let of = if w.open.starts_with("local:") { w.open[6..w.open.len()].clone() } else { "" }
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button(if of.len() > 0 { "‹ Models on this computer" } else { "‹ Models and keys" }, .Open { key: if of.len() > 0 { "local" } else { "" } })] }]
+    if of.len() > 0 {
+        out.append_move(a.build_rows(of))
+        return out
+    }
+    if !a.is_known(.Hearth) {
+        out.push(if a.trouble("local").len() > 0 { a.dressed(Slat { kind: .Text, key: "local" }) } else { waiting("local") })
+        return out
+    }
+    let h = a.hearth
+    let q = w.query.trim()
+    if q.len() == 0 {
+        // What went wrong is of no use anymore after an hour.
+        for e in h.errands { if e.state is "running" | "paused" || e.state == "error" && now - a.east - e.begun < 3600 { out.push(a.errand_row(e)) } }
+        let about = if h.card.len() == 0 { "It has no graphics card Hermes can use, so they are slow." } else { "With llama.cpp on ${h.card}, which has ${weight(h.room)} of its own." }
+        out.push(a.dressed(Slat { key: "local", title: "Run models here", about, note: if !h.on { "" } else if h.runs { "runs" } else { "starts with the next message" }, on: .Some(h.on), flip: .Some(kindle(.Switch { on: !h.on })) }))
+        if h.held.len() > 0 { out.push(head("Here already")) }
+        for m in h.held { out.push(a.held_row(m)) }
+    }
+    let offered = [x.clone() for x in h.fitting if x.held.len() == 0 && fits(q, [x.name.clone(), x.id.clone(), x.about.clone()])]
+    if offered.len() > 0 {
+        out.push(head("Made for agents", if q.len() == 0 { "What Hermes' makers have tried, in the size that fits this computer" } else { "" }))
+        for x in offered { out.push(a.fitting_row(x)) }
+    }
+    if q.len() > 1 {
+        out.push(head("From others", "On Hugging Face"))
+        if a.hearth_for != q { out.push(waiting("local-finds")) } else if a.hearth_hits.len() == 0 { out.push(text_("none", "There is none like that.")) } else {
+            for x in a.hearth_hits { out.push(Slat { key: "hit:${x.repo}", title: leaf_name(x.repo), about: if x.times > 0 { "By ${above(x.repo)}, fetched ${short_count(x.times)} times" } else { "By ${above(x.repo)}" }, note: if x.closed { "only after signing in there" } else { "" }, deed: .Some(.Open { key: "local:${x.repo}" }), buttons: [button("Which sizes", .Open { key: "local:${x.repo}" })] }) }
+        }
+    } else { out.push(Slat { kind: .Buttons, key: "own-model", buttons: [button("Use a file you have…", .Fetch { what: "model" })] }) }
+    out
+}
+
+priv fn Armory.held_row(a: Armory, m: Held) -> Slat {
+    let used = a.hearth.used == m.id
+    let buttons: Vec<Button> = Vec.new()
+    if !used { buttons.push(button("Use it", kindle(.Use { id: m.id.clone() }))) }
+    if m.in_memory { buttons.push(button("Free the memory", kindle(.Rest { id: m.id.clone() }))) }
+    buttons.push(Button { bad: true, ..button("Delete", .Ask { title: "Delete ${model_name(m.id)}?", text: in_a_row([if used { "${a.title} thinks with it now, and needs another model then." } else { "" }, "${weight(m.size)} are free then. It can be fetched again."]), yes: "Delete it", chore: .HearthDo { what: .Drop { id: m.id.clone() } } }) })
+    a.dressed(Slat {
+        key: "model:${m.id}", title: model_name(m.id), about: in_a_row([if m.loads || m.in_memory { "${weight(m.size)}." } else { weight(m.size) }, if m.loads { "It is being loaded${if m.percent > 0 { ", ${m.percent} %" } else { "" }}." } else if m.in_memory { if m.room.len() > 0 { "It is in memory, with room for ${m.room} tokens." } else { "It is in memory." } } else { "" }])
+        note: if used { "in use" } else { "" }, busy: m.loads, buttons
+    })
+}
+
+priv fn Armory.fitting_row(a: Armory, x: Kindling) -> Slat {
+    let first_one = x.best && a.hearth.held.len() == 0
+    let size = weight(x.size)
+    let coming = a.hearth.errands.any(|e| e.state is "running" | "paused" && (e.name == x.name || e.name.starts_with("${x.name} (")))
+    let get: Deed = if first_one { .Ask { title: "Set up ${x.name}?", text: "$size are fetched, and ${a.title} thinks with it from then on. What it thought with before can be chosen again at any time.", yes: "Set it up", chore: .HearthDo { what: .SetUp { id: x.id.clone() } } } } else { kindle(.Get { id: x.id.clone() }) }
+    a.dressed(Slat {
+        key: "fitting:${x.id}", title: x.name.clone(), about: in_a_row(["${x.about}.", if !x.fits { "It needs more memory than this computer has." } else if x.how.contains("slower") { "It is larger than the graphics card, so it is slower." } else { "" }]), note: if x.best { "the best for this computer, $size" } else { size }, calls: false
+        buttons: if x.needs_newer { [button("Renew the engine", kindle(.Renew))] } else if !x.fits || coming { Vec.new() } else if first_one { [first("Set it up", get)] } else { [button("Fetch it", get)] }
+        trouble: if x.needs_newer { "It needs a newer engine than the one that is here." } else { "" }
+    })
+}
+
+/// Something that is on its way.
+priv fn Armory.errand_row(a: Armory, e: Errand_Of) -> Slat {
+    let buttons: Vec<Button> = Vec.new()
+    if e.can_pause { buttons.push(button("Pause", kindle(.Pause { errand: e.id.clone() }))) }
+    if e.can_go_on { buttons.push(first("Go on", kindle(.GoOn { errand: e.id.clone() }))) }
+    // `Qwen3.8 Flash Next (UD-IQ4_XS)`
+    let cut = (try e.name.find(" (")).ok() ?? e.name.len()
+    let name = if e.kind == "model-activate" { model_name(e.name) } else { e.name[0..cut].clone() }
+    let title = if e.state == "error" { "$name could not be fetched" } else if e.state == "paused" { "$name waits" } else if e.kind == "model-activate" { "$name is made ready" } else { match e.phase { "installing-runtime" | "downloading-runtime" => "The engine is fetched", "starting-server" | "setting-default" => "$name is made ready", _ => "$name is on its way" } }
+    if e.state == "error" { return a.dressed(Slat { kind: .Text, key: "errand:${e.id}", title, trouble: first_line(e.why, 240) }) }
+    a.dressed(Slat {
+        kind: .Going, key: "errand:${e.id}", busy: e.state == "running", title, share: if e.all > 0 { e.done.to_f64() / e.all.to_f64() } else { 0.0 }
+        about: in_a_row([if e.all > 0 { "${weight(e.done)} of ${weight(e.all)}." } else { "" }, if e.speed > 0 && e.state == "running" { "${weight(e.speed)} a second." } else { "" }, if e.left > 0 { "${left_in_words(e.left)}." } else { "" }, if e.state == "running" { "It goes on when khorne is closed." } else { "" }]), buttons
+    })
+}
+
+/// In which sizes there is one that somebody has put on Hugging Face.
+priv fn Armory.build_rows(a: Armory, repo: str) -> Vec<Slat> {
+    let out: Vec<Slat> = [head(leaf_name(repo), above(repo))]
+    if a.trouble("builds:$repo").len() > 0 { out.push(a.dressed(Slat { kind: .Text, key: "builds:$repo" })) } else if a.builds_of != repo { out.push(waiting("builds")) } else if a.builds.len() == 0 { out.push(text_("none", "There is no file in it that runs here.")) }
+    if a.builds_of != repo { return out }
+    out.push(text_("sizes", "The larger, the better it thinks, and the more memory it takes."))
+    for b in a.builds {
+        let how = match b.fit { "fits-gpu" => "Fits into the graphics card.", "needs-ram" => "Larger than the graphics card, so it is slower.", "too-big" => "Too large for this computer.", _ => "" }
+        out.push(a.dressed(Slat { key: "build:${b.name}", title: b.name.clone(), about: how, note: weight(b.size), buttons: if b.fit == "too-big" { Vec.new() } else { [button("Fetch it", kindle(.Fetch { repo: repo.clone(), paths: b.paths.clone() }))] } }))
+    }
+    out.push(Slat { kind: .Buttons, key: "web", buttons: [button("Read about it", .Browse { url: "https://huggingface.co/$repo" })] })
+    out
+}

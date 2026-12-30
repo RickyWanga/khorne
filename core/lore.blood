@@ -1,0 +1,214 @@
+/// What an agent has learned, as a map of the sky. In the middle is what it always has in mind; around that is what it can do, and the
+/// longer ago it has done something, the further out it stands. What it does often is large. Each kind of thing has a part of the
+/// circle of its own.
+namespace hermes
+
+@derive(std.Eq)
+pub struct Star {
+    pub id: str
+    pub name: str
+    /// What it says, when it is something it has in mind.
+    pub text: str = ""
+    pub group: str = ""
+    /// It is always in its mind, and about its work or about whoever it works for.
+    pub mind: bool = false
+    pub you: bool = false
+    /// It has learned that by itself, or was taught it.
+    pub own: bool = false
+    pub uses: u64 = 0
+    /// When it was used last.
+    pub at: i64 = 0
+    /// Where it stands, in a circle with a radius of 1 around the middle, and how large it is, in points.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub r: f32 = 3.0
+}
+
+/// A part of the circle: whose it is, and from where to where it goes, in radians.
+@derive(std.Eq)
+pub struct Sector { pub name: str, pub from: f32, pub to: f32, pub n: u64 }
+
+@derive(std.Eq)
+pub struct Lore {
+    pub stars: Vec<Star> = Vec.new()
+    /// Which belong together.
+    pub links: Vec<(u64, u64)> = Vec.new()
+    pub sectors: Vec<Sector> = Vec.new()
+    /// How far out something is that was used so long ago.
+    pub rings: Vec<(f32, str)> = Vec.new()
+}
+
+/// What is always in mind stands within this, and all else outside of it.
+pub const HEART: f32 = 0.2
+/// How many points the radius of the circle has when the sizes of its stars are right.
+pub const SKY: f32 = 225.0
+
+/// How long ago something can be: in seconds, and in words.
+const SPANS: [(i64, str); 6] = [(86_400, "a day"), (604_800, "a week"), (2_592_000, "a month"), (7_862_400, "3 months"), (15_724_800, "half a year"), (31_536_000, "a year")]
+/// The circle is open at the top by this much, in radians. That is where the rings say what they are.
+const OPEN: f32 = 0.36
+
+const TAU_: f32 = 6.2831855
+
+fn lore_of(j: std.json.Cursor) -> Lore fails { std.json.Bad } {
+    let l = Lore {}
+    let texts: Vec<str> = Vec.new()
+    let cards = part_of(j, "memory")?
+    while cards.next_elem()? is .Some(x) { texts.push(x.str_or("body", "")?) }
+    let where_: Map<str, u64> = Map.new()
+    let nodes = part_of(j, "nodes")?
+    let minds: u64 = 0
+    while nodes.next_elem()? is .Some(x) {
+        let mind = x.str_or("kind", "")? == "memory"
+        let id = x.str_or("id", "")?
+        if id.len() == 0 { continue }
+        let by = x.str_or("createdBy", "")?
+        // What is in mind is told of in the same order twice, and only once in full.
+        let text = if mind && minds < texts.len() { texts[minds].clone() } else { "" }
+        if mind { minds += 1 }
+        let _ = where_.insert(id.clone(), l.stars.len())
+        let uses = x.u64_or("useCount", 0)?
+        l.stars.push(Star {
+            id, name: x.str_or("label", "")?, text, group: match x.str_or("category", "")? { "skills" | "general" => "others", g => g }, mind, you: x.str_or("memorySource", "")? == "profile", own: by == "agent" || by == "learn", uses, at: x.i64_or("timestamp", 0)?
+            r: if mind { 3.4 } else { std.num.min(2.3 + 1.16 * std.f32.ln(1.0 + uses.to_f32()), 11.0) }
+        })
+    }
+    let edges = part_of(j, "edges")?
+    while edges.next_elem()? is .Some(x) {
+        let (a, b) = (x.str_or("source", "")?, x.str_or("target", "")?)
+        if (try where_.get(a)).ok() is .Some(n) && (try where_.get(b)).ok() is .Some(m) && n != m { l.links.push((n, m)) }
+    }
+    l
+}
+
+/// Gives each its place, `now`.
+pub fn Lore.place(mut l: Lore, now: i64) {
+    l.sectors.clear()
+    l.rings.clear()
+    let skills = [i for i in 0..l.stars.len() if !l.stars[i].mind]
+    let minds = [i for i in 0..l.stars.len() if l.stars[i].mind]
+    // What is in mind lies in the middle like the seeds of a sunflower.
+    for k in 0..minds.len() {
+        let far = HEART * 0.86 * std.f32.sqrt((k.to_f32() + 0.5) / minds.len().to_f32())
+        let turn = k.to_f32() * 2.3999632
+        l.stars[minds[k]].x = far * std.f32.cos(turn)
+        l.stars[minds[k]].y = far * std.f32.sin(turn)
+    }
+    if skills.len() == 0 { return }
+    // The outermost ring is the first one that is older than everything.
+    let oldest: i64 = 0
+    for i in skills { oldest = std.num.max(oldest, now - l.stars[i].at) }
+    let n: u64 = 1
+    while n < SPANS.len && SPANS[n - 1].0 < oldest { n += 1 }
+    n = std.num.max(n, 2)
+    let step = (0.97 - HEART - 0.05) / n.to_f32()
+    for k in 0..n { l.rings.push((HEART + 0.05 + step * (k + 1).to_f32(), SPANS[k].1.clone())) }
+    // The parts of the circle, by name, so that they are where they were the last time.
+    let names: Vec<str> = Vec.new()
+    for i in skills { if !names.contains(l.stars[i].group) { names.push(l.stars[i].group.clone()) } }
+    names.sort_by { (a: str, b: str) -> Ordering => a.cmp(b) }
+    let all: f32 = 0.0
+    let counts = [skills.count(|i| l.stars[i].group == g) for g in names]
+    for c in counts { all += c.to_f32() + 1.6 }
+    let at: f32 = (OPEN - TAU_ / 2.0) / 2.0
+    for g in 0..names.len() {
+        let wide = (counts[g].to_f32() + 1.6) / all * (TAU_ - OPEN)
+        l.sectors.push(Sector { name: names[g].clone(), from: at, to: at + wide, n: counts[g] })
+        // The newest first, and each at another place between the edges than the one before.
+        let mine = [i for i in skills if l.stars[i].group == names[g]]
+        mine.sort_by { (a: u64, b: u64) -> Ordering => l.stars[b].at.cmp(l.stars[a].at).then(l.stars[a].id.cmp(l.stars[b].id)) }
+        let edge = std.num.min(wide * 0.16, 0.05)
+        for k in 0..mine.len() {
+            let spread = (k.to_f32() * 0.618034 + 0.5) % 1.0
+            let turn = at + edge + spread * (wide - 2.0 * edge)
+            let far = l.far(now - l.stars[mine[k]].at)
+            l.stars[mine[k]].x = far * std.f32.cos(turn)
+            l.stars[mine[k]].y = far * std.f32.sin(turn)
+        }
+        at += wide
+    }
+    l.make_room(skills, now)
+}
+
+/// How far out it is what was used so many seconds ago.
+priv fn Lore.far(l: Lore, ago: i64) -> f32 {
+    let age = std.num.max(ago, 0)
+    let inner = HEART + 0.05
+    for k in 0..l.rings.len() {
+        let end = SPANS[k].0
+        if age > end && k + 1 < l.rings.len() { continue }
+        let (from, to) = (if k == 0 { inner } else { l.rings[k - 1].0 }, l.rings[k].0)
+        let begin: i64 = if k == 0 { 0 } else { SPANS[k - 1].0 }
+        let part = if k == 0 { age.to_f32() / end.to_f32() } else { std.f32.ln(age.to_f32() / begin.to_f32()) / std.f32.ln(end.to_f32() / begin.to_f32()) }
+        return from + (to - from) * std.num.clamp(part, 0.0, 1.0)
+    }
+    inner
+}
+
+/// Moves those that lie on each other apart: along their ring as far as that is possible, and a little to and fro.
+priv fn Lore.make_room(mut l: Lore, skills: Vec<u64>, now: i64) {
+    let home = [l.far(now - l.stars[i].at) for i in skills]
+    let parts = [l.sectors.find_index(|x| x.name == l.stars[i].group) ?? 0 for i in skills]
+    for _ in 0..90 {
+        let moved = false
+        for a in 0..skills.len() {
+            for b in a + 1..skills.len() {
+                let (i, j) = (skills[a], skills[b])
+                let need = (l.stars[i].r + l.stars[j].r + 2.4) / SKY
+                let (dx, dy) = (l.stars[j].x - l.stars[i].x, l.stars[j].y - l.stars[i].y)
+                if std.f32.abs(dx) >= need || std.f32.abs(dy) >= need { continue }
+                let d = std.f32.sqrt(dx * dx + dy * dy)
+                if d >= need { continue }
+                let (ux, uy): (f32, f32) = if d > 0.0001 { (dx / d, dy / d) } else { (std.f32.cos((a * 7 + b).to_f32()), std.f32.sin((a * 7 + b).to_f32())) }
+                let by = (need - d) / 2.0 + 0.0005
+                l.stars[i].x -= ux * by
+                l.stars[i].y -= uy * by
+                l.stars[j].x += ux * by
+                l.stars[j].y += uy * by
+                moved = true
+            }
+        }
+        // Back to about as far out as they belong, and into their own part of the circle.
+        for a in 0..skills.len() {
+            let i = skills[a]
+            let d = std.num.max(std.f32.sqrt(l.stars[i].x * l.stars[i].x + l.stars[i].y * l.stars[i].y), 0.001)
+            let want = std.num.clamp(d, std.num.max(home[a] - 0.045, HEART + 0.035), std.num.min(home[a] + 0.045, 0.985))
+            let turn = std.f32.atan2(l.stars[i].y, l.stars[i].x)
+            let part = parts[a]
+            let (from, to) = (l.sectors[part].from + 0.012, l.sectors[part].to - 0.012)
+            // The circle begins somewhere, and what is before that has gone around it once.
+            while turn < from - TAU_ / 2.0 { turn += TAU_ }
+            while turn > to + TAU_ / 2.0 { turn -= TAU_ }
+            if from < to { turn = std.num.clamp(turn, from, to) }
+            l.stars[i].x = want * std.f32.cos(turn)
+            l.stars[i].y = want * std.f32.sin(turn)
+        }
+        if !moved { break }
+    }
+}
+
+/// Which belong to one of them.
+pub fn Lore.next_to(l: Lore, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    for (a, b) in l.links { if a == i && !out.contains(b) { out.push(b) } else if b == i && !out.contains(a) { out.push(a) } }
+    out
+}
+
+/// The one that is at this place or next to it, no further away than `reach`.
+pub fn Lore.nearest(l: Lore, x: f32, y: f32, reach: f32) -> Option<u64> {
+    let best: Option<(f32, u64)> = .None
+    for i in 0..l.stars.len() {
+        let s = l.stars[i]
+        let d = std.f32.sqrt((s.x - x) * (s.x - x) + (s.y - y) * (s.y - y)) - s.r / SKY
+        if d < reach && (best is .None || best is .Some((b, _)) && d < b) { best = .Some((d, i)) }
+    }
+    if best is .Some((_, i)) { .Some(i) } else { .None }
+}
+
+/// Those it does most often, first the most.
+pub fn Lore.often(l: Lore, most: u64) -> Vec<u64> {
+    let all = [i for i in 0..l.stars.len() if l.stars[i].uses > 0]
+    all.sort_by { (a: u64, b: u64) -> Ordering => l.stars[b].uses.cmp(l.stars[a].uses).then(l.stars[a].name.cmp(l.stars[b].name)) }
+    all.truncate(most)
+    all
+}

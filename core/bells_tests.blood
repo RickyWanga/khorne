@@ -1,0 +1,9 @@
+/// What can begin a routine besides the clock.
+namespace hermes
+
+test "when a ready-made routine begins is said in khorne's words" {
+    let of: fn(str) -> str = { t => "${in_own_words(t)} | ${Language.Italian.say_note(in_own_words(t))}" }
+    assert of("daily at 08:00") == "every day at 08:00 | ogni giorno alle 08:00" && of("weekdays at 08:30") == "on weekdays at 08:30 | nei giorni feriali alle 08:30" && of("sunday at 18:00") == "every Sunday at 18:00 | ogni domenica alle 18:00"
+    assert of("every 30 minutes") == "every 30 minutes | ogni 30 minuti" && of("every weekday") == "on weekdays | nei giorni feriali" && in_own_words("on a schedule") == ""
+    assert in_own_words("weekdays, every 2 hours") == "every 2 hours, on weekdays" && Language.Italian.say("every 2 hours, on weekdays") == "ogni 2 ore, nei giorni feriali"
+}

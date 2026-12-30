@@ -167,7 +167,7 @@ priv fn on_paper(mut v: ui.View<Msg>, key: str, id: ui.ImageId, t: Stand, b: Boa
     if end <= x { return }
     placed(mut v, key, x, t.y + y0) { mut v =>
         v.image_inked("figure", ui.Size { w: end - x, h: y1 - y0 }, id, ui.Inked {
-            ink, u0: (x - t.left) / w, v0: (y0 - t.top) / h, u1: (end - t.left) / w, v1: (y1 - t.top) / h
+            mirrors: true, ink, u0: (x - t.left) / w, v0: (y0 - t.top) / h, u1: (end - t.left) / w, v1: (y1 - t.top) / h
             slope: b.slope(), left: b.left(0.0) - b.slope() * y0 - x, right: b.reach() - b.slope() * y0 - x
         })
     }
@@ -268,7 +268,7 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
             let t = stands[i]
             if c.to <= c.from || q.last || s.poised == .Some(i + 1) || far < IN_PLACE { continue }
             // It must not lie over what is said on the next one.
-            if t.top + c.to * t.scale > q.h - foot_high(scenes[i + 1], boards[i + 1]) - 8.0 { continue }
+            if t.top + c.to * t.scale > q.h - foot_high(mut v, scenes[i + 1], boards[i + 1], k) - (if s.rescue(i + 1).len() > 0 { 56.0 } else { 0.0 }) - 8.0 { continue }
             let key = s.print_of(i, "loud")
             let (y0, y1) = (std.num.max(t.top + c.from * t.scale, 0.0), std.num.min(t.top + c.to * t.scale, q.h))
             let (w, h) = (1000.0 * t.scale, 1064.0 * t.scale)
@@ -278,7 +278,7 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
             for (name, ink) in [("body", paints[i].body), ("ink", k.press)] {
                 if s.print("$key/$name") is .Some(p) {
                     placed(mut v, "over$i$name", x0, q.y + y0) { mut v =>
-                        v.image_inked("figure", ui.Size { w: room, h: y1 - y0 }, p.id, ui.Inked { ink, u0: (x0 - t.left) / w, v0: (y0 - t.top) / h, u1: 1.0, v1: (y1 - t.top) / h, slope: q.slope(), left: q.right(y0) - 7.0 - x0, right: 4000.0 })
+                        v.image_inked("figure", ui.Size { w: room, h: y1 - y0 }, p.id, ui.Inked { mirrors: true, ink, u0: (x0 - t.left) / w, v0: (y0 - t.top) / h, u1: 1.0, v1: (y1 - t.top) / h, slope: q.slope(), left: q.right(y0) - 7.0 - x0, right: 4000.0 })
                     }
                 }
             }
@@ -290,10 +290,17 @@ priv fn at_the_wall(mut v: ui.View<Msg>, s: State, far: f32, k: Ink) {
 
 /// How large the state of an agent is written on its poster.
 priv fn state_size(q: Board) -> f32 { std.num.min(58.0, (q.w - 64.0) * 0.27) }
-/// Whether what is asked can be answered beside the words rather than below them.
-priv fn answers_beside(x: hermes.Scene, q: Board) -> bool { x.asks.is_some() && q.w > 494.0 }
+/// Whether what is asked can be answered beside the words rather than below them. What is to be run has to be read before it is allowed.
+priv fn answers_beside(mut v: ui.View<Msg>, x: hermes.Scene, q: Board, k: Ink) -> bool {
+    let .Some(a) = x.asks else { return false }
+    if q.w <= 494.0 { return false }
+    if a.command.len() == 0 { return true }
+    let buttons = v.measure_text(k.say("Allow").upper(), font(27.0, HEAD)) + v.measure_text(k.say("Refuse").upper(), font(27.0, HEAD)) + 80.0
+    let line = v.measure_text(k.say("wants to run"), font(19.0, FELL)) + 8.0 + std.num.min(v.measure_text(hermes.first_line(a.command, 90), font(13.0, MONO)), 260.0)
+    line + 20.0 + buttons <= q.right(q.h) - q.left(q.h) - 64.0
+}
 /// How high what is said at the foot of a poster is.
-priv fn foot_high(x: hermes.Scene, q: Board) -> f32 { head_high(state_size(q)) + 50.0 + if x.asks.is_some() && !answers_beside(x, q) { 56.0 } else { 0.0 } }
+priv fn foot_high(mut v: ui.View<Msg>, x: hermes.Scene, q: Board, k: Ink) -> f32 { head_high(state_size(q)) + 50.0 + if x.asks.is_some() && !answers_beside(mut v, x, q, k) { 56.0 } else { 0.0 } }
 
 /// What is said at the foot of a poster.
 priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene, p: Paint, k: Ink) {
@@ -309,6 +316,11 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
     } }
     let word = k.say(x.word)
     let size = fitting(mut v, word, state_size(q), w - if x.time.len() > 0 && w > 230.0 { w * 0.34 } else { 0.0 })
+    // What brings it back stands beside the words, or below them where there is no room for both.
+    let rescue = k.say(s.rescue(i))
+    let said = std.num.max(v.measure_text(word.upper(), font(size, HEAD)), v.measure_text(line_of(x, k), font(19.0, FELL)))
+    let rescue_below = rescue.len() > 0 && said + 20.0 + v.measure_text(rescue.upper(), font(27.0, HEAD)) + 34.0 > w
+    let beside = answers_beside(mut v, x, q, k)
     let tall: f32 = 210.0
     sized(mut v, "words$i", left, q.y + q.h - tall - 22.0, w, tall) { mut v =>
         v.col("words", ui.Box { h: .Fill, justify: .End }) { mut v =>
@@ -327,10 +339,9 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
                     }
                 }
             }
-            let beside = answers_beside(x, q)
             v.row("foot", ui.Box { align: .End, gap: 20.0 }) { mut v =>
                 v.col("how", ui.Box {}) { mut v =>
-                    v.row("state", ui.Box { h: .Fixed { pt: head_high(size) }, align: .Center, gap: 14.0 }) { mut v =>
+                    v.row("state", ui.Box { h: .Fixed { pt: head_high(size) + reach_of(word) * size }, align: .Start, gap: 14.0 }) { mut v =>
                         head_text(mut v, "word", word.upper(), size, .Hug, words(size, HEAD, p.text))
                         if x.time.len() > 0 && w > 230.0 { v.text_box("time", x.time, .Hug, .Fixed { pt: head_high(size) }, v.style(words(size, HEAD, p.text.scale_alpha(0.42)))) }
                     }
@@ -341,9 +352,10 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
                         } else { label(mut v, "line", line_of(x, k), words(19.0, FELL, p.soft)) }
                     }
                     if x.asks is .Some(q) && !beside && x.who is .Some(who) { v.row("answers", ui.Box { pad: side(0.0, 12.0, 0.0, 0.0) }) { mut v => slabs(mut v, who, q, k) } }
+                    if rescue_below { v.row("answers", ui.Box { pad: side(0.0, 12.0, 0.0, 0.0) }) { mut v => slab(mut v, "start", rescue, true, .Reach { shelf: i }, k.bone, k.black) } }
                 }
                 if x.asks is .Some(q) && beside && x.who is .Some(who) { v.row("answers", ui.Box { w: .Hug }) { mut v => slabs(mut v, who, q, k) } }
-                if s.rescue(i).len() > 0 { v.row("answers", ui.Box { w: .Hug }) { mut v => v.row("slabs", ui.Box { w: .Hug }) { mut v => slab(mut v, "start", k.say(s.rescue(i)), true, .Reach { shelf: i }, k.bone, k.black) } } }
+                if rescue.len() > 0 && !rescue_below { v.row("answers", ui.Box { w: .Hug }) { mut v => v.row("slabs", ui.Box { w: .Hug }) { mut v => slab(mut v, "start", rescue, true, .Reach { shelf: i }, k.bone, k.black) } } }
             }
         }
     }
@@ -386,7 +398,7 @@ priv fn plate(mut v: ui.View<Msg>, s: State, i: u64, on: bool, k: Ink) {
     let key = s.print_of(i, "loud")
     sized(mut v, "p$i", t.x, t.y, w, t.h + 1.0) { mut v =>
         v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ground) }) })
-        for (name, ink) in [("body", body), ("ink", k.press)] { if s.print("$key/rail/$name") is .Some(q) { v.image_inked(name, ui.Size { w: t.w, h: t.h }, q.id, ui.Inked { ink }) } }
+        for (name, ink) in [("body", body), ("ink", k.press)] { if s.print("$key/rail/$name") is .Some(q) { v.image_inked(name, ui.Size { w: t.w, h: t.h }, q.id, ui.Inked { mirrors: true, ink }) } }
         v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v =>
             v.rect("fade", ui.Box { h: .Fixed { pt: std.num.min(44.0, t.h * 0.3) }, style: v.style(ui.Style { gradient: fade(ground.with_alpha(0.0), ground, true) }) })
             v.col("words", ui.Box { style: v.style(ui.Style { bg: .Some(ground) }), pad: side(11.0, 0.0, 6.0, 9.0) }) { mut v =>

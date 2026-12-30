@@ -168,7 +168,10 @@ fn going_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
     v.col("going", ui.Box { gap: 9.0, pad: side(0.0, 26.0, 0.0, 14.0) }) { mut v =>
         headline(mut v, "title", y.title, fitting(mut v, y.title, size, width), .Fill, k.bone)
         if y.about.len() > 0 { v.text_box("about", y.about, .Fill, .Hug, v.style(words(17.6, FELL, k.muted))) }
-        v.row("light", ui.Box { h: .Fixed { pt: 14.0 }, align: .Center }) { mut v => running(mut v, "line", width, k.glow) }
+        // How far it is, where that is known.
+        v.row("light", ui.Box { h: .Fixed { pt: 14.0 }, align: .Center }) { mut v =>
+            if y.share > 0.0 { v.row("bar", ui.Box { h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) }) { mut v => v.rect("done", ui.Box { w: .Fixed { pt: std.num.max(width * v.spring("share", y.share.to_f32(), GROW), 2.0) }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(if y.busy { k.glow } else { k.faint }) }) }) } } else if y.busy || !y.key.starts_with("errand:") { running(mut v, "line", width, k.glow) }
+        }
         v.col("lines", ui.Box { gap: 3.0 }) { mut v =>
             for i in 0..y.lines.len() {
                 let last = i + 1 == y.lines.len()
@@ -177,5 +180,18 @@ fn going_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
         }
         trouble(mut v, y.trouble, k)
         if y.buttons.len() > 0 { v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, align: .End, gap: 8.0 }) { mut v => for i in 0..y.buttons.len() { act(mut v, "b$i", y.buttons[i].text, y.buttons[i].first, .Deed { deed: y.buttons[i].deed.clone() }, k) } } }
+    }
+}
+
+/// How much of a plan is left, and until when it has to do.
+fn gauge_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
+    let scarce = y.weight > 0
+    v.col("gauge", ui.Box { h: .Fixed { pt: 46.0 }, justify: .Center, gap: 6.0 }) { mut v =>
+        v.row("line", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center, gap: 12.0 }) { mut v =>
+            v.text("title", y.title, v.style(words(PLAINLY, STRONG, k.text)))
+            label(mut v, "about", y.about, words(16.4, FELL, k.muted))
+            v.text("note", y.note, v.style(words(PLAINLY, STRONG, if scarce { k.trouble } else { k.text })))
+        }
+        v.row("bar", ui.Box { h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) }) { mut v => v.rect("left", ui.Box { w: .Fixed { pt: std.num.max(width * y.share.to_f32(), 2.0) }, h: .Fill, style: v.style(ui.Style { bg: .Some(if scarce { k.trouble } else { k.red }) }) }) }
     }
 }

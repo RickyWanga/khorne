@@ -32,7 +32,14 @@ fn Desk.demo_day(mut d: Desk) {
     d.book.shelves[1].jobs.push(Job { id: "certificates", name: "Renew the certificates", at: DEMO_NOW + 64 * 3600 + 2400, local: DEMO_NOW + 64 * 3600 + 2400, folder: "/home/me/scripts" })
 }
 
-/// What goes on beside the open chat, as `scene` wants it: `waits`, `held`, `helpers`, `out` or `undo`.
+/// What a made-up agent has to do.
+fn demo_todos(done: u64) -> Vec<Todo> {
+    let all = ["Find out what the backup reads", "Leave the thumbnails out of it", "Free the room they took", "Remove them from the last snapshot", "Give the space back", "Count all files once more", "Write the report"]
+    [Todo { id: "t$i", text: all[i].clone(), state: if i < done { .Done } else if i == done || i == 2 && done == 4 { .Now } else { .Open }, under: if i is 3 | 4 { "t2" } else { "" } } for i in 0..all.len()]
+}
+
+/// What goes on beside the open chat, as `scene` wants it: `waits`, `held`, `helpers`, `out`, `undo`, `pursuit`, `rests`, `picks` or
+/// `offer`.
 pub fn Desk.demo_aside(mut d: Desk, scene: str) {
     let now = DEMO_NOW
     match scene {
@@ -46,6 +53,31 @@ pub fn Desk.demo_aside(mut d: Desk, scene: str) {
                 t.running = false
                 t.doing = ""
             }
+        }
+        "pursuit" => d.with { mut t =>
+            t.todos = demo_todos(4)
+            t.course = Course_ {
+                vow: .Some(Vow { what: "The nightly backup takes less than twenty minutes again", turns: 3, most: 20, why: "The thumbnails are left out now, but nobody has seen a whole run since." })
+                refrain: .Some(Refrain { what: "Look whether the backup has finished", every: 600, times: 3, next: now + 252 })
+            }
+        }
+        "rests" => d.with { mut t =>
+            t.running = false
+            t.doing = ""
+            t.todos = demo_todos(5)
+            t.course = Course_ {
+                vow: .Some(Vow { what: "The nightly backup takes less than twenty minutes again", pace: .Paused, turns: 4, most: 20, why: "The disk in the attic has to be plugged in.", needs_you: true })
+                refrain: .Some(Refrain { what: "Look whether the backup has finished", pace: .Paused, every: 600, times: 3 })
+            }
+        }
+        "picks" => d.with { mut t =>
+            t.questions = [Question { id: "p", generation: 2, approval: false, several: true, text: "Which of these should the backup leave out as well?", choices: ["The thumbnails of the videos, 41 GB", "What was downloaded, 12 GB", "The cache of the photo server, 9 GB", "Nothing else"] }]
+            t.doing = "Waiting for you"
+        }
+        "offer" => d.with { mut t =>
+            t.running = false
+            t.doing = ""
+            t.next_words = "And what about the backup of the laptop?"
         }
         "helpers" | "out" => d.with { mut t =>
             t.helpers = [

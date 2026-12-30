@@ -1,0 +1,224 @@
+/// The small window: a question from wherever somebody is, and what comes back. It is a chat like any other, with nothing around it but
+/// the agents, one of whom is asked. It is as high as what is in it, and grows with the answer. A program of its own shows
+/// it, `khorne --ask`, so that it is there when the other one is not.
+namespace khorne
+
+/// How wide it is, without its shadow, how high its bar is, and how high it gets by itself.
+const SMALL_W: f32 = 540.0
+const SMALL_BAR: f32 = 56.0
+const SMALL_LEAST: f32 = 120.0
+const SMALL_MOST: f32 = 640.0
+/// What lies above the rest, as a menu does, needs that much.
+const SMALL_OVER: f32 = 440.0
+/// A face in the bar.
+const SMALL_FACE_W: f32 = 34.0
+const SMALL_FACE_H: f32 = 38.0
+const SMALL_FACE_SCALE: f32 = 0.24
+
+/// Draws it.
+fn small(mut v: ui.View<Msg>, s: State) {
+    let k = Ink { language: s.language, ..s.look.ink() }
+    let f = s.frame
+    let m = f.margin()
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { leftward: s.is_leftward() }) }) { mut v =>
+        v.stack("frame", ui.Box { h: .Fill, pad: ui.Insets.all(m) }) { mut v =>
+            v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style {
+                bg: .Some(k.bg), radius: if m > 0.0 { CORNER } else { 0.0 }, clip_children: true
+                shadow_blur: if m > 0.0 { 24.0 } else { 0.0 }, shadow_dy: 6.0, shadow_alpha: if m > 0.0 { if f.active { 0.66 } else { 0.42 } } else { 0.0 }
+            }) }) { mut v =>
+                v.col("page", ui.Box { h: .Fill }) { mut v =>
+                    small_bar(mut v, s, k)
+                    v.row("cols", ui.Box { h: .Fill }) { mut v => chat(mut v, s, k) }
+                }
+                palette(mut v, s, k)
+                menu(mut v, s, k)
+                doubt(mut v, s, k)
+                carried(mut v, s, k)
+                toast(mut v, s, k)
+                if m > 0.0 { v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if f.active { k.rule } else { k.line }), border_w: 1.0, radius: CORNER }) }) } }
+            }
+            small_keys(mut v, s)
+        }
+        edges(mut v, s)
+    }
+}
+
+/// The layers of a figure that a face is made of there: which, and what its print is called.
+priv fn State.small_layers(s: State) -> Vec<(hermes.Layer, str)> { if s.look.is_loud() { [(.Body, "small/body"), (.Ink, "small/ink")] } else { [(s.look.layer(), "small")] } }
+
+/// Asks for the faces in the bar.
+fn State.want_small_faces(mut s: State) {
+    for i in 0..s.desk.book.agents() {
+        let f = s.figure(i)
+        let (x, y) = face_at(f)
+        for (layer, name) in s.small_layers() { s.want_print(Want {
+            name: s.print_of(i, name), figure: f.clone(), layer, left: std.num.max(x - SMALL_FACE_W / 2.0 / SMALL_FACE_SCALE, 0.0).to_u64(), top: std.num.max(y - SMALL_FACE_H * 0.52 / SMALL_FACE_SCALE, 0.0).to_u64()
+            wide: (SMALL_FACE_W / SMALL_FACE_SCALE).to_u64(), tall: (SMALL_FACE_H / SMALL_FACE_SCALE).to_u64(), w: (SMALL_FACE_W * s.dots).round().to_u64(), h: (SMALL_FACE_H * s.dots).round().to_u64()
+        }) }
+    }
+}
+
+priv fn small_face(mut v: ui.View<Msg>, s: State, i: u64, mood: hermes.Mood, k: Ink) {
+    let p = paint_of(mood, k.paper)
+    v.stack("face", ui.Box { h: .Fixed { pt: SMALL_FACE_H }, style: v.style(ui.Style { bg: .Some(if k.loud { p.ground } else { k.tile }), clip_children: true }) }) { mut v =>
+        let inks = if k.loud { [p.body, k.press] } else { [light_of(mood, k.paper).0, k.press] }
+        let all = s.small_layers()
+        for n in 0..all.len() { if s.print(s.print_of(i, all[n].1)) is .Some(q) { v.image_inked("layer$n", ui.Size { w: SMALL_FACE_W, h: SMALL_FACE_H }, q.id, ui.Inked { mirrors: true, ink: inks[n] }) } }
+    }
+}
+
+/// How many of the agents have room there with their faces.
+priv fn State.faces_there(s: State) -> u64 { std.num.min(s.desk.book.agents(), std.num.max(((s.inner() - 250.0) / (SMALL_FACE_W + 8.0)).to_u64(), 1)) }
+
+/// The agents, and whom of them is asked; the way to the other window; and the end of it.
+priv fn small_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let b = s.desk.book
+    let host = s.desk.host()
+    v.row("bar", ui.Box { h: .Fixed { pt: SMALL_BAR }, align: .Center, gap: 8.0, pad: side(22.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(k.bg) }) }) { mut v =>
+        for i in 0..s.faces_there() {
+            let a = b.shelves[i].agent
+            let on = i == host
+            v.col("a-${a.name}", ui.Box { w: .Fixed { pt: SMALL_FACE_W }, h: .Fixed { pt: SMALL_FACE_H + 5.0 }, gap: 3.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.on_click(.Enter { shelf: i })
+                // Whoever is asked stands in the light.
+                small_face(mut v, s, i, if on && b.scene(i).mood is .Resting | .Away { .Asking } else { b.scene(i).mood }, k)
+                v.rect("line", ui.Box { h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(if on { k.red } else { ui.Color.clear() }) }) })
+            }
+        }
+        if host < b.shelves.len() {
+            v.row("name", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 10.0, pad: side(8.0, 0.0, 0.0, 0.0) }) { mut v =>
+                headline(mut v, "title", hermes.short_name(b.shelves[host].agent.title), 27.0, .Hug, k.bone)
+                let x = b.scene(host)
+                if !(x.mood is .Resting) { v.text("mood", k.say(shortly(x)), v.style(words(SMALL, MEDIUM, light_of(x.mood, k.paper).0))) }
+            }
+            v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Agents, x: e.rect.x, y: e.rect.y + e.rect.h }) }) } else { .Pass } }
+        }
+        v.space()
+        v.row("big", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 7.0, pad: side(8.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+            v.on_click(.HandOver)
+            icon(mut v, "icon", .Jump, 12.0, k.faint)
+            v.text("text", k.say(if s.is_fresh() { "Open khorne" } else { "Go on in khorne" }), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
+        }
+        plain_button(mut v, "close", .Close, 14.0, k.muted, .Shut, k)
+    }
+    small_handle(mut v, s)
+}
+
+/// It is moved by its bar. The other button of the mouse has the menu the system has for a window, and in it whether it stays in front.
+priv fn small_handle(mut v: ui.View<Msg>, s: State) {
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Hold { at: .Some((e.x, e.y)) })
+        .Down { button: .Right, .. } => .Send(.Window { op: OP_MENU })
+        .Move => if s.held is .Some((x, y)) && std.f32.abs(e.x - x) + std.f32.abs(e.y - y) > 4.0 { .Send(.Window { op: OP_MOVE }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Hold { at: .None })
+        _ => .Pass
+    } }
+}
+
+priv fn small_keys(mut v: ui.View<Msg>, s: State) {
+    let ctrl = ui.Mods { cmd: true }
+    let all: [(u32, Msg); 8] = [('q', .Shut), ('w', .Shut), ('n', .Begin), ('o', .HandOver), ('m', .Models), ('t', .Speak { key: true }), ('c', .Copy { cut: false }), ('f', .Hunt)]
+    for (ch, m) in all { v.key(.Char { ch }, ctrl, m.clone()) }
+    for shift in [false, true] {
+        for ch in [0x2bu32, 0x3d] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .Zoom { up: true }) }
+        for ch in [0x2du32, 0x5f] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .Zoom { up: false }) }
+    }
+    v.key(.Down, ctrl, .Turn { by: 1 })
+    v.key(.Up, ctrl, .Turn { by: -1 })
+    for i in 0..std.num.min(s.desk.book.agents(), 9) { v.key(.Char { ch: '1' + i.to_u32() }, ctrl, .Enter { shelf: i }) }
+    v.key(.PageUp, ui.Mods {}, .Scroll { by: 0.0 - s.h * 0.6, ease: true })
+    v.key(.PageDown, ui.Mods {}, .Scroll { by: s.h * 0.6, ease: true })
+}
+
+/// Takes what means something else in the small window than in the other one. False when it does not.
+fn State.take_small(mut s: State, m: Msg) -> bool {
+    match m {
+        .Enter { shelf } => s.ask_whom(shelf)
+        .Address { agent } => if s.desk.book.shelf(agent) is .Some(i) { s.ask_whom(i) }
+        .Turn { by } => {
+            let n = std.num.max(s.desk.book.agents(), 1).to_i64()
+            s.ask_whom(((s.desk.host().to_i64() + by + n) % n).to_u64())
+        }
+        .Begin => {
+            s.desk.begin()
+            s.follow = true
+            s.aim = .Writer
+        }
+        // The keys go back to whatever is behind it, where it is a panel. Until then it had all of them.
+        .Submit => {
+            if s.draft.text.trim().len() > 0 { s.ops.push(OP_KEYS_SOME) }
+            return false
+        }
+        // There is nothing behind it to go back to.
+        .Away => if s.above().is_some() || s.hunt.is_some() { return false } else { s.shut() }
+        .HandOver => s.handing = .Some(if s.desk.thread is .Some(t) && t.chat.len() > 0 { "${t.agent}/${t.chat}" } else { "" })
+        // A file is opened with the program there is for it, as there is no room for it here.
+        .Follow { link } => if link.contains("://") && !link.starts_with("file://") { return false } else { s.bench.errands.push(.Launch { path: s.place_of(link) }) }
+        // Neither is there for these. Whoever wants them gets the other window, with the same chat.
+        .Home | .Palette | .Library | .Groups | .Projects | .Places | .Settings | .Setup { .. } | .Help | .Panel | .Beside | .Side { .. } | .Seek => s.on(.HandOver)
+        .Window { op } => {
+            // From then on it is as large as somebody has made it.
+            if op >= OP_RESIZE { s.by_hand = true }
+            return false
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Whoever was asked the last time is asked again, as soon as it is known that they are there and unless something was said.
+fn State.ask_the_same(mut s: State) {
+    if s.desk.thread.is_none() { s.desk.begin() }
+    // Whoever has called it speaks, as soon as somebody is there who can hear it, and is done when the conversation is.
+    if s.summoned && s.asks.len() == 0 && s.desk.host() < s.desk.book.agents() && s.desk.book.shelves[s.desk.host()].reach is .Up {
+        s.summoned = false
+        s.talked = true
+        return s.converse()
+    }
+    if s.talked && s.voice.talk.is_none() {
+        s.talked = false
+        // Something was written meanwhile, or something is still going on that has to be seen.
+        if s.draft.text.len() == 0 && !(s.desk.thread is .Some(t) && t.questions.len() > 0) { s.later.push((2600, .Away)) }
+    }
+    if s.asks.len() == 0 || !s.is_fresh() { return }
+    let .Some(i) = s.desk.book.shelf(s.asks) else { return }
+    s.asks = ""
+    s.ask_whom(i)
+}
+
+/// The next question is for this agent. What was written for another one goes along, as it was not said yet.
+priv fn State.ask_whom(mut s: State, shelf: u64) {
+    if shelf >= s.desk.book.agents() { return }
+    s.asks = ""
+    s.desk.go(.One { shelf })
+    if !s.is_fresh() || s.desk.host() != shelf || s.desk.thread.is_none() { s.desk.begin() }
+    s.follow = true
+    s.aim = .Writer
+}
+
+/// How high it is to be for what is in it, without its shadow; nothing as long as that is how high it is.
+fn State.small_high(s: State, scene: ui.Scene<Msg>) -> Option<f32> {
+    if s.by_hand || s.frame.big { return .None }
+    let main = inside().child("main")
+    let .Some(foot) = scene.rect_of(main.child("foot")) else { return .None }
+    let want = SMALL_BAR + foot.h
+    for part in ["notice", "problem", "hunt"] { if scene.rect_of(main.child(part)) is .Some(r) { want += r.h } }
+    if !s.is_fresh() { want += std.num.max(points(s.list.rows.total()), 72.0) }
+    if s.above().is_some() { want = std.num.max(want, SMALL_OVER) }
+    // It grows downwards, and not past the edge of the screen.
+    want = std.num.clamp(want.round(), SMALL_LEAST, if s.small_room > 0.0 { std.num.clamp(s.small_room - 24.0, 300.0, SMALL_MOST) } else { SMALL_MOST })
+    if std.f32.abs(want - (s.h - 2.0 * s.frame.margin())) < 1.5 { .None } else { .Some(want) }
+}
+
+/// It is called again: it comes to the front, or goes when it is there already.
+fn State.small_hail(mut s: State, h: hermes.Hail) {
+    match h {
+        .Asked { token } | .Opened { token, .. } => if s.frame.active { s.shut() } else {
+            s.forward = .Some(token.clone())
+            s.ops.push(OP_KEYS_ALL)
+        }
+        .Replaced => s.later.push((1, .Quit))
+        .Daylight { light } => s.see_daylight(light)
+        _ => {}
+    }
+}

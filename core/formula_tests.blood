@@ -8,6 +8,15 @@ test "formulas read like what was meant" {
     assert spelled("\\mathbb{R} \\to \\text{all of it}") == "R → all of it" && spelled("a \\times b") == "a × b"
 }
 
+test "a formula may be anything" {
+    // What follows a stroke is a whole character, and not its first byte.
+    assert spelled("25\\°C") == "25°C" && spelled("x \\→ y") == "x → y" && spelled("C:\\Übung") == "C:Übung" && spelled("a\\") == "a"
+    assert with_formulas("It is $$25\\°C$$ there").contains("25°C") && with_formulas("\\(C:\\Übung\\)").contains("Übung")
+    // A model that has lost its way says the same thing over and over.
+    for x in ["\\hat", "{", "\\frac{", "^", "\\sqrt{a}^", "}"] { let said = std.text.repeat(x, 20_000); assert spelled(said).len() < 400_000 && with_formulas("$$$$$said$$$$").len() > 0 }
+    for x in ["\\(", "\\[", "$$a ", "$$$$ "] { assert with_formulas(std.text.repeat(x, 30_000)).len() > 0 }
+}
+
 test "money, shells and code are no formulas" {
     assert with_formulas("It costs $$5 to $$10.") == "It costs $$5 to $$10."
     assert with_formulas("echo `$$HOME$$`, $$PATH and $$HOME") == "echo `$$HOME$$`, $$PATH and $$HOME"

@@ -33,6 +33,28 @@ pub struct Habits {
     /// The version that was told of last, and a random number that stands for this installation.
     pub pinged: str = ""
     pub install: str = ""
+    /// Chats that stay new until they are opened, `agent/chat`; and the models that are liked best, `provider/model`.
+    pub marked: Vec<str> = Vec.new()
+    pub stars: Vec<str> = Vec.new()
+    /// What it tells somebody who looks elsewhere: that an agent needs them, that one is done, and what one has done by itself; with what
+    /// was said, and with a sound.
+    pub tell_needs: bool = true
+    pub tell_done: bool = true
+    pub tell_alone: bool = true
+    pub tell_words: bool = true
+    pub tell_sound: bool = false
+    /// The computer stays awake: `work` while an agent is at it, `always`, or `never`.
+    pub awake: str = "work"
+    /// It has a sign in the tray and stays there when its window is closed. There is a key to ask something with from anywhere.
+    pub tray: bool = false
+    pub ask_key: bool = false
+    /// An agent can be called with its words.
+    pub heeds: bool = false
+    /// The family of the letters everything is written in, and that of code and terminals; nothing is khorne's own.
+    pub letters: str = ""
+    pub code_letters: str = ""
+    /// Shortcuts that have other keys than from the start, `find=Ctrl Alt P`; see keymap.blood.
+    pub keys: Vec<str> = Vec.new()
     /// It looks for a newer khorne by itself.
     pub ahead: bool = true
     /// Nobody wants to be asked again whether it is to be among their programs.
@@ -72,8 +94,12 @@ pub fn habits_of(text: str) -> Habits {
     if !known { h.zoom = 100 }
     if h.look != "loud" { h.look = "quiet" }
     if !(h.light is "light" | "along") { h.light = "dark" }
+    if !(h.awake is "always" | "never") { h.awake = "work" }
     h
 }
+
+/// What somebody wants of it while they look elsewhere.
+pub fn Habits.wishes(h: Habits) -> Wishes { Wishes { needs: h.tell_needs, done: h.tell_done, alone: h.tell_alone, words: h.tell_words, sound: h.tell_sound, awake: h.awake.clone(), tray: h.tray, key: h.ask_key, heeds: h.heeds } }
 
 pub fn habits_at(path: str) -> Habits needs { std.sys.Fs } { habits_of((try std.sys.Fs.read_text(path)).ok() ?? "{}") }
 

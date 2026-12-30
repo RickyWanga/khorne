@@ -1,0 +1,27 @@
+/// Looking for words in a text.
+namespace hermes
+
+priv fn found(text: str, query: str) -> str { std.text.join([text[a..b].clone() for (a, b) in traces(text, query)], "|") }
+
+test "words are found whatever capitals and accents they have" {
+    assert found("The log. No LOG, a catalogue.", "log") == "log|LOG|log"
+    assert found("Perché no? PERCHE", "perche") == "Perché|PERCHE" && found("caffè è", "e") == "è|è"
+    assert found("日本語の本", "本") == "本|本"
+    // A line break is read as a blank, and what is found never overlaps.
+    assert found("the big\ndisk", "big disk") == "big\ndisk" && found("aaaa", "aa") == "aa|aa"
+    assert found("", "a") == "" && found("a", "") == "" && found("a", "  ") == "" && found("ab", "abc") == ""
+}
+
+const LETTERS: [str; 12] = ["a", "é", "É", "日", "👍🏽", "\n", " ", "ß", "İ", "e", "ﬁ", "…"]
+
+priv fn some_letters(mut random: std.Tape, most: u64) -> str { std.text.join([LETTERS[random.pick(12)].clone() for _ in 0..random.pick(most)], "") }
+
+test "wherever something is found it is made of whole letters" (seed: u64, mut random: std.Tape) {
+    let text = some_letters(mut random, 30)
+    let query = some_letters(mut random, 4)
+    let last: u64 = 0
+    for (a, b) in traces(text, query) {
+        assert a >= last && b > a && b <= text.len() && text.is_char_boundary(a) && text.is_char_boundary(b)
+        last = b
+    }
+}

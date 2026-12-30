@@ -1,0 +1,179 @@
+/// Git beside the chat, tried without a window and without git: what the next commit is made of, and what is remembered of it.
+namespace khorne
+
+priv fn known(root: str, branch: str) -> hermes.Repo { hermes.Repo { root: root.clone(), branch: branch.clone(), main: "main", remote: "git@github.com:a/b.git", upstream: "origin/$branch", last: ["The first"] } }
+
+/// The changes in a repository are beside the chat, and git has said where it stands.
+priv fn beside(root: str, files: Vec<hermes.Changed>) -> State {
+    let s = State { home: "/me" }
+    s.bench.open = true
+    s.bench.side = .Changes
+    s.settles(root, files)
+    s
+}
+priv fn State.settles(mut s: State, root: str, files: Vec<hermes.Changed>) {
+    s.bench.settle_in(root)
+    s.bench.hear(.Compared { folder: root.clone(), root: root.clone(), branch: "main", files: files.clone() })
+    s.hear_repo(.Some(known(root, "main")))
+    let _ = s.bench.take_errands()
+}
+
+priv fn changed_ones() -> Vec<hermes.Changed> { [hermes.Changed { path: "a.rs", mark: 'M' }, hermes.Changed { path: "new.rs", mark: 'R', from: "old.rs" }, hermes.Changed { path: ".env", mark: 'A' }, hermes.Changed { path: "b.rs", mark: 'A' }] }
+
+/// What git was told to do since the last time.
+priv fn State.told_git(mut s: State) -> Vec<hermes.RepoDeed> {
+    let out: Vec<hermes.RepoDeed> = Vec.new()
+    for e in s.bench.take_errands() { if e is .InRepo { deed, .. } { out.push(deed.clone()) } }
+    out
+}
+
+test "a commit is made of what somebody has picked" {
+    let s = beside("/me/site", changed_ones())
+    // Keys are only in it when somebody says so.
+    assert s.in_commit() == Picked { files: ["a.rs", "new.rs", "b.rs"], from: ["old.rs"] }
+    s.on(.LeaveOut { key: ".env" })
+    s.on(.LeaveOut { key: "a.rs" })
+    assert s.in_commit() == Picked { files: ["new.rs", ".env", "b.rs"], from: ["old.rs"] }
+    s.on(.LeaveOut { key: ".env" })
+    s.on(.CommitIt { push: false })
+    assert s.told_git().len() == 0 && s.git.why == "It has to say in a line what was done"
+    s.on(.Subject { text: " Tidy it " })
+    s.on(.CommitIt { push: true })
+    let deed: hermes.RepoDeed = .Commit { on: "main", files: ["new.rs", "b.rs"], gone: Vec.new(), from: ["old.rs"], subject: "Tidy it", body: "", push: true }
+    assert s.told_git() == [deed.clone()] && s.git.doing == "Committing"
+    // What was left out stays out of the next one.
+    s.hear_git("/me/site", deed, "", "3 files are committed and pushed")
+    assert s.git.subject == "" && s.git.doing == "" && s.git.left_out == ["a.rs", ".env"] && s.in_commit() == Picked { files: ["new.rs", "b.rs"], from: ["old.rs"] }
+    // There is another file by now where the renamed one was. It is one for itself.
+    s.settles("/me/site", [hermes.Changed { path: "new.rs", mark: 'R', from: "old.rs" }, hermes.Changed { path: "old.rs", mark: 'A' }])
+    s.on(.LeaveOut { key: "old.rs" })
+    assert s.in_commit() == Picked { files: ["new.rs"], from: ["old.rs"] }
+    // With nothing picked there is nothing a model could be told of.
+    s.on(.LeaveOut { key: "new.rs" })
+    s.on(.WordIt)
+    assert s.git.worded.is_none() && s.git.why == "Nothing is picked, so there is nothing to tell of" && s.bench.take_errands().len() == 0
+}
+
+test "what was begun in one repository is there when somebody comes back to it" {
+    let s = beside("/me/site", changed_ones())
+    s.on(.LeaveOut { key: "b.rs" })
+    s.on(.Subject { text: "Half a line" })
+    s.settles("/me/attic", [hermes.Changed { path: "b.rs", mark: 'M' }])
+    assert s.git.subject == "" && s.in_commit() == Picked { files: ["b.rs"] }
+    // A folder that is in none, and what went on over there meanwhile.
+    s.hear_git("/me/site", .Push { on: "main" }, "It did not work", "")
+    s.hear_repo(.None)
+    assert s.git.repo.is_none() && s.git.why == "" && s.desk.notice == "It did not work"
+    s.settles("/me/site", changed_ones())
+    assert s.git.subject == "Half a line" && s.git.why == "It did not work" && s.in_commit() == Picked { files: ["a.rs", "new.rs"], from: ["old.rs"] } && s.git_desks.len() == 1
+}
+
+test "nothing is done while another repository is opened, or while something is amid" {
+    let s = beside("/me/site", changed_ones())
+    s.on(.Subject { text: "Tidy it" })
+    // The files are those of the next one already, and where that stands is not known yet.
+    s.bench.settle_in("/me/attic")
+    s.bench.hear(.Compared { folder: "/me/attic", root: "/me/attic", branch: "main", files: [hermes.Changed { path: "a.rs", mark: 'M' }] })
+    let _ = s.bench.take_errands()
+    s.on(.CommitIt { push: true })
+    s.on(.DoInRepo { deed: .Push { on: "main" } })
+    s.on(.WordIt)
+    s.on(.LeaveOut { key: "a.rs" })
+    assert s.bench.take_errands().len() == 0 && s.git.left_out.len() == 0
+    s.settles("/me/site", changed_ones())
+    s.hear_repo(.Some(hermes.Repo { amid: "A merge was begun here and is not done", ..known("/me/site", "main") }))
+    s.on(.CommitIt { push: true })
+    assert s.told_git().len() == 0
+}
+
+test "what was changed is looked at again while an agent works" {
+    let s = beside("/me/site", Vec.new())
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), .Chats([hermes.Chat { id: "a", title: "A", source: "gui", at: 200, local: 200, live: true, folder: "/me/site" }])] })
+    s.desk.look(hermes.At { shelf: 0, chat: 0 })
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Opened(hermes.Opening { chat: "a", items: [.User { text: "go on", row: 1 }], attached: true, running: true, generation: 4, folder: "/me/site" })] })
+    s.settles("/me/site", Vec.new())
+    s.desk.time = 100
+    s.heard_changes()
+    s.look_along()
+    assert s.bench.take_errands().len() == 0
+    s.desk.time = 103
+    s.look_along()
+    // It is not asked for twice before there is an answer.
+    s.desk.time = 109
+    s.look_along()
+    assert s.bench.take_errands() == [hermes.Errand.Compare { folder: "/me/site" }]
+    // This took six seconds, and so it is let be for thirty.
+    s.bench.hear(.Compared { folder: "/me/site", root: "/me/site", branch: "main", files: Vec.new() })
+    s.heard_changes()
+    s.desk.time = 130
+    s.look_along()
+    assert s.bench.take_errands().len() == 0
+    // Once more when it is done.
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Turn { chat: "a", generation: 4, step: .Ended { text: "Done.", trouble: .None } }] })
+    assert s.desk.thread is .Some(t) && !t.running
+    s.look_along()
+    assert s.bench.take_errands().len() == 1
+    s.bench.hear(.Compared { folder: "/me/site", root: "/me/site", branch: "main", files: Vec.new() })
+    s.look_along()
+    // And when somebody comes back.
+    s.frame.active = false
+    s.look_along()
+    assert s.bench.take_errands().len() == 0
+    s.frame.active = true
+    s.look_along()
+    assert s.bench.take_errands().len() == 1
+}
+
+test "a folder in which an agent works is not cleared away, and no question outlives its repository" {
+    let s = beside("/me/site", changed_ones())
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), .Chats([hermes.Chat { id: "a", title: "A", source: "gui", at: 200, local: 200, live: true, folder: "/me/site-attic/roof", doing: .Working { since: 5 } }])] })
+    let _ = s.bench.take_errands()
+    s.on(.Doubt { what: .Some(.Fell { path: "/me/site-attic", force: true }) })
+    s.on(.Sure)
+    assert s.told_git().len() == 0 && s.git.why.starts_with("An agent is at work in there")
+    s.on(.Doubt { what: .Some(.Fell { path: "/me/site-cellar", force: true }) })
+    s.on(.Sure)
+    assert s.told_git() == [hermes.RepoDeed.Fell { path: "/me/site-cellar", force: true }]
+    // A note was pressed meanwhile, and another chat is open.
+    s.on(.Doubt { what: .Some(.Restore { path: "a.rs", from: "", mark: 'M' }) })
+    s.settles("/me/attic", [hermes.Changed { path: "a.rs", mark: 'M' }])
+    assert s.doubt.is_none()
+    s.on(.Sure)
+    assert s.told_git().len() == 0
+}
+
+test "one that git is to forget and that is still there stands twice, and either can be picked" {
+    let s = beside("/me/site", [hermes.Changed { path: "notes", mark: 'D' }, hermes.Changed { path: "notes", mark: 'A' }, hermes.Changed { path: ".env", mark: 'D' }, hermes.Changed { path: ".env", mark: 'A' }, hermes.Changed { path: "caf\u{FFFD}", mark: 'M' }])
+    assert s.in_commit() == Picked { files: ["notes"], gone: ["notes", ".env"] } && s.stands_twice(s.bench.files[0]) && !s.stands_twice(s.bench.files[4])
+    s.on(.LeaveOut { key: "notes" })
+    assert s.in_commit() == Picked { gone: ["notes", ".env"] }
+    s.on(.LeaveOut { key: "notes\0" })
+    // What cannot be named cannot be picked either.
+    s.on(.LeaveOut { key: "caf\u{FFFD}" })
+    assert s.in_commit() == Picked { gone: [".env"] }
+}
+
+test "words that a model has found go where they were asked for, and over nothing somebody has written" {
+    let s = beside("/me/site", changed_ones())
+    let answer = "{\"text\":\"Its line\\n\\nMore.\"}"
+    s.git.asks = true
+    s.git.for_plea = true
+    s.git.worded = .Some(7)
+    // They have gone back to the commit meanwhile.
+    s.on(.AskOthers { on: false })
+    assert s.hear_words(7, false, answer) && s.git.subject == "" && s.git.title == "Its line" && s.git.plea == "More."
+    s.git.for_plea = false
+    s.git.stood = "ab"
+    s.git.worded = .Some(8)
+    s.on(.Subject { text: "abc" })
+    assert s.hear_words(8, false, answer) && s.git.subject == "abc" && s.git.worded.is_none()
+}
+
+test "what a model is told of is what is picked, and of some of it only the name" {
+    let s = beside("/me/site", changed_ones())
+    s.on(.LeaveOut { key: ".env" })
+    s.on(.WordIt)
+    assert s.bench.take_errands() == [hermes.Errand.Differences { root: "/me/site", files: ["a.rs", "new.rs", "b.rs"], fresh: [".env", "b.rs"], closed: [".env"] }]
+}

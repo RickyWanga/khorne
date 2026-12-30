@@ -104,16 +104,17 @@ test "helpers are known by what they do, and asked for as long as somebody is ou
     let said: Vec<Event> = Vec.new()
     l.tell(.Open { chat: "a", live: true })
     l.hear(answer_to(1, "\"session_id\":\"a\",\"subscription_id\":\"s\""), 1, mut said)
-    assert l.out.len() == 1 && l.tick(SECOND) && l.out[1].contains("subagent.list") && l.out[2].contains("process.list")
-    l.hear(answer_to(2, "\"subagents\":[{\"subagent_id\":\"h\",\"goal\":\"Count\",\"started_at\":5.5,\"tool_count\":1,\"last_tool\":\"terminal\",\"child_session_id\":\"c\"}]"), SECOND, mut said)
-    l.hear(answer_to(3, "\"processes\":[{\"session_id\":\"p\",\"command\":\"sleep 9\",\"status\":\"exited\",\"exit_code\":-15,\"completion_reason\":\"killed\",\"started_epoch\":4.5,\"exited_at\":9.5,\"output_tail\":\"one\\ntwo\\n\"}]"), SECOND, mut said)
+    // What it goes on with by itself is asked for right away, and these a moment later.
+    assert l.out.len() == 2 && l.tick(SECOND) && l.out[2].contains("subagent.list") && l.out[3].contains("process.list")
+    l.hear(answer_to(3, "\"subagents\":[{\"subagent_id\":\"h\",\"goal\":\"Count\",\"started_at\":5.5,\"tool_count\":1,\"last_tool\":\"terminal\",\"child_session_id\":\"c\"}]"), SECOND, mut said)
+    l.hear(answer_to(4, "\"processes\":[{\"session_id\":\"p\",\"command\":\"sleep 9\",\"status\":\"exited\",\"exit_code\":-15,\"completion_reason\":\"killed\",\"started_epoch\":4.5,\"exited_at\":9.5,\"output_tail\":\"one\\ntwo\\n\"}]"), SECOND, mut said)
     let .Beside { helpers: h, processes: p, .. } = said[said.len() - 1] else { assert false; return }
     let (helpers, processes) = (h.clone(), p.clone())
     assert helpers == [Helper { id: "h", goal: "Count", chat: "c", since: 5, step: "Terminal", steps: 1 }]
     assert processes == [Process { id: "p", command: "sleep 9", since: 4, until: 9, code: -15, ended: true, says: "one\ntwo" }]
     // Somebody is out, so it is asked again before long.
     let n = l.out.len()
-    assert l.tick(SECOND + BESIDE_NS) && l.out.len() > n && l.out.any(|o| o.contains("\"id\":4") && o.contains("subagent.list"))
+    assert l.tick(SECOND + BESIDE_NS) && l.out.len() > n && l.out.any(|o| o.contains("\"id\":5") && o.contains("subagent.list"))
     // What it says while it has nothing to say is not told.
     said.clear()
     l.hear(happened("subagent.thinking", "\"subagent_id\":\"h\",\"goal\":\"Count\",\"text\":\"(°ロ°) analyzing...\""), 1, mut said)
@@ -144,6 +145,7 @@ test "what helpers bring back is no message of a person" {
     said.clear()
     l.hear(happened("message.start", "\"display_kind\":\"async_delegation_complete\",\"text\":\"$BROUGHT_BACK\""), 1, mut said)
     assert said.len() == 2 && said[0] == .Turn { chat: "a", generation: 4, step: .Started } && said[1] is .Turn { step: .ToolEnded { name: n, .. }, .. } && n == HELPERS_BACK
+    assert told_back("--- NEXT TASK NAME: ---\nmore") == "more" && told_back("--- ✓ TASK 1/2  (x): \n--- a TASK b  (c): d ---\nmore") == "**d**\n\nmore"
     assert told_back("[IMPORTANT: Background process p completed normally (exit code 0).\nCommand: make\nOutput:\nall is well]") == "all is well"
 }
 
@@ -394,7 +396,7 @@ test "what a routine brings is new, also when Hermes has put it away as soon as 
         assert d.book.shelves[0].chats.any(|c| c.id == "r" && c.doing is .Working { .. }) && d.calls.len() == 0
         passed_on(mut l, mut d, answer_to(asked_with(l, STORED), rows([row("r", "cron", false, 1019, if silent { "[SILENT] all is well" } else { "The cellar is dry." }), row("a", "gui", false, 900, "old")])), 2 * SECOND)
         assert d.book.shelves[0].chats.len() == 2
-        if silent { assert d.calls.len() == 0 && d.book.shelves[0].news.len() == 0 } else { assert d.book.shelves[0].news == ["r"] && d.calls == [Call { agent: "Hermes", title: "Chat r", waits: false, text: "The cellar is dry." }] }
+        if silent { assert d.calls.len() == 0 && d.book.shelves[0].news.len() == 0 } else { assert d.book.shelves[0].news == ["r"] && [(c.who.chat.clone(), c.agent.clone(), c.waits, c.text.clone()) for c in d.calls] == [("r", "Hermes", false, "The cellar is dry.")] }
     }
 }
 

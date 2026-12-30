@@ -14,8 +14,14 @@ extern service Shell {
     fn dropped(host: u64, mut out: [u8]) -> u64 = "blood_ui_dropped"
     /// The window that is opened next comes up maximized.
     fn open_large(on: u64) -> u64 = "blood_ui_open_maximized"
+    /// Comes to the front, with a token of whoever was used last.
+    fn activate(host: u64, token: [u8]) -> u64 = "blood_ui_activate"
+    /// Copies a token for a window of somebody else into `out`. Says how long it is.
+    fn token(host: u64, mut out: [u8]) -> u64 = "blood_ui_token"
     /// Draws an emoji into `out`, `px` by `px` pixels. 0 when no font here has it. See tools/ui-fonts.c.
     fn emoji(text: [u8], px: u64, mut out: [u8]) -> u64 = "blood_ui_emoji"
+    /// The language khorne is read in. Chinese and Japanese are written with the same characters, and do not draw them alike.
+    fn speak(code: [u8]) -> u64 = "blood_ui_speak"
     /// Copies a file that is in the program into `out`, when it has room for it. Says how big it is.
     fn asset(name: [u8], mut out: [u8]) -> u64 = "blood_ui_asset"
     /// Draws a word in the font for headlines into `out`, white on nothing, its capitals `px` pixels high. Says
@@ -38,6 +44,11 @@ const OP_UNHAND: u64 = 4
 /// Files can be let go over the window, or not.
 const OP_TAKES: u64 = 5
 const OP_TAKES_NONE: u64 = 6
+/// The menu the system has for a window.
+const OP_MENU: u64 = 7
+/// A panel takes all that is typed, or only once it was clicked.
+const OP_KEYS_ALL: u64 = 8
+const OP_KEYS_SOME: u64 = 9
 const OP_RESIZE: u64 = 16
 
 @derive(std.Copy, std.Eq)
@@ -52,7 +63,8 @@ pub struct Frame {
 
 /// What the system says about the window; the bits are `UI_STATE_*` in the patch.
 fn Frame.from_bits(bits: u64) -> Frame {
-    if bits & 128 == 0 { return Frame {} }
+    // Somebody else draws the frame, and only says whether the window is the one that is used.
+    if bits & 128 == 0 { return Frame { active: bits & 64 == 0 || bits & 8 != 0 } }
     Frame { own: true, big: bits & 7 != 0, maximized: bits & 1 != 0, active: bits & 8 != 0 }
 }
 
@@ -77,7 +89,7 @@ fn edges(mut v: ui.View<Msg>, s: State) {
             v.on_input { move e => match e.kind {
                 .Move => if s.edges != at { .Send(.Edge { edges: at }) } else { .Pass }
                 .Leave => .Send(.Edge { edges: 0 })
-                .Down { button: .Left, .. } => .Send(.Window { op: OP_RESIZE + at })
+                .Down { button: .Left, .. } => .Send(.Window { op: OP_RESIZE + if s.is_leftward() && at & 12 != 0 { at ^ 12 } else { at } })
                 _ => .Pass
             } }
         }
@@ -99,7 +111,7 @@ fn handle(mut v: ui.View<Msg>, s: State) {
 fn window_buttons(mut v: ui.View<Msg>, f: Frame, k: Ink) {
     if !f.own { return }
     v.row("window", ui.Box { w: .Hug, h: .Fill, pad: side(2.0, 0.0, 0.0, 0.0) }) { mut v =>
-        for (key, i, m) in [("less", Icon.Less, Msg.Window { op: OP_MINIMIZE }), ("more", if f.maximized { Icon.Smaller } else { Icon.Larger }, Msg.Window { op: OP_MAXIMIZE }), ("close", Icon.Close, Msg.Quit)] {
+        for (key, i, m) in [("less", Icon.Less, Msg.Window { op: OP_MINIMIZE }), ("more", if f.maximized { Icon.Smaller } else { Icon.Larger }, Msg.Window { op: OP_MAXIMIZE }), ("close", Icon.Close, Msg.Shut)] {
             v.row(key, ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if i is .Close { k.red } else { k.hover }) }) }) { mut v =>
                 v.on_click(m.clone())
                 icon(mut v, "icon", i, 14.0, k.muted)

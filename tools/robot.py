@@ -5,7 +5,8 @@
     tools/sandbox.py start          first, for some of them: the disposable Hermes they are tried on
     tools/robot.py SCENARIO...      only these; pictures go to build/robot/
 
-A scenario with ":loud" behind its name is played in the loud look. "talks#1 talks#2" plays the same one twice at once, to find
+A scenario with ":loud" behind its name is played in the loud look, and with ":ar" or another language in a khorne that speaks it; "all:ar"
+are all of them. Some look for what khorne says in English, and only these may fail there. "talks#1 talks#2" plays the same one twice at once, to find
 out what happens only now and then.
 
 KHORNE_BIN names another program to try than build/khorne.
@@ -35,6 +36,8 @@ import robot_voice
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "robot"
+# Asked for each time, as a scenario may name another one for itself.
+program = lambda: os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne"))
 HOME = ROOT / "build" / os.environ.get("KHORNE_BOX", "sandbox") / ".hermes"
 SIZE = (1500, 960)
 # Whether pictures show the pointer.
@@ -70,7 +73,7 @@ app.run()
 class Screen:
     """The compositor: its picture, and a hand on its mouse and keyboard."""
 
-    def __init__(self, name, look="quiet", shell=False):
+    def __init__(self, name, look="quiet", shell=False, language=""):
         import gi
         gi.require_version("Gst", "1.0")
         from gi.repository import Gio, GLib, Gst
@@ -82,6 +85,7 @@ class Screen:
             env.pop(gone, None)
         # The bar of the shell, which windows keep clear of.
         self.above = 32 if shell else 0
+        self.language = language
         self.mutter = subprocess.Popen([*(["gnome-shell", "--headless"] if shell else ["mutter", "--headless", "--wayland", "--no-x11"]), "--wayland-display", DISPLAY, "--virtual-monitor", f"{SIZE[0]}x{SIZE[1]}"],
                                        env=env | (self.gnome() if shell else {}), stdout=open(OUT / f"{name}.mutter.log", "wb"), stderr=subprocess.STDOUT)
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
@@ -123,7 +127,7 @@ class Screen:
 sources=[('ibus', 'khorne-robot'), ('xkb', 'us+intl')]
 
 [org/gnome/desktop/notifications]
-show-banners=false
+show-banners=""" + str(self.name.startswith("raises")).lower() + """
 
 [org/gnome/shell]
 welcome-dialog-last-shown-version='99'
@@ -146,7 +150,7 @@ center-new-windows=true
         def green():
             w, h, data = self.look()
             all = [(x, y) for y in range(0, h, 8) for x in range(0, w, 8) if data[(y * w + x) * 4:(y * w + x) * 4 + 3] == b"\x00\xc8\x53"]
-            return all and tuple(sum(p[i] for p in all) / len(all) for i in (0, 1))
+            return all and (self.across(sum(p[0] for p in all) / len(all)), sum(p[1] for p in all) / len(all))
         try:
             x, y = until("a window with files is there", green, 10)
             # It comes up in the middle. There is some room left of khorne, where nothing covers it.
@@ -211,8 +215,13 @@ center-new-windows=true
     def tell(self, method, kind, *args):
         self.call("RemoteDesktop", self.hand, ".Session", method, self.GLib.Variant(kind, args))
 
+    def across(self, x):
+        """A window in Arabic is that of all others seen in a mirror. The robot goes through one as if it were not: whatever it reads and
+        points at is turned around here, and nowhere else."""
+        return SIZE[0] - x if self.language == "ar" else x
+
     def move(self, x, y):
-        self.tell("NotifyPointerMotionAbsolute", "(sdd)", self.stream, float(x), float(y))
+        self.tell("NotifyPointerMotionAbsolute", "(sdd)", self.stream, float(self.across(x)), float(y))
         time.sleep(0.05)
 
     def click(self, x, y, times=1, button=0x110):
@@ -378,6 +387,7 @@ center-new-windows=true
 
     def pixel(self, x, y):
         w, _, data = self.look()
+        x = min(int(self.across(x)), w - 1)
         return tuple(data[(y * w + x) * 4:(y * w + x) * 4 + 3])
 
     def shot(self, name, settle=0.6):
@@ -402,16 +412,18 @@ center-new-windows=true
         memory = OUT / f"{self.name}.state"
         if not more.pop("remember", False):
             shutil.rmtree(memory, ignore_errors=True)
-            if self.look_of_it != "quiet" or size:
+            if self.look_of_it != "quiet" or size or self.language:
                 (memory / "khorne").mkdir(parents=True)
-                (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it} | ({"w": size[0], "h": size[1]} if size else {})))
+                (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it} | ({"language": self.language} if self.language else {}) | ({"w": size[0], "h": size[1]} if size else {})))
+        self.stay_there(memory)
         env["XDG_STATE_HOME"] = str(memory)
+        env["TMPDIR"] = self.scratch()
         # It never hears what is said where you are, nor speaks there.
         self.mic, self.speaker = (OUT / f"{self.name}.{x}" for x in ("mic", "speaker"))
         for f in (self.mic, self.speaker):
             f.write_bytes(b"")
         env.update({"KHORNE_PULSE": str(OUT / "libpulse.so"), "KHORNE_ROBOT_MIC": str(self.mic), "KHORNE_ROBOT_SPEAKER": str(self.speaker)})
-        app = subprocess.Popen([os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne")), "--tell", str(self.tell_file), *args], env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT)
+        app = subprocess.Popen([program(), "--tell", str(self.tell_file), *args], env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT)
         try:
             # The bar is as good as black, or by day as paper, and nothing else on this screen is.
             began = time.time()
@@ -444,6 +456,56 @@ center-new-windows=true
         finally:
             app.terminate()
             app.wait(10)
+
+    def around(self, *args, **more):
+        """What a khorne needs that is started beside the one of `khorne`, and what it is to write down."""
+        env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
+        memory = OUT / f"{self.name}.state"
+        env.update({"WAYLAND_DISPLAY": DISPLAY, "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1", "KHORNE_NO_UPDATE": "1", "LC_ALL": "C.UTF-8", "XDG_STATE_HOME": str(memory), "KHORNE_TELL": str(OUT / f"{self.name}.told"),
+                    "KHORNE_PULSE": str(OUT / "libpulse.so")} | more)
+        self.stay_there(memory)
+        env.setdefault("TMPDIR", self.scratch())
+        return [program(), *args], env
+
+    def scratch(self):
+        """A folder for what khorne needs for a moment only. When it is ended from outside it leaves that behind, so it is thrown away the next time."""
+        at = OUT / f"{self.name}.tmp"
+        if not getattr(self, "swept", False):
+            shutil.rmtree(at, ignore_errors=True)
+            self.swept = True
+        at.mkdir(parents=True, exist_ok=True)
+        return str(at)
+
+    def stay_there(self, memory):
+        """An AppImage asks whether it is to be among the programs, in front of everything else. Here nobody wants it to go anywhere."""
+        if program().endswith(".AppImage"):
+            kept = memory / "khorne" / "window.json"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(json.dumps((json.loads(kept.read_text()) if kept.exists() else {}) | {"loose": True}))
+
+    def finds(self, tells, seconds=8):
+        """Looks for the only window on the screen, which writes down in `tells` what is on it. From then on that is what is pressed."""
+        self.tell_file = OUT / f"{self.name}.{tells}"
+        end = time.time() + seconds
+        while True:
+            w, h, data = self.look()
+            # Nothing else here is as good as black. Every fourth line is enough for the sides, and every fourth column for the top.
+            dark = lambda x, y: max(data[(y * w + x) * 4:(y * w + x) * 4 + 3]) <= 14
+            # The pointer is black as well, but not as wide as the edge of a window.
+            lines = [next((x for x in range(0, w - 20, 2) if dark(x, y) and all(dark(x + i, y) for i in (6, 12, 18))), None) for y in range(40, h - 40, 16)]
+            left = min((x for x in lines if x is not None), default=None)
+            if left is not None and self.told().get("size"):
+                row = 40 + 16 * lines.index(left)
+                while dark(left - 1, row):
+                    left -= 1
+                top = next(y for y in range(h) if dark(left + 60, y))
+                said = self.told()
+                self.corner = [left - 1 - said["margin"] * said["zoom"] / 100, top - 1 - said["margin"] * said["zoom"] / 100]
+                print(f"  ok  a window, {said['size']}")
+                return
+            if time.time() > end:
+                raise SystemExit("  NO  there is no window")
+            time.sleep(0.05)
 
     def says(self, text):
         """Speaks into the microphone, and waits until that is said."""
@@ -495,7 +557,11 @@ center-new-windows=true
         with contextlib.suppress(FileNotFoundError):
             lines = [line.partition(" ") for line in self.tell_file.read_text().split("\n")]
             at = {name: tuple(map(int, where.split())) for name, _, where in (v.partition(" ") for k, _, v in lines if k == "at")}
-            return {k: value(v) for k, _, v in lines if k and k != "at"} | {"at": at}
+            said = {k: value(v) for k, _, v in lines if k and k != "at"}
+            if self.language == "ar":
+                wide = int(said["size"].split("x")[0]) + 2 * said["margin"]
+                at = {name: (wide - x, *more) for name, (x, *more) in at.items()}
+            return said | {"at": at}
         return {}
 
     def sees(self, what, seconds=5, **want):
@@ -585,8 +651,8 @@ def until(what, done, seconds=20):
 def play(name):
     """One scenario, on a screen of its own."""
     import robot_scenarios
-    scenario, _, look = name.partition("#")[0].partition(":")
-    screen = Screen(name, look or "quiet", scenario in robot_scenarios.SHELL)
+    scenario, *how = name.partition("#")[0].split(":")
+    screen = Screen(name, "loud" if "loud" in how else "quiet", scenario in robot_scenarios.SHELL, next((x for x in how if x != "loud"), ""))
     os.environ["KHORNE_SCREEN"] = DISPLAY
     try:
         getattr(robot_scenarios, scenario)(screen)
@@ -599,10 +665,13 @@ def play(name):
 def main(names):
     OUT.mkdir(parents=True, exist_ok=True)
     import robot_scenarios
+    every = names[0][3:] if len(names) == 1 and names[0].startswith("all:") else ""
+    if every:
+        names = []
     if any(not hasattr(robot_scenarios, n.partition("#")[0].partition(":")[0]) for n in names):
         print(__doc__ + "\nScenarios: " + " ".join(robot_scenarios.ALL))
         return 0 if {"-h", "--help"} & {*names} else 2
-    whole, names = not names, names or robot_scenarios.ALL
+    whole, names = not names, names or [n + every for n in robot_scenarios.ALL if not every or ":" not in n]
     began, failed, lock = time.time(), [], threading.Lock()
 
     (OUT / "bus.conf").write_text(BUS)

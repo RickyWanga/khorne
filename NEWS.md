@@ -2,6 +2,40 @@
 
 <!-- khorne shows these items before it updates. Each has to be on one line: 0.3 leaves out what comes after the first. -->
 
+## 0.6
+
+Commit what was done, change it yourself, and hand it on, all of it where your agents are. Ask one from wherever you are, and
+in four more languages.
+
+- Git (`Ctrl D`): what has changed, a line about it that your agent can write, commit and push, branches with folders of their own, and asking on GitHub for it to be taken over. Nothing is pushed unless you press the button for it.
+- Files and skills can be changed right where you read them. When an agent writes the same file meanwhile you are told, and say whose it is to be.
+- Reports and chats become a PDF or a Word document, set like something that was printed.
+- Ask from anywhere: a key opens a small window, whatever you are doing, and so does “Hey Hermes” if you like.
+- khorne can stay in the tray when its window is closed. Its notes can be answered right there, and the computer stays awake while an agent is at work.
+- khorne speaks Russian, Arabic, Chinese in both ways of writing it, and Japanese. In Arabic the whole window is read from right to left.
+- What an agent has to do stands above the message, and how far it is. A goal or a loop can be paused, changed or ended there.
+- What you could say next stands pale in the empty message, and `Tab` takes it. When an agent lets you choose, you can choose several.
+- A click on the steps beside a chat no longer ends khorne. It did when Hermes had left out part of a long change. Nor do some formulas and odd bytes in an answer.
+- `Ctrl F` finds words in the open chat. For the list of chats it is `Ctrl Shift F` now.
+- Each agent has a chat that never ends, the first in its list. The other agents can write to it there.
+- Chats can be marked as new, those nobody goes on with are put away by themselves, and the models you like best come first.
+- Models on this computer: khorne says which ones fit, fetches them and runs them. They cost nothing, and nobody else hears what you say.
+- How much is left of your plans, several accounts of the same kind that take over from each other, and a model of their own for helpers.
+- What an agent runs can happen in a box of its own, with Docker, or on another computer, over SSH.
+- A memory elsewhere, such as Honcho or Mem0, beside what an agent writes down. What it sends to whom is shown before it is added.
+- Routines out of a list of ready-made ones, and addresses that GitHub, a doorbell or a script of yours can call.
+- What you have begun with Claude Code and Codex can be read here and gone on with, and how they are set up can come along.
+- One file with all that an agent is, to take along or to keep, and a map of what it has learned.
+- How Hermes is, what is wrong with it, and a button that starts it anew.
+- Shortcuts can have other keys, khorne can be set in fonts of yours, and a folder can have several terminals.
+- One word copied out of a message with code in it is one word. There were two empty lines behind it.
+- What a routine has brought always comes with its words. Sometimes only its name stood there until something else happened.
+- A program that khorne opens something with stays open. One that had something to complain about in its first moments was gone again at once.
+
+The tray, the key from anywhere and “Hey Hermes” wait on the page *Elsewhere* of the settings until you turn them on. Where a
+desktop gives programs no keys, give one to `khorne --ask`. Chinese and Japanese are set in the fonts of your computer. `F1`
+shows all keys.
+
 ## 0.5
 
 Give the work a name, see who is out for you, and take back what went wrong. In your own language, and by day.

@@ -1,0 +1,35 @@
+namespace hermes
+
+priv const DOCTOR: str = "\n=== doctor started 2026-12-28 09:00:00 ===\n◆ Old\n  ✗ gone by now\n=== doctor started 2026-12-29 22:22:44 ===\n\n┌───┐\n│ 🩺 Hermes Doctor │\n└───┘\n\n\u{1b}[36m◆ Python Environment\u{1b}[0m\n  \u{1b}[32m✓\u{1b}[0m Python 3.14.9\n    → SQLite source id: 2026\n    → state.db: WAL\n\n◆ Configuration Files\n  ✓ ~/.hermes/.env file exists\n  ⚠ Config version outdated (v0 → v61) (new settings available)\n  ✗ The key of OpenRouter is refused\n    → Ask for another one\n\n────\n  Found 2 issue(s) to address:\n\n  1. Run 'hermes doctor --fix' to migrate config\n  2. Add ~/.local/bin to your PATH\n\n  Tip: run 'hermes doctor --fix' to auto-fix what's possible."
+
+test "what Hermes finds when it looks at itself" {
+    let c = checkup_of([l.clone() for l in DOCTOR.split("\n")])
+    assert c.count(.Fine) == 2 && c.count(.Could) == 1 && c.count(.Wrong) == 1 && c.all[0].part == "Python Environment" && c.all[0].text == "Python 3.14.9" && c.all[0].more.len() == 2
+    assert c.all[2].text == "Config version outdated (v0 → v61) (new settings available)" && c.all[3].more == ["Ask for another one"]
+    assert c.advice == ["Run 'hermes doctor --fix' to migrate config", "Add ~/.local/bin to your PATH"]
+    let r = c.rows()
+    assert r[0].title == "2 things are as they should be. One thing is wrong." && r[2].title == "Run 'hermes doctor --fix' to migrate config" && r[r.len() - 1].title.starts_with("Config version") && r.any(|x| x.kind is .Head && x.title == "What is wrong")
+    assert checkup_of(Vec.new()).all.len() == 0
+}
+
+test "how Hermes is" {
+    provide { std.sys.Host } {
+        let text = "{\"overall\":\"ok\",\"gateway_state\":\"running\",\"active_agents\":1,\"profiles\":[\"default\",\"forge\"],\"components\":{\"dashboard\":{\"recent_unhandled_errors\":2},\"platforms\":{\"configured\":3,\"connected\":2}},\"memory\":{\"pressure\":\"ok\",\"gateway_rss_mb\":579,\"system_total_mb\":63711,\"system_available_mb\":39700,\"last_boot_unclean\":true,\"last_boot_oom_kill\":null,\"boot_id\":\"2026-12-29T21:06:35.951816+00:00\"},\"disk\":{\"pressure\":\"high\",\"total_mb\":1953212,\"free_mb\":8106}}"
+        let c: Chore = .Health
+        let h = Health {}
+        if c.understood("default", 200, text) is .Health(x) { h = x.clone() }
+        assert h.well && h.agents == 2 && h.since == 1798578395 && h.takes == 579_000_000 && !h.tight && h.disk_tight && h.errors == 2 && h.in_touch == 2 && h.last.starts_with("The time before it ended in the middle")
+        let a = Armory { agent: "default", title: "Hermes" }
+        let _ = a.begin(c)
+        let _ = a.end(c, .Health(h.clone()), true)
+        let rows = a.health_rows(1798578395 + 600)
+        assert rows[1].title == "Hermes is well" && rows[1].about == "It runs since 21:06, for 2 agents. 1 agent at work." && rows[2].title == "The time before it ended in the middle of everything." && rows[3].about == "It takes 579 MB. 39 GB of 63 GB are free."
+        assert rows[4].calls && rows[4].note == "tight" && rows[5].about == "2 of 3 are connected." && rows[6].deed == .Some(.Turn { part: .Logs })
+        // One is asked before anybody is interrupted.
+        assert rows[1].buttons[0].deed is .Ask { chore: .Restart, .. }
+        assert Chore.Restart.changes() == false && Chore.Restart.then() == [Chore.Health]
+        let asks: Chore = .Restart
+        let _ = a.begin(asks)
+        assert a.health_rows(0)[1].title == "Hermes starts anew"
+    }
+}

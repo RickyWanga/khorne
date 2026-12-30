@@ -32,11 +32,16 @@ pub enum Bid {
     End
     /// Listens no longer, reads no further, and forgets it.
     Hush
+    /// Keeps an ear open whenever there is nothing else to do, for whoever looks for words in what is heard, and hands that on in pieces of
+    /// so many samples; 0 is that it does not anymore.
+    Heed { by: u64 }
 }
 
 /// What it tells.
 @derive(std.Eq)
 pub enum Told {
+    /// What it hears while it only keeps an ear open, in base64.
+    Sound { pcm: str }
     /// It hears something: how loud, for each part of a second since the last time.
     Hearing { levels: Vec<f32> }
     /// Nothing at all comes from the microphone.
@@ -64,9 +69,14 @@ const MOST_WAITED: u64 = 90 * LEVELS
 pub fn herald(bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, place: Place) needs { Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix } {
     let slot = std.sync.IoSlot.new()
     let next: Option<Bid> = .None
+    let heeds: u64 = 0
     loop {
-        let bid = if std.mem.take(mut next) is .Some(b) { b } else if (try bids.recv()) is .Ok(b) { b } else { break }
+        let bid = if std.mem.take(mut next) is .Some(b) { b } else if heeds > 0 && ear_open(bids, out, heeds) is .Some(b) { b } else if (try bids.recv()) is .Ok(b) { b } else { break }
         next = match bid {
+            .Heed { by } => {
+                heeds = by
+                .None
+            }
             .Listen { home, free } => listen(home, free, bids, out, mut slot, place)
             .Read { home, text } => read_aloud(home, text, bids, out, mut slot, place)
             _ => .None
@@ -75,6 +85,36 @@ pub fn herald(bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, place: Plac
     Sound.close(true)
     Sound.close(false)
     let _ = (try std.sync.IoSlot.close(move slot)).ok()
+}
+
+/// How much is handed on at once while it only keeps an ear open, about: a sixth of a second.
+const EARFUL: u64 = EAR_RATE / 6
+
+/// Hands on what the microphone hears until there is something else to do. None when it cannot be heard, or all is over.
+priv fn ear_open(bids: std.sync.Channel<Bid>, out: std.sync.Sink<Told>, by: u64) -> Option<Bid> needs { Sound, std.sys.Clock } {
+    let piece = by * std.num.max(EARFUL / by, 1) * 2
+    Sound.open(true, EAR_RATE)
+    defer Sound.close(true)
+    let heard = std.bytes.Bytes.new()
+    loop {
+        match bids.recv_timeout(SECOND / 10) {
+            .Ok(b) => return .Some(b.clone())
+            .Err(.Closed) => return .None
+            .Err(.Timeout) => {}
+        }
+        // It may be there again later, as one that was pulled out is.
+        if Sound.state(true) == 3 {
+            Sound.close(true)
+            rest(5 * SECOND)
+            Sound.open(true, EAR_RATE)
+            continue
+        }
+        Sound.take(mut heard)
+        while heard.len() >= piece {
+            if out.send(.Sound { pcm: std.enc.base64_str(heard.view_range(0, piece), .Standard) }) is .Err(_) { return .None }
+            heard.consume(piece)
+        }
+    }
 }
 
 // A stream
@@ -443,7 +483,7 @@ priv fn played_elsewhere(bytes: Vec<u8>, bids: std.sync.Channel<Bid>, out: std.s
     let (file, note) = ("${place.scratch}/aloud", "${place.scratch}/aloud.pid")
     let _ = try std.sys.Fs.remove(note)
     if (try std.sys.Fs.write(file, bytes.clone())).is_err() { return .None }
-    let _ = ran("setsid", ["--fork", "/bin/sh", "-c", "echo $$$$ > \"$$1\"; for p in pw-play paplay 'mpv --no-video --really-quiet' 'ffplay -nodisp -autoexit -loglevel quiet'; do command -v $${p%% *} >/dev/null && $$p \"$$0\" && break; done; rm -f \"$$1\"", file, note.clone()], 10)
+    let _ = let_loose(["/bin/sh", "-c", "echo $$$$ > \"$$1\"; for p in pw-play paplay 'mpv --no-video --really-quiet' 'ffplay -nodisp -autoexit -loglevel quiet'; do command -v $${p%% *} >/dev/null && $$p \"$$0\" && break; done; rm -f \"$$1\"", file, note.clone()])
     let _ = out.send(.Reading { levels: [0.5] })
     let next: Option<Bid> = .None
     let hush = false

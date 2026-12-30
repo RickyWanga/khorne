@@ -1,0 +1,29 @@
+/// A text on paper, in whichever direction it is read.
+namespace khorne
+
+/// What stands on a page below its title.
+priv fn under_title(text: str, language: hermes.Language) -> str {
+    let page = page_of(text, "report", "/me", "/me", language, "")
+    let at = (try page.find("</h1>")).ok() ?? 0
+    let rest = page[at + 5..page.len()].clone().replace("</body></html>\n", "")
+    rest.trim().clone()
+}
+/// How the page itself begins.
+priv fn root_of(text: str, language: hermes.Language) -> str {
+    let page = page_of(text, "report", "/me", "/me", language, "")
+    page[16..(try page.find(">\u{3c}head")).ok() ?? 16].clone()
+}
+
+test "a report is set as it is read" {
+    assert root_of("# A report\n\nAll is well.", .Italian) == "<html lang=\"it\"" && root_of("# Отчёт\n\nВсё хорошо.", .Italian) == "<html lang=\"ru\"" && root_of("# 报告\n\n一切正常。", .Italian) == "<html lang=\"zh-Hans\" class=east" && root_of("# 報告\n\n一切正常。", .Taiwanese) == "<html lang=\"zh-Hant\" class=east"
+    assert under_title("# A report\n\nAll **is** well.\n\n- One", .English) == "<p class=close>All <b>is</b> well.</p>\n<div class=i style=\"margin-inline-start:0mm\"><span class=m>•</span><p>One</p></div>"
+    // Arabic is read from the right, and so is its page. A paragraph in English is not, and numbers and names keep their order.
+    let text = "# تقرير\n\nفيه 48 210 ملفًا.\n\nThis paragraph is in English, and long enough to be one.\n\n`rm -r x`"
+    assert root_of(text, .English) == "<html lang=\"ar\" dir=rtl class=leftward"
+    assert under_title(text, .English) == "<p>فيه <bdi dir=ltr>48 210</bdi> ملفًا.</p>\n<p dir=ltr>This paragraph is in English, and long enough to be one.</p>\n<p><code>rm -r x</code></p>"
+    // One Arabic paragraph does not turn a whole report around.
+    let text = "# A report\n\nAll is well, as far as anybody can say.\n\nهذه فقرة بالعربية.\n\nThe rest is in English again."
+    assert root_of(text, .Arabic) == "<html lang=\"en\"" && under_title(text, .Arabic).contains("<p dir=rtl>هذه فقرة بالعربية.</p>")
+    // The number of a page stands where one ends to read.
+    assert page_of("# تقرير\n\nنعم.", "x", "", "", .English, "").contains("@bottom-right{content:var(--name)") && page_of("# Yes", "x", "", "", .English, "").contains("@bottom-left{content:var(--name)")
+}

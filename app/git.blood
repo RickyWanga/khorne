@@ -1,0 +1,424 @@
+/// Git beside the chat, under “Changes”: which branch is open and how it stands with others, what the next commit is made of and what it
+/// says, and what becomes of it then. Nothing leaves this computer that nobody has pressed a button for. What git says and does is in
+/// core/repo.blood.
+namespace khorne
+
+pub struct GitDesk {
+    pub repo: Option<hermes.Repo> = .None
+    /// Whether others were asked to take over what is on the branch, and for which state of it that was looked up, and when.
+    pub merge: Option<hermes.Merge> = .None
+    pub merge_for: str = ""
+    pub merge_at: i64 = 0
+    /// What is not part of the next commit, and what would not be if nobody had said so, each by its key. See [[State.is_left_out]].
+    pub left_out: Vec<str> = Vec.new()
+    pub let_in: Vec<str> = Vec.new()
+    /// What it says: in a line, and below that.
+    pub subject: str = ""
+    pub body: str = ""
+    /// What is being done, and what went wrong.
+    pub doing: str = ""
+    pub why: str = ""
+    /// Somebody writes down what others are asked for, rather than a commit.
+    pub asks: bool = false
+    pub title: str = ""
+    pub plea: str = ""
+    pub draft: bool = false
+    /// A model is asked for the words, and by which number its answer is known; whether they are for what others are asked, and what stood there then.
+    pub worded: Option<u64> = .None
+    pub for_plea: bool = false
+    pub stood: str = ""
+    /// It was asked before, and somebody wants something else.
+    pub rejected: str = ""
+}
+
+fn subject_id() -> ui.Id { bench_id().child("commit").child("line").child("subject") }
+fn title_id() -> ui.Id { bench_id().child("commit").child("line").child("title") }
+
+/// How long it is believed what GitHub said, in seconds.
+const MERGE_OLD: i64 = 60
+
+/// Whether what stands beside the chat is about a repository.
+fn State.at_git(s: State) -> bool { s.bench.open && s.bench.side is .Changes && !s.bench.has_doc() && s.bench.root.len() > 0 && !s.library.open }
+
+/// Whether what is written here is about the repository beside the chat. While another one is opened it is not, for a moment.
+fn State.is_settled(s: State) -> bool { s.git.repo is .Some(r) && r.root == s.bench.root }
+
+/// Whether a file is not part of the next commit: somebody has said so, or nobody has thought about it who should have.
+fn State.is_left_out(s: State, f: hermes.Changed) -> bool { s.git.left_out.contains(f.key()) || !f.has_a_name() || f.needs_thought() && !s.git.let_in.contains(f.key()) }
+
+/// Has a file be part of it, or not anymore.
+fn State.leave_out(mut s: State, move key: str) {
+    let .Some(i) = s.bench.files.find_index(|f| f.key() == key) else { return }
+    if !s.is_settled() { return }
+    let out = s.is_left_out(s.bench.files[i])
+    s.git.left_out.retain(|p| p != key)
+    s.git.let_in.retain(|p| p != key)
+    if out { s.git.let_in.push(move key) } else { s.git.left_out.push(move key) }
+}
+
+/// What the next commit is made of.
+@derive(std.Eq)
+struct Picked {
+    /// Files as they are now, those that are not there anymore, and what some of the first were called before.
+    files: Vec<str> = Vec.new()
+    gone: Vec<str> = Vec.new()
+    from: Vec<str> = Vec.new()
+}
+
+fn Picked.count(p: Picked) -> u64 { p.files.len() + p.gone.len() }
+
+fn State.in_commit(s: State) -> Picked {
+    let out = Picked {}
+    for f in s.bench.files { if !s.is_left_out(f) {
+        if f.mark == 'D' { out.gone.push(f.path.clone()) } else { out.files.push(f.path.clone()) }
+        // Something else may be in its old place by now. That is a file for itself.
+        if f.mark == 'R' && f.from.len() > 0 { out.from.push(f.from.clone()) }
+    } }
+    out
+}
+
+/// Whether a file stands there twice: git does not know it anymore, and it is still there.
+fn State.stands_twice(s: State, f: hermes.Changed) -> bool { s.bench.files.count(|x| x.path == f.path) > 1 }
+
+/// Takes in where a repository stands. What somebody has begun to write in the one before waits there until they come back.
+fn State.hear_repo(mut s: State, repo: Option<hermes.Repo>) {
+    let before = if s.git.repo is .Some(r) { r.root.clone() } else { "" }
+    let now = if repo is .Some(r) { r.root.clone() } else { "" }
+    if before != now {
+        let next = GitDesk {}
+        if s.git_desks.find_index(|g| g.is_in(now)) is .Some(i) && (try s.git_desks.remove(i)).ok() is .Some(g) { next = move g }
+        let left = std.mem.replace(mut s.git, move next)
+        // Nobody was asked for words yet, as git had to say first what there is.
+        if left.worded == .Some(0) { left.worded = .None }
+        if before.len() > 0 { s.git_desks.push(move left) }
+        // What was asked about the one before cannot be answered for this one.
+        if s.doubt is .Some(.Restore { .. } | .Fell { .. } | .Bough { .. }) { s.on(.Doubt { what: .None }) }
+    }
+    s.git.repo = repo.clone()
+    s.look_for_merge()
+}
+
+/// Whether an agent is at something in a folder, or waits for somebody to go on there.
+fn State.is_busy_in(s: State, folder: str) -> bool { s.desk.book.shelves.any(|x| x.chats.any(|c| (x.is_at_work(c) || c.doing is .Waiting { .. }) && c.folder.len() > 0 && hermes.is_within(c.folder, folder))) }
+
+fn GitDesk.is_in(g: GitDesk, root: str) -> bool { g.repo is .Some(r) && r.root == root }
+
+/// What it is known by when to look again: whether an agent worked, whether the window was in use, and when it was asked, 0 when there is an answer
+/// since. And when that came, and how long it took.
+struct Looks { works: bool = false, active: bool = true, due: bool = false, asked: i64 = 0, heard: i64 = 0, took: i64 = 0 }
+
+/// How often it is looked at again while an agent works, in seconds.
+const LOOKS_AGAIN: i64 = 3
+
+/// Looks again at what was changed when somebody else may have changed it: every few seconds while an agent works, once more when it is done, and
+/// when somebody comes back to the window, as they may have been at it in a terminal.
+fn State.look_along(mut s: State) {
+    let works = s.desk.thread is .Some(t) && t.running
+    if s.looks.works && !works || s.frame.active && !s.looks.active { s.looks.due = true }
+    s.looks.works = works
+    s.looks.active = s.frame.active
+    if !s.bench.open || !(s.bench.side is .Changes) || s.bench.has_doc() || s.library.open || s.bench.folder.len() == 0 { return s.looks.due = false }
+    if s.bench.asking > 0 { return }
+    // Where it takes long, it is asked for less often.
+    let pause = std.num.max(LOOKS_AGAIN, 5 * s.looks.took)
+    if !s.looks.due && !(works && s.desk.time - s.looks.heard >= pause) { return }
+    s.looks.due = false
+    s.looks.asked = s.desk.time
+    s.bench.refresh()
+}
+
+/// Takes note that there is an answer.
+fn State.heard_changes(mut s: State) {
+    if s.looks.asked > 0 { s.looks.took = s.desk.time - s.looks.asked }
+    s.looks.asked = 0
+    s.looks.heard = s.desk.time
+}
+
+/// Asks GitHub whether somebody was asked to take it over, when that may be otherwise by now.
+fn State.look_for_merge(mut s: State) {
+    let .Some(r) = s.git.repo else { return }
+    if !r.can_request() || r.upstream.len() == 0 {
+        s.git.merge = .None
+        return
+    }
+    let state = "${r.root}\n${r.branch}\n${r.ahead}\n${if r.last.len() > 0 { r.last[0] } else { "" }}"
+    if state == s.git.merge_for && s.desk.time - s.git.merge_at < MERGE_OLD { return }
+    if !(s.git.merge_for.starts_with("${r.root}\n${r.branch}\n")) { s.git.merge = .None }
+    s.git.merge_for = state
+    s.git.merge_at = s.desk.time
+    s.bench.errands.push(.Merge { root: r.root.clone() })
+}
+
+/// Has git do something.
+fn State.do_git(mut s: State, d: hermes.RepoDeed) {
+    let .Some(r) = s.git.repo else { return }
+    if s.git.doing.len() > 0 || !s.is_settled() { return }
+    s.git.doing = d.doing()
+    s.git.why = ""
+    s.bench.errands.push(.InRepo { root: r.root.clone(), deed: d.clone() })
+}
+
+/// Takes in what came of it.
+fn State.hear_git(mut s: State, root: str, d: hermes.RepoDeed, why: str, said: str) {
+    s.bench.refresh()
+    let here = s.git.is_in(root)
+    if here { s.git.heard(d, why, said) } else if s.git_desks.find_index(|g| g.is_in(root)) is .Some(i) { s.git_desks[i].heard(d, why, said) }
+    if why.len() > 0 { return if !here { s.desk.notice = why.clone() } }
+    s.say_shortly(said)
+    // Whoever wanted a folder of its own wants to work there, unless they have gone on to something else.
+    if d is .Plant { path, .. } && here {
+        s.on(.Begin)
+        s.on(.WorkIn { folder: path.clone() })
+    }
+}
+
+priv fn GitDesk.heard(mut g: GitDesk, d: hermes.RepoDeed, why: str, said: str) {
+    g.doing = ""
+    g.why = why.clone()
+    // A commit is there, also when it could not be handed on. What was left out of it stays out of the next one.
+    if d is .Commit { .. } && said.len() > 0 {
+        g.subject = ""
+        g.body = ""
+        g.rejected = ""
+    }
+    if d is .Request { .. } && why.len() == 0 {
+        g.asks = false
+        g.title = ""
+        g.plea = ""
+        g.merge_for = ""
+    }
+}
+
+fn State.commit(mut s: State, push: bool) {
+    let .Some(r) = s.git.repo else { return }
+    let p = s.in_commit()
+    if p.count() == 0 || r.is_stuck().len() > 0 { return }
+    if s.git.subject.trim().len() == 0 { return s.git.why = "It has to say in a line what was done" }
+    s.do_git(.Commit { on: r.branch.clone(), files: p.files, gone: p.gone, from: p.from, subject: s.git.subject.trim(), body: s.git.body.clone(), push })
+}
+
+/// Has the agent's model say in words what was changed, or what others are asked for. First git says what there is.
+fn State.word_it(mut s: State) {
+    let .Some(r) = s.git.repo else { return }
+    if s.git.worded.is_some() || s.git.doing.len() > 0 || !s.is_settled() { return }
+    if !s.git.asks && s.in_commit().count() == 0 { return s.git.why = "Nothing is picked, so there is nothing to tell of" }
+    s.git.worded = .Some(0)
+    s.git.for_plea = s.git.asks
+    s.git.stood = if s.git.asks { s.git.title.clone() } else { s.git.subject.clone() }
+    s.git.why = ""
+    if s.git.asks { return s.ask_for_words("", std.text.join([l.clone() for l in r.last], "\n")) }
+    let (files, fresh, closed): (Vec<str>, Vec<str>, Vec<str>) = (Vec.new(), Vec.new(), Vec.new())
+    for f in s.bench.files { if !s.is_left_out(f) {
+        if f.is_private() { closed.push(f.path.clone()) } else { files.push(f.path.clone()) }
+        if f.mark == 'A' { fresh.push(f.path.clone()) }
+    } }
+    s.bench.errands.push(.Differences { root: r.root.clone(), files, fresh, closed })
+}
+
+/// Takes in what was changed in the files that are to be told of.
+fn State.hear_differences(mut s: State, root: str, text: str) {
+    if s.git.worded != .Some(0) || !s.git.is_in(root) { return }
+    let last = if s.git.repo is .Some(r) { std.text.join([l.clone() for l in r.last], "\n") } else { "" }
+    s.ask_for_words(text, last)
+}
+
+/// How a model is told to ask others.
+const PLEA: str = "You write pull requests. Given the branch name and its commits, answer with a title of at most 70 characters on the first line, an empty line, and then a short description in Markdown: what changes and why, no headings, no lists of files. Answer with nothing else."
+
+fn State.ask_for_words(mut s: State, diff: str, commits: str) {
+    let agent = s.partner_name()
+    if agent.len() == 0 { return s.git.worded = .None }
+    s.called += 1
+    s.git.worded = .Some(s.called)
+    let params = if s.git.for_plea {
+        let branch = if s.git.repo is .Some(r) { r.branch.clone() } else { "" }
+        "{\"instructions\":${std.json.encode(PLEA.clone())},\"input\":${std.json.encode("Branch: $branch\nCommits, the newest first:\n$commits")}}"
+    } else { "{\"template\":\"commit_message\",\"variables\":{\"diff\":${std.json.encode(diff.clone())},\"recent_commits\":${std.json.encode(commits.clone())},\"avoid\":${std.json.encode(s.git.rejected.clone())}}}" }
+    s.desk.call_for(agent, s.called, "llm.oneshot", params)
+}
+
+/// Whoever is to be asked for words: the agent of the open chat, or the first one.
+priv fn State.partner_name(s: State) -> str {
+    let i = s.desk.host()
+    if i < s.desk.book.agents() { s.desk.book.shelves[i].agent.name.clone() } else if s.desk.book.agents() > 0 { s.desk.book.shelves[0].agent.name.clone() } else { "" }
+}
+
+/// Takes in the words. False when the answer is to something else.
+fn State.hear_words(mut s: State, key: u64, failed: bool, text: str) -> bool {
+    if key == 0 { return false }
+    if s.git.worded == .Some(key) {
+        s.git.hear_words(failed, text)
+        return true
+    }
+    let .Some(i) = s.git_desks.find_index(|g| g.worded == .Some(key)) else { return false }
+    s.git_desks[i].hear_words(failed, text)
+    true
+}
+
+priv fn GitDesk.hear_words(mut g: GitDesk, failed: bool, text: str) {
+    g.worded = .None
+    let words = if failed { "" } else { (try std.json.Cursor.new(text).str_or("text", "")).ok() ?? "" }
+    if words.trim().len() == 0 { return g.why = if failed && text.len() > 0 { "Nobody could say it in words: ${hermes.gist(text, 160)}" } else { "Nobody could say it in words" } }
+    let (first, rest) = hermes.as_message(words)
+    // Whoever has written something themselves meanwhile wants that.
+    if (if g.for_plea { g.title } else { g.subject }) != g.stood { return }
+    if g.for_plea {
+        g.title = first
+        g.plea = rest
+    } else {
+        g.subject = first
+        g.body = rest
+        g.rejected = words
+    }
+}
+
+/// What can be done about branches: the last ones, and new ones.
+fn State.boughs(s: State) -> Vec<Choice> {
+    let .Some(r) = s.git.repo else { return Vec.new() }
+    let out: Vec<Choice> = Vec.new()
+    for b in r.branches {
+        if out.len() == 14 { break }
+        // One that is open in another folder cannot be opened here as well.
+        let there = b.tree.len() > 0 && b.tree != r.root
+        out.push(Choice {
+            text: b.name.clone(), about: if there { "in ${hermes.leaf_name(b.tree)}" } else if b.upstream.len() > 0 && b.upstream.ends_with("/${b.name}") && b.at > 0 && !b.here { "" } else { "" }, on: b.here, icon: .Some(if there { .Folder } else { .Branch })
+            msg: if b.here { .Nothing } else if there { .WorkIn { folder: b.tree.clone() } } else { .DoInRepo { deed: .Switch { branch: b.name.clone() } } }
+        })
+    }
+    out.push(Choice { text: "New branch…", icon: .Some(.Plus), msg: .Doubt { what: .Some(.Bough { name: "", apart: false }) } })
+    out.push(Choice { text: "New branch in a folder of its own…", icon: .Some(.Plus), msg: .Doubt { what: .Some(.Bough { name: "", apart: true }) } })
+    out
+}
+
+// Drawing it
+
+/// The branch, how it stands with others, and what can be done about that.
+fn repo_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(r) = s.git.repo else { return }
+    if !s.is_settled() { return }
+    let g = s.git
+    v.row("repo", ui.Box { h: .Fixed { pt: 54.0 }, align: .Center, gap: 12.0, pad: side(PAGE_EDGE, 2.0, 20.0, 6.0) }) { mut v =>
+        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+            v.row("branch", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, gap: 7.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                icon(mut v, "icon", .Branch, 13.0, k.glow)
+                v.text("name", if r.branch.len() > 0 { hermes.gist(r.branch, 40) } else { k.say("No branch") }, v.style(ui.Style { hover_color: .Some(k.glow), inherit_hover: true, ..words(PLAINLY + 0.6, STRONG, k.bright) }))
+                icon(mut v, "open", .Open, 11.0, k.faint)
+            }
+            v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Boughs, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }) } else { .Pass } }
+            label(mut v, "standing", k.say(if s.bench.unheard { "Git does not answer. This is how it was before." } else { r.standing() }), words(SMALL, PLAIN, if s.bench.unheard || r.amid.len() > 0 || r.behind > 0 { k.trouble } else { k.faint }))
+        }
+        if g.doing.len() > 0 {
+            v.row("doing", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                spinner(mut v, "spinner", 11.0, k.glow)
+                v.text("text", k.say("${g.doing}…"), v.style(words(SMALL, MEDIUM, k.muted)))
+            }
+            return
+        }
+        let free = r.is_stuck().len() == 0
+        if free && r.behind > 0 { act(mut v, "pull", "Fetch it", false, .DoInRepo { deed: .Pull { on: r.branch.clone() } }, k) }
+        if free && r.remote.len() > 0 && (r.ahead > 0 || r.upstream.len() == 0) && r.behind == 0 { act(mut v, "push", "Push", false, .DoInRepo { deed: .Push { on: r.branch.clone() } }, k) }
+        plain_button(mut v, "again", .Again, 14.0, k.muted, .LookAgain, k)
+    }
+}
+
+/// Where the next commit is written, and what comes after it.
+fn commit_box(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(r) = s.git.repo else { return }
+    if !s.is_settled() { return }
+    let g = s.git
+    let files = s.bench.files
+    let picked = files.count(|f| !s.is_left_out(f))
+    let stuck = r.is_stuck()
+    let asks = r.can_request() && r.upstream.len() > 0 || g.merge.is_some()
+    if files.len() == 0 && !asks && g.why.len() == 0 { return }
+    hair(mut v, "over-commit", k.line)
+    v.col("commit", ui.Box { gap: 10.0, pad: side(PAGE_EDGE, 14.0, PAGE_EDGE, 16.0) }) { mut v =>
+        if g.why.len() > 0 { v.text_box("why", k.say_maybe(g.why), .Fill, .Hug, v.style(words(PLAINLY - 0.4, PLAIN, k.trouble))) }
+        if g.asks { return ask_others(mut v, s, r, k) }
+        if files.len() > 0 && stuck.len() > 0 {
+            v.text_box("stuck", k.say(stuck), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+            v.row("do", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0 }) { mut v => if r.amid.len() > 0 { act(mut v, "terminal", "Open the terminal", false, .Side { to: .Terminal }, k) } else { act(mut v, "branch", "New branch…", false, .Doubt { what: .Some(.Bough { name: "", apart: false }) }, k) } }
+            return
+        }
+        // What nobody wants to commit must not be in the way of what comes after that.
+        if picked > 0 || files.len() > 0 && !asks {
+            let n = picked
+            v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v => written_line(mut v, "subject", "What was done, in a line", g.subject, g.worded.is_some(), k) { move t => .Subject { text: t } } }
+            if g.body.len() > 0 { further(mut v, g.body, .DropBody, k) }
+            v.row("do", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                act(mut v, "commit", if n == files.len() { if n == 1 { "Commit 1 file" } else { "Commit $n files" } } else { "Commit $n of ${files.len()} files" }, n > 0 && g.doing.len() == 0, .CommitIt { push: false }, k)
+                if r.remote.len() > 0 { act(mut v, "push", "And push", false, .CommitIt { push: true }, k) }
+            }
+            return
+        }
+        // Others can be asked to take over what is committed.
+        if g.merge is .Some(m) { return asked_already(mut v, m, k) }
+        if asks { v.row("ask", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 12.0 }) { mut v => act(mut v, "yes", "Open a pull request", false, .AskOthers { on: true }, k) } }
+    }
+}
+
+/// A line to write in, and somebody who writes it.
+priv fn written_line(mut v: ui.View<Msg>, key: str, hint: str, value: str, waits: bool, k: Ink, send: |move str| -> Msg) {
+    v.field(key, k.say(hint), value, ui.FieldSpec {
+        h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(12.0, 8.0, 10.0, 8.0), caret_ink: .Some(k.glow), ..words(PLAINLY + 0.4, PLAIN, k.bright) })
+    }) { move t => send(move t) }
+    if waits { v.row("waits", ui.Box { align: .Center, justify: .Center, ..square(36.0) }) { mut v => spinner(mut v, "spinner", 13.0, k.glow) } } else {
+        v.row("write", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, gap: 6.0, pad: side(10.0, 0.0, 11.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(k.line), hover_border: .Some(k.bone), border_w: 1.0 }) }) { mut v =>
+            v.on_click(.WordIt)
+            icon(mut v, "icon", .Pen, 12.0, k.muted)
+            v.text("text", k.say(if value.len() > 0 { "Another way" } else { "Write it for me" }), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, MEDIUM, k.muted) }))
+        }
+    }
+}
+
+/// What comes below that line. It is read here, and can be left out.
+priv fn further(mut v: ui.View<Msg>, text: str, drop: Msg, k: Ink) {
+    v.row("below", ui.Box { gap: 8.0, pad: side(12.0, 0.0, 0.0, 0.0) }) { mut v =>
+        v.text_box("text", hermes.curtailed(text, 7, 700), .Fill, .Hug, v.style(words(SMALL + 0.4, PLAIN, k.muted)))
+        plain_button(mut v, "drop", .Close, 10.0, k.faint, drop.clone(), k)
+    }
+}
+
+/// What others are asked for.
+priv fn ask_others(mut v: ui.View<Msg>, s: State, r: hermes.Repo, k: Ink) {
+    let g = s.git
+    v.text("into", k.say("Ask for ${r.branch} to be taken over into ${r.main}"), v.style(words(PLAINLY, STRONG, k.bright)))
+    v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v => written_line(mut v, "title", "What it is about, in a line", g.title, g.worded.is_some(), k) { move t => .PleaTitle { text: t } } }
+    if g.plea.len() > 0 { further(mut v, g.plea, .DropPlea, k) }
+    v.row("draft", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, gap: 12.0 }) { mut v =>
+        switch_(mut v, "switch", "draft", g.draft, .PleaDraft, k)
+        label(mut v, "text", k.say("It is not ready yet, and only to be looked at"), words(SMALL + 0.4, PLAIN, k.muted))
+    }
+    v.row("do", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        act(mut v, "yes", "Open it on GitHub", g.title.trim().len() > 0 && g.doing.len() == 0, .OpenPlea, k)
+        act(mut v, "no", "Leave it", false, .AskOthers { on: false }, k)
+    }
+}
+
+/// Somebody was asked already, and how it fares.
+priv fn asked_already(mut v: ui.View<Msg>, m: hermes.Merge, k: Ink) {
+    v.row("merge", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 12.0 }) { mut v =>
+        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+            label(mut v, "title", "#${m.number} ${m.title}", words(PLAINLY, STRONG, k.bright))
+            let state = match m.state { "MERGED" => "Taken over", "CLOSED" => "Not taken over", _ => if m.draft { "Not ready yet" } else { "Still open" } }
+            let checks = match m.checks { .None_ => "", .Running => "it is being tried out", .Fine => "all checks are fine", .Failed => "a check has failed" }
+            label(mut v, "state", if checks.len() > 0 { "${k.say(state)} · ${k.say(checks)}" } else { k.say(state) }, words(SMALL, PLAIN, if m.checks is .Failed { k.trouble } else { k.faint }))
+        }
+        act(mut v, "look", "Look at it", false, .Follow { link: m.url.clone() }, k)
+    }
+}
+
+/// A folder in which another branch is open.
+fn tree_strip(mut v: ui.View<Msg>, n: u64, t: hermes.Tree, here: bool, h: f32, home: str, k: Ink) {
+    v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, align: .Center, gap: 10.0, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE - 8.0, 0.0) }) { mut v =>
+        icon(mut v, "icon", .Folder, 14.0, if here { k.glow } else { k.faint })
+        v.col("words", ui.Box {}) { mut v =>
+            label(mut v, "branch", if t.branch.len() > 0 { t.branch.clone() } else { hermes.leaf_name(t.path) }, words(PLAINLY, if here { STRONG } else { MEDIUM }, k.text))
+            label(mut v, "path", home_as_tilde(t.path, home), words(TINY, MONO, k.faint))
+        }
+        if here { return v.text("here", k.say("open here"), v.style(words(SMALL, PLAIN, k.faint))) }
+        small_button(mut v, "work", .Go, "Work there", .WorkApart { folder: t.path.clone() }, k)
+        // Without a branch nobody would find again what was committed in there.
+        if !t.main && t.branch.len() > 0 { plain_button(mut v, "fell", .Bin, 13.0, k.faint, .Doubt { what: .Some(.Fell { path: t.path.clone(), force: false }) }, k) }
+    }
+}

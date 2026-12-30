@@ -38,6 +38,7 @@ test "the entry among the programs" {
     let entry = "[Desktop Entry]\nName=khorne\nExec=khorne\nIcon=khorne\n"
     assert entry_for("/home/me/.local/bin/khorne", entry) == "[Desktop Entry]\nName=khorne\nExec=\"/home/me/.local/bin/khorne\"\nIcon=khorne\n"
     assert entry_for("/home/a \"b\"/khorne", entry).contains("Exec=\"/home/a \\\"b\\\"/khorne\"\n")
+    assert entry_for("/b/khorne", "$entry[Desktop Action ask]\nExec=khorne --ask\n").ends_with("\nExec=\"/b/khorne\" --ask\n")
 }
 
 test "it takes the place of the one before, if it is what it should be" {

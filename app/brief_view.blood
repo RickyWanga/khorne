@@ -149,6 +149,7 @@ priv fn note(mut v: ui.View<Msg>, s: State, n: hermes.Note, mood: hermes.Mood, n
                 }
                 // In a group it is khorne that says who is at it.
                 if n.text.len() > 0 { v.text_box("text", if n.is_group && at_work { k.say(n.text) } else { n.text }, .Fill, .Hug, v.style(words(PLAINLY, PLAIN, if new { k.text } else if at_work { k.muted } else { k.faint }))) }
+                progress(mut v, n.todos, k)
                 if n.step.len() > 0 { v.row("step", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, gap: 9.0 }) { mut v =>
                     v.text("doing", k.say(n.step), v.style(words(SMALL, STRONG, if at_work { k.glow } else { k.muted })))
                     if n.about.len() > 0 { label(mut v, "about", n.about, words(TINY, MONO, k.muted)) }
@@ -176,12 +177,14 @@ priv fn petition(mut v: ui.View<Msg>, s: State, p: hermes.Petition, w: f32, k: I
                 if n.time.len() > 0 { v.text("time", n.time, v.style(words(SMALL, MEDIUM, k.bone))) }
             }
             let .Some(q) = p.q else { return }
-            if q.text.len() > 0 { v.text_box("text", if q.approval { as_sentence(k.say_maybe(q.text)) } else { k.say_maybe(hermes.bare(q.text)) }, .Fill, .Hug, v.style(words(BODY, PLAIN, if q.approval { k.muted } else { k.text }))) }
+            if q.text.len() > 0 { v.text_box("text", if q.approval { as_sentence(k.say_maybe(q.text), k.language) } else { k.say_maybe(hermes.bare(q.text)) }, .Fill, .Hug, v.style(words(BODY, PLAIN, if q.approval { k.muted } else { k.text }))) }
             if q.command.len() > 0 { v.row("command", ui.Box { style: v.style(ui.Style { bg: .Some(k.well), pad: side(13.0, 9.0, 13.0, 9.0), clip_children: true }) }) { mut v => v.text_box("text", hermes.curtailed(q.command, 5, 420), .Fill, .Hug, v.style(words(CODE, MONO, k.bone))) } }
-            let names = [choice_name(c) for c in q.choices]
-            if q.secret.is_some() { names.push("Type it in") } else if !q.approval { names.push("Answer in words") }
+            // Of several that fit one click is not enough. That is done where the question is.
+            let choices: Vec<str> = if q.several { Vec.new() } else { q.choices.clone() }
+            let names = [choice_name(c) for c in choices]
+            if q.several { names.push("Pick what fits") } else if q.secret.is_some() { names.push("Type it in") } else if !q.approval { names.push("Answer in words") }
             let widths = [v.measure_text(k.say(c), font(14.0, STRONG)) + 31.0 for c in names]
-            flowing(mut v, "choices", widths, inner, 36.0) { mut v, i => act(mut v, "c$i", names[i], i == 0, if i < q.choices.len() { .Settle { who: n.who.clone(), question: q.id.clone(), choice: q.choices[i].clone() } } else { .Look { who: n.who.clone() } }, k) }
+            flowing(mut v, "choices", widths, inner, 36.0) { mut v, i => act(mut v, "c$i", names[i], i == 0, if i < choices.len() { .Settle { who: n.who.clone(), question: q.id.clone(), choice: choices[i].clone() } } else { .Look { who: n.who.clone() } }, k) }
         }
     }
 }

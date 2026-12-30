@@ -1,0 +1,22 @@
+/// Which language a text is in, as far as its letters say it.
+namespace hermes
+
+test "Word is told what keeps its order within Arabic" {
+    let s = "\u{200e}"
+    assert told_for_word("فيه 48 210 ملفًا (212 GB) في `/srv/photos` منذ 3 أيام") == "فيه ${s}48 210 ملفًا (${s}212 GB) في $s`/srv/photos`$s منذ 3 أيام"
+    assert told_for_word("| 1 349 656 | 27.1 | v2 300 |") == "| ${s}1 ${s}349 656 | 27.1 | v2 300 |"
+    // Code and a longer paragraph in another language go from left to right as a whole; a name at the beginning of a line does not make one.
+    assert told_for_word("```sh\necho 48 210\n```\nنعم") == "\n::: {dir=ltr}\n```sh\necho 48 210\n```\n:::\n\nنعم"
+    let english = "This paragraph is in English, and long enough to be one."
+    assert told_for_word("نعم\n\n$english\n\nDocker هو الذي يعمل") == "نعم\n\n\n::: {dir=ltr}\n$english\n:::\n\n\nDocker هو الذي يعمل" && told_for_word("- $english") == "- $english"
+}
+
+test "a text is told by its letters" {
+    let of: fn(str) -> str = { t => writing_of(t).tongue(.Italian) }
+    assert of("Il backup, café, naïve – “ok” … →") == "it" && of("Копия") == "ru" && of("نسخة") == "ar" && of("גיבוי") == "he" && of("バックアップ") == "ja" && of("백업") == "ko" && of("备份 server 的方法") == "zh-Hans" && of("") == "it"
+    // The same characters are written in several countries, so it is the one khorne speaks.
+    assert writing_of("備份").tongue(.Taiwanese) == "zh-Hant" && writing_of("漢字").tongue(.Japanese) == "ja" && writing_of("A report").tongue(.Arabic) == "en" && writing_of("A report").tongue(.German) == "de"
+    assert writing_of("备份").is_wide() && !writing_of("Копия نسخة").is_wide() && writing_of("Копия نسخة") == Writing { cyrillic: 5, arabic: 4 }
+    // A word in another language does not make it one, and names do not make it English.
+    assert of("Ça suffit, 漢字 too, and привет to all") == "it" && of("В папке backup лежат три файла") == "ru" && of("شغّل docker compose الآن في المجلد") == "ar"
+}

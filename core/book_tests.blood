@@ -30,6 +30,8 @@ priv fn read(b: Book) -> str {
     let out = ""
     for l in b.lines() {
         match l {
+            // It is in the same place whatever happens.
+            .Standing { .. } => {}
             .Head { text, count, open, .. } => out.push(if count > 0 { "# $text $count${if open { "" } else { " +" }}\n" } else { "# $text\n" })
             .Row { at, note, .. } => out.push("${b.chat(at).title}${if note.len() > 0 { " | $note" } else { "" }}\n")
         }

@@ -15,6 +15,8 @@ pub struct Thread {
     /// Empty until Hermes has given the chat a name.
     pub chat: str
     pub title: str
+    /// It is the chat with this agent that is always there; see [[STANDING]].
+    pub standing: bool = false
     pub entries: Vec<Entry> = Vec.new()
     /// What to ask for the messages before the first one with; `.None` when there are none.
     pub older: Option<str> = .None
@@ -33,6 +35,11 @@ pub struct Thread {
     /// Who does something for it beside the conversation, and what goes on in the background. That goes on when nobody says anything.
     pub helpers: Vec<Helper> = Vec.new()
     pub processes: Vec<Process> = Vec.new()
+    /// What the agent has to do, as it has written that down for itself; what the chat goes on with by itself; and what somebody
+    /// may want to say next.
+    pub todos: Vec<Todo> = Vec.new()
+    pub course: Course_ = Course_ {}
+    pub next_words: str = ""
     /// How its files were before the agent changed something.
     pub copies: Copies = .Unknown
     /// Who is in it, if it is a group.
@@ -118,7 +125,11 @@ pub fn Thread.open(mut t: Thread, o: Opening, now: i64) {
     t.running = o.running
     t.generation = std.num.max(t.generation, o.generation)
     t.questions = o.questions.clone()
-    if o.attached { t.wait(o.waiting, o.held) }
+    if o.attached {
+        t.wait(o.waiting, o.held)
+        t.todos = o.todos.clone()
+    }
+    if o.running { t.next_words = "" }
     if o.model.len() > 0 { t.fit(Fit { model: o.model.clone(), provider: o.provider.clone(), effort: o.effort.clone() }) }
     if o.folder.len() > 0 { t.folder = o.folder.clone() }
     t.doing = if o.running { "Working" } else { "" }
@@ -249,6 +260,7 @@ pub fn Thread.has_company(t: Thread) -> bool { t.helpers.any(|h| h.end.is_none()
 
 /// Shows what was typed here, before Hermes has said anything to it.
 pub fn Thread.say(mut t: Thread, text: str, now: i64, pictures: Vec<str> = Vec.new()) {
+    t.next_words = ""
     if t.is_busy() { return t.waiting.push(Queued { text: text.clone(), pictures: pictures.clone() }) }
     t.awaited = text.clone()
     t.push(.User { text: text.clone(), at: now, pictures: pictures.clone() })
@@ -278,18 +290,22 @@ pub fn Thread.step(mut t: Thread, generation: u64, s: Step, now: i64) {
             if !t.running || t.doing == "Sending" { t.since = now }
             t.running = true
             t.doing = "Thinking"
+            t.next_words = ""
         }
         .Heard { text, ours } => {
+            t.next_words = ""
             if ours { t.attached = true }
             if text.trim().len() == 0 { return }
-            let (words, pictures) = as_written(text)
+            let from = from_agent(text)
+            let (words, pictures) = as_written(if from is .Some(f) { f.1 } else { text })
+            let by: str = if from is .Some(f) { f.0.clone() } else { "" }
             let waited = t.stop_waiting(words)
             // It is on the screen since it was typed.
             if ours && waited.is_none() && t.awaited.len() > 0 {
                 t.awaited = ""
                 return
             }
-            t.push(.User { text: words, at: now, pictures: if waited is .Some(p) && p.len() > 0 { p.clone() } else { pictures } })
+            t.push(.User { text: words, at: now, pictures: if waited is .Some(p) && p.len() > 0 { p.clone() } else { pictures }, by })
         }
         .Waits { all, held } => t.wait(all, held)
         .Sent { helper } => if t.helpers.find_index(|h| h.id == helper.id) is .Some(i) { t.helpers[i].hear(helper) } else if helper.id.len() > 0 { t.helpers.push(Helper { since: if helper.since > 0 { helper.since } else { now }, ..helper.clone() }) }
@@ -354,6 +370,9 @@ pub fn Thread.step(mut t: Thread, generation: u64, s: Step, now: i64) {
             if trouble is .Some(why) { t.push(.Trouble { text: why.clone() }) }
         }
         .Filled { percent } => t.filled = percent
+        .Plans { todos } => t.todos = todos.clone()
+        .Courses { course } => t.course = course.clone()
+        .Suggests { text } => if !t.running { t.next_words = text.clone() }
         .Lost => t.stale = true
     }
 }
@@ -394,7 +413,7 @@ priv fn Thread.number(mut t: Thread, row: u64) {
     let i = t.entries.len()
     while row > 0 && i > 0 {
         i -= 1
-        if t.entries[i].item is .User { text, at, pictures, .. } { return t.change(i, .User { text: text.clone(), at, row, pictures: pictures.clone() }) }
+        if t.entries[i].item is .User { text, at, pictures, by, .. } { return t.change(i, .User { by: by.clone(), text: text.clone(), at, row, pictures: pictures.clone() }) }
     }
 }
 
@@ -482,6 +501,8 @@ pub fn step_words(name: str, about: str, l: Language = .English) -> str {
         "terminal" | "process" | "execute_code" => return if what.len() > 0 { what } else { l.say_tool(spoken(name)) }
         "read_file" => "read", "write_file" => "write", "patch" => "edit", "search_files" => "find", "web_search" => "search", _ => ""
     }
+    // Hermes says how many things there are to do, in words of its own.
+    if name is "todo_list" | "todo" { return l.say("its plan") }
     // Of a path the last part is enough.
     let short = if what.contains("/") && !what.contains(" ") && !what.contains("://") { leaf_name(what) } else { what }
     if verb.len() > 0 && what.len() > 0 { l.say_with("$verb {}", [short]) } else { "${l.say_tool(spoken(name))} $short".trim() }

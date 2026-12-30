@@ -116,3 +116,16 @@ test "files and folders are named so that Hermes and a shell read them as one" {
     assert reference_to("/a/b (1).txt") == "@file:\"/a/b (1).txt\"" && reference_to("/a/etc.") == "@file:\"/a/etc.\"" && reference_to("/a/7\" disk") == "@file:`/a/7\" disk`"
     assert for_shell("/home/me/a.md") == "/home/me/a.md" && for_shell("/home/me/it's here") == "'/home/me/it'\\''s here'" && for_shell("/a/$(x)") == "'/a/$(x)'"
 }
+
+test "when git does not answer, what it said before is still there" {
+    let b = Bench.new()
+    b.folder = "/a"
+    b.refresh()
+    b.refresh()
+    assert b.asking == 2
+    b.hear(.Compared { folder: "/a", root: "/a", branch: "main", files: [Changed { path: "x", mark: 'M' }] })
+    b.hear(.Compared { folder: "/a", root: "/a", branch: "main", files: Vec.new(), whole: false })
+    assert b.asking == 0 && b.unheard && b.files.len() == 1
+    b.hear(.Compared { folder: "/a", root: "/a", branch: "main", files: Vec.new() })
+    assert !b.unheard && b.files.len() == 0
+}

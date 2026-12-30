@@ -55,6 +55,8 @@ pub struct Talk {
     pub waits: bool = false
     pub asked: i64 = 0
     pub begun: bool = false
+    /// It listens again although nothing was said to the last message.
+    pub unanswered: bool = false
     /// Questions it was told to look at.
     pub told: Vec<str> = Vec.new()
 }
@@ -84,6 +86,8 @@ pub struct Voice {
 const MOST_LEVELS: u64 = 400
 /// How long it may take until an answer begins, in seconds.
 const UNTIL_IT_BEGINS: i64 = 30
+/// How many of the last levels say whether somebody speaks.
+const SPEAKS: u64 = 12
 /// How long the key is held by those who let go of it when they are done.
 const HELD: u64 = 600_000_000
 
@@ -237,6 +241,7 @@ fn State.break_in(mut s: State) {
     s.with_talk { mut k =>
         k.ended = true
         k.waits = false
+        k.unanswered = false
     }
     s.bids.push(.Hush)
     s.listen_on()
@@ -271,7 +276,14 @@ priv fn State.reply_with(mut s: State, text: str) {
         k.waits = true
         k.asked = now
         k.begun = false
+        k.unanswered = false
     }
+}
+
+/// Whether somebody says something at this moment.
+priv fn State.is_spoken_to(s: State) -> bool {
+    let n = s.voice.levels.len()
+    s.composing.text.len() > 0 || [s.voice.levels[i] for i in n - std.num.min(n, SPEAKS)..n].any(|l| l > 0.3)
 }
 
 /// What the agent has said to the last message, as far as it stands there.
@@ -317,6 +329,17 @@ fn State.go_on_talking(mut s: State) {
         return
     }
     if chat_ != chat { s.with_talk { mut k => k.chat = chat.clone() } }
+    // Read anew, a chat can say that it is over before it says what came of it. When that comes after all it is read, unless somebody speaks.
+    if over && all.len() > 0 && s.voice.now is .Listening && s.voice.talk is .Some(k) && k.unanswered && !s.is_spoken_to() {
+        s.bids.push(.Hush)
+        s.becomes(.Idle)
+        s.with_talk { mut k =>
+            k.unanswered = false
+            k.ended = false
+            k.waits = true
+        }
+        over = false
+    }
     if over { return }
     if begun { s.with_talk { mut k => k.begun = true } }
     // A chat that was only just read anew, as after a connection was lost, may say that nothing is going on: it has not begun yet.
@@ -342,7 +365,10 @@ fn State.go_on_talking(mut s: State) {
     }
     if running { return }
     if s.voice.now is .Reading { s.bids.push(.End) } else {
-        s.with_talk { mut k => k.waits = false }
+        s.with_talk { mut k =>
+            k.waits = false
+            k.unanswered = all.len() == 0 && !failed
+        }
         s.listen_on()
     }
 }
@@ -351,6 +377,8 @@ fn State.go_on_talking(mut s: State) {
 
 fn State.hear_herald(mut s: State, t: hermes.Told) {
     match t {
+        // It is looked for the words an agent is called with there, and for nothing else.
+        .Sound { pcm } => s.desk.heed(.Sound { pcm: pcm.clone() })
         .Hearing { levels } | .Reading { levels } => {
             // What was still on its way when it was hushed.
             if s.voice.now is .Idle | .Writing { return }

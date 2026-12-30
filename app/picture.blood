@@ -10,13 +10,41 @@ fn demo(scene: str) -> State {
     match name {
         "waits/changing" => s.on(.Reword { id: .Some("2") })
         "helpers" => s.on(.Side { to: .Helpers })
+        "pursuit" | "rests" => s.todos_open = true
+        "picks" => { for c in ["The thumbnails of the videos, 41 GB", "The cache of the photo server, 9 GB"] { s.tick("p", c) } }
         "undo" => s.on(.Side { to: .Changes })
+        "git" | "git/ask" => s.demo_git(name == "git/ask")
+        // Something was begun and is not done, no branch is open, or somebody else was faster.
+        "git/amid" | "git/loose" | "git/late" => {
+            s.demo_git(false)
+            if s.git.repo is .Some(r) {
+                if name == "git/late" { s.git.why = "By now “fix-the-map” is open there. Look at it again." } else {
+                    s.git.repo = .Some(if name == "git/amid" { hermes.Repo { amid: "A merge was begun here and is not done", ..r.clone() } } else { hermes.Repo { branch: "", upstream: "", ..r.clone() } })
+                    s.git.merge = .None
+                }
+            }
+        }
+        "write" | "write/arabic" => s.demo_script(name == "write/arabic")
+        "hunt" => {
+            s.on(.Hunt)
+            s.on(.HuntFor { text: "backup" })
+        }
+        "small/answer" => {
+            s.small = true
+            s.desk.begin()
+            let now = s.desk.time
+            s.desk.with { mut t => t.open(hermes.Opening { chat: "asked", items: [.User { text: "How full is the big disk?", at: 1 }, .Agent { text: "**812 of 994 GB**, so there is room for about two more months. The photos take most of it:\n\n| Folder | Size | Since July |\n|---|---:|---:|\n| photos | 612 GB | +48 GB |\n| backups | 143 GB | +2 GB |\n\nI can tell you when it gets below 100 GB." }], attached: true, model: "made-up-1" }, now) }
+        }
+        "small" => {
+            s.small = true
+            s.desk.begin()
+        }
         "project/list" => s.on(.Side { to: .Files })
         "save" => if s.desk.current() is .Some(at) { s.on(.WriteDown { who: s.desk.book.who(at) }) }
         _ => {}
     }
     if name == "project/list" { s.bench.open = false }
-    if name == "narrow" { s.narrow = true }
+    if name is "narrow" | "arabic/narrow" { s.narrow = true }
     if name == "settings" || name == "many-settings" { s.demo_setup("setup-look") }
     if name == "help" { s.demo_setup("setup-keys") }
     if name == "beside" { s.bench.open = true }
@@ -27,6 +55,7 @@ fn demo(scene: str) -> State {
     if name == "group/new" { s.seat_everybody() }
     if name == "group/table" { s.on(.Table) }
     if name.starts_with("heir/") { s.demo_heir(name[5..name.len()].clone()) }
+    if name.starts_with("arabic") { s.on(.Typed { text: "شغّل docker compose up -d الآن" }) }
     if name.starts_with("menu/") || name.starts_with("doubt/") || name.starts_with("secret/") { s.demo_choice(name) }
     s
 }
@@ -37,18 +66,50 @@ priv fn State.demo_choice(mut s: State, scene: str) {
     let group = if s.desk.book.groups() is .Some(i) && s.desk.book.shelves[i].chats.len() > 0 { hermes.Who { agent: hermes.GROUPS.clone(), chat: s.desk.book.shelves[i].chats[0].id.clone() } } else { who.clone() }
     let about: Option<About> = match scene {
         "menu/chat" => .Some(.Chat { who: who.clone() }), "menu/group" => .Some(.Chat { who: group.clone() }), "menu/memory" => .Some(.Memory { who: who.clone() }), "menu/effort" => .Some(.Effort), "menu/agents" => .Some(.Agents)
+        "menu/boughs" => .Some(.Boughs), "menu/doc" => .Some(.Doc { path: "/home/me/work/why-so-long.md" })
         "menu/agent" => .Some(.Agent { shelf: 0 }), "menu/thing" => .Some(.Thing { agent: "default", path: "/home/me/work/why-so-long.md" }), "menu/answers" => .Some(.Answers), _ => .None
     }
     if scene == "menu/thing" { s.demo_library() }
+    if scene is "menu/boughs" | "doubt/bough" | "doubt/restore" | "doubt/restore/moved" | "doubt/fell" { s.demo_git(false) }
     if about is .Some(a) { s.on(.Menu { menu: .Some(Menu { about: a, x: 560.0, y: 260.0 }) }) }
     match scene {
         "doubt/rename" => s.on(.Doubt { what: .Some(.Rename { who: who.clone(), title: "Why did the backup take four hours" }) })
         "doubt/delete" => s.on(.Doubt { what: .Some(.Delete { who: who.clone() }) })
         "doubt/end" => s.on(.EndGroup { who: group.clone() })
+        "doubt/bough" => s.on(.Doubt { what: .Some(.Bough { name: "smaller-pictures", apart: true }) })
+        "doubt/restore" => s.on(.Doubt { what: .Some(.Restore { path: "build/cache.rs", from: "", mark: 'M' }) })
+        "doubt/restore/moved" => s.on(.Doubt { what: .Some(.Restore { path: "build/cache.rs", from: "build/store.rs", mark: 'R' }) })
+        "doubt/fell" => s.on(.Doubt { what: .Some(.Fell { path: "/home/me/website-gallery", force: true }) })
+        "doubt/unsaved" => s.on(.Doubt { what: .Some(.Unsaved { path: "/home/me/server/backup/report.md", after: .Shut }) })
+        "doubt/save" => s.on(.Doubt { what: .Some(.Write { who: who.clone(), paper: .Print, clean: true }) })
         _ => {}
     }
     let kind: Option<hermes.Secret> = match scene { "secret/key" => .Some(.Key), "secret/code" => .Some(.Code), "secret/lock" => .Some(.Lock), "secret/login" => .Some(.Login), _ => .None }
     if kind is .Some(x) { s.desk.with { mut t => t.questions = [hermes.Question { id: "s", generation: 0, approval: false, text: "", command: "", secret: .Some(x) }] } }
+}
+
+/// The website of the made-up agents, as Git sees it. With `asks` others are asked to take it over.
+priv fn State.demo_git(mut s: State, asks: bool) {
+    s.on(.Side { to: .Changes })
+    let r = hermes.demo_repo()
+    s.bench.folder = r.root.clone()
+    s.bench.root = r.root.clone()
+    s.bench.branch = r.branch.clone()
+    s.bench.files = hermes.demo_changed()
+    s.git = GitDesk { repo: .Some(r), merge: if asks { .None } else { .Some(hermes.demo_merge()) }, merge_for: "-", left_out: ["build/graph.rs"], subject: "Only build what was changed", asks, title: if asks { "Only build what was changed" } else { "" }, plea: if asks { "The first build is as slow as before, and every other one takes a second." } else { "" } }
+}
+
+/// A file that is being changed by hand.
+priv fn State.demo_script(mut s: State, arabic: bool) {
+    let text: str = if arabic { "# ملاحظات عن النسخ الاحتياطي\n\nيبدأ النسخ كل ليلة في الساعة 02:00 ويستغرق 20 دقيقة.\n\n- لا يُنسخ المجلد /srv/thumbnails أبدًا.\n- إذا تجاوز ساعة كاملة فأخبرني بذلك.\n- يعمل على Docker (الإصدار 27.1).\n\nThis line is in English.\n" } else { REPORT }
+    let path = "/home/me/server/backup/report.md"
+    s.on(.Show { path: path.clone(), diff: "" })
+    s.arrange()
+    s.bench.hear(.Read(hermes.Doc { path: path.clone(), kind: .Markdown, lang: "", text: text.clone(), size: 700, modified: 1 }))
+    s.on(.Scrawl { x: .Begin })
+    s.hear_whole(path, text, 1, "")
+    s.scrawl(.Put { at: hermes.Spot_ { line: 2, at: 0 }, select: false })
+    s.scrawl(.Go { to: .LineEnd, select: false })
 }
 
 /// How loud somebody is who speaks: syllables, words, and a breath now and then.
@@ -162,7 +223,11 @@ priv fn State.demo_setup(mut s: State, scene: str) {
             a.busy.push(.BackupRestore { path: a.backups[2].path.clone() })
             a.notes.push(("backup:${a.backups[2].path}", "Putting away what is there now: 500 of 1 204 files"))
         }
-        _ => s.deed(.Open { key: line })
+        // Their names have a colon, which stands before the look of a picture here: `annex=honcho`.
+        _ => {
+            s.deed(.Open { key: line.replace("=", ":") })
+            for a in mut s.armories { a.busy.clear() }
+        }
     }
 }
 
@@ -190,11 +255,13 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
     defer sh.close()
     if !sh.is_open() { return false }
     for (face, file) in FONTS { let _ = sh.font(face, file, 0) }
+    let _ = Shell.speak(std.bytes.of_str(s.language.code()).view_of())
     // A picture has twice as many pixels as points.
     s.dots = 2.0
     let view = ui.Scene.open<Msg>(4096, w, h)
     defer view.close()
     if scene.starts_with("palette") { s.on(.Palette) }
+    if scene.starts_with("models") { s.on(.Models) }
     if scene.starts_with("projects") { s.on(.Projects) }
     if scene.starts_with("places") { s.on(.Places) }
     if scene.starts_with("plan") { s.on(.Plan { plan: .Some(s.plan_of(.Some("p1"), "")) }) }
@@ -233,8 +300,9 @@ fn picture(scene: str, path: str, w: f32, h: f32) -> bool needs { ui.WindowHost,
         view.invalidate()
         let kind = view.step_host_with(s, mut sh, draw)
         let _ = sh.present_offscreen(mut view, kind, view.wants_frame())
-        if !s.settle(view) && n > 5 && !view.wants_frame() { break }
-        std.sys.Clock.sleep(std.time.millis(12))
+        // What moves is read as well as what stands.
+        if !s.settle(view) && n > 5 && (only_words || !view.wants_frame()) { break }
+        std.sys.Clock.sleep(std.time.millis(if only_words { 1 } else { 12 }))
     }
     if only_words { return (try std.sys.write_text(path, written_in(view))).is_ok() }
     sh.screenshot(path)
@@ -260,7 +328,10 @@ priv fn written_in(view: ui.Scene<Msg>) -> str {
             if d.parent[up.to_u64()] >= up { break }
             up = d.parent[up.to_u64()]
         }
-        out.push("${r.x.to_i64()}\t${r.y.to_i64()}\t${(r.w * 10.0).to_i64()}\t${(r.h * 10.0).to_i64()}\t${(n.w * 10.0).to_i64()}\t${(n.h * 10.0).to_i64()}\t${(out_of * 10.0).to_i64()}\t${std.json.encode(text.clone())}")
+        // What was broken into lines counts as high as all of them; one is never twice as high as its letters.
+        let letters = d.font[i].effective_pt()
+        let line = if n.h > letters * 1.9 { std.num.max(d.font[i].line_height, letters * 1.4) } else { n.h }
+        out.push("${r.x.to_i64()}\t${r.y.to_i64()}\t${(r.w * 10.0).to_i64()}\t${(r.h * 10.0).to_i64()}\t${(n.w * 10.0).to_i64()}\t${(line * 10.0).to_i64()}\t${(out_of * 10.0).to_i64()}\t${std.json.encode(text.clone())}")
     }
     "${std.text.join(out, "\n")}\n"
 }

@@ -32,16 +32,28 @@ pub fn squire(quests: std.sync.Channel<Quest>, out: std.sync.Sink<Brought>, plac
 priv fn attended(q: Quest, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
     match q.chore {
         .Logs { level, query } => return read_log(q.home, level, query)
+        .Unpack { path, name } => return unpacked(path, name)
+        .Formers => return .Formers(formers_in(place))
+        .FormerLook { of } => return taken_over(q.agent, of, false)
+        .FormerTake { of } => return taken_over(q.agent, of, true)
+        // Hermes would only notice once a command is to run there.
+        .YardSsh { host, user, port, key } => {
+            let why = ssh_trouble(host, user, port, key)
+            if why.len() > 0 { return .Failed { why } }
+        }
+        // Hermes offers nobody else to repair something.
+        .Examine { mend: true } => return mended(q)
         .Ills => return count_ills(q.home, local_time(std.sys.Clock.wall().ns / 1_000_000_000) - DAY)
         .Backups => return .Backups(backups_in(place))
         .BackupDrop { path } => return drop_backup(path, place)
+        .SkillDrop { path, .. } => return drop_skill(path, q.home)
         .BackupMake => return back_up(q, "", out, place)
         .BackupRestore { path } => return back_up(q, path, out, place)
         _ => {}
     }
     let o = asked_once(q, mut slot, place)
     match o {
-        .Begun { name } => return if q.chore is .Update { until_updated(q, name, mut slot, out, place) } else if name.len() > 0 { until_over(q, name, mut slot, place) } else { .Fine }
+        .Begun { name } => return if q.chore is .Restart | .BellsOn { until_back(q, name, mut slot, place) } else if q.chore is .Examine { .. } { until_examined(q, name, mut slot, place) } else if q.chore is .Update { until_updated(q, name, mut slot, out, place) } else if name.len() > 0 { until_over(q, name, mut slot, place) } else { .Fine }
         // How the last one ended is of no use anymore.
         .Course(c) => return if c is .Going(p) { until_updated(q, p.action, mut slot, out, place) } else { .Course(.Still) }
         .Release(r) => return .Release(Release { commits: [Commit { at: if x.at > 0 { local_time(x.at) } else { 0 }, ..x.clone() } for x in r.commits], ..r.clone() })
@@ -55,7 +67,28 @@ priv fn attended(q: Quest, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought
             return until_in(q, s, mut slot, place)
         }
         .Memory { wishes, .. } => return .Memory { work: memories(text_at("${q.home}/memories/MEMORY.md")), you: memories(text_at("${q.home}/memories/USER.md")), wishes: wishes.clone() }
+        .Away(first) if q.chore is .Adopted => {
+            let all = first.clone()
+            if (try plead(Plea { path: "/api/sessions?source=codex&order=recent&limit=100" }, q.home, place.root, mut slot)).ok() is .Some(r) && r.status == 200 && q.chore.understood(q.agent, 200, r.text) is .Away(more) { for c in more { all.push(c.clone()) } }
+            return .Away([Chat { local: local_time(c.at), ..c.clone() } for c in all if !c.archived])
+        }
         .Away(all) => return .Away([Chat { local: local_time(c.at), ..c.clone() } for c in all])
+        // The rest of it is asked for one after the other. What is only garnish may be missing.
+        .Hearth(first) => {
+            let h = first.clone()
+            h.light = q.chore is .HearthJobs
+            let more: Vec<str> = if h.light { ["jobs"] } else { ["jobs", "hardware", "catalog"] }
+            for what in more {
+                let r = (try plead(Plea { path: "/api/local-models/$what", patience: 60 }, q.home, place.root, mut slot)).ok() ?? continue
+                if r.status == 200 { let _ = try h.learn(what, std.json.Cursor.new(r.text)) }
+            }
+            return .Hearth(h)
+        }
+        .Lore(l) => {
+            let placed = l.clone()
+            placed.place(std.sys.Clock.wall().ns / 1_000_000_000)
+            return .Lore(placed)
+        }
         // When it is due is told as the clock on the wall shows it.
         .Routines(all) => return .Routines([Routine { next: if r.next > 0 { local_time(r.next) } else { 0 }, last: if r.last > 0 { local_time(r.last) } else { 0 }, ..r.clone() } for r in all])
         // It is looked at like any other file, so it becomes one for a while.
@@ -89,6 +122,116 @@ priv fn until_over(q: Quest, name: str, mut slot: std.sync.IoSlot, place: Place)
         if (try plead(Plea { path: "/api/actions/${in_address(name)}/status?lines=12" }, q.home, place.root, mut slot)).ok() is .Some(r) && r.status == 200 && ending_of(r.text) is .Some(o) { return o }
     }
     .Failed { why: "It takes too long. It may still go on in the background." }
+}
+
+/// Waits until Hermes has looked at everything, and reads what it found.
+priv fn until_examined(q: Quest, name: str, mut slot: std.sync.IoSlot, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let end = std.sync.wait_clock_ns() + 180_000_000_000
+    while std.sync.wait_clock_ns() < end {
+        rest(LOOK_AGAIN_NS)
+        let r = (try plead(Plea { path: "/api/actions/${in_address(name)}/status?lines=600" }, q.home, place.root, mut slot)).ok() ?? continue
+        if r.status == 200 && lines_when_over(r.text) is .Some(lines) {
+            let c = checkup_of(lines)
+            return if c.all.len() > 0 { .Checkup(c) } else { .Failed { why: "Hermes could not look through everything" } }
+        }
+    }
+    .Failed { why: "It takes too long. Try again later." }
+}
+
+/// What an action has said, once it is over.
+fn lines_when_over(text: str) -> Option<Vec<str>> {
+    let j = std.json.Cursor.new(text)
+    let read = try {
+        if j.bool_or("running", false)? { return .None }
+        strings_of(j, "lines")?
+    }
+    if read is .Ok(all) { .Some(all) } else { .None }
+}
+
+/// Why another computer cannot be signed in to; nothing when it can.
+priv fn ssh_trouble(host: str, user: str, port: u64, key: str) -> str needs { std.sys.Process } {
+    let c = std.sys.command("ssh")
+    c.args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new", "-p", "$port"]
+    if key.len() > 0 {
+        // Written like this ssh knows where `~` is.
+        c.args.push("-o")
+        c.args.push("IdentityFile=$key")
+    }
+    c.args.push("--")
+    c.args.push("$user@$host")
+    c.args.push("true")
+    c.timeout_ns = 20_000_000_000
+    let o = (try std.sys.Process.run_status(c)).ok() ?? return "It takes “ssh” for that, which is not there"
+    if o.status is .Code { code: 0 } { return "" }
+    let said = [l.trim() for l in o.stderr.split("\n") if l.trim().len() > 0 && !l.starts_with("Warning:")]
+    if said.len() > 0 { first_line(said[said.len() - 1], 240) } else { "The other computer does not let it in" }
+}
+
+/// Whose setup is on this computer.
+priv fn formers_in(place: Place) -> Vec<str> needs { std.sys.Fs } { [f.0.clone() for f in FORMER if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("${place.home}/${f.2}"))).ok() is .Some(s) && s.kind is .Dir] }
+
+/// Has Hermes say what it would take over of another agent, or has it do so. That is done by a plugin, which is fetched when it is missing.
+priv fn taken_over(agent: str, of: str, really: bool) -> Outcome needs { std.sys.Process } {
+    let who: Vec<str> = if agent is "" | "default" { ["-p", "default"] } else { ["-p", agent.clone()] }
+    let run: fn(Vec<str>, Vec<str>) -> std.sys.Command = { who, rest =>
+        let c = std.sys.command("hermes")
+        c.args = who.clone()
+        c.args.append_cloned(rest)
+        c.timeout_ns = 300_000_000_000
+        c
+    }
+    let args: Vec<str> = ["import-agent", of.clone(), if really { "--yes" } else { "--dry-run" }]
+    let first_try = (try std.sys.Process.run_status(run(who, args))).ok() ?? return .Failed { why: "Hermes could not be asked" }
+    let said = "${first_try.stdout}\n${first_try.stderr}"
+    let o = first_try.clone()
+    if !(o.status is .Code { code: 0 }) && said.contains("agent-importers") {
+        let got = (try std.sys.Process.run_status(run(who, ["plugins", "install", "agent-importers"]))).ok() ?? return .Failed { why: "The plugin for that could not be fetched" }
+        if !(got.status is .Code { code: 0 }) { return .Failed { why: "The plugin for that could not be fetched" } }
+        o = (try std.sys.Process.run_status(run(who, args))).ok() ?? return .Failed { why: "Hermes could not be asked" }
+    }
+    let words = [uncolored(l) for l in o.stdout.split("\n")]
+    let text = std.text.join(words, "\n").trim()
+    if !(o.status is .Code { code: 0 }) { return .Failed { why: first_line(if o.stderr.trim().len() > 0 { o.stderr.trim() } else { text }, 240) } }
+    let i = FORMER.find_index(|f| f.0 == of) ?? 0
+    .Told { path: "former/$of", name: FORMER[i].1.clone(), text: "```text\n$text\n```" }
+}
+
+/// Makes an agent of a file.
+priv fn unpacked(path: str, name: str) -> Outcome needs { std.sys.Process } {
+    let c = std.sys.command("hermes")
+    c.args = ["profile", "import", path.clone(), "--name", name.clone()]
+    c.timeout_ns = 300_000_000_000
+    let o = (try std.sys.Process.run_status(c)).ok() ?? return .Failed { why: "Hermes could not be asked to take it in" }
+    if o.status is .Code { code: 0 } { return .Created { name: name.clone() } }
+    // `Error: …`
+    let said = if o.stderr.trim().len() > 0 { o.stderr.trim() } else { o.stdout.trim() }
+    .Failed { why: first_line(if said.starts_with("Error: ") { said[7..said.len()].clone() } else { said }, 240) }
+}
+
+/// Has Hermes repair what it can.
+priv fn mended(q: Quest) -> Outcome needs { std.sys.Fs, std.sys.Process } {
+    let c = std.sys.command("hermes")
+    c.args = if q.agent is "default" | "" { ["doctor", "--fix"] } else { ["-p", q.agent.clone(), "doctor", "--fix"] }
+    c.timeout_ns = 300_000_000_000
+    let o = (try std.sys.Process.run_status(c)).ok() ?? return .Failed { why: "Hermes could not be asked to repair anything" }
+    let found = checkup_of([l.clone() for l in o.stdout.split("\n")])
+    if found.all.len() == 0 { .Failed { why: "Hermes could not repair anything" } } else { .Checkup(Checkup { mended: true, ..found }) }
+}
+
+/// Waits until Hermes has gone and is there again: another run than the one before.
+priv fn until_back(q: Quest, name: str, mut slot: std.sync.IoSlot, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let begun = std.sync.wait_clock_ns()
+    let run = ""
+    while std.sync.wait_clock_ns() - begun < 180_000_000_000 {
+        rest(LOOK_AGAIN_NS)
+        let now: Option<Health> = if (try plead(Plea { path: "/api/status" }, q.home, place.root, mut slot)).ok() is .Some(r) && r.status == 200 && Chore.Health.understood(q.agent, 200, r.text) is .Health(h) { .Some(h.clone()) } else { .None }
+        if now is .Some(h) {
+            if run.len() == 0 { run = h.run.clone() } else if h.run != run && h.well { return .Fine }
+            // Whoever has started it may have failed, and then the old one goes on.
+            if (try plead(Plea { path: "/api/actions/${in_address(name)}/status?lines=12" }, q.home, place.root, mut slot)).ok() is .Some(r) && r.status == 200 && ending_of(r.text) is .Some(.Failed { why }) && h.run == run { return .Failed { why } }
+        } else if run.len() == 0 { run = "gone" }
+    }
+    .Failed { why: "It does not come back. The log may say why." }
 }
 
 /// Waits for somebody to sign in.
@@ -195,7 +338,8 @@ priv fn joined_pieces(got: std.bytes.Bytes) -> str {
         }
         while i < all.len() && all[i] != '\n' { i += 1 }
         i += 1
-        if n == 0 { break }
+        // It may break off anywhere.
+        if n == 0 || i >= all.len() { break }
         let end = std.num.min(i + n, all.len())
         out.push_bytes(all[i..end])
         i = end + 2

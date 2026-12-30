@@ -52,8 +52,24 @@ pub struct Changed {
     pub path: str
     /// `M` changed, `A` new, `D` gone, `R` moved, `U` in conflict.
     pub mark: u8
+    /// What it was called before, if it is called otherwise now.
+    pub from: str = ""
     pub added: u64 = 0
     pub removed: u64 = 0
+}
+
+/// What a file is chosen for, or a place for one. It goes along with the question, as somebody may want something else before they have answered.
+@derive(std.Eq)
+pub enum Purpose {
+    /// It goes with the message.
+    Message
+    /// A model for an agent, and an agent that was packed.
+    Model { agent: str }
+    Agent
+    /// Where an agent is to be, a chat, or a text that is made into something for others.
+    Pack { agent: str }
+    Chat { who: Who, paper: Paper, clean: bool }
+    Press { path: str }
 }
 
 /// What is asked of the computer.
@@ -76,12 +92,20 @@ pub enum Errand {
     Launch { path: str }
     /// Reads a picture that is to go with a message.
     Enclose { path: str }
-    /// Lets somebody choose files, a folder, or what a new file is to be called and where it is to be.
-    Choose { folder: str }
+    /// Lets somebody choose files, a folder, or what a new file is to be called and where it is to be. That one ends with `ending`.
+    Choose { folder: str, title: str = "Files for the message", many: bool = true, what: Purpose = .Message }
     ChooseFolder { folder: str }
-    ChoosePath { path: str }
+    ChoosePath { path: str, title: str, ending: str, what: Purpose }
     /// Writes a file.
     Write { path: str, text: str }
+    /// Reads all of a file, letter for letter, as somebody wants to change it by hand. And writes it as it is now: only when nobody else has
+    /// changed it since it was read, or `anyway`.
+    ReadWhole { path: str }
+    Keep { path: str, text: str, since: i64, anyway: bool }
+    /// Makes a file of a text for others, and by its ending which: `.pdf`, `.docx` or `.html`. `page` is how it looks, and `folder` where the
+    /// pictures are that it names. A Word document gets its looks from another one, `style`; `titled` when the first heading is the title.
+    /// `tongue` is the language it is in, and `leftward` when that is read from right to left.
+    Press { path: str, text: str, page: str, folder: str, style: Vec<u8>, titled: bool, tongue: str = "en", leftward: bool = false }
     /// Puts files where whoever uses this computer can find them again.
     ThrowAway { paths: Vec<str> }
     /// Finds out whether this computer is light or dark right now.
@@ -93,8 +117,24 @@ pub enum Errand {
     Paste
     /// Finds words in what was said with these agents: their names and folders.
     Sift { query: str, homes: Vec<(str, str)> }
-    /// Tells whoever is at the computer something, wherever they are on it.
-    Tell { title: str, text: str, urgent: bool }
+    /// Opens khorne once more with these words behind it. A window may only come to the front with a `token`.
+    Another { file: str, args: Vec<str>, token: str }
+    /// Has a question taken in the small window, which may be there already. Whoever was called by an agent's words finds that one there,
+    /// and it listens.
+    Small { file: str, token: str, called: str }
+    /// Has the big one show a chat, `agent/chat`, or opens it for that.
+    Show { file: str, what: str, token: str }
+    /// Asks where the repository stands that a folder is in, and whether others were asked to take over what is on its branch.
+    Repo { folder: str }
+    Merge { root: str }
+    /// Does something in it.
+    InRepo { root: str, deed: RepoDeed }
+    /// What was changed in these files, for whoever is to say it in a line. Those in `fresh` are new, and of those in `closed` only the names are told.
+    Differences { root: str, files: Vec<str>, fresh: Vec<str>, closed: Vec<str> }
+    /// Lists the fonts of this computer. Which of its files are slanted is asked for as well, for the one that is used.
+    Fonts { letters: str }
+    /// Finds out whether khorne begins with the computer, or sees to it that it does or does not.
+    Begins { file: str, on: Option<bool> }
     /// Tells whoever counts installations of this one.
     Ping { url: str, body: str }
     /// Asks for the newest khorne, because somebody wants to know or because it is time to.
@@ -124,17 +164,20 @@ pub enum Fetched {
     /// `w` by `h` pixels of four bytes. `full` is how big it really is.
     Drawn { path: str, page: u64, w: u32, h: u32, full: (u32, u32), pages: u64, pixels: Vec<u8> }
     NotDrawn { path: str, page: u64, why: str }
-    /// `root` is empty when `folder` is in no repository.
-    Compared { folder: str, root: str, branch: str, files: Vec<Changed> }
+    /// `root` is empty when `folder` is in no repository. It is not the `whole` answer when git has taken too long.
+    Compared { folder: str, root: str, branch: str, files: Vec<Changed>, whole: bool = true }
     Differs { root: str, path: str, diff: str }
     Sought { folder: str, query: str, paths: Vec<str> }
     Sifted { query: str, hits: Vec<Hit> }
     Enclosed(Enclosed)
     /// Files that were chosen to go with a message.
-    Chosen { paths: Vec<str> }
+    Chosen { paths: Vec<str>, what: Purpose = .Message }
     ChosenFolder { path: str }
-    ChosenPath { path: str }
+    ChosenPath { path: str, what: Purpose }
     Wrote_ { path: str }
+    Whole { path: str, text: str, since: i64, why: str }
+    /// When it was written, or why it was not; `changed` when somebody else has changed it meanwhile.
+    Kept { path: str, since: i64, why: str }
     /// These are gone from where they were.
     ThrownAway { paths: Vec<str> }
     Daylight { light: bool }
@@ -149,6 +192,14 @@ pub enum Fetched {
     Crowned { why: str }
     Reopened { why: str }
     Seated { yes: bool }
+    Begins { on: bool }
+    Repo { folder: str, repo: Option<Repo> }
+    Merge { root: str, merge: Option<Merge> }
+    /// What came of it: why it did not work, or what can be said of it.
+    InRepo { root: str, deed: RepoDeed, why: str, said: str }
+    Differences { root: str, text: str }
+    /// The families there are, and whether all letters of one are as wide; and the file with the slanted ones of `letters`.
+    Fonts { all: Vec<(str, bool)>, letters: str, slanted: str }
     /// Where the file is that khorne is in.
     Settled { file: str, why: str }
     /// White of the shape that was asked for, `w` by `h` pixels.
@@ -194,6 +245,9 @@ pub struct Bench {
     pub root: str = ""
     pub branch: str = ""
     pub files: Vec<Changed> = Vec.new()
+    /// How many answers are still to come about what was changed. The last one may have been none, and then this is how it was before.
+    pub asking: u64 = 0
+    pub unheard: bool = false
 
     pub errands: Vec<Errand> = Vec.new()
 }
@@ -233,7 +287,10 @@ pub fn Bench.settle_in(mut b: Bench, folder: str) {
 pub fn Bench.refresh(mut b: Bench) {
     if b.folder.len() == 0 { return }
     match b.side {
-        .Changes => b.errands.push(.Compare { folder: b.folder.clone() })
+        .Changes => {
+            b.asking += 1
+            b.errands.push(.Compare { folder: b.folder.clone() })
+        }
         .Files => {
             b.errands.push(.List { folder: b.folder.clone() })
             for f in b.unfolded { b.errands.push(.List { folder: f.clone() }) }
@@ -269,6 +326,14 @@ pub fn Bench.look(mut b: Bench, path: str, diff: str) {
     // A picture says more than what was changed in it.
     b.differs = diff.len() > 0 && kind_of(path).0 is .Text | .Markdown | .Table
     b.errands.push(.Read { path: path.clone() })
+}
+
+/// Reads a file again that was just written, and what was changed in it.
+pub fn Bench.reread(mut b: Bench, path: str) {
+    b.refresh()
+    if b.path() != path { return }
+    b.errands.push(.Read { path: path.clone() })
+    if b.root.len() > 0 && b.files.find_index(|f| "${b.root}/${f.path}" == path) is .Some(i) { b.errands.push(.Diff { root: b.root.clone(), file: b.files[i].clone() }) }
 }
 
 /// Shows something that is no file: `title` is what it is called, and `path` what it is known by.
@@ -340,10 +405,14 @@ pub fn Bench.hear(mut b: Bench, f: Fetched) {
             if d.kind is .Picture | .Paper | .Web { b.errands.push(.Draw { path: d.path.clone(), kind: d.kind, page: 0, wide: b.wide }) }
             b.doc = .Some(d.clone())
         }
-        .Compared { folder, root, branch, files } => if folder == b.folder {
-            b.root = root.clone()
-            b.branch = branch.clone()
-            b.files = files.clone()
+        .Compared { folder, root, branch, files, whole } => {
+            if b.asking > 0 { b.asking -= 1 }
+            if folder == b.folder {
+                if whole || b.root != root { b.files = files.clone() }
+                b.unheard = !whole
+                b.root = root.clone()
+                b.branch = branch.clone()
+            }
         }
         .Differs { root, path, diff } => if b.path() == "$root/$path" {
             b.diff = diff.clone()
@@ -355,7 +424,7 @@ pub fn Bench.hear(mut b: Bench, f: Fetched) {
             if d.path == path { d.pages = pages }
             b.doc = .Some(move d)
         }
-        .NotDrawn { .. } | .ChosenFolder { .. } | .ChosenPath { .. } | .Wrote_ { .. } | .ThrownAway { .. } | .Daylight { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Settled { .. } | .Gathered { .. } | .Glanced(_) => {}
+        .NotDrawn { .. } | .ChosenFolder { .. } | .ChosenPath { .. } | .Wrote_ { .. } | .Whole { .. } | .Kept { .. } | .ThrownAway { .. } | .Daylight { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Begins { .. } | .Fonts { .. } | .Repo { .. } | .Merge { .. } | .InRepo { .. } | .Differences { .. } | .Settled { .. } | .Gathered { .. } | .Glanced(_) => {}
     }
 }
 

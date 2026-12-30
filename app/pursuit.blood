@@ -1,0 +1,223 @@
+/// What the open chat is after, above the message: the goal it goes on for by itself, what is repeated in it, and what the agent
+/// still has to do. And what whoever reads it may want to say next, and what fits of the choices they are given.
+namespace khorne
+
+/// How many things to do are seen at once when all of them are shown, and how high each is.
+const MOST_TODOS: u64 = 12
+const TODO: f32 = 25.0
+/// More of them than this are no longer told apart in the bar.
+const MOST_PARTS: u64 = 24
+
+/// How many of them are done, of those that were not dropped.
+fn done_of(all: Vec<hermes.Todo>) -> (u64, u64) { (all.count(|x| x.state is .Done), all.count(|x| !(x.state is .Dropped))) }
+
+/// What is being done of it right now, or what comes next.
+fn now_of(all: Vec<hermes.Todo>) -> Option<u64> {
+    // One that has parts is being done as long as they are, and the part says more.
+    let now = [i for i in 0..all.len() if all[i].state is .Now]
+    for i in now { if !now.any(|n| all[n].under.len() > 0 && all[n].under == all[i].id) { return .Some(i) } }
+    all.find_index(|x| x.state is .Open)
+}
+
+/// Whether there is anything left to say about it.
+priv fn is_worth_telling(t: hermes.Thread) -> bool { let (done, n) = done_of(t.todos); n > 0 && (t.running || done < n) }
+
+/// How deep one of them lies within others.
+priv fn depth_of(all: Vec<hermes.Todo>, i: u64) -> u64 {
+    let (n, under): (u64, str) = (0, all[i].under.clone())
+    while under.len() > 0 && n < 4 {
+        n += 1
+        under = if all.find_index(|x| x.id == under) is .Some(p) { all[p].under.clone() } else { "" }
+    }
+    n
+}
+
+/// All of that, one below the other.
+fn pursuits(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
+    let todos = is_worth_telling(t)
+    if t.course.vow.is_none() && t.course.refrain.is_none() && !todos { return }
+    v.col("pursuits", ui.Box { gap: 2.0, pad: side(0.0, 2.0, 0.0, 8.0) }) { mut v =>
+        if t.course.vow is .Some(x) { vow(mut v, s, t, x, k) }
+        if t.course.refrain is .Some(x) { refrain(mut v, s, t, x, k) }
+        if todos { to_do(mut v, s, t, k) }
+    }
+}
+
+/// What it says of a goal besides what that is, and whether that is for whoever reads it.
+fn vow_in_words(x: hermes.Vow, running: bool, l: hermes.Language = .English) -> (str, bool) {
+    let first: str = match x.pace {
+        .Done => "It is reached."
+        .Paused => if x.needs_you { "It needs something of you first." } else { "It rests." }
+        .On => if x.waits { "It waits for something before it goes on." } else if x.why.len() > 0 { "Not there yet." } else if running { "" } else { "It goes on by itself." }
+    }
+    (if first.len() > 0 { hermes.in_a_row([l.say(first), x.why.clone()]) } else { "" }, x.pace is .Paused && x.needs_you)
+}
+
+priv fn vow(mut v: ui.View<Msg>, s: State, t: hermes.Thread, x: hermes.Vow, k: Ink) {
+    let (more, needs) = vow_in_words(x, t.running, k.language)
+    v.col("vow", ui.Box {}) { mut v =>
+        v.row("line", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            icon(mut v, "mark", .Flag, 14.0, if x.pace is .Done { k.good } else if needs { k.bone } else if x.pace is .Paused { k.faint } else { k.red })
+            label(mut v, "what", hermes.first_line(hermes.bare(x.what), 300), words(PLAINLY, STRONG, if needs { k.bone } else { k.bright }))
+            if x.turns > 0 && !(x.pace is .Done) { v.text("turns", k.say(if x.most > 0 { "turn ${x.turns} of ${x.most}" } else if x.turns == 1 { "1 turn" } else { "${x.turns} turns" }), v.style(words(TINY, MONO, k.faint))) }
+            match x.pace {
+                .On => {
+                    if x.waits { word_button(mut v, "no-wait", "Do not wait", .Steer { what: "goal.unwait" }, k) }
+                    word_button(mut v, "rest", "Let it rest", .Steer { what: "goal.pause" }, k)
+                    word_button(mut v, "drop", "Give it up", .Steer { what: "goal.clear" }, k)
+                }
+                .Paused => {
+                    act(mut v, "go-on", "Go on", true, .Steer { what: "goal.resume" }, k)
+                    word_button(mut v, "drop", "Give it up", .Steer { what: "goal.clear" }, k)
+                }
+                .Done => plain_button(mut v, "drop", .Close, 11.0, k.faint, .Steer { what: "goal.clear" }, k)
+            }
+        }
+        if more.len() > 0 { v.row("more", ui.Box { pad: side(24.0, 0.0, 0.0, 5.0) }) { mut v => v.text_box("text", within_lines(mut v, more, font(16.4, FELL), s.column() - 28.0, 2), .Fill, .Hug, v.style(words(16.4, FELL, if needs { k.bone } else { k.muted }))) } }
+        for i in 0..std.num.min(x.parts.len(), 6) { v.row("p$i", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 9.0, pad: side(24.0, 0.0, 0.0, 0.0) }) { mut v =>
+            v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.rule) }), ..square(4.0) })
+            label(mut v, "text", hermes.first_line(x.parts[i], 200), words(SMALL + 0.4, PLAIN, k.muted))
+        } }
+    }
+}
+
+priv fn refrain(mut v: ui.View<Msg>, s: State, t: hermes.Thread, x: hermes.Refrain, k: Ink) {
+    let left = x.next - s.desk.time
+    let when = if !(x.pace is .On) || t.running { "" } else if x.next > 0 && left > 0 { k.say("again in ${hermes.ticking(left)}") } else if x.next > 0 { k.say("any moment now") } else { "" }
+    let times = if x.most > 0 { "${x.times} of ${x.most} times" } else if x.times == 0 { "" } else if x.times == 1 { "once so far" } else { "${x.times} times so far" }
+    v.row("refrain", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 10.0 }) { mut v =>
+        icon(mut v, "mark", .Again, 14.0, if x.pace is .On { k.red } else { k.faint })
+        slanted_words(mut v, "every", k.say(if x.every > 0 { "every ${hermes.span_in_words(x.every)}" } else { "again and again" }), 17.0, k.muted)
+        label(mut v, "what", hermes.first_line(hermes.bare(x.what), 300), words(PLAINLY, STRONG, k.bright))
+        if x.pace is .Paused { slanted_words(mut v, "rests", k.say("it rests"), 16.4, k.muted) }
+        if when.len() > 0 { v.text("when", when, v.style(words(TINY, MONO, k.glow))) }
+        if times.len() > 0 { v.text("times", k.say(times), v.style(words(TINY, MONO, k.faint))) }
+        match x.pace {
+            .On => word_button(mut v, "rest", "Let it rest", .Steer { what: "loop.pause" }, k)
+            .Paused => word_button(mut v, "go-on", "Go on", .Steer { what: "loop.resume" }, k)
+            .Done => {}
+        }
+        word_button(mut v, "drop", "End it", .Steer { what: "loop.stop" }, k)
+    }
+    if x.why.len() > 0 { label(mut v, "refrain-why", x.why, words(SMALL, PLAIN, k.muted)) }
+}
+
+/// The same for a chat that is told of on the first page: it is shorter there, and nothing is unfolded.
+fn progress(mut v: ui.View<Msg>, all: Vec<hermes.Todo>, k: Ink) {
+    let (done, n) = done_of(all)
+    if n == 0 || done == n { return }
+    v.row("progress", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, gap: 10.0 }) { mut v =>
+        v.text("count", k.say("$done of $n done"), v.style(words(SMALL, STRONG, k.muted)))
+        parts_of(mut v, all, 110.0, k)
+        if now_of(all) is .Some(i) { label(mut v, "now", hermes.first_line(hermes.bare(all[i].text), 160), words(SMALL + 0.4, PLAIN, k.text)) } else { v.space() }
+    }
+}
+
+/// How far it is: a bar with a part for each thing to do, and the one it is at. Pressed, it shows all of them.
+priv fn to_do(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
+    let all = t.todos
+    let (done, n) = done_of(all)
+    let at = now_of(all)
+    v.row("todo", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 11.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(.FoldTodos)
+        v.text("count", k.say("$done of $n done"), v.style(words(SMALL, STRONG, k.muted)))
+        parts_of(mut v, all, std.num.min(s.column() * 0.3, 210.0), k)
+        if at is .Some(i) { label(mut v, "now", hermes.first_line(hermes.bare(all[i].text), 200), ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, MEDIUM, if t.running { k.text } else { k.muted }) }) } else { v.space() }
+        icon(mut v, "fold", if s.todos_open { .Open } else { .Shut }, 12.0, k.faint)
+    }
+    if !s.todos_open { return }
+    // Those around the one it is at, when there are too many.
+    let first = if all.len() <= MOST_TODOS { 0 } else { std.num.min(if (at ?? all.len()) > 3 { (at ?? all.len()) - 3 } else { 0 }, all.len() - MOST_TODOS) }
+    let end = std.num.min(first + MOST_TODOS, all.len())
+    v.col("todos", ui.Box { pad: side(0.0, 0.0, 0.0, 4.0) }) { mut v =>
+        if first > 0 { label(mut v, "before", k.say("$first before that"), words(16.0, FELL, k.faint)) }
+        for i in first..end { todo_line(mut v, all, i, t.running, k) }
+        if end < all.len() { label(mut v, "after", k.say("and ${all.len() - end} more"), words(16.0, FELL, k.faint)) }
+    }
+}
+
+priv fn todo_line(mut v: ui.View<Msg>, all: Vec<hermes.Todo>, i: u64, running: bool, k: Ink) {
+    let x = all[i]
+    let color = match x.state { .Now => k.bright, .Open => k.text, .Done => k.muted, .Dropped => k.faint }
+    v.row("t$i", ui.Box { h: .Fixed { pt: TODO }, align: .Center, gap: 10.0, pad: side(depth_of(all, i).to_f32() * 20.0, 0.0, 0.0, 0.0) }) { mut v =>
+        v.row("mark", ui.Box { align: .Center, justify: .Center, ..square(14.0) }) { mut v => match x.state {
+            .Done => icon(mut v, "icon", .Done, 12.0, k.red)
+            .Now => if running { pulse(mut v, "pulse", 7.0, k.red) } else { v.rect("box", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(7.0) }) }
+            .Open => v.rect("box", ui.Box { style: v.style(ui.Style { border: .Some(k.rule), border_w: 1.0 }), ..square(9.0) })
+            .Dropped => icon(mut v, "icon", .Less, 12.0, k.faint)
+        } }
+        label(mut v, "text", hermes.first_line(hermes.bare(x.text), 300), words(PLAINLY, if x.state is .Now { STRONG } else { PLAIN }, color))
+        if x.state is .Dropped { slanted_words(mut v, "dropped", k.say("not needed"), 15.6, k.faint) }
+    }
+}
+
+/// The bar: what is done, what it is at, and what is left.
+fn parts_of(mut v: ui.View<Msg>, all: Vec<hermes.Todo>, room: f32, k: Ink) {
+    let kept = [x.state for x in all if !(x.state is .Dropped)]
+    let n = kept.len()
+    if n == 0 { return }
+    let done = kept.count(|x| x is .Done)
+    v.row("parts", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: 4.0 }, gap: if n > MOST_PARTS { 0.0 } else { 2.0 } }) { mut v =>
+        if n > MOST_PARTS {
+            v.rect("done", ui.Box { w: .Fixed { pt: room * done.to_f32() / n.to_f32() }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) })
+            v.rect("left", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) })
+        } else { for i in 0..n { v.rect("p$i", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(match kept[i] { .Done => k.red, .Now => k.bone, _ => k.line }) }) }) } }
+    }
+}
+
+// What could be said next
+
+/// What whoever writes may want to say next, as long as nothing was written and nothing else is going on.
+fn State.offered(s: State) -> str {
+    let .Some(t) = s.desk.thread else { return "" }
+    if t.running || t.next_words.len() == 0 || t.questions.len() > 0 || t.waiting.len() > 0 || t.problem.len() > 0 || s.at_home() { return "" }
+    if s.draft.text.len() > 0 || s.composing.text.len() > 0 || s.enclosed.len() > 0 || s.editing.is_some() || s.detour.is_some() || s.recalled.is_some() { return "" }
+    hermes.first_line(t.next_words, 400)
+}
+
+/// Writes that down, to be sent or changed. It is never sent by itself.
+fn State.take_words(mut s: State) {
+    let words = s.offered()
+    if words.len() == 0 { return }
+    s.draft.set(words)
+    s.aim = .Writer
+}
+
+// What fits of several
+
+/// The choices that were made so far for this question.
+fn State.picks_of(s: State, question: str) -> Vec<str> { if s.picked_for == question { s.picked.clone() } else { Vec.new() } }
+
+/// Picks a choice, or lets go of it again.
+fn State.tick(mut s: State, question: str, choice: str) {
+    let all = s.picks_of(question)
+    s.picked_for = question.clone()
+    if all.contains(choice) { all.retain(|x| x != choice) } else { all.push(choice.clone()) }
+    s.picked = all
+}
+
+/// All of the choices that were made as one answer, in the order in which they were offered.
+fn answer_of(q: hermes.Question, picks: Vec<str>) -> str { std.json.encode([c.clone() for c in q.choices if picks.contains(c)]) }
+
+/// Choices of which more than one can fit.
+fn several(mut v: ui.View<Msg>, s: State, q: hermes.Question, width: f32, k: Ink) {
+    let picks = s.picks_of(q.id)
+    v.col("several", ui.Box { gap: 6.0 }) { mut v =>
+        for i in 0..q.choices.len() {
+            let on = picks.contains(q.choices[i])
+            let (text, advised) = hermes.unadvised(q.choices[i])
+            v.row("s$i", ui.Box { align: .Center, gap: 12.0, style: v.style(ui.Style { bg: .Some(if on { ui.Color.mix_srgb(k.bg, k.red, 0.16) } else { k.well }), hover_bg: .Some(ui.Color.mix_srgb(k.bg, k.red, 0.1)), pad: side(13.0, 9.0, 13.0, 9.0) }) }) { mut v =>
+                v.on_click(.Tick_ { question: q.id.clone(), choice: q.choices[i].clone() })
+                v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { k.red } else { ui.Color.clear() }), border: .Some(if on { k.red } else { k.muted }), border_w: 1.5 }), ..square(16.0) }) { mut v => if on { icon(mut v, "icon", .Done, 11.0, if k.paper { rgb(0xfaf4e8) } else { k.bright }) } }
+                v.text_box("text", text, .Fill, .Hug, v.style(words(BODY - 0.4, if on { STRONG } else { PLAIN }, k.text)))
+                if advised { slanted_words(mut v, "advised", k.say("it would take this one"), 16.0, k.faint) }
+            }
+        }
+        v.row("end", ui.Box { h: .Fixed { pt: 44.0 }, align: .End, gap: 14.0 }) { mut v =>
+            if picks.len() == 0 { label(mut v, "none", k.say("Pick all that fit"), words(17.0, FELL, k.faint)) } else {
+                act(mut v, "that", if picks.len() == 1 { "That is it" } else { "These ${picks.len()}" }, true, .Choose { question: q.id.clone(), choice: answer_of(q, picks) }, k)
+            }
+        }
+    }
+    let _ = width
+}

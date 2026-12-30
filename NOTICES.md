@@ -27,6 +27,15 @@ They are under the SIL Open Font License 1.1, reduced to what is needed, and bui
 | `hanken-*.ttf` | Hanken Grotesk, The Hanken Grotesk Project Authors | `OFL-hankengrotesk.txt` |
 | `geistmono.ttf` | Geist Mono, The Geist Project Authors | `OFL-geistmono.txt` |
 | `fell-italic.ttf` | Khorne Hand, after a font by Igino Marini | `OFL-imfellenglish.txt` |
+| `cyrillic-regular.ttf`, `-medium`, `-strong`, `-italic` | Khorne Cyrillic, after Commissioner, The Commissioner Project Authors | `OFL-commissioner.txt` |
+| `cyrillic-head.ttf` | Khorne Cyrillic Head, after Sofia Sans Extra Condensed, The Sofia Sans Project Authors | `OFL-sofiasans.txt` |
+| `cyrillic-fell.ttf` | Khorne Cyrillic Fell, after Old Standard, The Old Standard Project Authors | `OFL-oldstandard.txt` |
+| `arabic-regular.ttf`, `-medium`, `-strong` | Khorne Arabic, after a font by IBM Corp. | `OFL-ibmplexsansarabic.txt` |
+| `arabic-head.ttf` | Khorne Arabic Head, after Lalezar, The Lalezar Project Authors | `OFL-lalezar.txt` |
+| `arabic-fell.ttf` | Khorne Arabic Fell, after Amiri, The Amiri Project Authors | `OFL-amiri.txt` |
+
+[`tools/letters.py`](tools/letters.py) makes those for Cyrillic and Arabic, and says what is changed. Chinese and Japanese are set in the fonts
+of the computer; none of them comes along.
 
 Those of the mockups are in `design/type/`, with their license.
 
@@ -86,7 +95,7 @@ The AppImage contains more than this repository does. The conditions of all of i
 
 ## Wayland
 
-`tools/text-input/` is what `wayland-scanner` makes of `text-input-unstable-v3.xml` from
+`tools/wayland/` is what `wayland-scanner` makes of `text-input-unstable-v3.xml` and `xdg-activation-v1.xml` from
 [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols), so that nobody needs these to build
-khorne. Copyright 2012, 2013 Intel Corporation, 2015, 2016 Jan Arne Petersen, 2017, 2018 Red Hat, Inc., 2018 Purism SPC;
-its license stands in both files.
+khorne. The first is copyright 2012, 2013 Intel Corporation, 2015, 2016 Jan Arne Petersen, 2017, 2018 Red Hat, Inc., 2018
+Purism SPC, and the second 2020 Aleix Pol Gonzalez and Carlos Garnacho; their license stands in each file.

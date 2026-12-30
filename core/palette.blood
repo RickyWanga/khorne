@@ -44,12 +44,14 @@ pub enum Act {
     ChooseFolder
     /// Puts a chat into a file.
     Write { who: Who }
+    /// Writes everything in this font, or only code. Nothing is khorne's own.
+    Font { name: str, code: bool }
     /// Shows the chats that were put away, or folds them.
     PutAway
 }
 
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Sort { Chat, Agent, Action, Said, Made, Project, Place, Away }
+pub enum Sort { Chat, Agent, Action, Said, Made, Project, Place, Away, Star, Font }
 
 @derive(std.Eq, std.Show)
 pub struct Find {
@@ -59,6 +61,19 @@ pub struct Find {
     pub about: str
     /// The keys that do the same.
     pub keys: str = ""
+    /// What there is to know about it at the end of its line, and whether that is bad news.
+    pub note: str = ""
+    pub scarce: bool = false
+}
+
+/// The fonts `query` finds. For code only those are of use of which all letters are as wide.
+pub fn find_fonts(all: Vec<(str, bool)>, query: str, code: bool) -> Vec<Find> {
+    let words = [w.clone() for w in folded(query).split(" ") if w.len() > 0]
+    let out = [Find { act: .Font { name: f.0.clone(), code }, sort: .Font, title: f.0.clone(), about: "" } for f in all if (!code || f.1) && words.all(|w| folded(f.0).contains(w))]
+    // The one that is called just so comes first.
+    let just = [f.clone() for f in out if folded(f.title) == folded(query)]
+    just.append_move([f.clone() for f in out if folded(f.title) != folded(query)])
+    just
 }
 
 /// Whether it is called by khorne what it is called, and not by whoever has made it.
@@ -187,16 +202,40 @@ pub fn Desk.find_models(d: Desk, query: str, of: Option<u64> = .None) -> Vec<Fin
     let (model, provider) = if of.is_none() || own.model.len() == 0 { d.in_use(shelf) } else { (own.model.clone(), own.provider.clone()) }
     let out: Vec<(u64, Find)> = Vec.new()
     for s in d.book.shelves[shelf].supplies {
+        let left: Option<u64> = if s.tightest() is .Some(r) { .Some(r.left()) } else { .None }
         for m in s.models {
             let score = worth(words, m, s.name)
             if score == 0 { continue }
+            // Those somebody likes best come first, as long as nothing is looked for.
+            let star = d.stars.contains((s.slug.clone(), m.clone()))
+            if star { score += if words.len() == 0 { 1000 } else { 1 } }
             let now = m == model && (provider.len() == 0 || provider == s.slug)
-            out.push((score * 2 + if now { 1 } else { 0 }, Find { act: .Fit { fit: Fit { model: m.clone(), provider: s.slug.clone() } }, sort: .Chat, title: m.clone(), about: s.name.clone(), keys: if now { "In use" } else { "" } }))
+            out.push((score * 2 + if now { 1 } else { 0 }, Find { act: .Fit { fit: Fit { model: m.clone(), provider: s.slug.clone() } }, sort: if star { .Star } else { .Chat }, note: if left is .Some(n) { "$n % left" } else { "" }, scarce: left is .Some(n) && n < SCARCE, title: m.clone(), about: s.name.clone(), keys: if now { "In use" } else { "" } }))
         }
     }
     out.sort_by { (x: (u64, Find), y: (u64, Find)) -> Ordering => y.0.cmp(x.0) }
     if out.len() > 200 { out.truncate(200) }
     [f.1.clone() for f in out]
+}
+
+/// Below so many percent of a plan it is worth saying that it is nearly used up.
+pub const SCARCE: u64 = 15
+
+/// Likes a model best, or no longer.
+pub fn Desk.star(mut d: Desk, provider: str, model: str) {
+    let one = (provider.clone(), model.clone())
+    if d.stars.contains(one) { d.stars.retain(|s| s != one) } else { d.stars.push(one) }
+}
+
+/// What is left of the plan the next message goes on, when that is little.
+pub fn Desk.scarce(d: Desk, shelf: u64) -> Option<Ration> {
+    if shelf >= d.book.agents() { return .None }
+    let (model, provider) = d.in_use(shelf)
+    for s in d.book.shelves[shelf].supplies {
+        if if provider.len() > 0 { s.slug != provider } else { !s.models.contains(model) } { continue }
+        return if s.tightest() is .Some(r) && r.left() < SCARCE && !(r.until > 0 && r.until < d.time) { .Some(r) } else { .None }
+    }
+    .None
 }
 
 /// The model of the open chat or, where nothing was said about that, of the agent; and who offers it.

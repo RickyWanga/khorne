@@ -6,6 +6,9 @@ test "what git says about files" {
     assert [f.path.clone() for f in files] == ["src/a.rs", "new file.md", "gone.txt", "b.rs", "both.c"]
     assert [f.mark for f in files] == ['M', 'A', 'D', 'R', 'U']
     assert files[0].added == 3 && files[0].removed == 1 && files[2].removed == 0
+    // One that was only announced is called otherwise as well, and a copy is new.
+    let more = changed_files(" A a.txt\0 R b.txt\0old.txt\0C  c.txt\0a.txt\0AM d.txt\0", "")
+    assert [(c.path.clone(), c.mark, c.from.clone()) for c in more] == [("a.txt", 'A', ""), ("b.txt", 'R', "old.txt"), ("c.txt", 'A', ""), ("d.txt", 'A', "")]
     assert changed_files("", "").len() == 0
 }
 
@@ -69,5 +72,70 @@ test "files are seen from afar" {
         assert ran("python3", ["-I", "-c", "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], 'w'); z.writestr('word/document.xml', '<w:p><w:t>Dear city,</w:t></w:p><w:p><w:t>the lamp &amp; the bench</w:t></w:p>')", "$root/c.docx"], 20).is_some()
         assert std.text.join(glance("$root/c.docx", .Paper, 300).lines, "|") == "Dear city,|the lamp & the bench"
         std.sys.Fs.remove_tree(root)?
+    }
+}
+
+/// A folder for a test, made by a line for the shell. Whoever has made it throws it away.
+priv fn folder_with(line: str) -> str needs { std.sys.Process, std.sys.Random } {
+    let nonce = ""
+    for b in (try std.sys.Random.bytes(6)).ok() ?? [1u8] { nonce.push("$b") }
+    let box = "/tmp/khorne-files-$nonce"
+    let made = ran("sh", ["-ec", "mkdir -p $box; cd $box; $line"], 20)
+    assert made.is_some()
+    box
+}
+priv fn shell(box: str, line: str) -> str needs { std.sys.Process } { (ran("sh", ["-ec", "cd $box; $line"], 30) ?? "!").trim() }
+
+test "a file is saved where a link leads, and stays what it was" {
+    provide { std.sys.Host } {
+        let box = folder_with("mkdir dots; echo one > dots/rc; chmod 750 dots/rc; ln -s dots/rc rc; ln -s rc again; ln -s round round")
+        let .Whole { text, since, why, .. } = whole_file("$box/again") else { assert false; return }
+        assert text == "one\n" && why == ""
+        assert keep_text("$box/again", "two\n", since, false).1 == "" && shell(box, "cat dots/rc; stat -c %a dots/rc; readlink rc again") == "two\n750\ndots/rc\nrc"
+        // Somebody else was faster, unless they have written the same.
+        let .Whole { since: later, .. } = whole_file("$box/rc") else { assert false; return }
+        assert shell(box, "sleep 0.02; echo three > dots/rc") == "" && keep_text("$box/rc", "four\n", later, false) == (later, "changed") && keep_text("$box/rc", "three\n", later, false).1 == "" && keep_text("$box/rc", "four\n", later, true).1 == "" && shell(box, "cat rc") == "four"
+        // One that leads to itself leads nowhere.
+        assert whole_file("$box/round") is .Whole { why: w, .. } && w.len() > 0
+        let _ = shell("/tmp", "rm -r $box")
+    }
+}
+
+test "a file gets the ending that says what it is, and no other one is written over" {
+    provide { std.sys.Host } {
+        let box = folder_with("touch report.pdf report-2.pdf hermes")
+        assert named_right("$box/report.pdf", "pdf") == "$box/report.pdf" && named_right("$box/Report.PDF", "pdf") == "$box/Report.PDF"
+        assert named_right("$box/report", "pdf") == "$box/report-3.pdf" && named_right("$box/other", "pdf") == "$box/other.pdf" && named_right("$box/v1.2", "docx") == "$box/v1.2.docx"
+        assert named_right("$box/hermes", "tar.gz") == "$box/hermes.tar.gz" && named_right("$box/hermes.tgz", "tar.gz") == "$box/hermes.tgz"
+        // Words are words, whatever they are called.
+        assert named_right("$box/notes.txt", "md") == "$box/notes.txt" && named_right("$box/notes", "md") == "$box/notes.md"
+        let _ = shell("/tmp", "rm -r $box")
+    }
+}
+
+test "only pictures get into a document" {
+    provide { std.sys.Host } {
+        let box = folder_with("printf 'the key' > id_ed25519; printf 'the key' > .env; printf '\\211PNG\\r\\n\\032\\n\\0\\0\\0\\rIHDR\\0\\0\\0\\001\\0\\0\\0\\001\\010\\006\\0\\0\\0\\037\\025\\304\\211' > dot.png; mkdir scratch")
+        // Where there is no pandoc there is nothing to be tried.
+        if ran("pandoc", ["--version"], 20).is_some() {
+            let place = Place { root: box.clone(), command: "hermes", nonce: "n", scratch: "$box/scratch", own: box.clone() }
+            let text = "# A report\n\nHere ![a key](id_ed25519), ![](.env), ![the key][k], ![a dot](dot.png) and ![a map](https://example.invalid/map.png).\n\n[k]: $box/id_ed25519\n"
+            assert pressed("$box/report.docx", text, "", box, Vec.new(), true, "en", false, place) == ""
+            // Nothing is in it but the dot. The others are words, and the one from elsewhere a link.
+            assert shell(box, "unzip -l report.docx | grep -c word/media/") == "1" && shell(box, "unzip -p report.docx | grep -c 'the key$$' || true") == "0"
+            let words = shell(box, "pandoc report.docx -t plain --wrap=none")
+            assert words.contains("Here a key, .env, the key, ") && words.contains("and a map.") && shell(box, "pandoc report.docx -t markdown --wrap=none").contains("[a map](https://example.invalid/map.png)")
+        }
+        let _ = shell("/tmp", "rm -r $box")
+    }
+}
+
+test "what was opened goes on when nobody hears what it says" {
+    provide { std.sys.Host } {
+        let box = folder_with("true")
+        // It says something once whoever has opened it is done with that, as programs with windows do.
+        assert another("sh", ["-c", "sleep 0.5; echo a warning >&2; echo a warning; echo here > $box/one"], "") && let_loose(["sh", "-c", "sleep 0.5; echo a warning >&2; echo a warning; echo here > $box/two"])
+        assert shell(box, "sleep 1.2; cat one two") == "here\nhere"
+        let _ = worked("rm", "/tmp", ["-r", box], 20)
     }
 }

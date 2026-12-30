@@ -1,0 +1,53 @@
+/// Looking for words in a text, whatever capitals and accents they are written with.
+namespace hermes
+
+/// Where `query` is in `text`: from which byte to which, one after the other. A line break counts as a blank, as that is how it is read.
+pub fn traces(text: str, query: str) -> Vec<(u64, u64)> {
+    let q = folded(query.trim())
+    let out: Vec<(u64, u64)> = Vec.new()
+    if q.len() == 0 || text.len() == 0 { return out }
+    let (flat, from) = flattened(text)
+    let at: u64 = 0
+    while (try flat.find_from(q, at)).ok() is .Some(n) {
+        let end = n + q.len()
+        if from.len() == 0 { out.push((n, end)) } else {
+            // A letter with an accent is more than one byte there and one here. It is taken as a whole.
+            while end < from.len() - 1 && from[end] == from[end - 1] { end += 1 }
+            out.push((from[n], from[end]))
+        }
+        at = n + q.len()
+    }
+    out
+}
+
+/// `text` as it is compared, and which byte of `text` each of its bytes comes from. There are none of these when they are the same.
+priv fn flattened(text: str) -> (str, Vec<u64>) {
+    let plain = true
+    for i in 0..text.len() { if text.byte(i) >= 0x80 { plain = false; break } }
+    if plain { return (text.lower().replace("\n", " "), Vec.new()) }
+    let flat = ""
+    let from: Vec<u64> = Vec.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let j = i + 1
+        while j < text.len() && !text.is_char_boundary(j) { j += 1 }
+        let c = if text.byte(i) == '\n' { " " } else { folded(text[i..j].clone()) }
+        for _ in 0..c.len() { from.push(i) }
+        flat.push(c)
+        i = j
+    }
+    from.push(text.len())
+    (flat, from)
+}
+
+/// What stands in a paragraph as it is read, without what it is written with. A table is one text for each of its cells.
+pub fn Para.texts(p: Para) -> Vec<str> {
+    match p.kind {
+        .Text | .Heading { .. } => [plain_words(p.words)]
+        .Code => [p.code.clone()]
+        .Table => { let out: Vec<str> = Vec.new(); for r in p.rows { for c in r { out.push(plain_words(c)) } }; out }
+        _ => Vec.new()
+    }
+}
+
+pub fn plain_words(all: Vec<Words>) -> str { std.text.join([w.text.clone() for w in all], "") }

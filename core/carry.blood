@@ -1,0 +1,72 @@
+/// What somebody has done with other agents on this computer, and would like to go on with here: their chats with Claude Code and Codex, and
+/// how those were set up.
+namespace hermes
+
+@derive(std.Eq)
+pub struct Stray { pub id: str, pub name: str, pub whose: str = "", pub folder: str = "", pub at: i64 = 0, pub turns: u64 = 0, pub said: str = "" }
+
+/// Some of them, the newest first, and where the next ones begin.
+@derive(std.Eq)
+pub struct Strays { pub all: Vec<Stray> = Vec.new(), pub from: u64 = 0, pub next: Option<u64> = .None }
+
+/// Agents whose setup can be taken over: what Hermes calls them, what they are called, and where they keep it below the home folder.
+pub const FORMER: [(str, str, str); 4] = [("claude-code", "Claude Code", ".claude"), ("codex", "Codex", ".codex"), ("cursor", "Cursor", ".cursor"), ("openclaw", "OpenClaw", ".openclaw")]
+
+fn strays_of(j: std.json.Cursor, from: u64) -> Strays fails { std.json.Bad } {
+    Strays { from, next: j.opt_u64("next_offset")?, all: all_of<Stray>(j, "sessions") { x => {
+        let said = first_line(x.opt_str("excerpt")? ?? "", 200)
+        let title = x.opt_str("title")? ?? ""
+        Stray { id: x.str_or("id", "")?, name: if title.trim().len() > 0 { first_line(title, 120) } else if said.len() > 0 { first_line(said, 80) } else { "A chat" }, whose: if x.str_or("source", "")? == "codex" { "Codex" } else { "Claude Code" }, folder: x.opt_str("cwd")? ?? "", at: (x.opt_f64("mtime")? ?? 0.0).to_i64(), turns: x.u64_or("turn_count", 0)?, said }
+    } }? }
+}
+
+/// The end of one of them, to be read before it is brought here.
+fn stray_text(j: std.json.Cursor, whose: str) -> str fails { std.json.Bad } {
+    let out = ""
+    if j.bool_or("truncated", false)? { out.push("*What was said before is not shown here.*\n") }
+    let all = part_of(j, "messages")?
+    while all.next_elem()? is .Some(x) {
+        let words = x.str_or("content", "")?.trim()
+        if words.len() == 0 { continue }
+        out.push("\n#### ${if x.str_or("role", "")? == "user" { "You" } else { whose }}\n\n$words\n")
+    }
+    if out.trim().len() == 0 { "Nothing was said in it." } else { out }
+}
+
+/// The lines about them on the page about chats.
+fn Armory.carry_rows(a: Armory) -> Vec<Slat> {
+    let out: Vec<Slat> = [head("From elsewhere", "What you have begun with other agents on this computer")]
+    out.push(Slat { key: "strays", title: "Chats with Claude Code and Codex", about: "Read them here, and go on with them. They stay where they are as well.", buttons: [button("Look at them", .Open { key: "strays" })] })
+    for (id, name, _) in FORMER {
+        if !a.formers.contains(id) { continue }
+        let looks: Chore = .FormerLook { of: id.clone() }
+        out.push(a.dressed(Slat {
+            key: "former:$id", title: "How $name is set up", about: "Its instructions, memories, skills, connections, and what it may do without asking.", note: if a.is_known(looks) && a.former_took == id { "is here" } else { "" }
+            buttons: [button("See what would come", .Ask { title: "Look at how $name is set up?", text: "Nothing is changed yet. The first time Hermes fetches a small plugin of its makers for it.", yes: "Look at it", chore: looks })]
+        }))
+        if a.former_of == id && a.former_took != id { out.push(a.dressed(Slat { kind: .Buttons, key: "former-take:$id", buttons: [first("Bring all of that here", .Do { chore: .FormerTake { of: id.clone() } })] })) }
+    }
+    out
+}
+
+/// The chats with others.
+fn Armory.stray_rows(a: Armory, w: View_, now: i64) -> Vec<Slat> {
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button("‹ Chats", .Open { key: "" })] }]
+    let s = a.strays
+    if !a.is_known(.Strays { from: 0 }) {
+        out.push(if a.trouble("strays").len() > 0 { a.dressed(Slat { kind: .Text, key: "strays" }) } else { waiting("strays") })
+        return out
+    }
+    let shown = [x.clone() for x in s.all if fits(w.query, [x.name.clone(), x.folder.clone(), x.said.clone(), x.whose.clone()])]
+    for x in shown {
+        let there = a.carried.any(|c| c == x.id)
+        let much = if x.turns == 1 { "1 message" } else { "${x.turns} messages" }
+        out.push(a.dressed(Slat {
+            key: "stray:${x.id}", title: x.name.clone(), about: if x.folder.len() > 0 { "With ${x.whose} in ${leaf_name(x.folder)}, $much" } else { "With ${x.whose}, $much" }, note: if there { "is here" } else { day_of(x.at + a.east, now, false) }
+            deed: .Some(.Do { chore: .StrayLook { id: x.id.clone(), name: x.name.clone(), whose: x.whose.clone() } }), buttons: if there { Vec.new() } else { [button("Bring it here", .Do { chore: .StrayTake { id: x.id.clone(), name: x.name.clone() } })] }
+        }))
+    }
+    if shown.len() == 0 { out.push(text_("none", if w.query.trim().len() > 0 { "There is none like that among those that were looked through." } else { "There is none on this computer." })) }
+    if s.next is .Some(n) { out.push(a.dressed(Slat { kind: .Buttons, key: "strays", busy: a.busy.any(|c| c is .Strays { .. }), buttons: [button("Look further back", .Do { chore: .Strays { from: n } })] })) }
+    out
+}

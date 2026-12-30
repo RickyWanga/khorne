@@ -22,10 +22,13 @@ fn palette(mut v: ui.View<Msg>, s: State, k: Ink) {
             v.col("box", ui.Box {}) { mut v =>
                 // A click on the card is not one beside it.
                 v.on_click(.Nothing)
-                v.stack("top", ui.Box { h: .Fixed { pt: large * 1.1 } }) { mut v =>
-                    v.field("field", k.say(match p.what { .Models => "Choose a model", .Places => "In which folder?", .Projects => "Which project?", .Anything => "Find anything" }), p.query, ui.FieldSpec {
-                        h: .Fixed { pt: large * 1.1 }
-                        style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(0.0, 0.0, 20.0, 0.0), caret_ink: .Some(k.glow), ..words(large, HEAD, if p.query.len() > 0 { k.bone } else { ui.Color.mix_srgb(k.bg, k.bone, 0.24) }) })
+                let hint = k.say(match p.what { .Models => "Choose a model", .Places => "In which folder?", .Projects => "Which project?", .Fonts => "Which font?", .Anything => "Find anything" })
+                // What reaches far below the line is smaller, so that all of it can be seen.
+                let (pt, tall) = if reach_of(if p.query.len() > 0 { p.query } else { hint }) > 0.2 { (large * 0.76, large * 1.3) } else { (large, large * 1.1) }
+                v.stack("top", ui.Box { h: .Fixed { pt: tall } }) { mut v =>
+                    v.field("field", hint, p.query, ui.FieldSpec {
+                        h: .Fixed { pt: tall }
+                        style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(0.0, 0.0, 20.0, 0.0), caret_ink: .Some(k.glow), ..words(pt, HEAD, if p.query.len() > 0 { k.bone } else { ui.Color.mix_srgb(k.bg, k.bone, 0.24) }) })
                     }) { move t => .Finding { text: t } }
                     v.on_key(.Escape, ui.Mods {}, .Leave)
                     v.on_key(.Enter, ui.Mods {}, .Take { n: p.pick })
@@ -70,7 +73,7 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
             let said = f.sort is .Said
             // What goes without choosing needs no heading.
             if f.act is .WorkIn { folder } && folder.len() == 0 { v.spacer("s$i", .Fill, .Fixed { pt: 10.0 }) } else if i == first || f.sort != p.finds[i - 1].sort || p.finds[i - 1].act is .WorkIn { folder } && folder.len() == 0 {
-                let head: str = if p.what is .Models { "Models" } else { match f.sort { .Project => "Projects", .Place => if p.what is .Projects { "Make a project of" } else { "Folders" }, .Away => "Put away", .Chat => "Chats", .Agent => "Agents", .Action => "Do", .Said => "In what was said", .Made => "In the library" } }
+                let head: str = if p.what is .Models { if f.sort is .Star { "Favorites" } else { "Models" } } else { match f.sort { .Project => "Projects", .Place => if p.what is .Projects { "Make a project of" } else { "Folders" }, .Away => "Put away", .Chat => "Chats", .Agent => "Agents", .Action => "Do", .Said => "In what was said", .Made => "In the library", .Star => "Favorites", .Font => "On this computer" } }
                 v.row("h$i", ui.Box { h: .Fixed { pt: 36.0 }, align: .End, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v => v.text("text", if k.loud { k.say(head).upper() } else { k.say(head) }, v.style(words(if k.loud { TINY } else { SMALL }, STRONG, if k.loud { k.red } else { k.faint }))) }
             }
             let (ink, soft) = if on && k.loud { (k.black, k.black) } else { (if on { k.bright } else { k.text }, k.faint) }
@@ -86,7 +89,7 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                         .Begin { shelf } | .Go { spot: .One { shelf } } => hermes.short_name(s.desk.book.shelves[shelf].agent.title)
                         _ => if p.what is .Models { f.about.clone() } else { "" }
                     }
-                    if !(p.what is .Places | .Projects) { v.text_box("who", who, .Fixed { pt: 96.0 }, .Fixed { pt: 18.0 }, v.style(words(PLAINLY, PLAIN, soft))) }
+                    if !(p.what is .Places | .Projects | .Fonts) { v.text_box("who", who, .Fixed { pt: 96.0 }, .Fixed { pt: 18.0 }, v.style(words(PLAINLY, PLAIN, soft))) }
                     if said {
                         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
                             label(mut v, "title", f.title, words(15.0, STRONG, ink))
@@ -97,6 +100,11 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                     if p.what is .Places | .Projects && f.about.len() > 0 && width > 560.0 { v.text_box("about", f.about, .Fixed { pt: width * 0.5 }, .Fixed { pt: 20.0 }, v.style(ui.Style { text_align: .Some(.Right), ..words(TINY, MONO, soft) })) }
                     // In which chat it was made.
                     if f.sort is .Made && f.about.len() > 0 && width > 620.0 { v.text_box("where", k.say("in “${hermes.first_line(f.about, 60)}”"), .Fixed { pt: width * 0.42 }, .Fixed { pt: 22.0 }, v.style(words(16.4, FELL, soft))) }
+                    if f.note.len() > 0 { v.text("note", k.say(f.note), v.style(words(SMALL, if f.scarce { STRONG } else { PLAIN }, if on && k.loud { k.black } else if f.scarce { k.trouble } else { k.faint }))) }
+                    if p.what is .Models && f.act is .Fit { fit } { v.row("star", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), opacity: if f.sort is .Star || on { 1.0 } else { 0.35 }, hover_opacity: .Some(1.0) }), ..square(26.0) }) { mut v =>
+                        v.on_click(.Star { fit: fit.clone() })
+                        icon(mut v, "icon", if f.sort is .Star { .Starred } else { .Star }, 14.0, if on && k.loud { k.black } else if f.sort is .Star { k.glow } else { k.faint })
+                    } }
                     if f.keys == "In use" { icon(mut v, "used", .Done, 15.0, if on && k.loud { k.black } else { k.glow }) } else if f.keys.len() > 0 && !(on && k.loud) { keycap(mut v, "keys", f.keys, k) }
                 }
             }

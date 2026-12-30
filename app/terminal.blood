@@ -144,35 +144,92 @@ pub struct Term {
 
 fn pane_id() -> ui.Id { bench_id().child("body").child("pane") }
 
-/// The terminal of the folder the panel is about.
-pub fn State.term(s: State) -> Option<u64> { s.terms.find_index(|t| t.folder == s.bench.folder) }
+/// Those in the folder the panel is about, in the order in which they were opened.
+fn State.terms_here(s: State) -> Vec<u64> { [i for i in 0..s.terms.len() if s.terms[i].folder == s.bench.folder] }
+
+/// The one of them that is seen: the one that was looked at last, or the first.
+pub fn State.term(s: State) -> Option<u64> {
+    let all = s.terms_here()
+    for i in all { if s.fronts.contains(s.terms[i].id) { return .Some(i) } }
+    if all.len() > 0 { .Some(all[0]) } else { .None }
+}
+
+/// Has another one of the same folder be seen.
+fn State.show_term(mut s: State, id: u64) {
+    let mates = [s.terms[i].id for i in s.terms_here()]
+    s.fronts.retain(|x| !mates.contains(x))
+    s.fronts.push(id)
+    // It is drawn as large as the one before.
+    s.pane_w = 0.0
+    s.aim = .Term
+}
+
+/// Opens another shell beside those that are there.
+fn State.new_term(mut s: State) {
+    if s.bench.folder.len() == 0 || s.cell_w <= 0.0 { return }
+    s.begin_term(.None)
+}
+
+fn State.next_term(mut s: State, by: i64) {
+    let (all, here) = (s.terms_here(), s.term())
+    let .Some(i) = here else { return }
+    let n = all.len().to_i64()
+    if n > 1 { s.show_term(s.terms[all[(((all.find_index(|x| x == i) ?? 0).to_i64() + by + n) % n).to_u64()]].id) }
+}
+
+/// Ends one, with whatever runs in it. With the last one the panel goes.
+fn State.end_term(mut s: State, id: u64) {
+    let .Some(i) = s.terms.find_index(|t| t.id == id) else { return }
+    if s.term() == .Some(i) { s.next_term(1) }
+    if !s.terms[i].over { s.strokes.push(.End { id }) }
+    s.terms.retain(|t| t.id != id)
+    s.fronts.retain(|x| x != id)
+    if s.terms_here().len() == 0 && s.bench.side is .Terminal && s.bench.open { s.on(.Beside) }
+}
+
+/// Puts what is marked in it into the message.
+fn State.quote_term(mut s: State, now: u64) {
+    s.quoting = true
+    s.strike(.Copy, now)
+    s.quoting = false
+}
+
+/// What a terminal is called: by what runs in it, as far as that says so.
+fn Term.name(t: Term) -> str {
+    let title = t.pane.published_title().trim()
+    // Most shells say who and where one is, which is known here.
+    if title.len() == 0 || title.contains("@") && title.contains(":") { return if t.over { "ended" } else { "shell" } }
+    hermes.gist(title, 24)
+}
 
 /// Starts a shell in the folder, unless one runs there. When that is only because another chat was opened, which is somewhere else, the
 /// keys stay with the message: whoever writes on must not find that in a shell.
 fn State.want_term(mut s: State) {
     if !s.bench.open || !(s.bench.side is .Terminal) || s.bench.has_doc() || s.bench.folder.len() == 0 || s.cell_w <= 0.0 { return }
-    if s.term() is .Some(i) {
-        if !s.terms[i].over { return }
-        // It ended and was looked at; another one takes its place when a key is pressed.
-        return
-    }
+    // One that ended stays to be looked at; another one takes its place when a key is pressed.
+    if s.term().is_some() { return }
     let (called, aim) = (s.term_called || s.aim is .Term, s.aim)
     s.start_term()
     if !called { s.aim = aim }
     s.term_called = false
 }
 
-fn State.start_term(mut s: State) {
+/// Opens a shell in the folder, in the place of the one that is seen there.
+fn State.start_term(mut s: State) { s.begin_term(if s.term() is .Some(i) { .Some(s.terms[i].id) } else { .None }) }
+
+priv fn State.begin_term(mut s: State, instead: Option<u64>) {
     let folder = s.bench.folder.clone()
-    s.terms.retain(|t| t.folder != folder)
     s.begun += 1
     let pane = ui.terminal.PaneState.new(24, 80, .Dark)
     pane.set_custom_theme(term_theme(s.look), if s.look is .Paper { .Light } else { .Dark })
-    pane.set_metrics(ui.terminal.CellMetrics { cell_w: s.cell_w, cell_h: CODE_LINE, ascent: 13.0, descent: 4.0, pad_x: 14.0, pad_y: 10.0 }, CODE)
+    pane.set_metrics(cells_of(s.cell_w), CODE)
     s.strokes.push(.Begin { id: s.begun, folder: folder.clone(), rows: 24, cols: 80 })
-    s.terms.push(Term { id: s.begun, folder, pane })
-    s.pane_w = 0.0
-    s.aim = .Term
+    letter_term(mut pane, s.code_letters.len() > 0)
+    let id = s.begun
+    let t = Term { id, folder, pane }
+    let at: Option<u64> = if instead is .Some(old) { s.terms.find_index(|x| x.id == old) } else { .None }
+    if at is .Some(i) { let _ = std.mem.replace(mut s.terms[i], move t) } else { s.terms.push(move t) }
+    s.show_term(id)
 }
 
 /// Takes what a terminal has said.
@@ -212,8 +269,13 @@ priv fn State.do_term(mut s: State, i: u64, move actions: Vec<ui.terminal.PaneAc
         match a {
             .SendBytes(b) => s.strokes.push(.Type { id, bytes: b.view_of().to_vec() })
             .ResizePty { size, .. } => s.strokes.push(.Size { id, rows: size.rows, cols: size.cols })
-            .CopyText(text) => s.clip = .Some(.Write(text.clone()))
-            .RequestPaste => s.clip = .Some(.Read)
+            .CopyText(text) => if s.quoting {
+                let before = s.draft.text.clone()
+                s.draft.go(.End, false)
+                s.draft.insert("${if before.trim().len() > 0 { "\n" } else { "" }}```\n${text.trim()}\n```\n")
+                s.aim = .Writer
+            } else { s.clips.push(.Write(text.clone())) }
+            .RequestPaste => s.clips.push(.Read)
             .OpenLink(target) => s.follow_target(target)
             _ => {}
         }
@@ -225,6 +287,26 @@ priv fn State.follow_target(mut s: State, t: ui.terminal.LinkTarget) {
         .Url(url) => s.on(.Follow { link: url.clone() })
         .File { path, .. } => s.on(.Follow { link: path.clone() })
     }
+}
+
+/// Writes in it with the letters somebody has chosen for code, or with those the computer has for that.
+priv fn letter_term(mut p: ui.terminal.PaneState, chosen: bool) {
+    let face: u8 = if chosen { MONO } else { ui.FACE_MONO }
+    p.mono_face = face
+    p.bold_face = face
+    p.italic_face = face
+    p.bold_italic_face = face
+}
+priv fn cells_of(w: f32) -> ui.terminal.CellMetrics { ui.terminal.CellMetrics { cell_w: w, cell_h: CODE_LINE, ascent: 13.0, descent: 4.0, pad_x: 14.0, pad_y: 10.0 } }
+
+/// Has all that are there written in the letters there are now, which may be wider.
+fn State.letter_terms(mut s: State) {
+    let (chosen, w) = (s.code_letters.len() > 0, s.cell_w)
+    for x in mut s.terms {
+        letter_term(mut x.pane, chosen)
+        x.pane.set_metrics(cells_of(w), CODE)
+    }
+    s.pane_w = 0.0
 }
 
 /// Gives those that are there the colors of another look.
@@ -256,18 +338,40 @@ priv fn term_theme(l: Look) -> ui.terminal.Theme {
 
 priv fn srgb(rgb: u32) -> ui.terminal.Srgb { ui.terminal.Srgb { r: (rgb >> 16 & 0xff).to_u8(), g: (rgb >> 8 & 0xff).to_u8(), b: (rgb & 0xff).to_u8() } }
 
+/// The terminals of a folder, side by side, and another one.
+fn term_tabs(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let (all, here) = (s.terms_here(), s.term())
+    v.row("terms", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 2.0, pad: side(PAGE_EDGE - 9.0, 0.0, 12.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for n in 0..all.len() {
+            let t = s.terms[all[n]]
+            let on = here == .Some(all[n])
+            v.row("t$n", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, gap: 6.0, pad: side(9.0, 0.0, 3.0, 0.0), style: v.style(ui.Style { bg: .Some(if on { k.hover } else { ui.Color.clear() }), hover_bg: .Some(k.hover) }) }) { mut v =>
+                v.on_click(.ShowTerm { id: t.id })
+                v.text("n", "${n + 1}", v.style(words(TINY, MONO, if on { k.glow } else { k.faint })))
+                v.text("name", if t.name() is "shell" | "ended" { k.say(t.name()) } else { t.name() }, v.style(words(SMALL, if on { STRONG } else { PLAIN }, if on { k.bright } else { k.muted })))
+                v.row("end", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.line) }), ..square(20.0) }) { mut v =>
+                    v.on_click(.EndTerm { id: t.id })
+                    icon(mut v, "icon", .Close, 9.0, k.faint)
+                }
+            }
+        }
+        plain_button(mut v, "more", .Plus, 11.0, k.muted, .NewTerm, k)
+    }
+}
+
 fn terminal_view(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(i) = s.term() else { return }
     let t = s.terms[i]
     let m = t.pane.metrics
-    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(term_ground(s.look))), clip_children: true }) }) { mut v =>
+    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(term_ground(s.look))), clip_children: true, direction: facing(v, false) }) }) { mut v =>
         // It draws its cursor itself. An input method has to know where that is.
         if t.pane.snap.cursor is .Visible { row, col, .. } { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(m.pad_x + col.to_f32() * m.cell_w, m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h), fill: ui.Color.clear(), caret: true }) }
         ui.terminal.view_pane(t.pane, mut v)
     }
-    v.on_input { move e => struck(move e, m.cell_w, m.cell_h, m.pad_x, m.pad_y) }
+    let turned = s.is_leftward()
+    v.on_input { move e => struck(if turned { met_turned(move e) } else { e }, m.cell_w, m.cell_h, m.pad_x, m.pad_y) }
     if t.over {
-        v.col("over", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(0.0, 0.0, 0.0, 18.0) }) { mut v => v.text("text", "The shell has ended. Any key starts another.", v.style(ui.Style { bg: .Some(k.raised), pad: ui.Insets.xy(13.0, 7.0), ..words(SMALL, MEDIUM, k.muted) })) }
+        v.col("over", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(0.0, 0.0, 0.0, 18.0) }) { mut v => v.text("text", k.say("The shell has ended. Any key starts another."), v.style(ui.Style { bg: .Some(k.raised), pad: ui.Insets.xy(13.0, 7.0), ..words(SMALL, MEDIUM, k.muted) })) }
     }
 }
 
@@ -293,9 +397,13 @@ priv fn struck(move e: ui.InputEvent, cw: f32, ch: f32, px: f32, py: f32) -> ui.
                 match key {
                     .Char { ch: 'c' } | .Char { ch: 'C' } => return .Send(.Strike { input: .Copy, at: e.time_ns })
                     .Char { ch: 'v' } | .Char { ch: 'V' } => return .Send(.Paste)
+                    .Char { ch: 'a' } | .Char { ch: 'A' } => return .Send(.QuoteTerm { at: e.time_ns })
+                    .Char { ch: 'n' } | .Char { ch: 'N' } => return .Send(.NewTerm)
+                    .Char { ch: 'w' } | .Char { ch: 'W' } => return .Send(.EndTerm { id: 0 })
                     _ => return .Pass
                 }
             }
+            if e.mods.cmd && key is .PageUp | .PageDown { return .Send(.NextTerm { by: if key is .PageUp { -1 } else { 1 } }) }
             let named: vt.Key = match key {
                 .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Backspace => .Backspace, .Insert => .Insert, .Delete => .Delete
                 .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown, .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down

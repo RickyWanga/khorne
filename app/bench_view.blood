@@ -16,12 +16,15 @@ fn bench(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.col("bench", ui.Box { w: .Fixed { pt: s.beside() }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }), pad: side(if k.loud { LEAN - PAGE_EDGE + 22.0 } else { 0.0 }, 0.0, 0.0, 0.0) }) { mut v =>
         if s.library.open { whence(mut v, s, k) } else { tabs(mut v, s, k) }
         handle(mut v, s)
-        if b.has_doc() { title_bar(mut v, s, k) } else if b.side is .Files { finder(mut v, s, k) }
+        if b.has_doc() { title_bar(mut v, s, k) } else if b.side is .Files { finder(mut v, s, k) } else if b.side is .Terminal && !s.library.open && b.reading.len() == 0 { term_tabs(mut v, s, k) }
+        if s.at_git() { repo_bar(mut v, s, k) }
+        if s.at_script() { script_head(mut v, s, k) } else if s.is_unsaved() { unsaved_strip(mut v, s, k) }
         v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if b.doc is .Some(d) { document(mut v, s, d, k) } else if b.reading.len() > 0 { waiting(mut v, k) } else if b.side is .Terminal { terminal_view(mut v, s, k) } else { strips(mut v, s, k) }
-            if !(b.side is .Terminal) || b.has_doc() { scrollbar(mut v, s.page, k) }
+            if s.at_script() { script_view(mut v, s, k) } else if b.doc is .Some(d) { document(mut v, s, d, k) } else if b.reading.len() > 0 { waiting(mut v, k) } else if b.side is .Terminal { terminal_view(mut v, s, k) } else { strips(mut v, s, k) }
+            if !s.at_script() && (!(b.side is .Terminal) || b.has_doc()) { scrollbar(mut v, s.page, k) }
         }
         v.on_input { move e => if s.is_covered() && e.kind is .Key { .. } { kept_away(e, s) } else if s.bench.has_doc() { over_text(move e, s, true) } else { browsed(e) } }
+        if s.at_git() { commit_box(mut v, s, k) }
     }
 }
 
@@ -139,26 +142,43 @@ priv fn title_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
     let path = b.path()
     // What a helper says is no file, and is called by what it was sent for.
     let told = path.starts_with(OF_HELPER)
-    let name = if told && b.doc is .Some(d) { hermes.first_line(d.title, 60) } else { hermes.leaf_name(path) }
+    // Every skill is in a file of the same name, and its folder is called like the skill.
+    let name = if told && b.doc is .Some(d) { hermes.first_line(d.title, 60) } else if path.ends_with("/SKILL.md") { hermes.leaf_name(hermes.above(path)) } else { hermes.leaf_name(path) }
     let size: f32 = if told { 40.0 } else if k.loud { 82.0 } else { 58.0 }
     let room = s.page_w() - 2.0 * PAGE_EDGE
+    let two = b.doc is .Some(d) && (d.kind is .Markdown | .Table | .Web || (d.kind is .Picture && d.lang.len() > 0))
+    let ways: [str; 2] = if b.diff.len() > 0 { ["Diff", "File"] } else { ["Page", "Source"] }
+    // Where all of it has no room, what is known by its picture goes without a word, and what one is looking at keeps its own.
+    let wide: Vec<f32> = [v.measure_text(k.say(t), font(SMALL, STRONG)) for t in [ways[0].clone(), ways[1].clone(), "Back", "Change it"]]
+    let must = 16.0 + (if b.diff.len() > 0 || two { wide[0] + wide[1] + 24.0 } else { 0.0 }) + 4.0 * 42.0
+    let (back, change) = (wide[2], wide[3] + 6.0)
+    let spare = room + 8.0 - must
     v.col("title", ui.Box { pad: side(PAGE_EDGE, 8.0, PAGE_EDGE - 8.0, 12.0) }) { mut v =>
         headline(mut v, "name", name, std.num.max(fitting(mut v, name, size, room), 24.0), .Fill, k.bright)
-        v.row("about", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 12.0 }) { mut v =>
+        v.row("about", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: if spare < 0.0 { 3.0 } else { 12.0 } }) { mut v =>
             v.row("back", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.on_click(.Back)
                 icon(mut v, "icon", .Back, 12.0, k.muted)
-                v.text("text", k.say("Back"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.muted) }))
+                if told || s.at_script() || back <= spare { v.text("text", k.say("Back"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.muted) })) }
             }
             if told { return helper_bar(mut v, s, path[OF_HELPER.len()..path.len()].clone(), k) }
-            label(mut v, "folder", short_folder(home_as_tilde(hermes.above(path), s.home)), words(TINY, MONO, k.faint))
+            if s.at_script() {
+                v.space()
+                return script_tools(mut v, s, k)
+            }
+            if spare < 0.0 { v.space() } else { label(mut v, "folder", short_folder(home_as_tilde(hermes.above(path), s.home)), words(TINY, MONO, k.faint)) }
             if b.doc is .Some(d) {
-                let two = d.kind is .Markdown | .Table | .Web || (d.kind is .Picture && d.lang.len() > 0)
-                if b.diff.len() > 0 { choice(mut v, "differs", ["Diff", "File"], if b.differs { 0 } else { 1 }, [.Differs { on: true }, .Differs { on: false }], k) } else if two {
-                    choice(mut v, "source", ["Page", "Source"], if b.source { 1 } else { 0 }, [.Source { on: false }, .Source { on: true }], k)
+                if b.diff.len() > 0 { choice(mut v, "differs", ways, if b.differs { 0 } else { 1 }, [.Differs { on: true }, .Differs { on: false }], k) } else if two {
+                    choice(mut v, "source", ways, if b.source { 1 } else { 0 }, [.Source { on: false }, .Source { on: true }], k)
                 }
                 if d.text.len() > 0 { copy_icon(mut v, s, "doc:$path", if b.differs && b.diff.len() > 0 { b.diff } else { d.text }, k) }
             }
+            // A text can be handed on to somebody who has no khorne.
+            if b.doc is .Some(d) && d.kind is .Markdown && d.why.len() == 0 {
+                plain_button(mut v, "hand", .Down, 13.0, k.muted, .Nothing, k)
+                v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Doc { path: s.bench.path() }, x: e.rect.x, y: e.rect.y + e.rect.h + 6.0 }) }) } else { .Pass } }
+            }
+            if b.doc is .Some(d) && s.can_change(d) { if back + change <= spare { small_button(mut v, "change", .Pen, "Change it", .Scrawl { x: .Begin }, k) } else { plain_button(mut v, "change", .Pen, 12.0, k.muted, .Scrawl { x: .Begin }, k) } }
             plain_button(mut v, "open", .Jump, 13.0, k.muted, .Launch { path }, k)
         }
     }
@@ -220,6 +240,7 @@ priv fn strips(mut v: ui.View<Msg>, s: State, k: Ink) {
                 }
                 .Wrote { n: i, copy } => if i < s.wrote.len() { wrote(mut v, s, n, s.wrote[i], copy, k) }
                 .Changed { n: i } => if i < s.bench.files.len() { changed(mut v, s, n, i, s.bench.files[i], k) }
+                .Tree { n: i } => if s.git.repo is .Some(r) && i < r.trees.len() { tree_strip(mut v, n, r.trees[i], r.trees[i].path == r.root, h, s.home, k) }
                 .Leaf { n: i } => if i < s.leaves.len() { leaf(mut v, s, n, s.leaves[i], k) }
                 .Turn { n: i, copy } => if i < s.turns_of.len() { turn_strip(mut v, s, n, s.turns_of[i], copy, k) }
                 .NoCopies => no_copies_strip(mut v, n, k)
@@ -274,10 +295,17 @@ priv fn mark_of(mark: u8, k: Ink) -> (str, ui.Color) {
 priv fn changed(mut v: ui.View<Msg>, s: State, n: u64, i: u64, f: hermes.Changed, k: Ink) {
     let (letter, color) = mark_of(f.mark, k)
     strip_row(mut v, n, strip_height(.Changed { n: 0 }), .ShowChanged { n: i }, k) { mut v =>
+        // Whether it is a part of the next commit.
+        let part = !s.is_left_out(f)
+        v.row("part", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if part { k.red } else { k.well }), border: .Some(if part { k.red } else { k.rule }), hover_border: .Some(k.bone), border_w: 1.0 }), ..square(14.0) }) { mut v =>
+            v.on_click(.LeaveOut { key: f.key() })
+            if part { icon(mut v, "icon", .Done, 10.0, k.black) }
+        }
         v.text_box("mark", letter, .Fixed { pt: 12.0 }, .Fixed { pt: 17.0 }, v.style(words(TINY, MONO, color)))
-        v.text("name", hermes.leaf_name(f.path), v.style(words(PLAINLY, PLAIN, k.text)))
-        label(mut v, "folder", hermes.above(f.path), words(TINY, MONO, k.faint))
+        v.text("name", hermes.leaf_name(f.path), v.style(words(PLAINLY, PLAIN, if part { k.text } else { k.faint })))
+        label(mut v, "folder", hermes.above(if f.path.ends_with("/") { f.path[0..f.path.len() - 1].clone() } else { f.path.clone() }), words(TINY, MONO, k.faint))
         churned(mut v, f.added, f.removed, k)
+        plain_button(mut v, "restore", .Undo, 12.0, k.faint, .Doubt { what: .Some(.Restore { path: f.path.clone(), from: f.from.clone(), mark: if s.stands_twice(f) { 'M' } else { f.mark } }) }, k)
     }
 }
 
@@ -310,7 +338,7 @@ priv fn document(mut v: ui.View<Msg>, s: State, d: hermes.Doc, k: Ink) {
                 let p = x.paras[n]
                 let left = p.depth.to_f32() * 20.0 + if p.quoted { 14.0 } else { 0.0 }
                 let above: f32 = if n == 0 { 8.0 } else if p.tight { 4.0 } else if p.kind is .Heading { .. } { 22.0 } else { 12.0 }
-                v.col_at("row", n, ui.Box { pad: side(PAGE_EDGE + left, above, PAGE_EDGE, if n + 1 == x.paras.len() { 40.0 } else { 0.0 }) }) { mut v => para(mut v, s, p, "doc/$n", width - 2.0 * PAGE_EDGE - left, k.text, k, .Some((true, n, 0))) }
+                v.col_at("row", n, ui.Box { pad: side(PAGE_EDGE + left, above, PAGE_EDGE, if n + 1 == x.paras.len() { 40.0 } else { 0.0 }), style: facing_style(mut v, p.leftward) }) { mut v => para(mut v, s, p, "doc/$n", width - 2.0 * PAGE_EDGE - left, k.text, k, .Some((true, n, 0))) }
             } else { picture_row(mut v, s, d, n, width, k) }
         }
     }
@@ -331,9 +359,9 @@ fn code_line(mut v: ui.View<Msg>, s: State, x: Sheet, n: u64, width: f32, k: Ink
     let text = x.lines[n]
     let sign: u8 = if x.signs.len() > n { x.signs[n] } else { 0 }
     if sign == '@' {
-        v.row_at("row", n, ui.Box { h: .Fixed { pt: if n == 0 { 10.0 } else { 34.0 } }, align: .Center, pad: side(gutter, 0.0, 16.0, 0.0), gap: 10.0 }) { mut v =>
+        v.row_at("row", n, ui.Box { h: .Fixed { pt: if n == 0 { 10.0 } else { 34.0 } }, align: .Center, pad: side(gutter, 0.0, 16.0, 0.0), gap: 10.0, style: facing_style(mut v, false) }) { mut v =>
             if n > 0 {
-                v.text("text", text, v.style(words(TINY, MONO, k.faint)))
+                v.text("text", k.say_maybe(text), v.style(words(TINY, MONO, k.faint)))
                 hair(mut v, "line", k.line)
             }
         }
@@ -342,7 +370,7 @@ fn code_line(mut v: ui.View<Msg>, s: State, x: Sheet, n: u64, width: f32, k: Ink
     let parts = hermes.visual(text, std.num.max(width - gutter - 22.0, 40.0), |t| std.text.str_width(t).to_f32() * advance)
     let top: f32 = if n == 0 && sign == 0 { 12.0 } else { 0.0 }
     let bottom: f32 = if n + 1 == x.lines.len() { 40.0 } else { 0.0 }
-    v.col_at("row", n, ui.Box { pad: side(0.0, top, 0.0, bottom) }) { mut v => v.stack("line", ui.Box { h: .Fixed { pt: parts.len().to_f32() * CODE_LINE } }) { mut v =>
+    v.col_at("row", n, ui.Box { pad: side(0.0, top, 0.0, bottom), style: facing_style(mut v, false) }) { mut v => v.stack("line", ui.Box { h: .Fixed { pt: parts.len().to_f32() * CODE_LINE } }) { mut v =>
         if sign == '+' || sign == '-' {
             let tint = if sign == '+' { k.good } else { k.red }
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, width, parts.len().to_f32() * CODE_LINE), fill: tint.with_alpha(if k.paper { 0.12 } else if sign == '+' { 0.05 } else { 0.07 }) })
@@ -355,12 +383,12 @@ fn code_line(mut v: ui.View<Msg>, s: State, x: Sheet, n: u64, width: f32, k: Ink
             let y = i.to_f32() * CODE_LINE
             if can_mark && s.marked(true, n, 0, i, b - a) is .Some((m, z)) { mark_code(mut v, text[a..b], m, z, gutter, y, advance, k) }
             if x.tones.len() <= n || x.tones[n].len() == 0 {
-                line(mut v, text[a..b].clone(), gutter, y, width, CODE_LINE, f, k.text)
+                code_text(mut v, text[a..b].clone(), gutter, y, width, f, advance, k.text)
                 continue
             }
             for p in x.tones[n] {
                 let (from, to) = (std.num.max(p.start, a), std.num.min(p.end, b))
-                if from < to && !(p.tone is .Space) { line(mut v, text[from..to].clone(), gutter + std.text.str_width(text[a..from]).to_f32() * advance, y, (to - from).to_f32() * advance + 6.0, CODE_LINE, f, tone(p.tone, k)) }
+                if from < to && !(p.tone is .Space) { code_text(mut v, text[from..to].clone(), gutter + std.text.str_width(text[a..from]).to_f32() * advance, y, (to - from).to_f32() * advance + 6.0, f, advance, tone(p.tone, k)) }
             }
         }
     } }

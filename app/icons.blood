@@ -2,11 +2,15 @@
 namespace khorne
 
 @derive(std.Copy, std.Eq)
-enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More, Gear, Plus, Mic, Talk, Loud, Books, Table, Undo }
+enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More, Gear, Plus, Mic, Talk, Loud, Books, Table, Undo, Flag, Again, Star, Starred, Up }
 
 fn icon(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color) { icon_styled(mut v, key, i, pt, color, ui.StyleId.none()) }
 
-fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color, style: ui.StyleId) {
+/// What does not point anywhere, and would look wrong in a mirror: a check mark, a clock, a glass, a pen, a circle that goes around as clocks do.
+priv fn Icon.stays(i: Icon) -> bool { i is .Done | .Clock | .Search | .Pen | .Again }
+
+fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color, style_: ui.StyleId) {
+    let style = if i.stays() && v.is_mirrored() { v.style(ui.Style { direction: .RightToLeft, ..v.lookup_style(style_) }) } else { style_ }
     let k = pt / 16.0
     let pen = ui.canvas.StrokeStyle { width: 1.5 * std.num.max(k, 0.8), ink: color }
     v.canvas_static_styled(key, ui.Size { w: pt, h: pt }, style) { mut c =>
@@ -32,6 +36,10 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
             .Open => {
                 c.line(at(4.0, 6.2, k), at(8.0, 10.2, k), pen)
                 c.line(at(8.0, 10.2, k), at(12.0, 6.2, k), pen)
+            }
+            .Up => {
+                c.line(at(4.0, 9.8, k), at(8.0, 5.8, k), pen)
+                c.line(at(8.0, 5.8, k), at(12.0, 9.8, k), pen)
             }
             .Shut => {
                 c.line(at(6.2, 4.0, k), at(10.2, 8.0, k), pen)
@@ -99,6 +107,27 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
                 c.line(at(2.8, 5.8, k), at(9.4, 5.8, k), pen)
                 c.arc(at(9.4, 9.4, k), 3.6 * k, -1.5708, 1.5708, pen)
                 c.line(at(9.4, 13.0, k), at(6.4, 13.0, k), pen)
+            }
+            .Flag => {
+                c.line(at(3.6, 2.2, k), at(3.6, 14.0, k), pen)
+                c.line(at(3.6, 3.0, k), at(12.6, 3.0, k), pen)
+                c.line(at(12.6, 3.0, k), at(10.2, 6.0, k), pen)
+                c.line(at(10.2, 6.0, k), at(12.6, 9.0, k), pen)
+                c.line(at(12.6, 9.0, k), at(3.6, 9.0, k), pen)
+            }
+            // An arrow that comes back to where it began.
+            .Again => {
+                c.arc(at(8.0, 8.4, k), 5.0 * k, 0.6, 5.5, pen)
+                c.line(at(11.7, 5.1, k), at(11.9, 1.9, k), pen)
+                c.line(at(11.7, 5.1, k), at(8.6, 4.4, k), pen)
+            }
+            .Star | .Starred => {
+                let p: [ui.canvas.Pt; 10] = [at(8.0, 1.8, k), at(9.8, 6.0, k), at(14.3, 6.4, k), at(10.9, 9.4, k), at(11.9, 13.8, k), at(8.0, 11.5, k), at(4.1, 13.8, k), at(5.1, 9.4, k), at(1.7, 6.4, k), at(6.2, 6.0, k)]
+                if i is .Starred {
+                    // Its points, and what is between them.
+                    for n in 0..5u64 { shape(mut c, [p[n * 2], p[n * 2 + 1], p[(n * 2 + 9) % 10]], color) }
+                    shape(mut c, [p[1], p[3], p[5], p[7], p[9]], color)
+                } else { for n in 0..10u64 { c.line(p[n], p[(n + 1) % 10], pen) } }
             }
             .Clock => {
                 c.arc(at(8.0, 8.0, k), 5.4 * k, 0.0, 6.2832, pen)

@@ -1,0 +1,48 @@
+namespace hermes
+
+test "what a plugin says of itself" {
+    assert disclosed("Good memory. Disclosure — turns go to them; and more.") == "turns go to them; and more." && disclosed("Good memory.") == ""
+    let long = "A. Disclosure: ${std.text.repeat("what is said goes there and is kept for a while. ", 30)}"
+    let t = disclosed(long)
+    assert t.len() <= 421 && t.ends_with("while.") && t.starts_with("what is said")
+}
+
+test "a memory elsewhere, and what it has to be told" {
+    provide { std.sys.Host } {
+        let c: Chore = .AnnexForm { name: "shed" }
+        let a = Armory { agent: "x", title: "X" }
+        let _ = a.begin(c)
+        let _ = a.end(c, c.understood("x", 200, "{\"name\":\"shed\",\"fields\":[{\"key\":\"where\",\"label\":\"Where\",\"kind\":\"select\",\"required\":false,\"value\":\"here\",\"is_set\":true,\"options\":[{\"value\":\"here\"},{\"value\":\"there\"}],\"when\":null},{\"key\":\"street\",\"label\":\"Street\",\"kind\":\"text\",\"required\":true,\"value\":\"\",\"when\":{\"where\":\"there\"}},{\"key\":\"token\",\"label\":\"Token\",\"kind\":\"secret\",\"required\":false,\"value\":\"\",\"is_set\":true},{\"key\":\"n\",\"label\":\"How many\",\"kind\":\"integer\",\"value\":4},{\"key\":\"warm\",\"label\":\"Warm\",\"kind\":\"boolean\",\"value\":true}]}"), true)
+        assert a.asked_of == "shed" && a.asked_for.len() == 5 && a.asked_for[1].when == .Some(("where", "there")) && a.asked_for[3].value == "4" && a.asked_for[4].value == "true"
+        let w = View_ { part: .Memory, open: "annex:shed", fields: [("annex.where", "here"), ("annex.n", "7"), ("annex.warm", "false")] }
+        // The street is only asked for where it matters, and a secret that was not touched is not sent.
+        assert !a.annex_form(w).any(|y| y.title == "Street") && a.annex_values(w) == "{\"where\":\"here\",\"n\":7,\"warm\":false}"
+        w.fields = [("annex.where", "there")]
+        assert a.annex_form(w).any(|y| y.title == "Street") && a.handed("annex/shed", w) is .Err(why) && why == "“Street” is needed."
+    }
+}
+
+test "accounts of the same provider, routines to fill in, and what can call" {
+    let p = (try purses_of(std.json.Cursor.new("{\"providers\":[{\"provider\":\"openrouter\",\"entries\":[{\"index\":1,\"label\":\"OPENROUTER_API_KEY\",\"auth_type\":\"api_key\",\"source\":\"env:OPENROUTER_API_KEY\",\"last_status\":null,\"request_count\":12,\"token_preview\":\"sk…1\"},{\"index\":2,\"label\":\"From work\",\"auth_type\":\"api_key\",\"source\":\"manual\",\"last_status\":\"exhausted\",\"request_count\":0,\"token_preview\":\"sk…2\"}]}]}"))).ok() ?? Vec.new()
+    assert p.len() == 2 && p[0].times == 12 && !p[0].added && p[1].added && p[1].state == "exhausted" && p[1].n == 2
+    let a = Armory { agent: "x", title: "X", purses: p }
+    assert a.purse_rows()[2].note == "has nothing left for now" && a.purse_rows()[2].calls && a.purse_rows()[2].title == "From work"
+    let d = (try draft_plans_of(std.json.Cursor.new("{\"blueprints\":[{\"key\":\"brief\",\"title\":\"Morning\",\"description\":\"Short\",\"scheduleHuman\":\"daily at 08:00\",\"fields\":[{\"name\":\"time\",\"type\":\"time\",\"label\":\"What time?\",\"default\":\"08:00\",\"options\":[],\"optional\":false},{\"name\":\"deliver\",\"type\":\"enum\",\"label\":\"Where\",\"default\":\"origin\",\"options\":[\"origin\",\"local\"]}]}]}"))).ok() ?? Vec.new()
+    a.drafts = d
+    assert a.draft_filled("plan:brief") == [("plan.time", "08:00"), ("plan.deliver", "local")]
+    let w = View_ { part: .Routines, open: "plan:brief", fields: a.draft_filled("plan:brief") }
+    assert a.handed("plan/brief", w) == .Ok(.DraftUse { id: "brief", values: "{\"time\":\"08:00\",\"deliver\":\"local\"}" })
+    assert with_what_was_sent(" Look. ") == "Look.$SENT" && with_what_was_sent("Look at {who}") == "Look at {who}"
+}
+
+test "where commands run" {
+    let a = Armory { agent: "x", title: "X", rules: Rules { yard: YardRules { host: "attic", user: "me", port: 2222 } } }
+    a.yards = (try yards_of(std.json.Cursor.new("{\"backends\":[{\"name\":\"local\",\"label\":\"Local\",\"active\":false,\"status\":\"ready\"},{\"name\":\"docker\",\"label\":\"Docker\",\"active\":true,\"status\":\"unavailable\",\"detail\":\"no daemon\"},{\"name\":\"ssh\",\"label\":\"SSH\",\"active\":false,\"status\":\"ready\"},{\"name\":\"modal\",\"label\":\"Modal\",\"active\":false,\"status\":\"needs_setup\"}]}"))).ok() ?? Vec.new()
+    a.known.push(.Yards)
+    let rows = a.yard_rows(View_ { part: .Rules })
+    assert rows[2].trouble == "Docker cannot be reached, so no command runs. no daemon" && rows[3].about == "me@attic, port 2222" && !rows.any(|y| y.title == "At Modal") && rows.any(|y| y.title == "The box may go on the web")
+    let w = View_ { part: .Rules, open: "form:ssh", fields: [("ssh.host", "attic"), ("ssh.user", "me"), ("ssh.port", "x")] }
+    assert a.handed("ssh", w) is .Err(why) && why.starts_with("A port is a number")
+    w.fields = [("ssh.host", "attic"), ("ssh.user", "me")]
+    assert a.handed("ssh", w) == .Ok(.YardSsh { host: "attic", user: "me", port: 22, key: "" })
+}

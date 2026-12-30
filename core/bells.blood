@@ -1,0 +1,134 @@
+/// What sets an agent to work without anybody writing to it: routines that others have thought of already, and addresses that something
+/// else can call, webhooks.
+namespace hermes
+
+/// A routine that only has to be filled in.
+@derive(std.Eq)
+pub struct Draft_Plan { pub id: str, pub name: str, pub about: str = "", pub when: str = "", pub asks: Vec<Asked_> = Vec.new() }
+
+/// An address that can be called, and what is done then.
+@derive(std.Eq)
+pub struct Bell { pub name: str, pub url: str = "", pub prompt: str = "", pub on: bool = true }
+
+/// Whether any can be called, which there are, and the secret of one that was just made: it is told of only once.
+@derive(std.Eq)
+pub struct Bells { pub on: bool = false, pub all: Vec<Bell> = Vec.new(), pub made: Option<(str, str, str)> = .None }
+
+fn draft_plans_of(j: std.json.Cursor) -> Vec<Draft_Plan> fails { std.json.Bad } {
+    let out: Vec<Draft_Plan> = Vec.new()
+    let all = part_of(j, "blueprints")?
+    while all.next_elem()? is .Some(x) {
+        let p = Draft_Plan { id: x.str_or("key", "")?, name: x.str_or("title", "")?, about: x.opt_str("description")? ?? "", when: in_own_words(x.opt_str("scheduleHuman")? ?? "") }
+        let fields = part_of(x, "fields")?
+        while fields.next_elem()? is .Some(f) {
+            let kind = f.str_or("type", "text")?
+            p.asks.push(Asked_ { key: f.str_or("name", "")?, name: f.str_or("label", "")?, kind: if kind is "enum" | "weekdays" { "select" } else { kind }, about: f.opt_str("help")? ?? "", needed: !(f.bool_or("optional", false)?), value: said_value(f, "default")?, options: strings_of(f, "options")? })
+        }
+        out.push(p)
+    }
+    out
+}
+
+fn bells_of(j: std.json.Cursor) -> Bells fails { std.json.Bad } {
+    Bells { on: j.bool_or("enabled", false)?, all: all_of<Bell>(j, "subscriptions") { x => Bell { name: x.str_or("name", "")?, url: x.str_or("url", "")?, prompt: x.opt_str("prompt")? ?? "", on: x.bool_or("enabled", true)? } }? }
+}
+
+/// When a template begins, as khorne says it. Hermes says `daily at 08:00`, `monday at 18:00` or `weekdays, every 2 hours`.
+fn in_own_words(said: str) -> str {
+    if said.starts_with("weekdays, ") { return std.text.join([said["weekdays, ".len()..said.len()].clone(), "on weekdays"], ", ") }
+    if said.starts_with("daily at ") { return "every day at ${said["daily at ".len()..said.len()]}" }
+    if said.starts_with("weekdays at ") { return "on $said" }
+    if said == "every weekday" { return "on weekdays" }
+    for day in ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] { if said.starts_with("$day at ") {
+        let large = "${said[0..1].clone().upper()}${said[1..said.len()]}"
+        return "every $large"
+    } }
+    // It begins sometime, which everybody knows.
+    if said == "on a schedule" { "" } else { said.clone() }
+}
+
+/// What is written to the agent when it is called: what was sent comes along, unless somebody has said where it is to stand.
+const SENT: str = "\n\nThis was sent along:\n\n{__raw__}"
+pub fn with_what_was_sent(prompt: str) -> str { if prompt.contains("{") { prompt.trim() } else { "${prompt.trim()}$SENT" } }
+
+/// The routines others have thought of.
+fn Armory.draft_rows(a: Armory, w: View_) -> Vec<Slat> {
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button("‹ Routines", .Open { key: "" })] }]
+    if !a.is_known(.DraftPlans) {
+        out.push(waiting("drafts"))
+        return out
+    }
+    let shown = [p.clone() for p in a.drafts if fits(w.query, [p.name.clone(), p.about.clone()])]
+    for p in shown { out.push(Slat { key: "draft:${p.id}", title: p.name.clone(), about: p.about.clone(), note: p.when.clone(), deed: .Some(.Open { key: "plan:${p.id}" }), buttons: [button("Take it", .Open { key: "plan:${p.id}" })] }) }
+    if shown.len() == 0 { out.push(text_("none", "There is none like that.")) }
+    out
+}
+
+/// One of them, to be filled in.
+fn Armory.draft_form(a: Armory, w: View_) -> Vec<Slat> {
+    let id = w.open[5..w.open.len()].clone()
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button("‹ Ready-made routines", .Open { key: "plans" })] }]
+    let .Some(i) = a.drafts.find_index(|p| p.id == id) else {
+        out.push(waiting("drafts"))
+        return out
+    }
+    let p = a.drafts[i]
+    out.push(head(p.name))
+    out.push(text_("about", p.about))
+    for f in p.asks {
+        let key = "plan.${f.key}"
+        if f.key == "deliver" {
+            if a.targets.len() > 1 { out.push(Slat { kind: .Chips, key, title: "Where you hear of it", note: w.field(key), buttons: [button(a.target_name(t), .Fill { key: key.clone(), text: t.id.clone() }) for t in a.targets] }) }
+            continue
+        }
+        if f.kind == "select" { out.push(Slat { kind: .Chips, key, title: f.name.clone(), about: f.about.clone(), note: w.field(key), buttons: [button(o, .Fill { key: key.clone(), text: o.clone() }) for o in f.options] }) } else { out.push(Slat { kind: .Field, key, title: f.name.clone(), about: f.value.clone(), note: f.about.clone() }) }
+    }
+    out.push(a.dressed(Slat { kind: .Buttons, key: "form:plan", buttons: [first("Begin with it", .Hand { form: "plan/$id" }), button("Cancel", .Open { key: "plans" })] }))
+    out
+}
+
+/// What stands in its fields at first.
+fn Armory.draft_filled(a: Armory, open: str) -> Vec<(str, str)> {
+    let .Some(i) = a.drafts.find_index(|p| open == "plan:${p.id}") else { return Vec.new() }
+    [("plan.${f.key}", if f.key == "deliver" { "local" } else { f.value.clone() }) for f in a.drafts[i].asks]
+}
+
+fn Armory.draft_values(a: Armory, id: str, w: View_) -> str {
+    let .Some(i) = a.drafts.find_index(|p| p.id == id) else { return "{}" }
+    "{${std.text.join(["${std.json.encode(f.key.clone())}:${std.json.encode(w.field("plan.${f.key}").trim())}" for f in a.drafts[i].asks], ",")}}"
+}
+
+/// The lines about what can call it, on the page of its routines.
+fn Armory.bell_rows(a: Armory) -> Vec<Slat> {
+    let b = a.bells
+    let out: Vec<Slat> = [head("When something calls", "An address for others, such as GitHub, a doorbell or a script of yours")]
+    if !b.on {
+        out.push(a.dressed(Slat { key: "bells", title: "Let others call it", about: "Hermes listens for that on this computer then, and begins anew once.", on: .Some(false), flip: .Some(.Ask { title: "Let others call it?", text: "Hermes begins anew for that, and whoever is at work is interrupted. Only what knows the secret of an address can call it.", yes: "Let them", chore: .BellsOn }) }))
+        return out
+    }
+    if b.made is .Some((name, url, secret)) {
+        out.push(text_("made", "“$name” can be called now. Its secret is only shown here, and only now."))
+        out.push(Slat { key: "bell-url", title: "The address", about: url.clone(), coded: true, buttons: [button("Copy", .Copy { key: "bell-url", text: url.clone() })] })
+        out.push(Slat { key: "bell-secret", title: "The secret", about: secret.clone(), coded: true, buttons: [button("Copy", .Copy { key: "bell-secret", text: secret.clone() })] })
+    }
+    for x in b.all {
+        let said = (try x.prompt.find(SENT)).ok() ?? x.prompt.len()
+        out.push(a.dressed(Slat {
+            key: "bell:${x.name}", title: spoken(x.name), about: if x.prompt.len() > 0 { gist(x.prompt[0..said].clone(), 160) } else { "It looks at what was sent." }, on: .Some(x.on), flip: .Some(.Do { chore: .BellSwitch { name: x.name.clone(), on: !x.on } })
+            buttons: [button("Copy the address", .Copy { key: "bell:${x.name}", text: x.url.clone() }), Button { bad: true, ..button("Remove", .Ask { title: "Remove “${spoken(x.name)}”?", text: "Whoever calls it is told that nobody is there.", yes: "Remove", chore: .BellDrop { name: x.name.clone() } }) }]
+        }))
+    }
+    out.push(Slat { kind: .Buttons, key: "bell", buttons: [button("Add an address", .Open { key: "form:bell" })] })
+    out
+}
+
+/// A new address.
+fn Armory.bell_form(a: Armory, w: View_) -> Vec<Slat> {
+    let name = as_agent_name(w.field("bell.name"))
+    [
+        Slat { kind: .Buttons, key: "back", buttons: [button("‹ Routines", .Open { key: "" })] }
+        Slat { kind: .Field, key: "bell.name", title: "What calls", about: "Doorbell", note: if name.len() > 0 { "The address ends with $name" } else { "" } }
+        Slat { kind: .Pad, key: "bell.prompt", title: "What should be done then", about: "Look at who is at the door, and tell me if I know them.", note: "Write it like a message to ${a.title}. What was sent comes along." }
+        a.dressed(Slat { kind: .Buttons, key: "form:bell", buttons: [first("Make the address", .Hand { form: "bell" }), button("Cancel", .Open { key: "" })] })
+    ]
+}

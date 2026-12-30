@@ -1,0 +1,88 @@
+/// Which way text is read.
+namespace hermes
+
+/// The parts from left to right, those that are read from right to left in < >.
+priv fn laid(t: str, leftward: Option<bool> = .None) -> str { std.text.join([if s.leftward { "<${t[s.from..s.to]}>" } else { "[${t[s.from..s.to]}]" } for s in stretches_of(t, leftward)], "") }
+
+test "numbers and Latin words within Arabic are read the other way" {
+    assert laid("only this") == "[only this]"
+    assert laid("مرحبا") == "<مرحبا>"
+    // What was written first stands at the right.
+    assert laid("شغّل docker الآن") == "< الآن>[docker]<شغّل >"
+    assert laid("بعد 12.50 دقيقة") == "< دقيقة>[12.50]<بعد >"
+    assert laid("أضيف +3 وحذف −12") == "[−12]< وحذف >[+3]<أضيف >"
+}
+
+test "what belongs to a command or a path stays with it" {
+    assert laid("اكتب /steer هنا") == "< هنا>[/steer]<اكتب >"
+    assert laid("في ~/.local/bin.") == "<.>[~/.local/bin]<في >"
+    assert laid("لغة C++ أو C#، ثم main() هنا") == "< هنا>[main()]<، ثم >[C#]< أو >[C++]<لغة >"
+    assert laid("في/etc") == "[etc]<في/>"
+}
+
+test "a number stays whole, and its unit with it" {
+    assert laid("فيه 48 210 ملفًا") == "< ملفًا>[48 210]<فيه >"
+    assert laid("حجمه 212 GB الآن") == "< الآن>[212 GB]<حجمه >"
+    assert laid("في 2026 Hermes أسرع") == "< أسرع>[Hermes]< >[2026]<في >"
+    assert steered(").", true) == "\u{200f})." && laid(steered(").", true)) == "<\u{200f}).>" && steered(").", false) == ")." && steered("12.5", true) == "12.5"
+}
+
+test "a text goes by its first letter unless somebody knows better" {
+    assert begins_leftward("“أهلا” hi") == .Some(true) && begins_leftward("12 hi") == .Some(false) && begins_leftward("12…").is_none()
+    assert laid("khorne هنا") == "[khorne ]<هنا>"
+    assert laid("khorne هنا", .Some(true)) == "< هنا>[khorne]"
+    assert steered("khorne هنا", true).starts_with("\u{200f}") && steered("khorne", true) == "khorne" && steered("هنا khorne", true) == "هنا khorne"
+    assert laid(steered("khorne هنا", true)).contains("[khorne]<\u{200f}>")
+}
+
+test "brackets go with what they are about" {
+    assert laid("نسخة Hermes (v0.5) هنا") == "< هنا>[Hermes (v0.5)]<نسخة >"
+    assert laid("اضغط (Enter) هنا") == "<) هنا>[Enter]<اضغط (>"
+    assert laid("the word (سلام) means peace") == "[the word (]<سلام>[) means peace]"
+}
+
+/// What `ui_linux_turns` in tools/ui-fonts.c, which draws the text, finds in these: from, to, and whether it is read from right to left.
+const DRAWN: [(str, str); 18] = [
+    ("\\بَ.<<بَGB)س=“<", "14-22 1;12-14 0;0-12 1;")
+    ("،éש+،)−+ש−لا/", "0-4 0;4-23 1;23-24 0;")
+    ("7~٣س@_", "4-8 1;2-4 0;1-2 1;0-1 0;")
+    ("()=。=)12(()éשع]。#%", "0-15 0;15-19 1;19-25 0;")
+    ("éé #msلا−é:GB Zb#127", "0-8 0;8-12 1;12-27 0;")
+    ("#]Zb/]/msש@“", "0-9 0;9-11 1;11-15 0;")
+    ("Zb。+%…éé\\…ع(", "0-18 0;18-20 1;20-21 0;")
+    ("210_().é%_لا(-ع:", "0-11 0;11-19 1;19-20 0;")
+    ("7(12سبَ", "4-10 1;2-4 0;1-2 1;0-1 0;")
+    ("/~/)]/]+ع(ع%،سé", "18-20 0;0-18 1;")
+    ("“-بَms%ש*", "10-14 1;8-10 0;0-8 1;")
+    (":~,بَ:.GB…ع“بَ", "11-23 1;8-11 0;0-8 1;")
+    ("عبَ،ع*:ams/.لاZb…12", "21-28 0;16-21 1;12-16 0;0-12 1;")
+    ("“%~بَ؟< ~،é%٣ع.", "21-24 1;16-21 0;0-16 1;")
+    ("%[ש#“−%)%。٣7_210@", "24-25 1;21-24 0;20-21 1;17-20 0;0-17 1;")
+    ("_210-]\\7()é،لا", "0-14 0;14-18 1;")
+    ("_éس*−)GB ).", "0-3 0;3-5 1;5-15 0;")
+    (" …ש()GB]GB/ *", "14-16 1;8-14 0;0-8 1;")
+]
+
+test "what is drawn is where khorne thinks it is" {
+    for (t, want) in DRAWN { assert "$t: ${std.text.join(["${s.from}-${s.to} ${if s.leftward { 1u64 } else { 0 }};" for s in stretches_of(t)], "")}" == "$t: $want" }
+}
+
+/// As wide as it has characters.
+priv fn chars_wide(t: str, _l: Look) -> f32 { let n: f32 = 0.0; for i in 0..t.len() { if t.is_char_boundary(i) { n += 1.0 } }; n }
+
+test "the pieces of a line stand where they are read" {
+    let one = broken_to([Words { text: "افتح docker هنا" }], 40.0, true, chars_wide)[0]
+    assert [(p.text.clone(), p.x, p.against) for p in one] == [("افتح ", 0.0, false), ("docker", 5.0, true), (" هنا", 11.0, false)]
+    // Two Latin words in two looks: the first of them stands further left, so it is read last.
+    let two = broken_to([Words { text: "git " }, Words { text: "commit", look: Look { bold: true } }, Words { text: " هنا" }], 40.0, true, chars_wide)[0]
+    assert [(p.text.clone(), p.x) for p in two] == [("git ", 6.0), ("commit", 0.0), (" هنا", 10.0)]
+    // Within what is read from left to right it is the other way around, and code stays one thing.
+    let three = broken_to([Words { text: "say " }, Words { text: "سلام", look: Look { code: true } }, Words { text: " or سلام (هنا)." }], 40.0, false, chars_wide)[0]
+    assert [(p.text.clone(), p.x, p.against) for p in three] == [("say ", 0.0, false), ("سلام", 7.0, false), (" or ", 14.0, false), ("سلام (هنا)", 18.0, true), (".", 28.0, false)]
+}
+
+test "a paragraph is read as what is around it" {
+    let all = paragraphs("# khorne\n\nافتح الملف الذي في المجلد الجديد، ثم شغّل البرنامج مرة أخرى.\n\n- Docker\n- Nginx Proxy Manager هنا\n\n```\nls\n```\n\nThis is a whole sentence in English that somebody has quoted here.")
+    assert [p.leftward for p in all] == [true, true, true, true, false, false]
+    assert !paragraphs("The word سلام means peace.")[0].leftward && paragraphs("khorne هو برنامج لسطح المكتب")[0].leftward && !paragraphs("Nothing of it")[0].leftward
+}

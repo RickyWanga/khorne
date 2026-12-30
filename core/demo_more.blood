@@ -1,0 +1,72 @@
+/// What the made-up agents know on the pages that came with 0.6: how Hermes is, models on this computer, a memory elsewhere, where commands
+/// run, what can call, what was begun with others, and what has been learned.
+namespace hermes
+
+fn Armory.know_more(mut a: Armory) {
+    a.known.append_move([.DraftPlans, .Bells, .Hearth, .HearthBuilds { repo: "somebody/larkspur-9b" }, .Purses, .Yards, .Strays { from: 0 }, .Formers, .Annexes, .AnnexForm { name: "honcho" }, .Lore, .Health])
+    a.health = Health { well: true, since: DEMO_NOW - 3 * DAY - 4000, run: "a", agents: 3, at_work: 1, takes: 1_240_000_000, free: 9_800_000_000, whole: 32_000_000_000, disk_free: 41_000_000_000, disk: 994_000_000_000, disk_tight: true, errors: 2, messengers: 2, in_touch: 1, last: "The time before it ended because this computer ran out of memory." }
+    a.checkup = Checkup {
+        all: [
+            Finding { part: "Python", mark: .Fine, text: "3.13.2" }, Finding { part: "Config", mark: .Fine, text: "config.yaml" }, Finding { part: "Tools", mark: .Wrong, text: "ripgrep is not installed", more: ["Files are searched more slowly"] }
+            Finding { part: "Skills", mark: .Could, text: "4 skills were never used" }, Finding { part: "Messengers", mark: .Could, text: "WhatsApp (not configured)" }
+        ]
+        advice: ["Install ripgrep; it makes searching fast (sudo pacman -S ripgrep)"]
+    }
+    a.hearth = Hearth {
+        on: true, runs: true, engine: true, card: "Attic RTX", room: 16_000_000_000, memory: 32_000_000_000, used: "Larkspur-9B-Q5_K_M"
+        held: [Held { id: "Larkspur-9B-Q5_K_M", size: 6_700_000_000, in_memory: true, room: "64K" }, Held { id: "Foxglove-3B-Q8_0", size: 3_400_000_000 }, Held { id: "Meadow-14B-Q4_K_M", size: 8_900_000_000, loads: true, percent: 45 }]
+        fitting: [
+            Kindling { id: "k1", name: "Larkspur 27B", about: "Thinks before it answers, and calls tools reliably", how: "gpu", size: 14_200_000_000, best: true }, Kindling { id: "k2", name: "Foxglove 30B", about: "Fast for its size", how: "slower", size: 18_600_000_000 }
+            Kindling { id: "k3", name: "Meadow 120B", about: "For computers with a lot of memory", size: 61_000_000_000, fits: false }, Kindling { id: "k4", name: "Larkspur 4B", about: "Small and quick", size: 2_600_000_000, needs_newer: true }
+        ]
+        errands: [
+            Errand_Of { id: "e1", kind: "model-download", name: "Larkspur 27B (UD-Q4_K_M)", phase: "downloading", done: 5_300_000_000, all: 14_200_000_000, left: 412, speed: 21_600_000, can_pause: true, begun: DEMO_NOW - 240 }
+            Errand_Of { id: "e2", kind: "model-download", name: "Foxglove 30B (UD-Q4_K_M)", state: "paused", done: 1_100_000_000, all: 18_600_000_000, can_go_on: true, begun: DEMO_NOW - 900 }
+        ]
+    }
+    a.hearth_for = "lark"
+    a.hearth_hits = [Hit_ { repo: "somebody/larkspur-9b", times: 48_210 }, Hit_ { repo: "somebody-else/larkspur-9b-small", times: 1_204, closed: true }]
+    a.builds_of = "somebody/larkspur-9b"
+    a.builds = [Build { name: "Q8_0", paths: ["a"], size: 9_600_000_000, fit: "fits-gpu" }, Build { name: "BF16", paths: ["b"], size: 18_200_000_000, fit: "needs-ram" }, Build { name: "F32", paths: ["c"], size: 36_400_000_000, fit: "too-big" }]
+    a.purses = [
+        Purse { provider: "attic", n: 1, name: "ATTIC_API_KEY", is_key: true, shown: "sk-a…91c2", times: 412 }, Purse { provider: "attic", n: 2, name: "The one from work", is_key: true, shown: "sk-w…07d1", times: 12, state: "exhausted", added: true }
+        Purse { provider: "studio", n: 1, name: "you@example.org" }, Purse { provider: "studio", n: 2, name: "somebody@example.org", state: "dead", added: true }
+    ]
+    a.annexes = Annexes { used: "honcho", all: [Annex { name: "honcho", about: "Remembers who it talks with, across all chats" }, Annex { name: "mem0", about: "Picks out what is worth keeping by itself", state: "needs_config" }] }
+    for (id, name, about, by) in [("honcho", "Honcho", "Learns who you are from what you say, and can be asked about it", "honcho"), ("mem0", "Mem0", "Picks out what is worth keeping by itself", "mem0"), ("attic", "Attic", "Keeps everything on this computer, in one file", "a-lark")] {
+        a.plugin_shop.push(Ware { id: id.clone(), name: name.clone(), about: about.clone(), by: by.clone(), group: "memory", tells: if id == "attic" { "" } else { "What is said, and what is looked for, is sent to the address that is set." } })
+    }
+    a.asked_of = "honcho"
+    a.asked_for = [Asked_ { key: "url", name: "Address", about: "Where it runs", hint: "https://api.example.org", needed: true, value: "https://memory.example.org" }, Asked_ { key: "api_key", name: "Key", kind: "secret", needed: true, is_set: true }, Asked_ { key: "deep", name: "Think about what was said", kind: "boolean", value: "true" }]
+    a.yards = [Yard { id: "local", used: true }, Yard { id: "docker", state: "needs_setup", why: "Cannot connect to the Docker daemon" }, Yard { id: "ssh" }, Yard { id: "modal", state: "needs_setup" }, Yard { id: "daytona", state: "needs_setup" }]
+    a.drafts = [
+        Draft_Plan { id: "brief", name: "Morning brief", about: "The weather, the calendar and the mail, in a few lines", when: "every day at 08:00", asks: [Asked_ { key: "city", name: "Where you are", needed: true }, Asked_ { key: "when", name: "When", kind: "time", value: "08:00" }] }
+        Draft_Plan { id: "watch", name: "Keep an eye on a page", about: "Says something when it has changed", when: "every 2 hours, on weekdays", asks: [Asked_ { key: "url", name: "Which page", hint: "https://", needed: true }] }
+    ]
+    a.bells = Bells { on: true, all: [Bell { name: "doorbell", url: "http://127.0.0.1:8644/webhooks/doorbell", prompt: "Look at who is at the door, and tell me if I know them." }, Bell { name: "backup-done", url: "http://127.0.0.1:8644/webhooks/backup-done", prompt: "Say how long it took.", on: false }] }
+    a.formers = ["claude-code", "codex"]
+    a.strays = Strays { all: [
+        Stray { id: "s1", name: "Make the parser forgiving", whose: "Claude Code", folder: "/home/me/parser", at: DEMO_NOW - 7000, turns: 24, said: "It should not stop at the first mistake" }
+        Stray { id: "s2", name: "Why is the first build slow", whose: "Codex", folder: "/home/me/website", at: DEMO_NOW - 90_000, turns: 1, said: "Why is it slow" }, Stray { id: "s3", name: "A song for Marta", whose: "Claude Code", at: DEMO_NOW - 600_000, turns: 8 }
+    ], next: .Some(50) }
+    a.carried = ["s2"]
+    // Everything it can do and has in mind, as a map.
+    let far: Vec<i64> = [0, 1, 3, 9, 22, 41, 80, 130, 200, 290]
+    for i in 0..a.skills.len() { let k = a.skills[i]; a.lore.stars.push(Star { id: k.name.clone(), name: k.name.replace("-", " "), group: if k.group.len() > 0 { k.group.clone() } else { "others" }, own: k.origin == "agent", uses: k.times, at: if k.times == 0 { 0 } else { DEMO_NOW - far[i % far.len()] * DAY }, r: 2.3 + 1.16 * std.f32.ln(1.0 + k.times.to_f32()) }) }
+    for i in 0..a.work.len() { a.lore.stars.push(Star { id: "w$i", name: gist(a.work[i], 40), text: a.work[i].clone(), mind: true, r: 3.4 }) }
+    for i in 0..a.you.len() { a.lore.stars.push(Star { id: "y$i", name: gist(a.you[i], 40), text: a.you[i].clone(), mind: true, you: true, r: 3.4 }) }
+    a.lore.links = [(0, 15), (4, 5), (4, 6), (4, 7), (8, 9), (3, 8)]
+    a.lore.place(DEMO_NOW)
+}
+
+/// The folder of the first made-up chat, as Git sees it.
+pub fn demo_repo() -> Repo {
+    Repo {
+        root: "/home/me/server/backup", branch: "faster-build", upstream: "origin/faster-build", ahead: 2, behind: 0, main: "main", remote: "https://github.example/somebody/website"
+        branches: [Bough { name: "faster-build", at: DEMO_NOW - 4000, about: "Only what was changed is built again", upstream: "origin/faster-build", here: true }, Bough { name: "main", at: DEMO_NOW - 90_000, about: "The pictures are smaller", upstream: "origin/main" }, Bough { name: "gallery", at: DEMO_NOW - 400_000, about: "A page for the photos from Lisbon", tree: "/home/me/website-gallery" }]
+        trees: [Tree { path: "/home/me/server/backup", branch: "faster-build", main: true }, Tree { path: "/home/me/website-gallery", branch: "gallery" }]
+        last: ["Only what was changed is built again", "The cache is asked first"]
+    }
+}
+pub fn demo_merge() -> Merge { Merge { number: 41, title: "Only build what was changed", url: "https://github.example/somebody/website/pull/41", state: "OPEN", checks: .Running } }
+pub fn demo_changed() -> Vec<Changed> { [Changed { path: "build/cache.rs", mark: 'M', added: 41, removed: 12 }, Changed { path: "build/graph.rs", mark: 'M', added: 8, removed: 30 }, Changed { path: "notes/why-it-is-slow.md", mark: 'A', added: 26, removed: 0 }] }

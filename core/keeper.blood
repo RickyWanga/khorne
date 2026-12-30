@@ -113,6 +113,16 @@ fn drop_backup(path: str, place: Place) -> Outcome needs { std.sys.Fs } {
     match try std.sys.Fs.remove(path) { .Ok(_) => .Fine, .Err(e) => if e.kind is .NotFound { .Fine } else { .Failed { why: "It could not be deleted: ${e.kind.message()}" } } }
 }
 
+/// Puts a skill that was written here into the trash, and never anything else.
+fn drop_skill(path: str, home: str) -> Outcome needs { std.sys.Fs, std.sys.Process } {
+    let there = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$path/SKILL.md"))).is_ok()
+    if !path.starts_with("$home/skills/") || path.contains("/../") || !there { return .Failed { why: "This is no skill that was written here" } }
+    let c = std.sys.command("gio")
+    c.args = ["trash", "--", path.clone()]
+    c.timeout_ns = 10 * SECOND
+    if (try std.sys.Process.run_status(c)).ok() is .Some(o) && o.status is .Code { code: 0 } { .Fine } else { .Failed { why: "It could not be put into the trash. It takes “gio” for that." } }
+}
+
 /// Makes a backup and, when it is given another one, brings that back. A backup that is half brought back is worse than
 /// none, so this goes on by itself even when khorne is closed in the middle of it. `stage_of` understands what it says.
 ///
@@ -161,11 +171,8 @@ fn back_up(q: Quest, from: str, out: std.sync.Sink<Brought>, place: Place) -> Ou
     let log = "${place.own}/backup.log"
     let _ = try std.sys.Fs.remove(log)
     let to = "${place.backups()}/${backup_name(local_time(std.sys.Clock.wall().ns / 1_000_000_000), from.len() > 0)}"
-    let c = std.sys.command("setsid")
-    c.args = ["--fork", "/bin/sh", "-c", BY_ITSELF.clone(), place.command.clone(), from.clone(), to, log.clone()]
-    c.timeout_ns = 10 * SECOND
     let begun = std.sync.wait_clock_ns()
-    if !((try std.sys.Process.run_status(c)).ok() is .Some(o) && o.status is .Code { code: 0 }) { return .Failed { why: "It could not be started" } }
+    if !let_loose(["/bin/sh", "-c", BY_ITSELF.clone(), place.command.clone(), from.clone(), to, log.clone()]) { return .Failed { why: "It could not be started" } }
     let told = ""
     while std.sync.wait_clock_ns() - begun < MOST_BACKUP_NS {
         rest(LOOK_AGAIN_NS)

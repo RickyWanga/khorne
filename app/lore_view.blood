@@ -1,0 +1,274 @@
+/// The map of what an agent has learned, drawn like an astrolabe. Where everything stands is found in core/lore.blood.
+namespace khorne
+
+/// How wide what is said of a star is, and how much room the names around the circle have.
+const LORE_SIDE: f32 = 214.0
+const RIM: f32 = 87.0
+
+fn sky_id(s: State) -> ui.Id { slats_id(s).child("slat").index(if s.setup is .Some(x) { x.slats.find_index(|y| y.kind is .Sky) ?? 0 } else { 0 }).child("sky").child("map") }
+
+/// How large the map is: its width, its height, and the radius of its circle.
+fn State.sky_size(s: State) -> (f32, f32, f32) {
+    let width = s.setup_w()
+    // Below it there is always some room, and above it the way back.
+    let high = (if s.setup is .Some(x) { points(x.list.view) } else { 0.0 }) - 108.0
+    let room = if width < 640.0 { width } else { width - LORE_SIDE }
+    let r = std.num.clamp((room - 2.0 * RIM) / 2.0, 90.0, std.num.max(high / 2.0 - 18.0, 170.0))
+    (room, 2.0 * r + 36.0, r)
+}
+
+/// The star that is looked at: the one below the pointer, or the one that was picked.
+fn State.star_at(s: State, l: hermes.Lore) -> Option<u64> {
+    let at = if s.star.is_some() { s.star } else { s.star_held }
+    if at is .Some(i) && i < l.stars.len() { at } else { .None }
+}
+
+/// Whether it is among those that are looked for.
+priv fn is_sought(t: hermes.Star, query: str) -> bool {
+    let q = hermes.folded(query.trim())
+    q.len() == 0 || hermes.folded(t.name).contains(q) || hermes.folded(t.text).contains(q) || hermes.folded(t.group).contains(q)
+}
+
+fn sky_slat(mut v: ui.View<Msg>, s: State, a: hermes.Armory, x: Setup, k: Ink) {
+    let beside = s.setup_w() >= 640.0
+    if beside { v.row("sky", ui.Box {}) { mut v => sky_inside(mut v, s, a, x, k) } } else { v.col("sky", ui.Box {}) { mut v => sky_inside(mut v, s, a, x, k) } }
+}
+
+priv fn sky_inside(mut v: ui.View<Msg>, s: State, a: hermes.Armory, x: Setup, k: Ink) {
+    let l = a.lore
+    let (w, h, r) = s.sky_size()
+    let at = s.star_at(l)
+    let beside = s.setup_w() >= 640.0
+    v.stack("map", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => sky(mut v, s, l, x.w.query, at, w, h, r, k) }
+    v.on_input { move e =>
+        let (px, py) = ((e.x - w / 2.0) / r, (e.y - h / 2.0) / r)
+        match e.kind {
+            .Move => { let to = l.nearest(px, py, 9.0 / r); if to != s.star { .Send(.Lore { at: to, hold: false }) } else { .Pass } }
+            .Leave => if s.star.is_some() { .Send(.Lore { at: .None, hold: false }) } else { .Pass }
+            .Down { button: .Left, .. } => .Send(.Lore { at: l.nearest(px, py, 9.0 / r), hold: true })
+            _ => .Pass
+        }
+    }
+    v.col("said", ui.Box { w: .Fixed { pt: if beside { LORE_SIDE } else { w } }, gap: 0.0, pad: side(if beside { 14.0 } else { 0.0 }, if beside { std.num.max(h / 2.0 - r - 6.0, 8.0) } else { 14.0 }, 0.0, 0.0) }) { mut v =>
+        if at is .Some(i) { star_said(mut v, s, a, l, i, k) } else { sky_said(mut v, s, l, k) }
+    }
+}
+
+/// The circle, what belongs together, and everything in it.
+priv fn sky(mut v: ui.View<Msg>, s: State, l: hermes.Lore, query: str, at: Option<u64>, w: f32, h: f32, r: f32, k: Ink) {
+    let (cx, cy) = (w / 2.0, h / 2.0)
+    let tau: f32 = 6.2831855
+    let faint = ui.Color.mix_srgb(k.bg, k.faint, if k.paper { 0.55 } else { 0.42 })
+    v.canvas_static("rim", ui.Size { w, h }) { mut c =>
+        let thin = ui.canvas.StrokeStyle { width: 1.0, ink: faint }
+        c.arc(pt(cx, cy), r, 0.0, tau, ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.mix_srgb(k.bg, k.faint, 0.75) })
+        c.arc(pt(cx, cy), r + 6.0, 0.0, tau, thin)
+        for n in 0..72u64 {
+            let (turn, long): (f32, f32) = (n.to_f32() / 72.0 * tau, if n % 6 == 0 { 6.0 } else { 3.0 })
+            let (dx, dy) = (std.f32.cos(turn), std.f32.sin(turn))
+            c.line(pt(cx + dx * r, cy + dy * r), pt(cx + dx * (r + long), cy + dy * (r + long)), thin)
+        }
+        for (far, _) in l.rings { c.arc(pt(cx, cy), far * r, 0.0, tau, ui.canvas.StrokeStyle { width: 1.0, ink: faint.with_alpha(0.7), dash_period: 7.0, dash_duty: 0.3 }) }
+        // What is always in its mind has a place of its own.
+        c.arc(pt(cx, cy), (hermes.HEART + 0.012) * r, 0.0, tau, ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.mix_srgb(k.bg, k.red, 0.75) })
+        for x in l.sectors {
+            let (dx, dy) = (std.f32.cos(x.from), std.f32.sin(x.from))
+            if l.sectors.len() > 1 { c.line(pt(cx + dx * r * 0.26, cy + dy * r * 0.26), pt(cx + dx * r, cy + dy * r), ui.canvas.StrokeStyle { width: 1.0, ink: faint.with_alpha(0.55) }) }
+        }
+    }
+    let kin: Vec<u64> = if at is .Some(i) { l.next_to(i) } else { Vec.new() }
+    let dim = v.spring("dim", if at.is_some() || query.trim().len() > 0 { 1.0 } else { 0.0 }, GROW)
+    v.canvas_static("links", ui.Size { w, h }) { mut c =>
+        let n: u64 = 0
+        for (a, b) in l.links {
+            let mine = at == .Some(a) || at == .Some(b)
+            if !mine && n > 170 { continue }
+            n += 1
+            let (p, q) = (pt(cx + l.stars[a].x * r, cy + l.stars[a].y * r), pt(cx + l.stars[b].x * r, cy + l.stars[b].y * r))
+            // They bend towards the middle, so that they do not run over each other.
+            let bend = pt((p.x + q.x) / 2.0 * 0.7 + cx * 0.3, (p.y + q.y) / 2.0 * 0.7 + cy * 0.3)
+            c.quad_bezier(p, bend, q, ui.canvas.StrokeStyle { width: if mine { 1.3 } else { 1.0 }, ink: if mine { k.red } else { faint.with_alpha(0.62 - 0.4 * dim) } })
+        }
+    }
+    let f = font(TINY, PLAIN)
+    v.stack("stars", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        for i in 0..l.stars.len() {
+            let t = l.stars[i]
+            let near = at == .Some(i) || kin.contains(i)
+            let alpha: f32 = if at.is_some() { if near { 1.0 } else { 1.0 - 0.74 * dim } } else if is_sought(t, query) { 1.0 } else { 1.0 - 0.82 * dim }
+            let ink = star_ink(t, k).with_alpha(alpha)
+            let size = std.num.max(t.r * r / hermes.SKY, if t.mind { 2.6 } else { 2.0 }) + if at == .Some(i) { 1.6 } else { 0.0 }
+            let place = ui.Rect.new(cx + t.x * r - size, cy + t.y * r - size, 2.0 * size, 2.0 * size)
+            // Around those that lie on a line there is a little of the ground.
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(place.x - 1.2, place.y - 1.2, place.w + 2.4, place.h + 2.4), fill: k.bg, radius: if t.mind { 0.0 } else { size + 1.2 } })
+            let hollow = !t.mind && t.uses == 0 || t.mind && t.you
+            if at == .Some(i) {
+                let far = size + 4.0
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(cx + t.x * r - far, cy + t.y * r - far, 2.0 * far, 2.0 * far), fill: k.bg, radius: if t.mind { 0.0 } else { far }, border_w: 1.4, border_color: k.red })
+            }
+            let _ = v.paint_rect(ui.PaintRect { at: place, fill: if hollow { k.bg } else { ink }, radius: if t.mind { 0.0 } else { size }, border_w: if hollow { 1.3 } else { 0.0 }, border_color: ink })
+        }
+        let taken: Vec<ui.Rect> = Vec.new()
+        // How long ago the rings are, where the circle begins.
+        for (far, name) in l.rings {
+            let said = k.say(name)
+            let wide = v.measure_text(said, f)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(cx - wide / 2.0 - 3.0, cy - far * r - 7.0, wide + 6.0, 14.0), fill: k.bg })
+            line(mut v, said, cx - wide / 2.0, cy - far * r - 8.0, wide + 4.0, 16.0, f, k.faint)
+            taken.push(ui.Rect.new(cx - wide / 2.0, cy - far * r - 7.0, wide, 14.0))
+        }
+        names_around(mut v, l, at, cx, cy, r, k)
+        // The names of some: of the one that is looked at and what belongs to it, or of what it does most.
+        let named: Vec<u64> = if at is .Some(i) { let all: Vec<u64> = [i]; all.append_cloned(kin); all } else if query.trim().len() > 0 { [i for i in 0..l.stars.len() if is_sought(l.stars[i], query)] } else { l.often(9) }
+        for i in named[0..std.num.min(named.len(), 24)] {
+            let t = l.stars[i]
+            if t.mind && at != .Some(i) { continue }
+            let bold = at == .Some(i)
+            let g = font(TINY + 0.2, if bold { STRONG } else { MEDIUM })
+            let name = shortened(mut v, t.name, g, 150.0)
+            let wide = v.measure_text(name, g)
+            let size = t.r * r / hermes.SKY
+            let right = t.x < 0.45
+            let box = beside_star(cx + t.x * r, cy + t.y * r, size, wide, right)
+            // On the other side of it when something is there already, and not at all when that is so there, too.
+            if taken.any(|b| meets(b, box)) {
+                let other = beside_star(cx + t.x * r, cy + t.y * r, size, wide, !right)
+                if !taken.any(|b| meets(b, other)) { box = other } else if !bold { continue }
+            }
+            taken.push(box)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(box.x - 2.0, box.y + 1.0, box.w + 2.0, 14.0), fill: k.bg.with_alpha(0.82) })
+            line(mut v, name, box.x, box.y, wide + 4.0, 16.0, g, if bold { k.bright } else { k.text })
+        }
+        let _ = s
+    }
+}
+
+priv fn beside_star(x: f32, y: f32, size: f32, wide: f32, right: bool) -> ui.Rect { ui.Rect.new(if right { x + size + 4.0 } else { x - size - 6.0 - wide }, y - 8.0, wide + 3.0, 16.0) }
+priv fn meets(a: ui.Rect, b: ui.Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+/// Red is what it has learned by itself.
+priv fn star_ink(t: hermes.Star, k: Ink) -> ui.Color { if t.mind { if k.loud && !k.paper { k.bone } else { k.glow } } else if t.own { k.red } else { ui.Color.mix_srgb(k.bg, k.bright, if t.uses == 0 { 0.45 } else { 0.8 }) } }
+
+/// What the parts of the circle are called, around it.
+priv fn names_around(mut v: ui.View<Msg>, l: hermes.Lore, at: Option<u64>, cx: f32, cy: f32, r: f32, k: Ink) {
+    let f = font(TINY, STRONG)
+    let here = if at is .Some(i) { l.stars[i].group.clone() } else { "" }
+    for right in [true, false] {
+        // From top to bottom, and never one over the other.
+        let all: Vec<(f32, u64)> = Vec.new()
+        for i in 0..l.sectors.len() {
+            let mid = (l.sectors[i].from + l.sectors[i].to) / 2.0
+            if (std.f32.cos(mid) >= 0.0) == right { all.push((std.f32.sin(mid) * (r + 13.0), i)) }
+        }
+        all.sort_by { (a: (f32, u64), b: (f32, u64)) -> Ordering => (a.0 * 16.0).to_i64().cmp((b.0 * 16.0).to_i64()) }
+        let floor: f32 = -1000.0
+        for n in 0..all.len() {
+            let y = std.num.max(all[n].0, floor)
+            floor = y + 13.5
+            let far = r + 13.0
+            // As far out as the circle is at this height.
+            let side_ = std.f32.sqrt(std.num.max(far * far - y * y, 0.0))
+            let x = l.sectors[all[n].1]
+            let name = shortened(mut v, k.say_maybe(hermes.spoken_group(x.name)), f, std.num.max(cx - side_ - 2.0, 60.0))
+            let wide = v.measure_text(name, f)
+            line(mut v, name, if right { cx + side_ } else { cx - side_ - wide }, cy + y - 8.0, wide + 4.0, 16.0, f, if here == x.name { k.bright } else if here.len() > 0 { k.faint.with_alpha(0.5) } else { k.muted })
+        }
+    }
+}
+
+/// `text` as long as there is room for it.
+priv fn shortened(mut v: ui.View<Msg>, text: str, f: ui.Font, most: f32) -> str {
+    if v.measure_text(text, f) <= most { return text.clone() }
+    let n = text.len()
+    while n > 1 {
+        n = text.floor_char_boundary(n - 1)
+        let cut = "${text[0..n].clone().trim()}…"
+        if v.measure_text(cut, f) <= most { return cut }
+    }
+    ""
+}
+
+/// What there is to say of the whole, as long as nothing is looked at.
+priv fn sky_said(mut v: ui.View<Msg>, s: State, l: hermes.Lore, k: Ink) {
+    let _ = s
+    let often = l.often(8)
+    if often.len() > 0 {
+        v.text("often", k.say("Used most"), v.style(words(SMALL, STRONG, k.muted)))
+        v.spacer("gap-often", .Fill, .Fixed { pt: 6.0 })
+        let most = std.num.max(l.stars[often[0]].uses, 1).to_f32()
+        for n in 0..often.len() {
+            let t = l.stars[often[n]]
+            v.stack("o$n", ui.Box { h: .Fixed { pt: 25.0 }, style: v.style(ui.Style { hover_bg: .Some(k.hover) }) }) { mut v =>
+                v.on_click(.Lore { at: .Some(often[n]), hold: true })
+                v.row("bar", ui.Box { h: .Fill, align: .End }) { mut v => v.rect("fill", ui.Box { w: .Fixed { pt: std.num.max((LORE_SIDE - 14.0) * t.uses.to_f32() / most, 2.0) }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(star_ink(t, k)) }) }) }
+                v.row("words", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                    label(mut v, "name", t.name, words(SMALL + 0.4, MEDIUM, k.text))
+                    v.space()
+                    v.text("n", "${t.uses}", v.style(words(SMALL, PLAIN, k.faint)))
+                }
+            }
+        }
+        v.spacer("gap-key", .Fill, .Fixed { pt: 20.0 })
+    }
+    v.text_box("how", k.say(if l.stars.any(|t| !t.mind) { "What it did lately stands close to the middle, and what it does often is large." } else { "So far there is only what it has written down. What it can do joins it once it has done it." }), .Fill, .Hug, v.style(words(16.4, FELL, k.muted)))
+    v.spacer("gap-list", .Fill, .Fixed { pt: 12.0 })
+    let kinds: [(str, str, hermes.Star); 5] = [
+        ("own", "Learned by itself", hermes.Star { id: "", name: "", own: true, uses: 1 }), ("came", "Came along, and was of use", hermes.Star { id: "", name: "", uses: 1 }), ("new", "Not used so far", hermes.Star { id: "", name: "" })
+        ("work", "In its mind, about its work", hermes.Star { id: "", name: "", mind: true }), ("you", "In its mind, about you", hermes.Star { id: "", name: "", mind: true, you: true })
+    ]
+    for (key, text, t) in kinds {
+        if !l.stars.any(|x| x.mind == t.mind && (if t.mind { x.you == t.you } else { x.own == t.own && (x.uses > 0) == (t.uses > 0) || t.own && x.own })) { continue }
+        v.row("k-$key", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            let ink = star_ink(t, k)
+            let hollow = !t.mind && t.uses == 0 || t.you
+            v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(if hollow { k.bg } else { ink }), border: .Some(ink), border_w: 1.3, radius: if t.mind { 0.0 } else { 4.5 } }), ..square(9.0) })
+            label(mut v, "text", k.say(text), words(SMALL, PLAIN, k.muted))
+        }
+    }
+}
+
+/// What there is to say of one.
+priv fn star_said(mut v: ui.View<Msg>, s: State, a: hermes.Armory, l: hermes.Lore, i: u64, k: Ink) {
+    let t = l.stars[i]
+    let room = LORE_SIDE - 14.0
+    if t.mind {
+        v.text("sort", k.say(if t.you { "About you" } else { "About its work" }), v.style(words(SMALL, STRONG, k.glow)))
+        v.spacer("gap", .Fill, .Fixed { pt: 8.0 })
+        v.text_box("text", hermes.curtailed(t.text, 14, 560), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.text)))
+        v.spacer("gap2", .Fill, .Fixed { pt: 8.0 })
+        v.text_box("how", k.say("It has this in mind in every chat."), .Fill, .Hug, v.style(words(16.0, FELL, k.faint)))
+        v.spacer("gap3", .Fill, .Fixed { pt: 12.0 })
+        small_button(mut v, "read", .File, "Open the file", .Deed { deed: .Show { path: if t.you { "~memories/USER.md" } else { "~memories/MEMORY.md" } } }, k)
+    } else {
+        let name = t.name.replace("-", " ").replace("_", " ")
+        headline(mut v, "name", name, std.num.max(fitting(mut v, name, 42.0, room), 19.0), .Fill, k.bright)
+        v.spacer("gap", .Fill, .Fixed { pt: 4.0 })
+        v.text("sort", k.say(if t.own { "Learned by itself" } else if t.uses > 0 { "Came along, and was of use" } else { "Not used so far" }), v.style(words(SMALL, STRONG, if t.own { k.glow } else { k.muted })))
+        let known = a.skills.find_index(|x| x.name == t.name)
+        if known is .Some(n) && a.skills[n].about.len() > 0 {
+            v.spacer("gap2", .Fill, .Fixed { pt: 8.0 })
+            v.text_box("about", hermes.first_line(a.skills[n].about, 220), .Fill, .Hug, v.style(words(PLAINLY - 0.4, PLAIN, k.text)))
+        }
+        v.spacer("gap3", .Fill, .Fixed { pt: 8.0 })
+        let last = hermes.told_at(t.at + s.desk.book.now - s.desk.time, s.desk.book.now)
+        if t.uses > 0 { v.text_box("uses", k.say("${if t.uses == 1 { "Used once" } else { "Used ${t.uses} times" }}, last $last"), .Fill, .Hug, v.style(words(SMALL + 0.4, PLAIN, k.muted))) }
+        if known is .Some(n) {
+            v.spacer("gap4", .Fill, .Fixed { pt: 10.0 })
+            small_button(mut v, "read", .File, "Read it", .Deed { deed: .Show { path: "${a.skills[n].path}/SKILL.md" } }, k)
+        }
+    }
+    let kin = l.next_to(i)
+    if kin.len() > 0 {
+        v.spacer("gap5", .Fill, .Fixed { pt: 16.0 })
+        v.text("with", k.say("Goes with"), v.style(words(SMALL, STRONG, k.muted)))
+        v.spacer("gap6", .Fill, .Fixed { pt: 3.0 })
+        for n in 0..std.num.min(kin.len(), 7) {
+            let x = l.stars[kin[n]]
+            v.row("w$n", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 8.0, style: v.style(ui.Style { hover_bg: .Some(k.hover) }) }) { mut v =>
+                v.on_click(.Lore { at: .Some(kin[n]), hold: true })
+                v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(star_ink(x, k)), radius: if x.mind { 0.0 } else { 3.5 } }), ..square(7.0) })
+                label(mut v, "name", if x.mind { hermes.first_line(x.text, 60) } else { x.name }, words(SMALL + 0.4, PLAIN, k.text))
+            }
+        }
+    }
+}

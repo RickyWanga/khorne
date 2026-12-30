@@ -1,0 +1,90 @@
+/// The shortcuts somebody can give other keys. What belongs to writing, and the arrows, stay as they are. A combination is written as it is
+/// read on the window: `Ctrl Shift F`.
+namespace hermes
+
+/// What each of them is called here, and the keys it has until somebody says otherwise.
+pub const SHORTCUTS: [(str, str); 22] = [
+    ("find", "Ctrl K"), ("hunt", "Ctrl F"), ("seek", "Ctrl Shift F"), ("next", "Ctrl J"), ("groups", "Ctrl G"), ("library", "Ctrl L"), ("list", "Ctrl B"), ("beside", "Ctrl E")
+    ("terminal", "Ctrl Shift E"), ("helpers", "Ctrl H"), ("projects", "Ctrl P"), ("settings", "Ctrl ,"), ("new", "Ctrl N"), ("speak", "Ctrl T"), ("talk", "Ctrl Shift T"), ("model", "Ctrl M")
+    ("folder", "Ctrl O"), ("save", "Ctrl S"), ("small", "Ctrl Shift K"), ("help", "F1"), ("changes", "Ctrl D"), ("quit", "Ctrl Q")
+]
+
+/// Those that write, copy, or lead to an agent. Nobody wants to lose them.
+const TAKEN: [str; 28] = [
+    "Ctrl A", "Ctrl C", "Ctrl V", "Ctrl X", "Ctrl Z", "Ctrl Shift Z", "Ctrl Shift C", "Ctrl Shift V", "Ctrl Shift A", "Ctrl Shift N", "Ctrl Shift W", "Ctrl +", "Ctrl -", "Ctrl =", "Ctrl 0", "Ctrl 1", "Ctrl 2", "Ctrl 3", "Ctrl 4", "Ctrl 5", "Ctrl 6", "Ctrl 7", "Ctrl 8", "Ctrl 9"
+    "Ctrl ↑", "Ctrl ↓", "Alt ↑", "Alt ↓"
+]
+
+@derive(std.Eq, std.Show)
+pub struct Combo { pub ctrl: bool = false, pub alt: bool = false, pub shift: bool = false, pub key: str }
+
+/// What is written there, if it is a combination.
+pub fn combo_of(text: str) -> Option<Combo> {
+    let parts = [p.clone() for p in text.split(" ") if p.len() > 0]
+    if parts.len() == 0 { return .None }
+    let c = Combo { key: parts[parts.len() - 1].clone() }
+    for i in 0..parts.len() - 1 { match parts[i] {
+        "Ctrl" => c.ctrl = true
+        "Alt" => c.alt = true
+        "Shift" => c.shift = true
+        _ => return .None
+    } }
+    .Some(c)
+}
+
+pub fn Combo.text(c: Combo) -> str { "${if c.ctrl { "Ctrl " } else { "" }}${if c.alt { "Alt " } else { "" }}${if c.shift { "Shift " } else { "" }}${c.key}" }
+
+/// Whether it is one that nothing would be left to write with, or that stays what it is.
+pub fn Combo.is_taken(c: Combo) -> bool {
+    let lone = !c.ctrl && !c.alt && !(c.key.len() > 1 && c.key.starts_with("F"))
+    lone || TAKEN.any(|t| t == c.text())
+}
+
+/// Which keys do what, as far as that was changed; empty where something has none anymore.
+@derive(std.Eq)
+pub struct Keymap { priv own: Vec<(str, str)> = Vec.new() }
+
+pub fn keymap_of(rows: Vec<str>) -> Keymap {
+    let m = Keymap {}
+    for r in rows { if (try r.find("=")).ok() is .Some(i) {
+        let (id, keys) = (r[0..i].clone(), r[i + 1..r.len()].clone())
+        if SHORTCUTS.any(|s| s.0 == id) && (keys.len() == 0 || combo_of(keys) is .Some(c) && !c.is_taken()) { m.own.push((id, keys)) }
+    } }
+    m
+}
+pub fn Keymap.rows(m: Keymap) -> Vec<str> { ["${o.0}=${o.1}" for o in m.own] }
+
+/// The keys of something, and what has these.
+pub fn Keymap.of(m: Keymap, id: str) -> str {
+    for o in m.own { if o.0 == id { return o.1.clone() } }
+    for s in SHORTCUTS { if s.0 == id { return s.1.clone() } }
+    ""
+}
+pub fn Keymap.has(m: Keymap, keys: str) -> Option<str> {
+    if keys.len() == 0 { return .None }
+    for s in SHORTCUTS { if m.of(s.0) == keys { return .Some(s.0.clone()) } }
+    .None
+}
+
+/// What it is that has these keys from the start.
+pub fn meant_by(keys: str) -> Option<str> {
+    for s in SHORTCUTS { if s.1 == keys { return .Some(s.0.clone()) } }
+    .None
+}
+/// The keys that are said now where these were said from the start.
+pub fn Keymap.now(m: Keymap, keys: str) -> str { if meant_by(keys) is .Some(id) { m.of(id) } else { keys.clone() } }
+
+/// Gives something other keys, or none. Whatever had them has none anymore, which is said.
+pub fn Keymap.set(mut m: Keymap, id: str, keys: str) -> Option<str> {
+    let lost = m.has(keys)
+    m.own.retain(|o| o.0 != id)
+    if lost is .Some(x) && x != id {
+        m.own.retain(|o| o.0 != x)
+        m.own.push((x.clone(), ""))
+    }
+    // What it has from the start need not be written down.
+    if !(meant_by(keys) == .Some(id.clone())) { m.own.push((id.clone(), keys.clone())) }
+    if lost == .Some(id.clone()) { .None } else { lost }
+}
+pub fn Keymap.is_own(m: Keymap, id: str) -> bool { m.own.any(|o| o.0 == id) }
+pub fn Keymap.reset(mut m: Keymap) { m.own.clear() }

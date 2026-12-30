@@ -176,6 +176,40 @@ ERRANDS = [("Count the boxes in the cellar", "for box in $(seq 1 12); do echo \"
            ("Measure the shelf in the attic", "sleep 1; echo 184 cm", "It is 184 cm wide, and 60 cm deep.")]
 
 
+# What it writes down to do when it is asked to go step by step, and what each step takes.
+TASKS = ["Look at what is there", "Make room on the shelf", "Carry the boxes up", "Carry the first six", "Carry the other six", "Write down where each is"]
+
+
+def tasks(done):
+    """Goes through all of them, one after the other. Two are parts of the third, and one turns out not to be needed."""
+    # With each of them it does something that takes a moment.
+    done //= 2
+    if done > len(TASKS):
+        return "All of it is done: twelve boxes, and a list of them.", []
+    states = ["completed" if i < done else "in_progress" if i == done else "pending" for i in range(len(TASKS))]
+    if done > 1:
+        states[1] = "cancelled"
+    if done in (3, 4):
+        states[2] = "in_progress"
+    todos = [{"id": f"t{i}", "content": what, "status": states[i], **({"parent": "t2"} if i in (3, 4) else {})} for i, what in enumerate(TASKS)]
+    return "", [("todo_list", {"todos": todos}), ("terminal", {"command": "sleep 1.4"})]
+
+
+# How often somebody has looked at a goal, by what it says.
+LOOKS = {}
+
+
+def judged(asked):
+    """Whether it is reached. The attic takes a while, the cellar needs somebody to open it, and all else is done at once."""
+    goal = asked.partition("Goal:\n")[2].partition("\n\n")[0]
+    LOOKS[goal] = LOOKS.get(goal, 0) + 1
+    if "attic" in goal and LOOKS[goal] < 40:
+        return {"verdict": "continue", "reason": f"{LOOKS[goal]} of 9 shelves are done so far."}
+    if "cellar" in goal:
+        return {"verdict": "needs_user", "reason": "Somebody has to unlock the cellar first."}
+    return {"verdict": "done", "reason": "All of it is where it should be."}
+
+
 def reply(messages):
     """What the model says to the last thing it was told: (text, tool calls)."""
     last = messages[-1] if messages else {}
@@ -185,6 +219,17 @@ def reply(messages):
     # Hermes calls a picture that was sent by three common words, as in open-food-story.png, and nobody has asked for these.
     asked = re.sub(r"\S+/cache/documents/\S+", "", asked)
     says = ANSWER
+    # What somebody may want to say next, and whether a goal is reached: Hermes asks for both by itself.
+    if asked.startswith("Predict the next message"):
+        return "And how full is the big disk?", []
+    if "Is the goal satisfied" in asked or "Is the goal AND every additional criterion satisfied" in asked:
+        return json.dumps(judged(asked)), []
+    since = messages[max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=0):]
+    done = sum(m.get("role") == "tool" for m in since)
+    if asked.startswith("[Continuing toward your standing goal]") or "tidy the attic" in asked:
+        return ("Another shelf is done.", []) if done else ("", [("terminal", {"command": "sleep 1; echo one more shelf"})])
+    if "step by step" in asked:
+        return tasks(done)
     # What Hermes says before that to somebody who works by a schedule is not what was asked for.
     if asked.startswith("[IMPORTANT: You are running as a scheduled"):
         asked = asked.rpartition("\n\n")[2]
@@ -196,6 +241,12 @@ def reply(messages):
             return "Those with the photos. They must not get damp." if called else "(pass)", []
         says = SAYS.get(who, ANSWER)
     # What Hermes says by itself when helpers are back or a command is over.
+    # What Hermes has said in words for others, which is no part of a chat.
+    told = next((str(m.get("content", "")) for m in messages if m.get("role") == "system"), "")
+    if told.startswith("You write git commit messages"):
+        return ("docs(attic): say it another way" if "want" in str(last.get("content", "")) and "already proposed" in str(last.get("content", "")) else "docs(attic): count the boxes\n\nThere were ten, and now there are twelve."), []
+    if told.startswith("You write pull requests"):
+        return "Count the boxes in the attic\n\nThere are twelve of them now, and all of them are written down.", []
     if asked.startswith("[ASYNC DELEGATION"):
         return "Both are back: there are 12 boxes, and the shelf is long enough for them.", []
     if asked.startswith("[IMPORTANT: Background process"):
@@ -217,6 +268,20 @@ def reply(messages):
         work = BOX / "work" / asked.split(" in ", 1)[-1].split()[0]
         return ("They are mended, and I have written down how.", []) if last.get("role") == "tool" else ("I'll mend them.", [
             *[("patch", {"mode": "replace", "path": str(work / name), "old_string": "as it was", "new_string": "as it is now"}) for name in ("notes.txt", "list.txt")], ("write_file", {"path": str(work / "how.md"), "content": "# How\n\nWith a needle.\n"})])
+    # In the chat that is always there an agent can write to the others.
+    if (tells := re.search(r"\btell (forge|scribe|hermes) (.+)", asked)) and not asked.startswith("["):
+        return ("I have asked. The answer comes here.", []) if last.get("role") == "tool" else ("", [("message_agent", {"target": tells[1], "message": tells[2][0].upper() + tells[2][1:]})])
+    if "labels with numbers" in asked:
+        return "Ten of them fit on a page. I can print them tonight.", []
+    if "lengthy" in asked:
+        # More steps than fit beside the words, and a file so long that Hermes tells only of its first lines.
+        since = messages[max(i for i, m in enumerate(messages) if m.get("role") == "user"):]
+        work, done = BOX / "work" / asked.split(" in ", 1)[-1].split()[0], sum(m.get("role") == "tool" for m in since)
+        if done < 7:
+            return "", [("terminal", {"command": f"echo step {done + 1}: ça va"})]
+        if done == 7:
+            return "", [("write_file", {"path": str(work / "verify_charts.py"), "content": "\n".join(f"line_{n} = 'è {n}'  # …" for n in range(1, 220)) + "\n"})]
+        return "It is written, all 219 lines of it.", []
     if "make" in asked:
         return make(asked.split(" in ", 1)[-1].split()[0], sum(m.get("role") == "tool" for m in messages[max(i for i, m in enumerate(messages) if m.get("role") == "user"):]))
     if last.get("role") == "tool":
@@ -226,6 +291,8 @@ def reply(messages):
         return STORY, []
     if "everything" in asked:
         return EVERYTHING, []
+    if "choose several" in asked:
+        return "One thing first.", [("clarify", {"questions": [{"question": "Which disks should I check?", "choices": ["The fast one", "The big one", "The one in the attic"], "multi_select": True}]})]
     if "choose" in asked:
         return "One thing first.", [("clarify", {"questions": [{"question": "Which **disk** should I check?", "choices": ["The fast one", "The big one", "Both"]}]})]
     if "remove" in asked:
@@ -262,7 +329,8 @@ class Model(BaseHTTPRequestHandler):
             return
         tools = [{"index": i, "id": f"call-{time.time_ns()}-{i}", "type": "function",
                   "function": {"name": n, "arguments": json.dumps(a)}} for i, (n, a) in enumerate(calls)]
-        usage = {"prompt_tokens": 1200, "completion_tokens": 80, "total_tokens": 1280}
+        # What was read before is remembered: only then Hermes asks what could be said next.
+        usage = {"prompt_tokens": 1200, "completion_tokens": 80, "total_tokens": 1280, "prompt_tokens_details": {"cached_tokens": 1000}}
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if asked.get("stream") else "application/json")
         self.end_headers()
@@ -335,7 +403,7 @@ for line in sys.stdin:
 # command is a made-up one: whoever tries the button has to see them first. The gateway runs this as it starts.
 # It also lets nobody out but to where there are lists to look through. An agent may be told to think with a model that is elsewhere, and
 # what it is asked would go there with all that Hermes tells it about this computer.
-GUARD = """import importlib.util, os, socket, sys, time
+GUARD = """import array, importlib.util, os, socket, sys, time
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NEW = [("feat(gateway): chats that were begun on the phone show who began them", "somebody"), ("fix(cron): a routine that ran over midnight is not run twice", "somebody else"),
@@ -343,6 +411,9 @@ NEW = [("feat(gateway): chats that were begun on the phone show who began them",
 
 def guarded(root, args=(), **more):
     args = [str(a) for a in args]
+    # Nor does it start itself anew: the script that has started it does that.
+    if "gateway" in args[:3] and "restart" in args:
+        return [sys.executable, "-I", "-c", f"import os, signal, time; print('Restarting', flush=True); time.sleep(0.5); os.kill({int((HERE.parent / 'pid').read_text())}, signal.SIGHUP)"]
     return [sys.executable, "-I", str(HERE / "updater.py"), *args] if "update" in args[:3] else guarded.real(root, args, **more)
 
 def looked(**_):
@@ -358,12 +429,65 @@ def patch(name, module):
     elif name == "hermes_cli.gateway":
         # Its home is called like a real one, and so would its service be. It has none, and must not stop yours.
         module._installed_service_kind = lambda: None
+    elif name == "speech.wake_word.listener":
+        # What recognizes the words one calls an agent with would be fetched for your Hermes. Robots say them in tones.
+        spec = importlib.util.spec_from_file_location("robot_voice", "ROBOT_VOICE")
+        voice = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(voice)
+
+        class Robot(module._Engine):
+            def __init__(self, cfg):
+                self.heard, self.loud = b"", False
+            def process(self, frame):
+                loud = max(map(abs, array.array("h", frame))) > 2000
+                self.heard = (self.heard + frame)[-96000:]
+                over, self.loud = self.loud and not loud, loud
+                if over and "heyhermes" in voice.letters(self.heard).replace(" ", ""):
+                    self.heard = b""
+                    return True
+                return False
+            def reset(self):
+                self.heard = b""
+            def close(self):
+                pass
+
+        # As it is without what comes with a real one: that takes frames of numpy, and is silent where there is none.
+        def feed(self, pcm):
+            for i in range(0, len(pcm), 2560):
+                self._audio_q.put(bytes(pcm[i:i + 2560]).ljust(2560, bytes(1)))
+        module.WakeWordDetector.feed = feed
+        module.WakeWordDetector._note_silence = lambda *_: None
+        module._build_engine = Robot
+        module.check_wake_word_requirements = lambda cfg=None, **_: {"available": True, "hint": "", "phrase": "hey hermes", "provider": "robot", "capture": (cfg or {}).get("capture", "client"), "local_input_available": False}
+    elif name == "hermes_cli.web_routers.local_models":
+        # Models are many gigabytes, and what runs them would take the graphics card. Here they come in a few seconds and are nothing.
+        hub = module.hf_browse
+        def fetched(job, plan):
+            pause, all_of_it = module._RUNNING.get(job["job_id"], {}).get("pause"), sum(row[2] for row in plan) or 5_000_000_000
+            tell = module._download_progress_hook(job)
+            for n in range(int(job.get("done_bytes", 0) / all_of_it * 40), 41):
+                if pause is not None and pause.is_set():
+                    raise module.DownloadPaused("paused")
+                tell(all_of_it * n // 40, all_of_it, {})
+                time.sleep(0.12)
+            for _, to, _ in plan:
+                to.parent.mkdir(parents=True, exist_ok=True)
+                to.write_text("not a model")
+        module._download_job = fetched
+        module._download_optional = lambda job, plan: True
+        module._start_local_server = module._ensure_server = module._refresh_runtime = module._fetch_browsed_companions = lambda *_, **__: None
+        hub.search_models = lambda q, limit=20: [hub.HFModelHit(f"nobody/{q.title()}-{n}B-GGUF", 90_000 // n, 10, "2026-12-01", n == 9) for n in (2, 4, 9)]
+        hub.priced_repo_files = lambda repo, budget: tuple(hub.HFFileGroup(q, (f"{repo.split('/')[1].removesuffix('-GGUF')}-{q}.gguf",), size, fit)
+                                                           for q, size, fit in (("Q4_K_M", 2_400_000_000, "fits-gpu"), ("Q8_0", 31_000_000_000, "needs-ram"), ("F16", 160_000_000_000, "too-big")))
+    elif name == "agent.prompt_suggestion":
+        # A model on this computer is not asked what could be said next, and the made-up one is on it.
+        module._on_local_server = lambda agent: False
     else:
         module.check_for_updates = looked
 
 class Guard:
     def find_spec(self, name, path=None, target=None):
-        if name not in ("hermes_cli._launchers", "hermes_cli.source_check", "hermes_cli.gateway"):
+        if name not in ("hermes_cli._launchers", "hermes_cli.source_check", "hermes_cli.gateway", "agent.prompt_suggestion", "speech.wake_word.listener", "hermes_cli.web_routers.local_models"):
             return None
         sys.meta_path.remove(self)
         try:
@@ -447,6 +571,9 @@ def remember():
                 continue
             at, ident = time.time() - hours * 3600, f"made-up-{i}"
             said = [(title + "?", EVERYTHING if title.startswith("Everything") else ANSWER)] * (60 if title == "The long one" else 2)
+            if title == "The long one":
+                # Something that was only said once, long ago, and in other letters.
+                said[3] = ("And what about the café?", "The CAFÉ is closed on Mondays, and the **cafe** in the attic has never been open.")
             # Some of them with another model, and each with as much as it may have used.
             read, model = 20_000 + i * 7919 % 90_000, "made-up-1" if i % 3 else "made-up-1-mini"
             db.execute("insert into sessions (id, source, model, started_at, last_activity_at, message_count, title, cwd, profile_name, pinned, input_tokens, output_tokens, cache_read_tokens, estimated_cost_usd, api_call_count) "
@@ -560,7 +687,7 @@ def serve():
     (HOME / "skills" / "lockbox" / "SKILL.md").write_text("---\nname: lockbox\ndescription: Opens the box in the attic\nrequired_environment_variables:\n  - name: LOCKBOX_KEY\n    prompt: The key of the box in the attic\n---\n\nTurn it twice.\n")
     (BOX / "clock.py").write_text(CLOCK)
     (BOX / "guard").mkdir(exist_ok=True)
-    (BOX / "guard" / "sitecustomize.py").write_text(GUARD)
+    (BOX / "guard" / "sitecustomize.py").write_text(GUARD.replace("ROBOT_VOICE", str(ROOT / "tools/robot_voice.py")))
     (BOX / "guard" / "updater.py").write_text(UPDATER)
     # A plugin to add from this computer. It does nothing.
     (marks := BOX / "marks").mkdir()

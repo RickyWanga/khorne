@@ -1,0 +1,190 @@
+/// What a chat is after: what Hermes says of it, what khorne makes of that, and what is said back.
+namespace hermes
+
+priv fn event(kind: str, payload: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"$kind\",\"session_id\":\"a\",\"execution_generation\":1,\"payload\":$payload}}" }
+
+/// An open chat, and the connection it is told of by.
+priv fn an_open_chat() -> (Desk, Link) {
+    let d = Desk.new()
+    d.time = 1000
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), .Chats([Chat { id: "a", title: "A", live: true }])] })
+    d.look(At { shelf: 0, chat: 0 })
+    let _ = d.take_requests()
+    (d, Link.new("test", true))
+}
+
+priv fn Desk.told(mut d: Desk, mut l: Link, frame: str) {
+    let said: Vec<Event> = Vec.new()
+    l.hear(frame, 1, mut said)
+    d.hear(Heard { agent: "default", events: said })
+}
+
+priv fn todo_of(d: Desk) -> str { if d.thread is .Some(t) { std.text.join(["${x.id}:${x.state}".replace("TodoState.", "") for x in t.todos], " ") } else { "" } }
+
+test "what an agent has to do" {
+    let (d, l) = an_open_chat()
+    d.told(mut l, event("todo.updated", "{\"todos\":[{\"id\":\"1\",\"content\":\"Look\",\"status\":\"completed\"},{\"id\":\"2\",\"content\":\"Carry\",\"status\":\"in_progress\"},{\"id\":\"3\",\"content\":\" up \",\"status\":\"pending\",\"parent\":\"2\"},{\"id\":\"4\",\"content\":\"\",\"status\":\"pending\"},{\"id\":\"5\",\"content\":\"Rest\",\"status\":\"cancelled\"}],\"revision\":2}"))
+    let .Some(t) = d.thread else { assert false; return }
+    // One that says nothing is none.
+    assert todo_of(d) == "1:Done 2:Now 3:Open 5:Dropped" && t.todos[2] == Todo { id: "3", text: "up", under: "2" }
+    // Opening it once more says the same.
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Open { chat: "a", live: true })
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"session_id\":\"a\",\"running\":false,\"messages\":[],\"todo_state\":{\"todos\":[{\"id\":\"1\",\"content\":\"Look\",\"status\":\"completed\"}],\"revision\":3},\"last_sequence\":40,\"replay_epoch\":\"e\"}}", 1, mut said)
+    d.hear(Heard { agent: "default", events: said })
+    assert todo_of(d) == "1:Done"
+    // What it goes on with by itself is asked for, and what could be said next is looked for in what happened last.
+    assert l.out[1].contains("session.control.read") && l.out[2].contains("session.events.since") && l.out[2].contains("\"last_seen\":16")
+}
+
+test "a goal, and what is repeated" {
+    let (d, l) = an_open_chat()
+    d.told(mut l, event("session.control.update", "{\"control\":{\"goal\":{\"title\":\"All tests are green\",\"status\":\"active\",\"turns_used\":3,\"max_turns\":20,\"subgoals\":[\"lint\"],\"last_reason\":\"Two fail.\",\"wait_barrier\":{\"type\":\"until\",\"until_at\":9}},\"loop\":{\"prompt\":\"Look at the build\",\"status\":\"active\",\"mode\":\"interval\",\"interval_seconds\":600.0,\"times\":0,\"until\":\"\",\"ticks_fired\":2,\"next_due_at\":1600.5},\"heartbeat\":null,\"revision\":\"x\"}}"))
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.course.vow == .Some(Vow { what: "All tests are green", turns: 3, most: 20, why: "Two fail.", waits: true, parts: ["lint"] })
+    assert t.course.refrain == .Some(Refrain { what: "Look at the build", every: 600, times: 2, next: 1600 })
+    // It rests at once, and Hermes is told.
+    d.steer("goal.pause")
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.course.vow is .Some(v) && v.pace is .Paused && v.why == ""
+    let sent = d.take_requests()
+    assert sent.len() == 1 && sent[0] is .Tell { order: .Steer { chat, what }, .. } && chat == "a" && what == "goal.pause"
+    d.steer("loop.stop")
+    assert d.thread is .Some(t) && t.course.refrain.is_none() && t.course.vow.is_some()
+    // Hermes says by itself that it is somebody's turn, and that nobody else has stopped it.
+    d.told(mut l, event("session.control.update", "{\"control\":{\"goal\":{\"title\":\"G\",\"status\":\"paused\",\"paused_reason\":\"waiting on you: open the door\"},\"loop\":null,\"heartbeat\":{\"prompt\":\"Look\",\"status\":\"active\",\"interval_seconds\":60,\"last_fired_at\":940,\"fire_count\":4}}}"))
+    assert d.thread is .Some(t) && t.course == Course_ { vow: .Some(Vow { what: "G", pace: .Paused, why: "open the door", needs_you: true }), refrain: .Some(Refrain { what: "Look", every: 60, times: 4, next: 1000 }) }
+    d.told(mut l, event("session.control.update", "{\"control\":{\"goal\":{\"title\":\"G\",\"status\":\"paused\",\"paused_reason\":\"Interrupted by user. Use /goal resume to continue.\",\"last_reason\":\"old\"},\"loop\":null,\"heartbeat\":null}}"))
+    assert d.thread is .Some(t) && t.course == Course_ { vow: .Some(Vow { what: "G", pace: .Paused }) }
+    d.told(mut l, event("session.control.update", "{\"control\":{\"goal\":null,\"loop\":null,\"heartbeat\":null}}"))
+    assert d.thread is .Some(t) && t.course == Course_ {}
+}
+
+test "with a goal that goes on the agent is told so" {
+    let (d, l) = an_open_chat()
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Steer { chat: "a", what: "goal.resume" })
+    assert l.out[0].contains("\"action\":\"goal.resume\"")
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"control\":{\"goal\":{\"title\":\"G\",\"status\":\"active\"},\"loop\":null,\"heartbeat\":null},\"dispatch\":{\"type\":\"send\",\"output\":null,\"notice\":null,\"message\":\"[Continuing toward your standing goal]\",\"display\":null},\"goal_resume\":\"token\"}}", 1, mut said)
+    assert l.out[1].contains("prompt.submit") && l.out[1].contains("\"goal_resume\":\"token\"") && l.out[1].contains("Continuing toward")
+    // When it does not work it is as it was, and somebody is told.
+    l.tell(.Steer { chat: "a", what: "loop.pause" })
+    said.clear()
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":4001,\"message\":\"permission_denied\"}}", 1, mut said)
+    assert said.any(|e| e is .Problem { text, .. } && text == "It goes on being repeated: Hermes does not allow it") && l.out[l.out.len() - 1].contains("session.control.read")
+    let _ = d
+}
+
+test "a goal begins with its first step" {
+    let (d, l) = an_open_chat()
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Command { chat: "a", text: "/goal tidy the attic", attached: true, generation: 1 })
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"type\":\"send\",\"message\":\"tidy the attic\",\"display\":\"/goal tidy the attic\",\"notice\":\"Goal set\"}}", 1, mut said)
+    // Said with the command before it, Hermes would take it as another goal and nobody would begin.
+    assert l.out[1].contains("prompt.submit") && l.out[1].contains("\"text\":\"tidy the attic\"") && !l.out[1].contains("api_text") && l.out[2].contains("session.control.read")
+    // It is shown when its turn comes, like anything somebody has said.
+    d.told(mut l, event("session.info", "{\"pending\":[{\"status\":\"started\",\"admission_id\":\"x\",\"input_id\":\"khorne-test-2\",\"text\":\"tidy the attic\"}]}"))
+    assert d.thread is .Some(t) && t.entries.len() == 1 && t.entries[0].item is .User { text, .. } && text == "tidy the attic"
+}
+
+test "what could be said next is only there until something is said" {
+    let (d, l) = an_open_chat()
+    let next: fn(Desk) -> str = { d => if d.thread is .Some(t) { t.next_words.clone() } else { "?" } }
+    d.told(mut l, event("message.start", "{\"turn_id\":\"1:0\"}"))
+    d.told(mut l, event("prompt.suggestion", "{\"text\":\"too early\",\"turn_id\":\"1:0\"}"))
+    assert next(d) == ""
+    d.told(mut l, event("message.complete", "{\"text\":\"Done.\",\"status\":\"complete\"}"))
+    d.told(mut l, event("prompt.suggestion", "{\"text\":\" And the big one? \",\"turn_id\":\"1:0\"}"))
+    assert next(d) == "And the big one?"
+    d.hush_words()
+    assert next(d) == ""
+    d.told(mut l, event("prompt.suggestion", "{\"text\":\"And the big one?\",\"turn_id\":\"1:0\"}"))
+    let _ = d.say("Something else")
+    assert next(d) == ""
+    d.told(mut l, event("message.start", "{\"turn_id\":\"2:0\"}"))
+    assert next(d) == ""
+}
+
+test "a question with more than one answer" {
+    let (d, l) = an_open_chat()
+    d.told(mut l, event("clarify.request", "{\"kind\":\"clarify\",\"prompt_id\":\"p\",\"execution_generation\":1,\"question\":\"Which?\",\"choices\":[\"A\",\"B\"],\"multi_select\":true}"))
+    let .Some(t) = d.thread else { assert false; return }
+    assert t.questions.len() == 1 && t.questions[0].several && !t.questions[0].approval && t.questions[0].choices == ["A", "B"]
+}
+
+test "how long something takes, as one says it" {
+    assert [span_in_words(s) for s in [1u64, 45, 60, 600, 3600, 7200, 86400, 90]] == ["1 second", "45 seconds", "1 minute", "10 minutes", "1 hour", "2 hours", "1 day", "90 seconds"]
+}
+
+test "what is left of a plan" {
+    let l = Link.new("test", true)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Models)
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"model\":\"m\",\"provider\":\"a\",\"providers\":[{\"slug\":\"a\",\"name\":\"A\",\"models\":[\"m\"],\"usage\":{\"windows\":[{\"label\":\"Session\",\"used_percent\":62.4,\"resets_at\":\"1970-01-01T01:00:00+00:00\"},{\"label\":\"Weekly\",\"used_percent\":91,\"scope\":\"account\"},{\"label\":\"Opus week\",\"used_percent\":100,\"scope\":\"model\"}]}},{\"slug\":\"b\",\"name\":\"B\",\"models\":[\"n\"],\"usage\":{\"windows\":[],\"accounts\":[{\"id\":\"1\",\"label\":\"me\",\"state\":\"limited\",\"windows\":[{\"label\":\"Session\",\"used_percent\":100}]},{\"id\":\"2\",\"state\":\"ready\",\"windows\":[{\"label\":\"Session\",\"used_percent\":20}]}]}},{\"slug\":\"c\",\"name\":\"C\",\"models\":[\"o\"],\"plan_usage\":{\"kind\":\"x\",\"gauges\":[{\"label\":\"day\",\"left_fraction\":0.25,\"resets_at_ms\":7200000}]}},{\"slug\":\"d\",\"name\":\"D\",\"models\":[\"p\"]}]}}", 1, mut said)
+    let .Models { all, .. } = said[0] else { assert false; return }
+    assert [s.rations.len() for s in all] == [3, 2, 1, 0]
+    assert all[0].rations[0].until == 3600 && all[0].rations[0].left() == 38 && all[0].rations[2].partly && all[2].rations[0] == Ration { time: "day", used: 0.75, until: 7200 }
+    // What is about some of its models only does not hold up the others; and of several accounts the one with the most left goes on.
+    assert all[0].tightest() is .Some(r) && r.left() == 9 && r.name() == "this week"
+    assert all[1].tightest() is .Some(r) && r.whose == "2" && r.left() == 80
+    assert all[3].tightest().is_none()
+    // Something is left as long as it is not all gone.
+    assert Ration { time: "", used: 0.999 }.left() == 1 && Ration { time: "", used: 1.0 }.left() == 0
+    let d = Desk.new()
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), said[0].clone()] })
+    assert d.scarce(0) is .Some(r) && r.left() == 9
+    // Those that are liked best come first, but for when something is looked for.
+    d.star("d", "p")
+    assert d.find_models("")[0].title == "p" && d.find_models("")[0].sort is .Star && d.find_models("n")[0].title == "n"
+    d.star("d", "p")
+    assert d.stars.len() == 0
+}
+
+test "a chat stays new until it is come back to" {
+    let (d, _) = an_open_chat()
+    d.begin()
+    let at = d.book.find("default", "a") ?? At { shelf: 0, chat: 0 }
+    d.mark_new(at)
+    assert d.book.shelves[0].news == ["a"] && d.marked == [Who { agent: "default", chat: "a" }]
+    let told: fn(Vec<Request>) -> Vec<bool> = { all => { let out: Vec<bool> = Vec.new(); for r in all { if r is .Tell { order: .Change { what: .Unread { on }, .. }, .. } { out.push(on) } }; out } }
+    assert told(d.take_requests()) == [true]
+    // The list comes anew, or khorne was closed in between.
+    d.book.shelves[0].news.clear()
+    d.hear(Heard { agent: "default", events: [.Chats([Chat { id: "a", title: "A" }])] })
+    assert d.book.shelves[0].news == ["a"]
+    d.look(at)
+    assert d.book.shelves[0].news.len() == 0 && d.marked.len() == 0 && told(d.take_requests()) == [false]
+}
+
+test "the chat that is always there" {
+    let (d, l) = an_open_chat()
+    let lines: fn(Desk) -> Vec<str> = { d => [match x { .Standing { at, .. } => if at is .Some(a) { "* ${d.book.chat(a).title}" } else { "* none" }, .Head { text, .. } => "$text:", .Row { at, .. } => d.book.chat(at).title.clone() } for x in d.book.lines()] }
+    assert lines(d)[0] == "* none"
+    // It begins with the first message, under the name Hermes has for it.
+    d.stand(0)
+    assert d.thread is .Some(t) && t.standing && t.title == "Hermes" && t.chat == ""
+    assert d.say("Are you there?")
+    let sent = d.take_requests()
+    assert sent.any(|r| r is .Tell { order: .Begin { title, folder, .. }, .. } && title == STANDING && folder == "")
+    l.tell(.Begin { key: 1, text: "Are you there?", title: STANDING })
+    assert l.out[0].contains("\"title\":\"Bot Chat\"") && l.out[0].contains("\"follow_profile_config\":true")
+    d.hear(Heard { agent: "default", events: [.Chats([Chat { id: "a", title: "A" }, Chat { id: "s", title: "Bot Chat", standing: true, at: 5, local: 5 }])] })
+    assert lines(d)[0] == "* Hermes" && !lines(d)[1..lines(d).len()].to_vec().contains("Hermes")
+    // One that was put away is it no longer, and there will be another one.
+    d.book.shelves[0].chats[1].archived = true
+    assert lines(d)[0] == "* none"
+}
+
+test "what another agent has written stands under its name" {
+    assert from_agent("Message from 🤖 Scribe (@scribe): Is it done?\nReally?") == .Some(("scribe", "Is it done?\nReally?"))
+    // Somebody may also speak of one.
+    assert from_agent("Message from the council (@council)").is_none() && from_agent("Message from me\n(@me): x").is_none() && from_agent("Hello (@a): b").is_none()
+    let (d, l) = an_open_chat()
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Open { chat: "a", live: false })
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"rows\":[{\"role\":\"user\",\"text\":\"Message from 🤖 scribe (@scribe): Is it done?\",\"row_id\":3,\"display_kind\":\"internal_notification\",\"display_metadata\":{\"presentation\":\"user\"}}]}}", 1, mut said)
+    d.hear(Heard { agent: "default", events: said })
+    assert d.thread is .Some(t) && t.entries.len() == 1 && t.entries[0].item == .User { text: "Is it done?", row: 3, by: "scribe" }
+}

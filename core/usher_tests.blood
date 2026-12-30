@@ -1,0 +1,380 @@
+/// The conversation with a desktop, which is played here.
+namespace hermes
+
+/// What was said since the last time.
+priv fn heard_by_bus(mut u: Usher) -> Vec<Wire> {
+    let b = std.mem.take(mut u.bus.out)
+    let at: u64 = if b.len() > 7 && (b.to_str_range(0, 7) ?? "") == "BEGIN\r\n" { 7 } else { 0 }
+    let out: Vec<Wire> = Vec.new()
+    while wire_of(b.view_range(at, b.len())) is .One { wire: .Some(w), size } {
+        out.push(w.clone())
+        at += size
+    }
+    assert at == b.len()
+    out
+}
+
+priv fn replies(mut u: Usher, to: Wire, move body: Vec<Val>) {
+    let w = Wire { aim: .Answer, serial: 900, to: to.serial, who: to.whom.clone(), body }.bytes()
+    assert u.hear(w.view_of())
+}
+priv fn says_no(mut u: Usher, to: Wire, wrong: str, why: str) {
+    let w = Wire { aim: .Refusal, serial: 901, to: to.serial, who: to.whom.clone(), wrong: wrong.clone(), body: [.Text(why.clone())] }.bytes()
+    assert u.hear(w.view_of())
+}
+priv fn signals(mut u: Usher, path: str, side: str, name: str, move body: Vec<Val>) {
+    let w = Wire { aim: .Signal, serial: 902, path: path.clone(), side: side.clone(), name: name.clone(), who: ":1.9", body }.bytes()
+    assert u.hear(w.view_of())
+}
+/// Asks khorne something, and gives what it answers.
+priv fn asked_of(mut u: Usher, path: str, side: str, name: str, move body: Vec<Val>) -> Wire {
+    let _ = heard_by_bus(mut u)
+    let w = Wire { serial: 77, path: path.clone(), side: side.clone(), name: name.clone(), who: ":1.9", body }.bytes()
+    assert u.hear(w.view_of())
+    let out = heard_by_bus(mut u)
+    assert out.len() > 0 && out[0].to == 77 && out[0].whom == ":1.9"
+    out[0].clone()
+}
+priv fn named(all: Vec<Wire>, name: str) -> Wire {
+    for w in all { if w.name == name { return w.clone() } }
+    assert false
+    Wire {}
+}
+
+/// An usher that was let in by a desktop with these skills, and a tray if there is one.
+priv fn let_in_with(skills: Vec<str>, tray: bool, in_the_portal: bool = true) -> Usher {
+    let u = usher_of(1000, 42)
+    u.bus.out.clear()
+    assert u.hear(std.bytes.of_str("OK 1\r\n").view_of())
+    let first = heard_by_bus(mut u)
+    assert first[0].name == "Hello" && first[1].name == "RequestName" && first[1].body == [Val.Text("com.rickywanga.khorne"), .Count(7)]
+    replies(mut u, first[0], [.Text(":1.5")])
+    replies(mut u, first[1], [.Count(1)])
+    replies(mut u, named(first, "GetCapabilities"), [texts(skills)])
+    if tray { replies(mut u, named(first, "Get"), [any_of(.Flag(true))]) } else { says_no(mut u, named(first, "Get"), "org.freedesktop.DBus.Error.ServiceUnknown", "nobody") }
+    // It says to the portal who it is, and asks it how bright it is. The rest of the desktop goes on meanwhile.
+    let who = named(heard_by_bus(mut u), "Register")
+    assert who.body[0] == .Text("khorne")
+    if in_the_portal {
+        replies(mut u, who, [])
+        let shine = heard_by_bus(mut u)
+        assert shine.len() == 1 && shine[0].name == "Read"
+        replies(mut u, shine[0], [any_of(any_of(.Count(2)))])
+        assert u.hails.len() > 0 && u.hails[u.hails.len() - 1] == .Daylight { light: true }
+    }
+    let _ = heard_by_bus(mut u)
+    u.hails.clear()
+    u
+}
+
+priv fn tale(key: str, title: str) -> Cue { .Tell { key: key.clone(), title: title.clone(), text: "Are 3 < 4 & more?", urgent: true, sound: false, deeds: [("default", "Open"), ("yes", "Allow once")], reply: "Answer" } }
+
+test "something is told, pressed, and told again" {
+    let u = let_in_with(["actions", "body", "body-markup"], false)
+    u.tell(tale("default/a", "Hermes needs you"))
+    let one = heard_by_bus(mut u)
+    assert one.len() == 1 && one[0].name == "Notify" && one[0].body[1] == .Count(0) && one[0].body[3] == .Text("Hermes needs you")
+    assert one[0].body[4] == .Text("Are 3 &lt; 4 &amp; more?") && one[0].body[5] == texts(["default", "Open", "yes", "Allow once"])
+    assert one[0].body[6].at("urgency") == .Some(.Byte(2)) && one[0].body[6].at("suppress-sound") == .Some(.Flag(true)) && one[0].body[7] == .Int(0)
+    replies(mut u, one[0], [.Count(12)])
+    // The same again takes its place.
+    u.tell(tale("default/a", "Hermes still needs you"))
+    let two = heard_by_bus(mut u)
+    assert two[0].body[1] == .Count(12)
+    replies(mut u, two[0], [.Count(12)])
+    signals(mut u, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActivationToken", [.Count(12), .Text("let-me")])
+    signals(mut u, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", [.Count(12), .Text("yes")])
+    assert u.hails == [Hail.Pressed { key: "default/a", deed: "yes", token: "let-me" }]
+    // What is not khorne's is nothing to it.
+    signals(mut u, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", [.Count(99), .Text("yes")])
+    assert u.hails.len() == 1
+}
+
+test "a desktop without buttons gets none, and one with a line to write in gets that" {
+    let u = let_in_with(["body"], false)
+    u.tell(tale("a", "x"))
+    let one = heard_by_bus(mut u)
+    assert one[0].body[5] == texts([]) && one[0].body[4] == .Text("Are 3 < 4 & more?")
+    let k = let_in_with(["body", "actions", "inline-reply"], false)
+    k.tell(tale("a", "x"))
+    let two = heard_by_bus(mut k)
+    assert two[0].body[5] == texts(["default", "Open", "yes", "Allow once", "inline-reply", "Answer"])
+    replies(mut k, two[0], [.Count(3)])
+    signals(mut k, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationReplied", [.Count(3), .Text("Twelve")])
+    assert k.hails == [Hail.Replied { key: "a", text: "Twelve" }]
+}
+
+test "what they know by now is taken back, also when it was only just told" {
+    let u = let_in_with(["body"], false)
+    u.tell(tale("a", "x"))
+    let one = heard_by_bus(mut u)
+    u.tell(.Untell { key: "a" })
+    assert heard_by_bus(mut u).len() == 0
+    replies(mut u, one[0], [.Count(5)])
+    let close = heard_by_bus(mut u)
+    assert close.len() == 1 && close[0].name == "CloseNotification" && close[0].body == [Val.Count(5)]
+    signals(mut u, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", [.Count(5), .Count(3)])
+    u.tell(.Untell { key: "a" })
+    assert heard_by_bus(mut u).len() == 0
+}
+
+test "what is told before the desktop has said what it can do waits for that" {
+    let u = usher_of(1000, 42)
+    u.bus.out.clear()
+    assert u.hear(std.bytes.of_str("OK 1\r\n").view_of())
+    let first = heard_by_bus(mut u)
+    u.tell(tale("a", "x"))
+    u.tell(tale("b", "y"))
+    u.tell(.Untell { key: "a" })
+    assert !heard_by_bus(mut u).any(|w| w.name == "Notify")
+    replies(mut u, first[1], [.Count(1)])
+    assert !heard_by_bus(mut u).any(|w| w.name == "Notify")
+    replies(mut u, named(first, "GetCapabilities"), [texts(["body"])])
+    let then = heard_by_bus(mut u)
+    assert then.count(|w| w.name == "Notify") == 1 && named(then, "Notify").body[3] == .Text("y")
+}
+
+priv fn some_sign(calls: bool) -> Sign {
+    Sign { title: if calls { "scribe needs you" } else { "khorne" }, glow: if calls { .Calls } else { .Calm }, lines: [SignLine { key: "chat:scribe/a", text: "scribe needs_you" }, SignLine {}, SignLine { key: "stay", text: "Stay", on: .Some(true) }, SignLine { key: "", text: "2 at work", dim: true }, SignLine { key: "quit", text: "Quit" }] }
+}
+
+test "the sign in the tray, and its menu" {
+    let u = let_in_with(["body"], true)
+    u.tell(.Post { sign: .Some(some_sign(false)) })
+    let put_up = heard_by_bus(mut u)
+    assert put_up.len() == 1 && put_up[0].name == "RegisterStatusNotifierItem" && put_up[0].body == [Val.Text(":1.5")]
+    replies(mut u, put_up[0], [])
+    let all = asked_of(mut u, "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "GetAll", [.Text("org.kde.StatusNotifierItem")]).body[0]
+    assert all.at("Status") == .Some(.Text("Active")) && all.at("Menu") == .Some(.Path("/Menu")) && all.at("ToolTip") == .Some(.Group([.Text(""), .List { of: "(iiay)", items: [] }, .Text("khorne"), .Text("")]))
+    let icons = (all.at("IconPixmap") ?? Val.Flag(false)).all()
+    assert icons.len() == 6 && icons[0].all()[0] == .Int(22) && icons[0].all()[2].all().len() == 22 * 22 * 4
+    let menu = asked_of(mut u, "/Menu", "com.canonical.dbusmenu", "GetLayout", [.Int(0), .Int(-1), texts([])])
+    assert menu.body[1].kind() == "(ia{sv}av)" && menu.body[1].all()[2].all().len() == 5
+    let line = menu.body[1].all()[2].all()[0].all()
+    assert line[0] == .Int(1) && line[1].at("label") == .Some(.Text("scribe needs__you"))
+    assert menu.body[1].all()[2].all()[1].all()[1].at("type") == .Some(.Text("separator"))
+    let looks = asked_of(mut u, "/Menu", "com.canonical.dbusmenu", "GetGroupProperties", [.List { of: "i", items: [.Int(3), .Int(4)] }, texts([])]).body[0].all()
+    assert looks.len() == 2 && looks[0].all()[1].at("toggle-state") == .Some(.Int(1)) && looks[1].all()[1].at("enabled") == .Some(.Flag(false))
+    // A line is pressed. One that only says something cannot be.
+    let _ = asked_of(mut u, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "ProvideXdgActivationToken", [.Text("tok")])
+    let _ = asked_of(mut u, "/Menu", "com.canonical.dbusmenu", "Event", [.Int(1), .Text("clicked"), any_of(.Int(0)), .Count(0)])
+    let _ = asked_of(mut u, "/Menu", "com.canonical.dbusmenu", "Event", [.Int(4), .Text("clicked"), any_of(.Int(0)), .Count(0)])
+    let _ = asked_of(mut u, "/Menu", "com.canonical.dbusmenu", "Event", [.Int(5), .Text("hovered"), any_of(.Int(0)), .Count(0)])
+    let _ = asked_of(mut u, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", [.Int(3), .Int(4)])
+    assert u.hails == [Hail.Picked { key: "chat:scribe/a", token: "tok" }, .Picked { key: "", token: "" }]
+    // Only what has changed is said.
+    u.tell(.Post { sign: .Some(some_sign(false)) })
+    assert heard_by_bus(mut u).len() == 0
+    u.tell(.Post { sign: .Some(some_sign(true)) })
+    assert [w.name.clone() for w in heard_by_bus(mut u)] == ["NewIcon", "NewAttentionIcon", "NewStatus", "NewToolTip"]
+    u.tell(.Post { sign: .None })
+    assert heard_by_bus(mut u)[0].body == [Val.Text("Passive")]
+}
+
+test "a tray that comes later, goes, and comes again" {
+    let u = let_in_with(["body"], false)
+    u.tell(.Post { sign: .Some(some_sign(false)) })
+    assert heard_by_bus(mut u).len() == 0
+    let owner: fn(str) -> Vec<Val> = { to => [.Text("org.kde.StatusNotifierWatcher"), .Text(""), .Text(to.clone())] }
+    signals(mut u, "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged", owner(":1.7"))
+    let look = heard_by_bus(mut u)
+    replies(mut u, look[0], [any_of(.Flag(true))])
+    assert heard_by_bus(mut u)[0].name == "RegisterStatusNotifierItem" && u.hails == [Hail.Trays { there: true }]
+    signals(mut u, "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged", owner(""))
+    assert u.hails == [Hail.Trays { there: true }, .Trays { there: false }] && heard_by_bus(mut u).len() == 0
+    signals(mut u, "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged", owner(":1.8"))
+    replies(mut u, heard_by_bus(mut u)[0], [any_of(.Flag(true))])
+    assert heard_by_bus(mut u)[0].name == "RegisterStatusNotifierItem"
+}
+
+priv fn done_there(mut u: Usher, handle: Wire, how: u32, move results: Vec<Val>) {
+    let token = handle.body[handle.body.len() - 1].at("handle_token") ?? Val.Text("")
+    if handle.name == "CreateSession" { token = handle.body[0].at("handle_token") ?? Val.Text("") }
+    let at = "/org/freedesktop/portal/desktop/request/1_5/${token.str() ?? ""}"
+    replies(mut u, handle, [.Path(at.clone())])
+    signals(mut u, at, "org.freedesktop.portal.Request", "Response", [.Count(how), props(results)])
+}
+
+test "a key from anywhere" {
+    let u = let_in_with(["body"], false)
+    u.tell(.Bind { about: "Ask khorne something", want: "LOGO+k" })
+    let session = heard_by_bus(mut u)
+    assert session.len() == 1 && session[0].name == "CreateSession" && session[0].body[0].at("session_handle_token") == .Some(.Text("khorne42"))
+    done_there(mut u, session[0], 0, [prop("session_handle", .Text("/s/1"))])
+    let bind = heard_by_bus(mut u)
+    assert bind.len() == 1 && bind[0].name == "BindShortcuts" && bind[0].body[0] == .Path("/s/1") && bind[0].body[1].all()[0].all()[1].at("preferred_trigger") == .Some(.Text("LOGO+k"))
+    let got: Vec<Val> = [prop("shortcuts", .List { of: "(sa{sv})", items: [.Group([.Text("ask"), props([prop("trigger_description", .Text("Super+K"))])])] })]
+    done_there(mut u, bind[0], 0, got)
+    assert u.hails == [Hail.Bound { key: "Super+K", why: "" }]
+    // It is pressed. Those of others are nothing to khorne.
+    signals(mut u, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GlobalShortcuts", "Activated", [.Path("/s/1"), .Text("ask"), .Big(5), props([prop("activation_token", .Text("t"))])])
+    signals(mut u, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GlobalShortcuts", "Activated", [.Path("/s/2"), .Text("ask"), .Big(5), props([])])
+    assert u.hails.len() == 2 && u.hails[1] == .Asked { token: "t" }
+    // Another one is chosen in the settings of the desktop.
+    u.tell(.Rebind)
+    assert heard_by_bus(mut u)[0].name == "ConfigureShortcuts"
+    signals(mut u, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GlobalShortcuts", "ShortcutsChanged", [.Path("/s/1"), .List { of: "(sa{sv})", items: [.Group([.Text("ask"), props([prop("trigger_description", .Text("Ctrl+F9"))])])] }])
+    assert u.hails[2] == .Bound { key: "Ctrl+F9", why: "" }
+    u.tell(.Bind { about: "", want: "" })
+    let end = heard_by_bus(mut u)
+    assert end.len() == 1 && end[0].name == "Close" && end[0].path == "/s/1"
+}
+
+test "one that only looks whether it is needed asks nothing of the desktop" {
+    let entering: fn(u32) -> Usher = { how =>
+        let u = usher_of(1000, 42, BUS_NAME, true)
+        u.bus.out.clear()
+        assert u.hear(std.bytes.of_str("OK 1\r\n").view_of())
+        let first = heard_by_bus(mut u)
+        assert first[1].name == "RequestName" && first[1].body[1] == .Count(5)
+        u.tell(.Bind { about: "Ask", want: "LOGO+k" })
+        u.tell(.Awake { why: "work" })
+        u.tell(.Post { sign: .Some(some_sign(false)) })
+        u.tell(tale("a", "x"))
+        replies(mut u, first[0], [.Text(":1.5")])
+        replies(mut u, named(first, "GetCapabilities"), [texts(["body"])])
+        replies(mut u, named(first, "Get"), [any_of(.Flag(true))])
+        assert heard_by_bus(mut u).len() == 0
+        replies(mut u, first[1], [.Count(how)])
+        u
+    }
+    // There is another one, which has the key, the sign and everything there is to tell.
+    let other = entering(3)
+    assert other.hails.contains(.Replaced) && heard_by_bus(mut other).len() == 0
+    let alone = entering(1)
+    let said = heard_by_bus(mut alone)
+    assert said.any(|w| w.name == "Notify") && said.any(|w| w.name == "RegisterStatusNotifierItem") && said.any(|w| w.name == "Register")
+    // A bus that gives nobody a name lets it do all the same what it can.
+    let u = usher_of(1000, 42)
+    u.bus.out.clear()
+    assert u.hear(std.bytes.of_str("OK 1\r\n").view_of())
+    let first = heard_by_bus(mut u)
+    replies(mut u, first[0], [.Text(":1.5")])
+    says_no(mut u, first[1], "org.freedesktop.DBus.Error.AccessDenied", "no")
+    assert heard_by_bus(mut u).any(|w| w.name == "Register")
+}
+
+test "why there is no key" {
+    let tried: fn(str, str) -> Usher = { wrong, why =>
+        let u = let_in_with(["body"], false)
+        u.tell(.Bind { about: "Ask", want: "LOGO+k" })
+        says_no(mut u, heard_by_bus(mut u)[0], wrong, why)
+        u
+    }
+    assert tried("org.freedesktop.DBus.Error.UnknownMethod", "No such interface “org.freedesktop.portal.GlobalShortcuts”").hails == [Hail.Bound { key: "", why: "none" }]
+    assert tried("org.freedesktop.portal.Error.NotAllowed", "An app id is required").hails == [Hail.Bound { key: "", why: "seat" }]
+    // khorne is not among the programs, so nobody knows it there.
+    let u = usher_of(1000, 42)
+    u.bus.out.clear()
+    assert u.hear(std.bytes.of_str("OK 1\r\n").view_of())
+    let first = heard_by_bus(mut u)
+    replies(mut u, first[0], [.Text(":1.5")])
+    replies(mut u, first[1], [.Count(1)])
+    u.tell(.Bind { about: "Ask", want: "LOGO+k" })
+    says_no(mut u, named(heard_by_bus(mut u), "Register"), "org.freedesktop.portal.Error.Failed", "App info not found for 'khorne'")
+    let still = heard_by_bus(mut u)
+    assert still.len() == 2 && still[1].name == "CreateSession"
+    says_no(mut u, still[1], "org.freedesktop.portal.Error.NotAllowed", "x")
+    assert u.hails == [Hail.Bound { key: "", why: "seat" }] && heard_by_bus(mut u).len() == 0
+    // Somebody said no.
+    let n = let_in_with(["body"], false)
+    n.tell(.Bind { about: "Ask", want: "LOGO+k" })
+    done_there(mut n, heard_by_bus(mut n)[0], 0, [prop("session_handle", .Text("/s/1"))])
+    done_there(mut n, heard_by_bus(mut n)[0], 1, [])
+    assert n.hails == [Hail.Bound { key: "", why: "refused" }] && heard_by_bus(mut n)[0].name == "Close"
+}
+
+test "the computer becomes light and dark" {
+    let u = let_in_with(["body"], false)
+    signals(mut u, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "SettingChanged", [.Text("org.freedesktop.appearance"), .Text("color-scheme"), any_of(.Count(1))])
+    signals(mut u, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "SettingChanged", [.Text("org.freedesktop.appearance"), .Text("accent-color"), any_of(.Count(2))])
+    assert u.hails == [Hail.Daylight { light: false }]
+}
+
+test "the computer stays awake as long as there is a reason" {
+    let u = let_in_with(["body"], false)
+    u.tell(.Awake { why: "Hermes is at work" })
+    let hold = heard_by_bus(mut u)
+    assert hold.len() == 1 && hold[0].name == "Inhibit" && hold[0].body[1] == .Count(4) && hold[0].body[2].at("reason") == .Some(.Text("Hermes is at work"))
+    replies(mut u, hold[0], [.Path("/r/1")])
+    u.tell(.Awake { why: "Hermes is at work" })
+    assert heard_by_bus(mut u).len() == 0
+    u.tell(.Awake { why: "" })
+    let free = heard_by_bus(mut u)
+    assert free.len() == 1 && free[0].name == "Close" && free[0].path == "/r/1"
+    // It ended before the desktop had answered.
+    u.tell(.Awake { why: "Again" })
+    let again = heard_by_bus(mut u)
+    u.tell(.Awake { why: "" })
+    assert heard_by_bus(mut u).len() == 0
+    replies(mut u, again[0], [.Path("/r/2")])
+    assert heard_by_bus(mut u)[0].path == "/r/2"
+    // A desktop that cannot do it says so once.
+    u.tell(.Awake { why: "Once more" })
+    says_no(mut u, heard_by_bus(mut u)[0], "org.freedesktop.DBus.Error.UnknownMethod", "")
+    assert u.hails == [Hail.CannotWake { why: "Once more" }] && heard_by_bus(mut u).len() == 0
+}
+
+test "the small window says which chat somebody has before them, and the other one hears it" {
+    let small = let_in_with(["body"], false)
+    small.tell(.Looks { what: "forge/a b", over: true })
+    let said = named(heard_by_bus(mut small), "ActivateAction")
+    assert said.whom == BUS_NAME && said.path == "/com/rickywanga/khorne" && said.quiet
+    let u = let_in_with(["body"], false)
+    let _ = asked_of(mut u, said.path, said.side, said.name, said.body.clone())
+    assert u.hails == [Hail.Looks { what: "forge/a b", over: true }]
+}
+
+test "khorne is opened again, asked from outside, and replaced" {
+    let u = let_in_with(["body"], false)
+    let _ = asked_of(mut u, "/com/rickywanga/khorne", "org.freedesktop.Application", "Activate", [props([prop("activation-token", .Text("a"))])])
+    let _ = asked_of(mut u, "/com/rickywanga/khorne", "org.freedesktop.Application", "ActivateAction", [.Text("ask"), .List { of: "v", items: [] }, props([])])
+    assert asked_of(mut u, "/com/rickywanga/khorne", "org.freedesktop.Application", "ActivateAction", [.Text("rm"), .List { of: "v", items: [] }, props([])]).aim is .Refusal
+    assert asked_of(mut u, "/x", "a.b", "C", []).aim is .Refusal
+    assert (asked_of(mut u, "/", "org.freedesktop.DBus.Introspectable", "Introspect", []).body[0].str() ?? "").contains("StatusNotifierItem")
+    signals(mut u, "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameLost", [.Text("com.rickywanga.khorne")])
+    signals(mut u, "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameLost", [.Text("com.rickywanga.khorne")])
+    let _ = asked_of(mut u, "/com/rickywanga/khorne", "org.freedesktop.Application", "Open", [texts(["khorne:forge/a%20b"]), props([])])
+    let _ = asked_of(mut u, "/com/rickywanga/khorne", "org.freedesktop.Application", "Open", [texts(["file:///etc/passwd"]), props([])])
+    assert u.hails == [Hail.Opened { what: "", token: "a" }, .Asked { token: "" }, .Replaced, .Opened { what: "forge/a b", token: "" }, .Opened { what: "", token: "" }]
+    // One that only wants to wait leaves the place to whoever has it.
+    let w = usher_of(1000, 42, BUS_NAME, true)
+    w.bus.out.clear()
+    assert w.hear(std.bytes.of_str("OK 1\r\n").view_of())
+    let first = heard_by_bus(mut w)
+    assert first[1].body[1] == .Count(5)
+    replies(mut w, first[1], [.Count(3)])
+    assert w.hails == [Hail.Replaced]
+}
+
+test "no desktop can break the usher" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let u = let_in_with(["body", "actions"], random.pick(2) == 0)
+    let sides = ["org.freedesktop.Notifications", "org.freedesktop.DBus", "org.freedesktop.portal.Request", "org.freedesktop.portal.GlobalShortcuts", "org.freedesktop.portal.Session", "org.kde.StatusNotifierItem", "com.canonical.dbusmenu", "org.freedesktop.DBus.Properties", "org.freedesktop.Application", "org.kde.StatusNotifierWatcher"]
+    let names = ["ActionInvoked", "ActivationToken", "NotificationClosed", "NameOwnerChanged", "NameLost", "Response", "Activated", "ShortcutsChanged", "Closed", "GetLayout", "GetGroupProperties", "GetProperty", "Event", "EventGroup", "GetAll", "Get", "Activate", "ActivateAction", "Open"]
+    let some: fn(u64) -> Val = { n => match n % 9 { 0 => .Count(0), 1 => .Text("ask"), 2 => .Text(":1.5"), 3 => props([prop("trigger_description", .Text("x"))]), 4 => .Int(-7), 5 => .List { of: "(isvu)", items: [.Group([.Int(2), .Text("clicked"), any_of(.Int(0)), .Count(1)])] }, 6 => .Text("org.freedesktop.portal.Desktop"), 7 => .Path("/s/1"), _ => .Count(12) } }
+    for _ in 0..14 {
+        match random.pick(7) {
+            0 => u.tell(tale("k${random.pick(3)}", "t"))
+            1 => u.tell(.Untell { key: "k${random.pick(3)}" })
+            2 => u.tell(.Awake { why: if random.pick(2) == 0 { "" } else { "w" } })
+            3 => u.tell(.Post { sign: if random.pick(3) == 0 { .None } else { .Some(some_sign(random.pick(2) == 0)) } })
+            4 => u.tell(.Bind { about: if random.pick(3) == 0 { "" } else { "Ask" }, want: "k" })
+            _ => {}
+        }
+        for w in heard_by_bus(mut u) {
+            if w.aim is .Call && !w.quiet && random.pick(3) > 0 { if random.pick(3) == 0 { says_no(mut u, w, "a.b.c", "no") } else { replies(mut u, w, [some(random.pick(9))]) } }
+        }
+        let body = [some(random.pick(9)) for _ in 0..random.pick(5)]
+        let w = Wire { aim: if random.pick(2) == 0 { .Signal } else { .Call }, serial: 5, path: ["/s/1", "/Menu", "/StatusNotifierItem", "/x"][random.pick(4)].clone(), side: sides[random.pick(sides.len())].clone(), name: names[random.pick(names.len())].clone(), who: ":1.9", body }.bytes()
+        assert u.hear(w.view_of())
+    }
+    let _ = heard_by_bus(mut u)
+}
+
+test "where the bus is" {
+    assert bus_path("unix:path=/run/user/1000/bus", "/run/user/1000") == "/run/user/1000/bus"
+    assert bus_path("unix:abstract=/tmp/x,guid=1;unix:guid=2,path=/tmp/a%20b", "") == "/tmp/a b"
+    assert bus_path("", "/run/user/1000") == "/run/user/1000/bus"
+    assert bus_path("tcp:host=x,port=1", "/run/user/1000") == "" && bus_path("", "") == "" && bus_path("unix:path=/dev/null", "/run/user/1") == "/dev/null"
+}

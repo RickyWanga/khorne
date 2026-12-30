@@ -1,0 +1,83 @@
+/// Where the commands of an agent run: right here, in a box of its own on this computer, or on another one.
+namespace hermes
+
+@derive(std.Eq)
+pub struct Yard { pub id: str, pub name: str = "", pub about: str = "", pub used: bool = false, pub state: str = "ready", pub why: str = "" }
+
+/// What is set about them.
+@derive(std.Eq)
+pub struct YardRules { pub image: str = "", pub net: bool = true, pub sees_folder: bool = false, pub keeps: bool = true, pub memory: u64 = 0, pub host: str = "", pub user: str = "", pub port: u64 = 22, pub key: str = "" }
+
+fn yards_of(j: std.json.Cursor) -> Vec<Yard> fails { std.json.Bad } {
+    all_of<Yard>(j, "backends") { x => Yard { id: x.str_or("name", "")?, name: x.str_or("label", "")?, about: x.opt_str("description")? ?? "", used: x.bool_or("active", false)?, state: x.str_or("status", "")?, why: x.opt_str("detail")? ?? "" } }?
+}
+
+/// `terminal` of the settings.
+fn yard_rules_of(t: std.json.Cursor) -> YardRules fails { std.json.Bad } {
+    YardRules {
+        image: t.opt_str("docker_image")? ?? "", net: t.bool_or("docker_network", true)?, sees_folder: t.bool_or("docker_mount_cwd_to_workspace", false)?, keeps: t.bool_or("container_persistent", true)?, memory: t.opt_u64("container_memory")? ?? 0
+        host: t.opt_str("ssh_host")? ?? "", user: t.opt_str("ssh_user")? ?? "", port: t.opt_u64("ssh_port")? ?? 22, key: t.opt_str("ssh_key")? ?? ""
+    }
+}
+
+/// What they are called here, and what that means.
+const YARDS: [(str, str, str); 5] = [
+    ("local", "On this computer", "It can do whatever you can do here.")
+    ("docker", "In a box on this computer", "With Docker or Podman. It has its own files, and cannot get at yours unless you let it.")
+    ("ssh", "On another computer", "Over SSH, as somebody who may sign in there.")
+    ("modal", "At Modal", "In their cloud, which takes an account.")
+    ("daytona", "At Daytona", "In their cloud, which takes an account.")
+]
+
+/// The lines about them on the page of what it may do.
+fn Armory.yard_rows(a: Armory, w: View_) -> Vec<Slat> {
+    let out: Vec<Slat> = [head("Where its commands run")]
+    if !a.is_known(.Yards) {
+        out.push(if a.trouble("yards").len() > 0 { a.dressed(Slat { kind: .Text, key: "yards" }) } else { waiting("yards") })
+        return out
+    }
+    let r = a.rules.yard
+    let shown = if w.open == "form:ssh" { "ssh" } else { "" }
+    for y in a.yards {
+        let known = YARDS.find_index(|x| x.0 == y.id)
+        // What only few use, and is not set up, is no use to anybody else.
+        if !y.used && y.id is "modal" | "daytona" && y.state != "ready" && !w.all { continue }
+        let (title, about): (str, str) = if known is .Some(i) { (YARDS[i].1.clone(), YARDS[i].2.clone()) } else { (y.name.clone(), y.about.clone()) }
+        let there = y.id == "ssh" && r.host.len() > 0
+        let use_it: Deed = if y.id == "ssh" && !there { .Open { key: "form:ssh" } } else { .Do { chore: .YardUse { id: y.id.clone() } } }
+        out.push(Slat {
+            key: "yard:${y.id}", title, about: if there { "${if r.user.len() > 0 { "${r.user}@" } else { "" }}${r.host}${if r.port != 22 { ", port ${r.port}" } else { "" }}" } else { about }, coded: there
+            single: true, on: .Some(y.used), busy: a.is_busy("yard:${y.id}"), deed: .Some(use_it)
+            trouble: if a.trouble("yard:${y.id}").len() > 0 { a.trouble("yard:${y.id}") } else if y.used && y.state != "ready" { yard_trouble(y) } else { "" }
+            note: if !y.used && y.state != "ready" && y.id != "ssh" { if y.id == "docker" { "Docker is not there" } else { "not set up" } } else { "" }
+            buttons: if y.id == "ssh" && (there || y.used) && shown.len() == 0 { [button("Change", .Open { key: "form:ssh" })] } else { Vec.new() }
+        })
+        if y.id == "ssh" && shown == "ssh" { out.append_move(a.ssh_form()) }
+    }
+    if a.yards.any(|y| y.used && y.id == "docker") {
+        out.push(a.switch_("terminal.docker_mount_cwd_to_workspace", "The box may use the folder of the chat", "Otherwise what it makes there stays in the box.", r.sees_folder))
+        out.push(a.switch_("terminal.docker_network", "The box may go on the web", "To fetch what a program needs, for example.", r.net))
+        out.push(a.switch_("terminal.container_persistent", "The box is kept", "What was put into it is there the next time as well.", r.keeps))
+    }
+    if a.yards.any(|y| !y.used && y.id is "modal" | "daytona" && y.state != "ready") && !w.all { out.push(Slat { kind: .Buttons, key: "yards", buttons: [button("Show the others", .All)] }) }
+    out
+}
+
+priv fn yard_trouble(y: Yard) -> str {
+    match y.id {
+        "docker" => "Docker cannot be reached, so no command runs. ${first_line(y.why, 200)}".trim()
+        "ssh" => if y.why.len() > 0 { first_line(y.why, 240) } else { "The other computer cannot be reached." }
+        _ => first_line(y.why, 240)
+    }
+}
+
+/// Which computer it is, and who one is there.
+priv fn Armory.ssh_form(a: Armory) -> Vec<Slat> {
+    [
+        Slat { kind: .Field, key: "ssh.host", title: "The other computer", about: "192.168.1.20", note: "Its name or its address. It is signed in to with a key, so that has to work without a password." }
+        Slat { kind: .Field, key: "ssh.user", title: "Who it is there", about: "agent" }
+        Slat { kind: .Field, key: "ssh.port", title: "Which port", about: "22", note: "Left empty, it is the usual one." }
+        Slat { kind: .Field, key: "ssh.key", title: "Which key", about: "~/.ssh/id_ed25519", note: "Left empty, it is the one ssh takes by itself." }
+        a.dressed(Slat { kind: .Buttons, key: "form:ssh", buttons: [first("Use it", .Hand { form: "ssh" }), button("Cancel", .Open { key: "" })] })
+    ]
+}

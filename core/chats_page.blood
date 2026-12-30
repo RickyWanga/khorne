@@ -1,0 +1,84 @@
+/// The page about how the chats with an agent go: what it suggests, when they are put away, and whether it may write to the others.
+namespace hermes
+
+const TIDY_DAYS: [(u64, str); 6] = [(3, "3 days"), (7, "a week"), (14, "two weeks"), (30, "a month"), (90, "three months"), (365, "a year")]
+
+fn Armory.chats_line(a: Armory) -> str {
+    if !a.is_known(.Rules) { return "How your chats with it go" }
+    if a.rules.tidies { "Those nobody goes on with are put away after ${days_in_words(a.rules.tidy_days)}" } else { "They all stay until you put them away" }
+}
+
+priv fn days_in_words(n: u64) -> str {
+    for (days, name) in TIDY_DAYS { if days == n { return name.clone() } }
+    counted(n, "day")
+}
+
+fn Armory.chat_rows(a: Armory) -> Vec<Slat> {
+    if !a.is_known(.Rules) { return a.not_yet("rules") }
+    let r = a.rules
+    let out: Vec<Slat> = [
+        head("While you write")
+        a.switch_("display.prompt_suggestions", "Suggest what you could say next", "It stands pale in the empty message, and Tab writes it down. For that its model is asked once more after an answer.", r.suggests)
+        head("When nobody goes on with them")
+        a.switch_("sessions.auto_archive", "Put chats away by themselves", "Nothing is deleted, and what is pinned stays. They are at the end of the list, and come back when you go on with them.", r.tidies)
+    ]
+    if r.tidies {
+        let days: Vec<(u64, str)> = [(d.0, d.1.clone()) for d in TIDY_DAYS]
+        if !days.any(|d| d.0 == r.tidy_days) { days.push((r.tidy_days, days_in_words(r.tidy_days))) }
+        out.push(a.dressed(Slat { kind: .Chips, key: "rule:sessions.auto_archive_days", title: "After how long", note: "${r.tidy_days}", buttons: [button(name, .Do { chore: .RuleSet { path: "sessions.auto_archive_days", value: "$n" } }) for (n, name) in days] }))
+    }
+    out.append_move(a.carry_rows())
+    if a.alone { return out }
+    out.push(head("The chat that is always there", "It is the first in the list of ${a.title}, and it never ends"))
+    let on = r.mingles && a.managed
+    out.push(a.dressed(Slat {
+        key: "rule:agent.bot_mode_protocol", title: "Agents may write to each other", about: "Each of them reads what the others are for, and asks them when that helps. What they write to ${a.title} arrives in that chat, and so do the answers to it. It is the same for all agents.", on: .Some(on)
+        flip: .Some(.Do { chore: if on { .RuleSet { path: "agent.bot_mode_protocol", value: "false" } } else { .Mingle { agent: a.agent.clone() } } })
+    }))
+    out.push(Slat { kind: .Buttons, key: "standing", buttons: [button("Go to that chat", .Stand)] })
+    out
+}
+
+/// The part of the page about models that is about helpers: what they think with, and how many there may be.
+fn Armory.helper_rows(a: Armory) -> Vec<Slat> {
+    if !a.is_known(.Rules) { return Vec.new() }
+    let r = a.rules
+    let own = r.helper.model.len() == 0 && r.helper.provider.len() == 0
+    let buttons: Vec<Button> = [button(if own { "Choose another" } else { "Another" }, .Choose { what: "helper" })]
+    if !own { buttons.push(button("As before", .Do { chore: helper_is(Fit {}) })) }
+    [
+        head("Helpers", "Whoever it sends to do something while it goes on. Something cheaper is often good enough for them")
+        a.dressed(Slat { key: "rule:delegation", title: if own { "They think with the same" } else { "They think with" }, note: if own { "" } else if r.helper.model.len() > 0 { r.helper.model.clone() } else { r.helper.provider.clone() }, buttons })
+        a.numbers("delegation.max_concurrent_children", "How many at once", r.helpers_most, [(2, "2"), (3, "3"), (5, "5"), (10, "10"), (20, "20")])
+        a.numbers("delegation.max_iterations", "How many steps each", r.helpers_turns, [(0, "As many as it takes"), (25, "25"), (50, "50"), (100, "100")])
+        a.dressed(Slat { key: "rule:delegation.max_spawn_depth", title: "They may send helpers of their own", about: "More gets done at once, and all of that costs.", on: .Some(r.helpers_deep > 1), flip: .Some(.Do { chore: .RuleSet { path: "delegation.max_spawn_depth", value: if r.helpers_deep > 1 { "1" } else { "2" } } }) })
+    ]
+}
+
+/// One of a few numbers for the setting `path`; 0 is none at all. One that is not among them is shown as well.
+fn Armory.numbers(a: Armory, path: str, title: str, now: u64, all: Vec<(u64, str)>, about: str = "") -> Slat {
+    let there = all.clone()
+    if !there.any(|x| x.0 == now) { there.push((now, "$now")) }
+    let said: fn(u64) -> str = { n => if n == 0 { "null" } else { "$n" } }
+    a.dressed(Slat { kind: .Chips, key: "rule:$path", title: title.clone(), about: about.clone(), note: said(now), buttons: [button(name, .Do { chore: .RuleSet { path: path.clone(), value: said(n) } }) for (n, name) in there] })
+}
+
+/// Has helpers think with this; with nothing they think with what their agent does. An address that was set for them by hand goes with
+/// what it belonged to.
+pub fn helper_is(f: Fit) -> Chore { .RuleSet { path: "delegation", value: "{\"provider\":${std.json.encode(f.provider.clone())},\"model\":${std.json.encode(f.model.clone())},\"base_url\":\"\",\"api_key\":\"\"}" } }
+
+/// What is left of the plans an agent has, for the page about what it uses.
+fn Armory.ration_rows(a: Armory, now: i64) -> Vec<Slat> {
+    let out: Vec<Slat> = Vec.new()
+    for s in a.supplies { for r in s.rations {
+        if r.until > 0 && r.until < now { continue }
+        if out.len() == 0 { out.push(head("What is left", "Of the plans it works with. All your chats share them")) }
+        let left = r.left()
+        out.push(Slat {
+            kind: .Gauge, key: "gauge:${s.slug}/${r.whose}/${r.time}", title: "${s.name}${if r.whose.len() > 0 { ", ${r.whose}" } else { "" }}", note: "$left % left"
+            about: "${r.name()}${if r.partly { ", for some models" } else { "" }}${if r.until > 0 { ", until ${day_of(r.until + a.east, now + a.east, true)}" } else { "" }}${if r.since > 0 { ", as it was ${day_of(r.since + a.east, now + a.east, true)}" } else { "" }}"
+            share: left.to_f64() / 100.0, weight: if left < SCARCE { 2 } else { 0 }
+        })
+    } }
+    out
+}

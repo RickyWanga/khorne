@@ -654,6 +654,27 @@ test "an AppImage asks once whether it is to be among the programs" {
 
 priv fn bids(mut s: State) -> Vec<hermes.Bid> { std.mem.take(mut s.bids) }
 
+test "what is copied is not lost when it is pasted at once" {
+    let s = State {}
+    s.on(.Write { text: "one two" })
+    s.on(.SelectAll)
+    s.on(.Copy { cut: true })
+    s.on(.Paste)
+    assert s.clips == [Clip.Write("one two"), Clip.Read] && s.draft.text == ""
+}
+
+test "what khorne asks about itself is not answered by a click that was meant for something else" {
+    let s = State { file: "/home/me/Downloads/khorne.AppImage", seated: .Some(false) }
+    let now = std.sync.wait_clock_ns()
+    s.stood = [Stood { name: "seat:yes", question: ITSELF, x: 10.0, y: 20.0, since: now }]
+    s.on(.Settled { on: true })
+    s.on(.Settled { on: false })
+    assert heirs(mut s).len() == 0 && s.offers_a_seat()
+    s.stood = [Stood { name: "seat:yes", question: ITSELF, x: 10.0, y: 20.0, since: now - 1_000_000_000 }]
+    s.on(.Settled { on: true })
+    assert heirs(mut s) == [hermes.Errand.Settle { file: "/home/me/Downloads/khorne.AppImage" }]
+}
+
 test "what is said stands where the caret is, once it is understood" {
     let s = state_with([some_chat("a", 200), some_chat("b", 100)])
     s.on(.Look { who: of("a") })
@@ -827,6 +848,26 @@ test "whoever gets no answer is listened to again" {
     s.desk.time += 30
     s.arrange()
     assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }]
+}
+
+test "an answer that comes when it listens again already is read all the same" {
+    let asks: hermes.Item = .User { text: "What is new?", at: 2 }
+    let s = asked_aloud()
+    s.step(.Started)
+    // It is over, says the chat, and not yet what came of it.
+    s.read_anew([asks.clone()], false)
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }] && s.voice.now is .Listening
+    // Somebody has something else to say, and is not interrupted.
+    s.hear_herald(.Hearing { levels: [0.1, 0.8] })
+    s.read_anew([asks.clone(), .Agent { text: "All is well." }], false)
+    assert bids(mut s).len() == 0 && s.voice.now is .Listening
+    // It was only a cough.
+    s.hear_herald(.Heard { text: "" })
+    s.arrange()
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }, hermes.Bid.Hush, hermes.Bid.Read { home: "/h", text: "All is well.\n" }, hermes.Bid.End]
+    s.hear_herald(.Silent)
+    s.arrange()
+    assert bids(mut s) == [hermes.Bid.Listen { home: "/h", free: true }] && s.voice.now is .Listening
 }
 
 test "whoever goes away does not talk anymore, and nothing is read twice" {

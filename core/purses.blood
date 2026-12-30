@@ -1,0 +1,81 @@
+/// Several accounts or keys of the same provider: when one has nothing left, Hermes goes on with the next one.
+namespace hermes
+
+@derive(std.Eq)
+pub struct Purse {
+    pub provider: str
+    /// Which of them it is, as Hermes counts them.
+    pub n: u64
+    pub name: str = ""
+    pub is_key: bool = false
+    /// The little of it that may be shown.
+    pub shown: str = ""
+    pub times: u64 = 0
+    pub state: str = ""
+    /// It was put there for this, and is not the one everybody has.
+    pub added: bool = false
+}
+
+fn purses_of(j: std.json.Cursor) -> Vec<Purse> fails { std.json.Bad } {
+    let out: Vec<Purse> = Vec.new()
+    let all = part_of(j, "providers")?
+    while all.next_elem()? is .Some(p) {
+        let provider = p.str_or("provider", "")?
+        let entries = part_of(p, "entries")?
+        while entries.next_elem()? is .Some(x) {
+            out.push(Purse {
+                provider: provider.clone(), n: x.u64_or("index", 0)?, name: x.opt_str("label")? ?? "", is_key: x.str_or("auth_type", "")? == "api_key", shown: x.opt_str("token_preview")? ?? "", times: x.opt_u64("request_count")? ?? 0
+                state: x.opt_str("last_status")? ?? "", added: (x.opt_str("source")? ?? "").starts_with("manual")
+            })
+        }
+    }
+    out
+}
+
+/// What a provider is called, as its accounts or keys say it.
+priv fn Armory.provider_name(a: Armory, id: str) -> str {
+    if a.accounts.find_index(|x| x.id == id) is .Some(i) { return a.accounts[i].name.clone() }
+    if a.keys.find_index(|x| x.provider == id && x.owner.len() > 0) is .Some(i) { return a.keys[i].owner.clone() }
+    spoken(id)
+}
+
+/// The lines about them on the page of all models. Of one there is nothing to say here.
+fn Armory.purse_rows(a: Armory) -> Vec<Slat> {
+    let several = [p.clone() for p in a.purses if a.purses.count(|x| x.provider == p.provider) > 1 || p.added]
+    let out: Vec<Slat> = [head("Several of the same", "When one has nothing left, it goes on with the next")]
+    for p in several {
+        let whose = a.provider_name(p.provider)
+        let worn = p.state is "exhausted" | "dead"
+        out.push(a.dressed(Slat {
+            key: "purse:${p.provider}/${p.n}", title: if p.name.len() > 0 { p.name.clone() } else { "$whose ${p.n}" }, about: in_a_row([whose.clone(), if p.is_key { p.shown.clone() } else { "" }, if p.times > 0 { ", used ${short_count(p.times)} times" } else { "" }]).replace(" ,", ",")
+            note: if p.state == "exhausted" { "has nothing left for now" } else if p.state == "dead" { "is refused" } else { "" }, calls: worn
+            buttons: [Button { bad: true, ..button("Remove", .Ask { title: "Remove this one?", text: "$whose is used without it then. Another one that is there goes on being used.", yes: "Remove", chore: .PurseDrop { provider: p.provider.clone(), n: p.n } }) }]
+        }))
+    }
+    out.push(Slat { kind: .Buttons, key: "purse", buttons: [button("Add another account or key", .Open { key: "form:purse" })] })
+    out
+}
+
+/// A second account, or a second key.
+fn Armory.purse_form(a: Armory, w: View_) -> Vec<Slat> {
+    let of = w.field("purse.of")
+    let some: Vec<(str, str)> = [(x.id.clone(), x.name.clone()) for x in a.accounts if x.is_in && x.flow is "device_code" | "pkce"]
+    for x in a.keys { if x.is_set && x.provider.len() > 0 && x.group == "provider" && !some.any(|s| s.0 == x.provider) { some.push((x.provider.clone(), if x.owner.len() > 0 { x.owner.clone() } else { spoken(x.provider) })) } }
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button("‹ Models and keys", .Open { key: "" })] }]
+    if some.len() == 0 {
+        out.push(text_("none", "There is no first one yet. Sign in somewhere, or add a key, and a second one can be added here."))
+        return out
+    }
+    out.push(Slat { kind: .Chips, key: "purse.of", title: "Of whom", note: of.clone(), buttons: [button(name, .Fill { key: "purse.of", text: id.clone() }) for (id, name) in some] })
+    if of.len() == 0 { return out }
+    if a.accounts.find_index(|x| x.id == of && x.is_in) is .Some(i) {
+        out.push(a.dressed(Slat { key: "account:$of", title: "Sign in with the other account", about: "The one that is there stays. If the browser knows you already, sign out there first.", buttons: [first("Sign in", .Do { chore: .SignIn { id: of.clone() } })] }))
+        if a.sign_in is .Some(s) && s.account == of { a.push_sign_in(mut out, s) }
+        let _ = i
+        return out
+    }
+    out.push(Slat { kind: .Field, key: "purse.key", title: "The other key", about: "Paste it here", secret: true })
+    out.push(Slat { kind: .Field, key: "purse.name", title: "What it is called", about: "The one from work", note: "Only for you, to tell them apart." })
+    out.push(a.dressed(Slat { kind: .Buttons, key: "form:purse", buttons: [first("Add it", .Hand { form: "purse" }), button("Cancel", .Open { key: "" })] }))
+    out
+}

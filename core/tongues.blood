@@ -1,0 +1,101 @@
+/// What a text is written with, for whoever sets it on paper: a browser wants to know which language it is in, and khorne which of its fonts
+/// have to go with it.
+namespace hermes
+
+/// How many letters of each kind there are in a text.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct Writing { pub latin: u64 = 0, pub cyrillic: u64 = 0, pub arabic: u64 = 0, pub hebrew: u64 = 0, pub han: u64 = 0, pub kana: u64 = 0, pub hangul: u64 = 0 }
+
+pub fn writing_of(t: str) -> Writing {
+    let w = Writing {}
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b < 0x80 {
+            if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' { w.latin += 1 }
+            continue
+        }
+        // What comes before is Latin as well, or the rest of a letter.
+        if b < 0xd0 { continue }
+        let c = character_at(t, i)
+        if c >= 0x400 && c <= 0x52f { w.cyrillic += 1 }
+        if c >= 0x600 && c <= 0x8ff || c >= 0xfb50 && c <= 0xfdff || c >= 0xfe70 && c <= 0xfefe { w.arabic += 1 }
+        if c >= 0x590 && c <= 0x5ff { w.hebrew += 1 }
+        if c >= 0x3400 && c <= 0x9fff || c >= 0xf900 && c <= 0xfaff || c >= 0x20000 && c <= 0x3ffff { w.han += 1 }
+        if c >= 0x3040 && c <= 0x30ff { w.kana += 1 }
+        if c >= 0xac00 && c <= 0xd7a3 || c >= 0x1100 && c <= 0x11ff { w.hangul += 1 }
+    }
+    w
+}
+
+/// Whether it is written in letters that are as wide as they are high. One of them says as much as three others.
+pub fn Writing.is_wide(w: Writing) -> bool { let n = w.han + w.kana + w.hangul; n > 0 && n * 3 >= w.latin + w.cyrillic + w.arabic + w.hebrew }
+
+/// A text that is read from right to left as pandoc has to get it for Word, which knows less about that: code, and a paragraph in another language,
+/// go their own way, and a sign that nobody sees keeps the order of `48 210`, `212 GB` and `/srv`.
+pub fn told_for_word(text: str) -> str {
+    let out: Vec<str> = Vec.new()
+    let lines = text.split("\n")
+    let apart: fn(mut Vec<str>, [str]) -> () = { mut out, all =>
+        out.push("")
+        out.push("::: {dir=ltr}")
+        for l in all { out.push(l.clone()) }
+        out.push(":::")
+        out.push("")
+    }
+    let i: u64 = 0
+    while i < lines.len() {
+        let l = lines[i]
+        let end = i + 1
+        if l.starts_with("```") || l.starts_with("~~~") {
+            while end < lines.len() && !lines[end].trim().starts_with(l[0..3]) { end += 1 }
+            end = std.num.min(end + 1, lines.len())
+            apart(mut out, lines[i..end])
+        } else if l.len() > 0 && (l.byte(0) >= 'a' && l.byte(0) <= 'z' || l.byte(0) >= 'A' && l.byte(0) <= 'Z') && (i == 0 || lines[i - 1].trim().len() == 0) {
+            while end < lines.len() && lines[end].trim().len() > 0 { end += 1 }
+            let (left, right) = letters_each_way(std.text.join([x.clone() for x in lines[i..end]], " "))
+            if left == 0 && right >= 40 { apart(mut out, lines[i..end]) } else { for x in lines[i..end] { out.push(held_together(x)) } }
+        } else { out.push(held_together(l)) }
+        i = end
+    }
+    std.text.join(out, "\n")
+}
+
+/// A line with the signs that keep numbers, their units and code in order.
+priv fn held_together(l: str) -> str {
+    let out = ""
+    let sign = "\u{200e}"
+    let i: u64 = 0
+    let is_digit: fn(u8) -> bool = { b => b >= '0' && b <= '9' }
+    let is_letter: fn(u8) -> bool = { b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+    while i < l.len() {
+        let b = l.byte(i)
+        let end = i + 1
+        if b == '`' {
+            while end < l.len() && l.byte(end) != '`' { end += 1 }
+            if end < l.len() {
+                end += 1
+                out.push("$sign${l[i..end]}$sign")
+            } else { out.push(l[i..end]) }
+        } else if is_digit(b) && (i == 0 || !is_letter(l.byte(i - 1)) && l.byte(i - 1) < 0x80) {
+            while end < l.len() && (is_digit(l.byte(end)) || l.byte(end) is '.' | ',' && end + 1 < l.len() && is_digit(l.byte(end + 1))) { end += 1 }
+            let (digits, letters) = (end + 1, end + 1)
+            if end < l.len() && l.byte(end) == ' ' {
+                while digits < l.len() && is_digit(l.byte(digits)) { digits += 1 }
+                while letters < l.len() && is_letter(l.byte(letters)) { letters += 1 }
+            }
+            out.push(if digits == end + 4 || letters > end + 1 && letters < end + 5 { "$sign${l[i..end]}" } else { l[i..end].clone() })
+        } else {
+            while end < l.len() && !l.is_char_boundary(end) { end += 1 }
+            out.push(l[i..end])
+        }
+        i = end
+    }
+    out
+}
+
+/// The language of a text as far as its letters tell; names and commands are Latin in all of them. Where several have the same letters it is
+/// the one khorne speaks.
+pub fn Writing.tongue(w: Writing, own: Language) -> str {
+    if w.is_wide() { return if w.kana > 0 { "ja" } else if w.hangul > w.han { "ko" } else { match own { .Taiwanese => "zh-Hant", .Japanese => "ja", _ => "zh-Hans" } } }
+    if w.arabic * 2 > w.latin { "ar" } else if w.hebrew * 2 > w.latin { "he" } else if w.cyrillic * 2 > w.latin { "ru" } else { match own { .Russian | .Arabic | .Chinese | .Taiwanese | .Japanese | .Marked => "en", _ => own.code() } }
+}

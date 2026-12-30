@@ -1,0 +1,25 @@
+namespace hermes
+
+test "models on this computer: what is here, what would fit, and what is on its way" {
+    provide { std.sys.Host } {
+        let c: Chore = .Hearth
+        let h = Hearth {}
+        if c.understood("x", 200, "{\"enabled\":true,\"runtime_installed\":true,\"server_running\":true,\"active_model_id\":\"Qwen3.8-27B-UD-Q4_K_M\",\"loaded_models\":{\"Qwen3.8-27B-UD-Q4_K_M\":\"loading\"},\"loading\":{\"Qwen3.8-27B-UD-Q4_K_M\":{\"percent\":40}},\"placement\":{},\"models\":[{\"id\":\"Qwen3.8-27B-UD-Q4_K_M\",\"size_bytes\":18538593472}]}") is .Hearth(x) { h = x.clone() }
+        assert h.on && h.runs && h.held.len() == 1 && h.held[0].loads && h.held[0].percent == 40 && h.used == h.held[0].id && h.is_busy()
+        let _ = try h.learn("hardware", std.json.Cursor.new("{\"gpu_name\":\"A card\",\"vram_total_bytes\":25651314688,\"ram_total_bytes\":66806550528}"))
+        let _ = try h.learn("catalog", std.json.Cursor.new("{\"models\":[{\"id\":\"a\",\"display_name\":\"A 9B\",\"description\":\"Good\",\"fits\":true,\"recommended\":true,\"size_bytes\":5000000000,\"downloaded_model_id\":null,\"needs_engine\":false,\"fit_summary\":\"runs (larger than your GPU memory — runs slower)\"},{\"id\":\"b\",\"display_name\":\"B\",\"description\":\"Huge\",\"fits\":false,\"size_bytes\":90000000000}]}"))
+        let _ = try h.learn("jobs", std.json.Cursor.new("{\"jobs\":[{\"job_id\":\"j\",\"kind\":\"model-download\",\"target\":\"A 9B (Q4)\",\"phase\":\"downloading\",\"status\":\"running\",\"done_bytes\":1000000000,\"total_bytes\":5000000000,\"bytes_per_sec\":20000000.5,\"eta_seconds\":200,\"can_pause\":true,\"error\":null,\"started_at\":1.5}]}"))
+        let a = Armory { agent: "x", title: "Scribe" }
+        let _ = a.begin(c)
+        let _ = a.end(c, .Hearth(h.clone()), true)
+        let all = a.hearth_rows(View_ { part: .Minds, open: "local" }, 0)
+        assert all[1].title == "A 9B is on its way" && all[1].about == "1.0 GB of 5.0 GB. 20 MB a second. 3 minutes left. It goes on when khorne is closed." && all[1].share == 0.2 && all[1].buttons[0].deed == .Do { chore: .HearthDo { what: .Pause { errand: "j" } } }
+        assert all[2].about == "With llama.cpp on A card, which has 25 GB of its own." && all[4].title == "Qwen3.8 27B" && all[4].about == "18 GB. It is being loaded, 40 %."
+        assert all[6].about == "Good. It is larger than the graphics card, so it is slower." && all[6].buttons.len() == 0 && all[7].about == "Huge. It needs more memory than this computer has."
+    }
+}
+
+test "how long it takes, and what it is called" {
+    assert left_in_words(0) == "" && left_in_words(1) == "1 second left" && left_in_words(100) == "2 minutes left" && left_in_words(7300) == "2 hours left"
+    assert model_name("Qwen3.8-27B-UD-Q4_K_M") == "Qwen3.8 27B" && model_name("Tiny-2B-Q8_0") == "Tiny 2B" && model_name("notes") == "notes"
+}

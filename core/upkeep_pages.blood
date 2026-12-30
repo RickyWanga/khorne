@@ -90,7 +90,9 @@ fn Armory.usage_rows(a: Armory, w: View_, now: i64) -> Vec<Slat> {
         Tile { what: .Chats, name: "Chats", much: short_count(s.chats), about: if s.chats > 0 { "${short_count(s.tokens / s.chats)} tokens each" } else { "" }, on: what is .Chats }
         Tile { what: .Calls, name: "Model calls", much: short_count(s.calls), about: if s.chats > 0 { "${tenths(s.calls.to_f64() / s.chats.to_f64())} in a chat" } else { "" }, on: what is .Calls }
     ]
-    let out: Vec<Slat> = [Slat { kind: .Tiles, key: "tiles", tiles }]
+    let out = a.ration_rows(now - a.east)
+    if out.len() > 0 { out.push(head("What it has used")) }
+    out.push(Slat { kind: .Tiles, key: "tiles", tiles })
     if s.is_empty() { out.push(text_("none", "${a.title} has done nothing in this time.")) } else {
         let c = u.chart(what, now)
         out.push(Slat { kind: .Bars, key: "chart", title: if there.is_some() { c.said.clone() } else { "Reading…" }, note: if there.is_none() { "" } else if u.before is .Some(b) { change_in_words(s.much(what), b.much(what)) } else { "" }, chart: .Some(c) })
@@ -172,7 +174,10 @@ fn Armory.update_rows(a: Armory, now: i64) -> Vec<Slat> {
     let r = a.release
     let known = a.known.any(|c| c is .Release { .. })
     let out: Vec<Slat> = Vec.new()
-    if a.course is .Going(p) { out.push(a.going(p)) } else if !known { return a.not_yet("release") } else { out.push(a.release_row()) }
+    if a.course is .Going(p) { out.push(a.going(p)) } else {
+        if !known { out.append_move(a.not_yet("release")) } else { out.push(a.release_row()) }
+        out.append_move(a.health_rows(now))
+    }
     if known && r.commits.len() > 0 && !(a.course is .Done) {
         for (kind, title) in KINDS { push_commits(mut out, title, [c.clone() for c in r.commits if c.kind == kind], now) }
         push_commits(mut out, "Other changes", [c.clone() for c in r.commits if !KINDS.any(|k| k.0 == c.kind)], now)

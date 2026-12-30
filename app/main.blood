@@ -1,6 +1,9 @@
 /// The program: a window on one side, the hub with a connection to each agent on the other.
 ///
 ///     khorne                                 the window
+///     khorne --ask                           takes a question, in a small window; see small.blood
+///     khorne --wait                          no window: it stands in the tray, and tells you what there is
+///     khorne --open AGENT/CHAT               the window with that chat
 ///     khorne --check                         says what of Hermes can be reached
 ///     khorne --install, khorne --remove      puts an AppImage among your programs, or takes it away again
 ///     khorne --version
@@ -11,7 +14,9 @@
 ///
 /// An AppImage says with `--file` where it is itself. KHORNE_NO_UPDATE=1 keeps khorne from asking for a newer one, and
 /// KHORNE_HEIR_URL names another place that knows of it. KHORNE_NO_PING=1 or DO_NOT_TRACK=1 keep it from being counted as an installation, KHORNE_PING_URL names another place
-/// that counts. HERMES_HOME names another folder than ~/.hermes, KHORNE_HERMES another `hermes` command.
+/// that counts. KHORNE_TELL is what --tell is for a window that khorne itself opens; the small one adds `.small` to it. HERMES_HOME names another folder than ~/.hermes, KHORNE_HERMES another `hermes` command.
+///
+/// There is one khorne at a time. Another one only calls the first to the front, unless it is to take its place, with `--instead`.
 namespace khorne
 
 @derive(std.Copy, std.Eq)
@@ -26,15 +31,24 @@ priv shareable extern service Bell {
     fn ring(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
 }
 
-struct Options { sized: bool = false, check: bool = false, act: str = "", file: str = "", demo: Option<str> = .None, shot: Option<str> = .None, film: Option<str> = .None, tell: Option<str> = .None, w: f32 = 1240.0, h: f32 = 820.0 }
+struct Options { sized: bool = false, check: bool = false, wait: bool = false, once: bool = false, small: bool = false, called: str = "", ask: bool = false, instead: bool = false, open: str = "", act: str = "", file: str = "", demo: Option<str> = .None, shot: Option<str> = .None, film: Option<str> = .None, tell: Option<str> = .None, w: f32 = 1240.0, h: f32 = 820.0 }
 
 priv fn options() -> Option<Options> needs { std.sys.Env } {
     let o = Options {}
     let args = std.os.args()
     let i: u64 = 0
     while i < args.len() {
-        if args[i] is "--check" | "--install" | "--remove" | "--version" {
-            if args[i] == "--check" { o.check = true } else { o.act = args[i].clone() }
+        let alone = match args[i] {
+            "--check" => { o.check = true; true }
+            "--wait" => { o.wait = true; true }
+            "--once" => { o.once = true; true }
+            "--small" => { o.small = true; true }
+            "--ask" => { o.ask = true; true }
+            "--instead" => { o.instead = true; true }
+            "--install" | "--remove" | "--version" => { o.act = args[i].clone(); true }
+            _ => false
+        }
+        if alone {
             i += 1
             continue
         }
@@ -46,6 +60,8 @@ priv fn options() -> Option<Options> needs { std.sys.Env } {
             "--film" => o.film = .Some(x)
             "--tell" => o.tell = .Some(x)
             "--file" => o.file = x
+            "--open" => o.open = x
+            "--called" => o.called = x
             "--size" => {
                 let parts = [p.clone() for p in x.split("x")]
                 if parts.len() != 2 { return .None }
@@ -77,6 +93,8 @@ priv fn place() -> hermes.Place needs { std.sys.Env, std.sys.Random } {
         scratch: "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/khorne-$nonce"
         own: std.path.join(std.sys.Env.var("XDG_STATE_HOME") ?? std.path.join(home, ".local/state"), "khorne")
         nonce, home: home.clone(), data: std.sys.Env.var("XDG_DATA_HOME") ?? std.path.join(home, ".local/share")
+        config: std.sys.Env.var("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
+        bus: hermes.bus_path(std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "", std.sys.Env.var("XDG_RUNTIME_DIR") ?? "")
     }
 }
 
@@ -109,11 +127,7 @@ fn order(s: State, w: Want) -> Option<hermes.Print> needs { Shell } {
         let parts: Vec<str> = if w.layer is .Sky { ["sky"] } else { ["body", "ink"] }
         for part in parts {
             let name = "${w.figure.replace("~", "")}-$part.webp"
-            let small = std.buf.filled<u8>(1, 0u8)
-            let n = Shell.asset(std.bytes.of_str(name).view_of(), mut std.buf.slice_mut<u8>(mut small, 0, 1))
-            let into = std.buf.filled<u8>(n, 0u8)
-            let _ = Shell.asset(std.bytes.of_str(name).view_of(), mut std.buf.slice_mut<u8>(mut into, 0, n))
-            files.push([into[i] for i in 0..n])
+            files.push(packed(name))
         }
     }
     if files.len() == 0 { return .None }
@@ -148,7 +162,7 @@ fn letter(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Shell } {
 /// Runs until the window is closed. `slow` is for errands that take a program and its time, such as pages
 /// of paper and of the web; `asked` for those that wait for a person or for the net; `prints` for the figures, which are
 /// much work; `glances` for all the things in the library.
-priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Request>, heard: std.sync.Channel<hermes.Heard>, questions: std.sync.Channel<hermes.Quest>, changes: std.sync.Channel<hermes.Quest>, brought: std.sync.Channel<hermes.Brought>, errands: std.sync.Channel<hermes.Errand>, slow: std.sync.Channel<hermes.Errand>, asked: std.sync.Channel<hermes.Errand>, prints: std.sync.Channel<hermes.Errand>, glances: std.sync.Channel<hermes.Errand>, fetched: std.sync.Channel<hermes.Fetched>, strokes: std.sync.Channel<Stroke>, echoes: std.sync.Channel<Echo>, bids: std.sync.Channel<hermes.Bid>, tidings: std.sync.Channel<hermes.Told>, host: std.sync.Atomic<u64>, tell: Option<str>, memory: str, full: bool) -> bool
+priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Request>, heard: std.sync.Channel<hermes.Heard>, questions: std.sync.Channel<hermes.Quest>, changes: std.sync.Channel<hermes.Quest>, brought: std.sync.Channel<hermes.Brought>, errands: std.sync.Channel<hermes.Errand>, slow: std.sync.Channel<hermes.Errand>, asked: std.sync.Channel<hermes.Errand>, prints: std.sync.Channel<hermes.Errand>, glances: std.sync.Channel<hermes.Errand>, fetched: std.sync.Channel<hermes.Fetched>, strokes: std.sync.Channel<Stroke>, echoes: std.sync.Channel<Echo>, bids: std.sync.Channel<hermes.Bid>, tidings: std.sync.Channel<hermes.Told>, cues: std.sync.Channel<hermes.Cue>, hails: std.sync.Channel<hermes.Hail>, host: std.sync.Atomic<u64>, tell: Option<str>, memory: str, full: bool) -> bool
     needs { std.sys.Clock, std.sys.Fs, ui.WindowHost, Shell }
 {
     let r = ui.app.Runner.open<Win, Msg>()
@@ -158,11 +172,14 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
     let framed = false
     let handed = false
     let missed: u64 = 0
+    let refused: u64 = 0
     let (told, places) = ("", "")
     let drawn_at: u64 = 100
     let kept = s.habits()
     let kept_at = std.sync.wait_clock_ns()
+    let keeps_soon = false
     let cursor = ui.PointerCursor.Default
+    let spoken: Option<hermes.Language> = .None
     let takes = true
     let w = s.w
     let h = s.h
@@ -175,27 +192,52 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
         }
         s.report()
         s.look_ahead()
+        s.look_along()
         s.arrange()
         // The next one goes on where this one is, so that is written down before it is opened.
-        if s.reopening && !handed && real {
+        if s.reopening && !handed && real && memory.len() > 0 {
             let _ = s.habits().keep(memory)
             s.bench.errands.push(.Reopen { file: s.file.clone() })
         }
         handed = s.reopening
-        for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } | .ChooseFolder { .. } | .ChoosePath { .. } | .SeekHeir { .. } | .Crown { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } | .Ping { .. } { slow.send(move e) } else if e is .Gather { .. } | .Glance { .. } { glances.send(move e) } else { errands.send(move e) } }
+        if s.presses.len() > 0 {
+            for p in std.mem.take(mut s.presses) {
+                let text = without_front(p.text)
+                let tongue = tongue_for(text, p.name, s.language)
+                let fonts = fonts_for_a_page("${p.name}\n$text")
+                s.bench.errands.push(.Press { path: p.path.clone(), text: hermes.with_media(text), page: page_of(text, p.name, p.folder, s.home, s.language, fonts), folder: p.folder.clone(), style: packed(word_for(tongue)), titled: is_titled(text), tongue, leftward: is_leftward(text) })
+            }
+        }
+        for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } | .ChooseFolder { .. } | .ChoosePath { .. } | .SeekHeir { .. } | .Crown { .. } | .Merge { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } | .Ping { .. } | .InRepo { .. } | .Press { .. } { slow.send(move e) } else if e is .Gather { .. } | .Glance { .. } { glances.send(move e) } else { errands.send(move e) } }
         for x in std.mem.take(mut s.strokes) { let _ = strokes.send(x.clone()) }
         for b in std.mem.take(mut s.bids) { if real { let _ = bids.send(b.clone()) } }
+        for c in std.mem.take(mut s.cues) { if real { let _ = cues.send(c.clone()) } }
         // What changes something keeps its order; what is only asked may overtake.
         for q in std.mem.take(mut s.quests) { if real { let _ = if q.chore.changes() { changes.send(q.clone()) } else { questions.send(q.clone()) } } }
+        if spoken != .Some(s.language) {
+            spoken = .Some(s.language)
+            let _ = Shell.speak(std.bytes.of_str(s.language.code()).view_of())
+            s.epoch += 1
+        }
+        if std.mem.take(mut s.relettered) {
+            for (face, spec, weight) in s.faces_of_letters() { r.font(face, spec, weight) }
+            s.cell_w = 0.0
+            s.code_w = 0.0
+            s.epoch += 1
+        }
         // Before its handle is known nobody can wake the window.
         r.set_idle_wait_ms(if host.load(.SeqCst) == 0 { 20 } else { ui.app.DEFAULT_IDLE_WAIT_MS })
         let beat: i64 = if s.is_alive() { 1 } else { 60 }
         let title = if s.desk.thread is .Some(t) && t.title.len() > 0 { "${t.title} – khorne" } else { "khorne" }
         let go = r.next(
             mut s
-            |_s, mut sh| {
-                sh.window(.Main, title, w, h)
-                sh.on_close(.Quit)
+            |st, mut sh| {
+                if st.small {
+                    // Where panels are known it is one, and stays in front of everything.
+                    let m = 2.0 * st.frame.margin()
+                    sh.window_with(.Main, title, ui.app.WindowSpec { kind: .FloatingPanel { size: ui.app.Size { w: SMALL_W + m, h: st.high + m }, focus: ui.PanelFocus.Activating } })
+                } else { sh.window(.Main, title, w, h) }
+                sh.on_close(.Shut)
                 sh.on_change { i => .Resized { w: i.w, h: i.h } }
                 sh.every("beat", std.time.seconds(beat), .Tick)
             }
@@ -208,11 +250,18 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                 for (ms, x) in std.mem.take(mut st.later) { cmds.after(std.time.millis(ms), x.clone()) }
             }
         )
+        // Where there is no screen to open a window on there will be none the next time either.
+        if !ready && r.has_open_error(.Main) {
+            refused += 1
+            if refused > 9 { return false }
+        }
         if !go {
-            if real { let _ = s.habits().keep(memory) }
+            // What came up with the last thing somebody did is done as well, such as opening one that waits in its place.
+            for e in move s.bench.take_errands() { if !(e is .Choose { .. } | .ChooseFolder { .. } | .ChoosePath { .. }) { let _ = errands.send(move e) } }
+            if real && memory.len() > 0 { let _ = s.habits().keep(memory) }
             return ready
         }
-        if real && ready {
+        if real && ready && memory.len() > 0 {
             // The time goes on; anything else is worth writing down soon.
             let (h, now) = (s.habits(), std.sync.wait_clock_ns())
             let same = hermes.Habits { left: kept.left, ..h.clone() } == kept
@@ -220,6 +269,11 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                 kept = h.clone()
                 kept_at = now
                 let _ = h.keep(memory)
+                keeps_soon = false
+            } else if !same && !keeps_soon {
+                // Nothing else may happen until then, and whoever turns the computer off does not close the window first.
+                keeps_soon = true
+                s.later.push((3050, .Nothing))
             }
         }
         let _ = r.with_window(.Main) { mut sh =>
@@ -242,14 +296,24 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             if !framed {
                 framed = true
                 let _ = Shell.frame(handle, MARGIN.to_u64())
+                // A panel takes what is typed from the start. Once something was said it does so only when it is clicked.
+                if s.small { s.ops.push(OP_KEYS_ALL) }
+            }
+            if std.mem.take(mut s.handing) is .Some(what) {
+                let into = std.buf.filled<u8>(256, 0u8)
+                let n = Shell.token(handle, mut std.buf.slice_mut<u8>(mut into, 0, 256))
+                s.bench.errands.push(.Show { file: s.file.clone(), what, token: std.text.from_utf8_lossy(std.buf.slice<u8>(into, 0, n)) })
+                // What is written and not sent stays where it is.
+                if s.draft.text.trim().len() == 0 { s.later.push((1, .Quit)) }
             }
             if s.takes_files() != takes {
                 takes = !takes
                 s.ops.push(if takes { OP_TAKES } else { OP_TAKES_NONE })
             }
             for op in std.mem.take(mut s.ops) { let _ = Shell.op(handle, op) }
+            if std.mem.take(mut s.forward) is .Some(token) { let _ = Shell.activate(handle, std.bytes.of_str(token).view_of()) }
             // Files that somebody drags over the window. Once they are let go this says for the last time where.
-            let at = carried_at(Shell.held(handle))
+            let at = s.met_at(carried_at(Shell.held(handle)))
             let small = std.buf.filled<u8>(1, 0u8)
             let n = Shell.dropped(handle, mut std.buf.slice_mut<u8>(mut small, 0, 1))
             if n > 1 {
@@ -263,7 +327,9 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                 s.carried = at
                 news = true
             }
-            let f = Frame.from_bits(Shell.state(handle))
+            let state = Shell.state(handle)
+            s.small_room = (state >> 32).to_f32()
+            let f = Frame.from_bits(state)
             if f != s.frame {
                 s.frame = f
                 news = true
@@ -285,7 +351,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
         }
         while fetched.try_recv() is .Ok(f) {
             if f is .Pinged { s.pinged = hermes.VERSION }
-            if f is .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Settled { .. } { s.hear_heir(f.clone()) }
+            if f is .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Begins { .. } | .Settled { .. } { s.hear_heir(f.clone()) }
             if f is .Drawn { path, page, w: pw, h: ph, full, pixels, .. } {
                 let _ = r.with_window(.Main) { mut sh =>
                     let id = sh.upload_image(pixels.view_of(), pw.to_u64(), ph.to_u64())
@@ -295,15 +361,21 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             if f is .NotDrawn { path, page, why } { let _ = s.keep(Photo { path: path.clone(), page, id: ui.ImageId.none(), w: 0.0, h: 0.0, full: (0, 0), why: why.clone() }) }
             if f is .Failed { why } { s.desk.notice = why.clone() }
             if f is .Enclosed(x) { s.enclose(x) }
-            if f is .Chosen { paths } { s.take_files(paths) }
+            if f is .Chosen { paths, what } { s.hear_choice(paths, what) }
             if f is .ChosenFolder { path } { s.hear_folder(path) }
-            if f is .ChosenPath { path } { s.hear_path(path) }
+            if f is .ChosenPath { path, what } { s.hear_path(path, what) }
             if f is .Wrote_ { path } { s.say_and_offer("Saved as ${hermes.leaf_name(path)}", "Show it", .Reveal { path: path.clone() }) }
+            if f is .Whole { path, text, since, why } { s.hear_whole(path, text, since, why) }
+            if f is .Kept { path, since, why } { s.hear_kept(path, since, why) }
             if f is .ThrownAway { paths } { s.thrown_away(paths) }
-            if f is .Daylight { light } && light != s.daylight {
-                s.daylight = light
-                if s.shines_along { s.dress(s.look.is_loud()) }
-            }
+            if f is .Daylight { light } { s.see_daylight(light) }
+            if f is .Fonts { all, letters, slanted } { s.hear_fonts(all, letters, slanted) }
+            if f is .Compared { folder, root, .. } && folder == s.bench.folder { if root.len() > 0 { s.bench.errands.push(.Repo { folder: root.clone() }) } else { s.hear_repo(.None) } }
+            if f is .Compared { .. } { s.heard_changes() }
+            if f is .Repo { folder, repo } && folder == s.bench.root { s.hear_repo(repo) }
+            if f is .Merge { root, merge } && s.git.repo is .Some(r) && r.root == root { s.git.merge = merge.clone() }
+            if f is .InRepo { root, deed, why, said } { s.hear_git(root, deed, why, said) }
+            if f is .Differences { root, text } { s.hear_differences(root, text) }
             if f is .Sought { query, paths, .. } { s.hear_files(query, paths) }
             if f is .Sifted { query, hits } { s.hear_hits(query, hits) }
             if f is .Gathered { haul, whole } { s.hear_haul(haul, whole) }
@@ -315,6 +387,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             }
             if f is .Engraved { key, w: pw, h: ph, pixels } { let _ = r.with_window(.Main) { mut sh => hang(mut s, mut sh, key, pw, ph, pixels) } }
             s.bench.hear(f)
+            if f is .Read(_) { s.compare_script() }
             // What is in a folder is of use to whoever types its path.
             if f is .Listed { .. } && s.palette is .Some(p) && p.what is .Places { s.find_again() }
             news = true
@@ -327,8 +400,19 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             s.hear_herald(t)
             news = true
         }
+        while hails.try_recv() is .Ok(h) {
+            s.hear_hail(h)
+            news = true
+        }
+        if s.bench.open && s.code_w <= 0.0 {
+            let _ = r.with_window(.Main) { mut sh => s.code_w = sh.measure_text("MMMMMMMMMM", CODE, MONO, "") / 10.0 }
+            s.fit_script()
+        }
         if s.bench.open && s.bench.side is .Terminal {
-            if s.cell_w <= 0.0 { let _ = r.with_window(.Main) { mut sh => s.cell_w = sh.measure_text("MMMMMMMMMM", CODE, 0, "monospace") / 10.0 } }
+            if s.cell_w <= 0.0 {
+                let _ = r.with_window(.Main) { mut sh => s.cell_w = sh.measure_text("MMMMMMMMMM", CODE, if s.code_letters.len() > 0 { MONO } else { 0 }, if s.code_letters.len() > 0 { "" } else { "monospace" }) / 10.0 }
+                s.letter_terms()
+            }
             s.tick_term(std.sync.wait_clock_ns())
         }
         for (name, file) in std.mem.take(mut s.desk.faces) {
@@ -350,18 +434,27 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             } else { s.emoji.push((text.clone(), ui.ImageId.none())) }
             news = true
         }
-        if std.mem.take(mut s.clip) is .Some(c) {
+        for c in std.mem.take(mut s.clips) {
             let _ = r.with_window(.Main) { mut sh =>
                 match c {
-                    .Marked => copy_marked(s, mut sh)
+                    // By now something else may be selected.
+                    .Marked(m) => {
+                        let now = std.mem.replace(mut s.mark, .Some(m.clone()))
+                        copy_marked(s, mut sh)
+                        s.mark = now
+                    }
                     .Write(text) => { let _ = sh.clipboard_write(text) }
-                    .Read => if sh.clipboard_read() is .Some(text) { if s.was is .Term { s.strike(.Paste(text), std.sync.wait_clock_ns()) } else { s.pen { mut d => d.insert(text) } } } else { s.bench.errands.push(.Paste) }
+                    .Read => if sh.clipboard_read() is .Some(text) { if s.was is .Term { s.strike(.Paste(text), std.sync.wait_clock_ns()) } else if s.was is .Script && s.at_script() { s.scrawl(.Type { text }) } else { s.pen { mut d => d.insert(text) } } } else { s.bench.errands.push(.Paste) }
                 }
             }
             news = true
         }
         if r.find_slot(.Main) is .Some(ix) && r.take_slot(ix) is .Some(slot) {
             if s.settle(slot.session.scene) { news = true }
+            if s.small && s.small_high(slot.session.scene) is .Some(h) {
+                s.high = h
+                news = true
+            }
             s.stand(slot.session.scene, std.sync.wait_clock_ns())
             if tell.is_some() { places = s.places(slot.session.scene) }
             for t in std.mem.take(mut s.touches) {
@@ -437,13 +530,26 @@ priv fn run(o: Options) -> u8
             s.h = habits.h.to_f32()
         }
     }
-    if real && !is_said("KHORNE_NO_PING") && !is_said("DO_NOT_TRACK") {
+    if o.small {
+        s.small = true
+        s.w = SMALL_W
+        s.h = s.high
+        // Only the other window tells anything, and is in the tray.
+        s.wishes = hermes.Wishes { needs: false, done: false, alone: false, tray: false, key: false, heeds: false, ..s.wishes.clone() }
+        if real { s.asks = ((try std.sys.Fs.read_text(std.path.join(p.own, "asked"))).ok() ?? "").trim() }
+        s.toast = ""
+        if o.called.len() > 0 {
+            s.asks = o.called.clone()
+            s.summoned = true
+        }
+    }
+    if real && !o.small && !is_said("KHORNE_NO_PING") && !is_said("DO_NOT_TRACK") {
         s.ping_to = std.sys.Env.var("KHORNE_PING_URL") ?? hermes.PING_URL
         for b in (try std.sys.Random.bytes(16)).ok() ?? Vec.new() { for n in [b / 16, b % 16] { s.fresh_install.push("0123456789abcdef"[n.to_u64()..n.to_u64() + 1]) } }
         // Without chance there is no number, and without a number nothing to tell.
         if s.fresh_install.len() != 32 { s.ping_to = "" }
     }
-    if real && !is_said("KHORNE_NO_UPDATE") {
+    if real && !o.small && !is_said("KHORNE_NO_UPDATE") {
         s.heir_from = std.sys.Env.var("KHORNE_HEIR_URL") ?? hermes.HEIR_URL
         // Whoever opens it wants to see their agents first.
         s.later.push((4000, .SeekHeir { by_hand: false }))
@@ -451,6 +557,12 @@ priv fn run(o: Options) -> u8
     if real && o.file.len() > 0 {
         s.file = o.file.clone()
         s.bench.errands.push(.Seated { file: o.file.clone() })
+    }
+    if real {
+        s.bench.errands.push(.Begins { file: o.file.clone(), on: .None })
+        if hermes.who_of(o.open) is .Some(who) { s.desk.expect(who) }
+        // Whoever opened it lets it come to the front.
+        if std.sys.Env.var("XDG_ACTIVATION_TOKEN") is .Some(token) { s.forward = .Some(token) }
     }
     s.home = p.home.clone()
     if real { s.desk.start(p.root) }
@@ -514,6 +626,18 @@ priv fn run(o: Options) -> u8
     defer std.sync.Channel.release(move tidings)
     let telling = tidings.sink()
     defer std.sync.Sink.release(move telling)
+    let cues: std.sync.Channel<hermes.Cue> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move cues)
+    let hailed: std.sync.Channel<hermes.Hail> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move hailed)
+    let hailing = hailed.sink()
+    defer std.sync.Sink.release(move hailing)
+    let hails: std.sync.Channel<hermes.Hail> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move hails)
+    let handing = hails.sink()
+    defer std.sync.Sink.release(move handing)
+    let tell: Option<str> = if o.tell is .Some(to) { .Some(to.clone()) } else if std.sys.Env.var("KHORNE_TELL") is .Some(to) { .Some(if o.small { "$to.small" } else { to }) } else { .None }
+    let role = hermes.Role { name: if o.small { hermes.SMALL_NAME } else { hermes.BUS_NAME } }
     let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let host: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     scope {
@@ -533,6 +657,8 @@ priv fn run(o: Options) -> u8
         let crier = fork { pass_on(said, echoing, host) }
         let herald = fork { hermes.herald(bids, crying, p) }
         let trumpet = fork { pass_on(cried, telling, host) }
+        let usher = fork { hermes.attend(cues, hailing, p, role) }
+        let caller = fork { pass_on(hailed, handing, host) }
         // One for what has its order, and a few for what may take long.
         let steward = fork { hermes.squire(changes, carrying, p) }
         let first = fork { hermes.squire(questions, carrying, p) }
@@ -540,7 +666,9 @@ priv fn run(o: Options) -> u8
         let third = fork { hermes.squire(questions, carrying, p) }
         let fourth = fork { hermes.squire(questions, carrying, p) }
         let page = fork { pass_on(carried, bringing, host) }
-        let ok = window(mut s, real, requests, news, questions, changes, brought_in, errands, slow, asked, prints, glances, fetched, strokes, echoes, bids, tidings, host, o.tell, memory, habits.full && !o.sized)
+        let ok = window(mut s, real, requests, news, questions, changes, brought_in, errands, slow, asked, prints, glances, fetched, strokes, echoes, bids, tidings, cues, hails, host, tell, if o.small { "" } else { memory }, habits.full && !o.sized && !o.small)
+        // The next question is for the same one.
+        if o.small && real && s.desk.host() < s.desk.book.agents() { let _ = try std.sys.write_text(std.path.join(p.own, "asked"), s.desk.book.shelves[s.desk.host()].agent.name) }
         requests.close()
         errands.close()
         slow.close()
@@ -562,6 +690,10 @@ priv fn run(o: Options) -> u8
         std.tasks.Task.cancel(move herald)
         cried.close()
         std.tasks.Task.join_ok(move trumpet)
+        cues.close()
+        std.tasks.Task.join_ok(move usher)
+        hailed.close()
+        std.tasks.Task.join_ok(move caller)
         std.tasks.Task.cancel(move doorman)
         std.tasks.Task.cancel(move courier)
         // What is under way there goes on with Hermes; nobody waits for it anymore.
@@ -580,6 +712,106 @@ priv fn run(o: Options) -> u8
         std.tasks.Task.join_ok(move porter)
         if ok { 0 } else { 2 }
     }
+}
+
+/// How long it sleeps when nothing happens.
+const NAP: u64 = 60_000_000_000
+const SHORT_NAP: u64 = 5_000_000_000
+
+/// khorne without a window. It stands in the tray, tells what there is to tell, and opens a window when somebody wants one, which
+/// takes its place then.
+priv fn wait(o: Options) -> u8 needs { hermes.Sound, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, std.tasks.Tasks } {
+    let p = place()
+    let habits = hermes.habits_at(std.path.join(p.own, "window.json"))
+    let language = if habits.language is "" | "like" { spoken_here() } else { hermes.language_of(habits.language) ?? .English }
+    let d = hermes.Desk.new()
+    d.recall_habits(habits)
+    d.book.language = language
+    d.start(p.root)
+    let requests: std.sync.Channel<hermes.Request> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move requests)
+    let heard: std.sync.Channel<hermes.Heard> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move heard)
+    let out = heard.sink()
+    defer std.sync.Sink.release(move out)
+    let cues: std.sync.Channel<hermes.Cue> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move cues)
+    let hailed: std.sync.Channel<hermes.Hail> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move hailed)
+    let hailing = hailed.sink()
+    defer std.sync.Sink.release(move hailing)
+    let role = hermes.Role { gentle: !o.instead }
+    let bids: std.sync.Channel<hermes.Bid> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move bids)
+    let cried: std.sync.Channel<hermes.Told> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move cried)
+    let crying = cried.sink()
+    defer std.sync.Sink.release(move crying)
+    let slot = std.sync.IoSlot.new()
+    let news = heard.with_receiver(|r| slot.chan(r))
+    let sounds = cried.with_receiver(|r| slot.chan(r))
+    let hails = hailed.with_receiver(|r| slot.chan(r))
+    let after: hermes.Wanted = .Nothing
+    scope {
+        let hub = fork { hermes.hub(requests, out, p) }
+        let usher = fork { hermes.attend(cues, hailing, p, role) }
+        let herald = fork { hermes.herald(bids, crying, p) }
+        let v = hermes.Vigil.new()
+        let (over, worked, began) = (false, false, wall())
+        while !over {
+            d.time = wall()
+            d.book.now = hermes.local_time(d.time)
+            for c in v.look(mut d, habits.wishes(), language, false) { let _ = cues.send(c.clone()) }
+            let (called, open) = v.listen(mut d, habits.wishes())
+            if open is .Some(by) { let _ = bids.send(.Heed { by }) }
+            if called is .Some(who) { let _ = hermes.ask_small(p, o.file, "", who) }
+            // One that only waits for something to be done goes when that was told, and read.
+            if o.once {
+                worked = worked || d.book.anybody_works()
+                if (worked || d.time - began > 20) && !d.book.anybody_works() && v.is_over() { break }
+            }
+            for x in move d.take_requests() { let _ = requests.send(move x) }
+            // Nobody looks at any of this here.
+            d.faces.clear()
+            let woken: Option<Option<u32>> = try std.sync.wait_any(mut slot, [news.source(), hails.source(), sounds.source()], .Some(std.sync.wait_clock_ns() + if o.once { SHORT_NAP } else { NAP }))
+            if woken.is_none() { break }
+            while slot.chan_recv(news) is .Ok(h) { d.hear(h) }
+            while slot.chan_recv(sounds) is .Ok(x) { if x is .Sound { pcm } { d.heed(.Sound { pcm: pcm.clone() }) } }
+            while slot.chan_recv(hails) is .Ok(h) {
+                if h is .Gone { over = true }
+                if h is .SmallGone && v.called_back(mut d) is .Some(by) { let _ = bids.send(.Heed { by }) }
+                match v.heed(mut d, h) {
+                    .Nothing => {}
+                    .Small { token } => { let _ = hermes.ask_small(p, o.file, token, "") }
+                    w => {
+                        after = w
+                        over = true
+                    }
+                }
+            }
+        }
+        // What was answered last is still on its way.
+        for x in move d.take_requests() { let _ = requests.send(move x) }
+        if after is .Window { key, token } {
+            let args: Vec<str> = ["--instead"]
+            if key.len() > 0 {
+                args.push("--open")
+                args.push(key.clone())
+            }
+            let _ = hermes.another(o.file, args, token)
+        }
+        requests.close()
+        cues.close()
+        bids.close()
+        std.tasks.Task.join_ok(move hub)
+        std.tasks.Task.join_ok(move usher)
+        std.tasks.Task.cancel(move herald)
+    }
+    let _ = slot.remove_chan(move sounds)
+    let _ = slot.remove_chan(move news)
+    let _ = slot.remove_chan(move hails)
+    let _ = (try std.sync.IoSlot.close(move slot)).ok()
+    0
 }
 
 /// Does what needs no window.
@@ -647,7 +879,7 @@ priv fn check(p: hermes.Place) -> u8
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Bell, Shell, Drum, Drums, pty.PtySys, std.os.Libc } {
         let .Some(o) = options() else {
-            std.sys.Stdio.eprintln("usage: khorne [--check | --install | --remove | --version] [--demo SCENE [--shot FILE]] [--size WxH]")
+            std.sys.Stdio.eprintln("usage: khorne [--ask | --wait | --open AGENT/CHAT | --check | --install | --remove | --version] [--demo SCENE [--shot FILE]] [--size WxH]")
             return 2
         }
         if o.act.len() > 0 { return on_its_own(o) }
@@ -657,6 +889,13 @@ pub fn main() -> u8 {
             return if film(o.demo ?? "home", script, o.w, o.h) { 0 } else { 2 }
         }
         if o.shot is .Some(path) { return if picture(o.demo ?? "chat", path, o.w, o.h) { 0 } else { 2 } }
-        run(o)
+        if o.demo.is_none() && !o.instead {
+            // One that is there already does it.
+            let token = std.sys.Env.var("XDG_ACTIVATION_TOKEN") ?? ""
+            if o.ask && hermes.summon(place(), hermes.BUS_NAME, .Ask, token) || (o.ask || o.small) && hermes.summon(place(), hermes.SMALL_NAME, .Ask, token) { return 0 }
+            if !(o.ask || o.small || o.wait) && hermes.summon(place(), hermes.BUS_NAME, if o.open.len() > 0 { .Show { what: o.open.clone() } } else { .Come }, token) { return 0 }
+        }
+        if o.wait { return wait(o) }
+        run(if o.ask { Options { small: true, ..o } } else { o })
     }
 }

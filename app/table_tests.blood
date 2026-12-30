@@ -166,3 +166,26 @@ test "an older Hermes has no groups, and a newer one has them again" {
     s.desk.hear(hermes.Heard { agent: "default", events: [.Chats(Vec.new()), .Up, .Agents(agents)] })
     assert s.desk.book.groups() == .Some(3)
 }
+
+priv fn six_each(t: str, _l: hermes.Look) -> f32 { let n: f32 = 0.0; for i in 0..t.len() { if t.is_char_boundary(i) { n += 6.0 } }; n }
+
+test "whoever points at a letter meets it, in whichever direction it is read" (seed: u64, mut random: std.Tape) {
+    let bits = ["سلام ", "a", "Zb ", "7", "(", ") ", "ب", " ", "12.5"]
+    let words: Vec<hermes.Words> = [hermes.Words { text: "x" }]
+    for n in 0..random.pick(9) { words.push(hermes.Words { text: bits[random.pick(bits.len())].clone(), look: hermes.Look { bold: n % 3 == 1, code: n % 4 == 3 } }) }
+    let l = hermes.broken_to(words, 1.0e6, random.pick(2) == 1, six_each)[0]
+    let t = line_text(l)
+    for i in 0..t.len() { if t.is_char_boundary(i) {
+        let j = i + 1
+        while j < t.len() && !t.is_char_boundary(j) { j += 1 }
+        let at = spans_of(l, i, j, six_each)
+        assert at.len() == 1 && at[0].1 - at[0].0 == 6.0
+        let a = byte_at(l, at[0].0 + 1.0, six_each)
+        let b = byte_at(l, at[0].1 - 1.0, six_each)
+        assert (a == i && b == j) || (a == j && b == i)
+    } }
+    // All of it together is as long as the line, but for the room beside code.
+    let sum: f32 = 0.0
+    for (x, z) in spans_of(l, 0, t.len(), six_each) { sum += z - x }
+    assert sum <= hermes.line_end_of(l) + 0.1
+}

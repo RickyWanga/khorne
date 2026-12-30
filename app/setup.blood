@@ -70,6 +70,7 @@ pub fn State.whose(s: State) -> u64 { if s.setup is .Some(x) && x.agent.len() > 
 fn State.make_calls(mut s: State) {
     // What comes of one may be a reason to ask for something else, which goes the same way.
     for (key, failed, text) in std.mem.take(mut s.desk.called) {
+        if s.hear_words(key, failed, text) { continue }
         let i = s.calling.find_index(|c| c.0 == key) ?? continue
         let q = s.calling[i].1.clone()
         s.calling.retain(|c| c.0 != key)
@@ -162,6 +163,13 @@ fn State.reread(mut s: State, turn: u64) {
     if x.turn != turn { return }
     let agent = s.keeper(x)
     for c in x.w.needs() { if c is .Logs { .. } | .Backups { s.chore(agent, c) } }
+    if x.w.part is .Minds {
+        // Only while something is on its way, and as long as somebody looks at it.
+        let busy = s.armory(agent) is .Some(i) && s.armories[i].hearth.is_busy()
+        if x.w.open != "local" { return }
+        if busy { s.chore(agent, .HearthJobs) }
+        return s.later.push((if busy { 1000 } else { REREAD_MS }, .Reread { turn }))
+    }
     s.later.push((if x.w.query.len() > 0 { RESEEK_MS } else { REREAD_MS }, .Reread { turn }))
 }
 
@@ -260,6 +268,7 @@ priv fn State.forget_trouble(mut s: State, key: str) {
 
 /// Another filter, or other words to look for.
 fn State.sieve(mut s: State, text: str) {
+    s.star_held = .None
     let turn: u64 = 0
     let looks = false
     s.with_setup { mut x =>
@@ -267,7 +276,7 @@ fn State.sieve(mut s: State, text: str) {
         let _ = x.list.scroll_to(0)
         x.sought += 1
         turn = x.sought
-        looks = x.w.part is .Logs || (x.w.part is .Skills && x.w.adding && text.trim().len() >= 2)
+        looks = x.w.part is .Logs || (x.w.part is .Skills && x.w.adding || x.w.part is .Minds && x.w.open == "local") && text.trim().len() >= 2
     }
     // Others are only asked, and whole files only gone through, once somebody has stopped typing.
     if looks { s.later.push((450, .Sought { turn })) }
@@ -277,7 +286,7 @@ fn State.seek_further(mut s: State, turn: u64) {
     let .Some(x) = s.setup else { return }
     if x.sought != turn { return }
     let (agent, query) = (x.agent.clone(), x.w.query.trim())
-    if x.w.part is .Logs { s.read_page() } else if x.w.part is .Skills && x.w.adding && query.len() >= 2 { s.chore(agent, .SkillSearch { query }) }
+    if x.w.part is .Logs { s.read_page() } else if x.w.part is .Skills && x.w.adding && query.len() >= 2 { s.chore(agent, .SkillSearch { query }) } else if x.w.part is .Minds && x.w.open == "local" && query.len() >= 2 { s.chore(agent, .HearthSearch { query }) }
 }
 
 /// Moves the page. With `ease` it glides there.
@@ -308,7 +317,10 @@ fn State.step_out(mut s: State) {
     if s.put_away() { return }
     let .Some(x) = s.setup else { return }
     if x.find.len() > 0 { return s.with_setup { mut x => x.find = "" } }
-    if x.w.open.len() > 0 || x.w.adding { s.deed(.Open { key: "" }) } else if x.w.query.len() > 0 { s.sieve("") } else { s.close_setup() }
+    // On the map one lets go of a star first, then of what was looked for in it.
+    if std.mem.take(mut s.star_held).is_some() { return }
+    if x.w.open == "map" && x.w.query.len() > 0 { return s.sieve("") }
+    if x.w.open.len() > 0 || x.w.adding { s.deed(.Open { key: if x.w.open.starts_with("local:") { "local" } else { "" } }) } else if x.w.query.len() > 0 { s.sieve("") } else { s.close_setup() }
 }
 
 /// Does what was pressed on a page.
@@ -323,6 +335,7 @@ fn State.deed(mut s: State, d: hermes.Deed) {
         .Ask { title, text, yes, chore } => s.on(.Doubt { what: .Some(.Chore { title: title.clone(), text: text.clone(), yes: yes.clone(), agent, chore: chore.clone() }) })
         .Open { key } => {
             let known = if s.armory(agent) is .Some(i) { s.armories[i].filled(x.w.part, key) } else { Vec.new() }
+            let (turn, minds) = (x.turn, x.w.part is .Minds)
             // A key is put in right where it stands, and what stands in a log is unfolded there. Anything else is another page.
             let here = key.starts_with("key:") || key.starts_with("vault:") || x.w.open.starts_with("key:") || x.w.open.starts_with("vault:") || x.w.part is .Logs
             s.with_setup { mut x =>
@@ -337,6 +350,8 @@ fn State.deed(mut s: State, d: hermes.Deed) {
             }
             s.aim = .Sieve
             if !here { s.read_page() }
+            // How far something is that is on its way is looked at again and again.
+            if minds && key == "local" { s.later.push((1000, .Reread { turn })) }
         }
         .Add { on } => {
             let query = x.w.query.clone()
@@ -380,6 +395,7 @@ fn State.deed(mut s: State, d: hermes.Deed) {
             s.on(.Models)
         }
         .Turn { part } => s.open_setup(part)
+        .Stand => if s.desk.book.shelf(agent) is .Some(n) { s.on(.Stand { shelf: n }) }
         .All => s.with_setup { mut x => x.w.all = true }
         .Period { days } => {
             s.with_setup { mut x =>
@@ -401,12 +417,38 @@ fn State.deed(mut s: State, d: hermes.Deed) {
             let part = x.w.part
             s.open_page(agent, part)
         }
+        .Fetch { what } => {
+            let model = what == "model"
+            s.bench.errands.push(.Choose { folder: s.home.clone(), title: s.language.say(if model { "A model, a file that ends with .gguf" } else { "The file with the agent" }), many: false, what: if model { .Model { agent: agent.clone() } } else { .Agent } })
+        }
+        .Store { .. } => s.bench.errands.push(.ChoosePath { path: "${s.home}/${if agent is "" | "default" { "hermes" } else { agent }}.tar.gz", title: s.language.say("Where the agent is to be"), ending: "tar.gz", what: .Pack { agent: agent.clone() } })
         .Discuss { text } => {
             let shelf = s.whose()
             s.close_setup()
             s.on(.Greet { shelf })
             s.draft.set(text)
         }
+    }
+}
+
+/// Takes in files that were chosen.
+fn State.hear_choice(mut s: State, paths: Vec<str>, what: hermes.Purpose) {
+    if paths.len() == 0 { return }
+    match what {
+        .Model { agent } => s.chore(agent, .HearthDo { what: .Take { path: paths[0].clone() } })
+        .Agent => {
+            // `forge.tar.gz`, and another name when there is one called like that.
+            let name = hermes.as_agent_name(hermes.leaf_name(paths[0]).split(".")[0])
+            let base = if name is "" | "default" { "hermes" } else { name }
+            let free = base.clone()
+            let n: u64 = 2
+            while s.desk.book.shelf(free).is_some() {
+                free = "$base-$n"
+                n += 1
+            }
+            s.chore("", .Unpack { path: paths[0].clone(), name: free })
+        }
+        _ => s.take_files(paths)
     }
 }
 
@@ -430,13 +472,13 @@ priv fn State.birth_slats(s: State, x: Setup) -> Vec<hermes.Slat> {
     let all: Vec<hermes.Button> = [hermes.Button { text: "${hermes.short_name(y.agent.title)}", deed: .Fill { key: "birth.like", text: y.agent.name.clone() } } for y in s.desk.book.shelves if !y.is_groups()]
     all.push(hermes.Button { text: "Nobody", deed: .Fill { key: "birth.like", text: "-" } })
     let c: hermes.Chore = .Create { name: "", about: "", soul: "", like: "" }
-    let (busy, trouble) = if s.armory("") is .Some(i) { (s.armories[i].is_busy(c.row()), if s.armories[i].troubles.len() > 0 { s.armories[i].troubles[0].1.clone() } else { "" }) } else { (false, "") }
+    let (busy, trouble) = if s.armory("") is .Some(i) { (s.armories[i].is_busy(c.row()), if s.armories[i].troubles.find_index(|t| t.0 == c.row()) is .Some(n) { s.armories[i].troubles[n].1.clone() } else { "" }) } else { (false, "") }
     [
         hermes.Slat { kind: .Field, key: "birth.name", title: "What it is called", about: "Atlas", note: if name.len() > 0 && name != x.w.field("birth.name").trim() { "Its folder will be called $name" } else { "" } }
         hermes.Slat { kind: .Field, key: "birth.about", title: "What it is for", about: "Plans trips, and finds the trains for them", note: "The other agents read this to know whom to ask." }
         hermes.Slat { kind: .Chips, key: "birth.like", title: "Whom it takes after", note: if like.len() > 0 { like } else { "default" }, buttons: all }
         hermes.Slat { kind: .Pad, key: "birth.soul", title: "How it should be", about: "You are Atlas. You plan trips by train, and you never book anything without asking.", note: "It reads this before every chat. Left empty, it is like the one it takes after." }
-        hermes.Slat { kind: .Buttons, key: "form:agent", busy, trouble, buttons: [hermes.Button { text: "Call it to arms", deed: .Hand { form: "agent" }, first: true }, hermes.Button { text: "Cancel", deed: .Turn { part: .Skills } }] }
+        hermes.Slat { kind: .Buttons, key: "form:agent", busy, trouble, buttons: [hermes.Button { text: "Call it to arms", deed: .Hand { form: "agent" }, first: true }, hermes.Button { text: "Cancel", deed: .Turn { part: .Skills } }, hermes.Button { text: "Bring one from a file…", deed: .Fetch { what: "agent" } }] }
     ]
 }
 
@@ -444,7 +486,7 @@ priv fn State.birth_slats(s: State, x: Setup) -> Vec<hermes.Slat> {
 priv fn guess(x: hermes.Slat) -> f32 {
     match x.kind {
         .Head => 48.0, .Row => if x.about.len() > 0 { 58.0 } else { 44.0 }, .Field => 100.0, .Pad => 236.0, .Chips => 84.0, .Text => 46.0, .Buttons => 58.0, .Figures => 128.0, .Wait => 64.0
-        .Tiles => 112.0, .Bars => 290.0, .Share => 34.0, .Record => if x.below.len() > 0 { 160.0 } else { 30.0 }, .Banner => 150.0, .Going => 190.0
+        .Tiles => 112.0, .Bars => 290.0, .Share => 34.0, .Gauge => 46.0, .Record => if x.below.len() > 0 { 160.0 } else { 30.0 }, .Banner => 150.0, .Going => 190.0, .Sky => 460.0
     }
 }
 
@@ -456,13 +498,22 @@ fn State.arrange_setup(mut s: State) {
     let host = s.whose()
     let whose = s.keeper(x)
     let i = s.armory_at(whose)
+    let sky = if x.w.part is .Memory && x.w.open == "map" { whose.clone() } else { "" }
+    if sky != s.sky_of {
+        s.sky_of = sky
+        s.star = .None
+        s.star_held = .None
+    }
+    // A secret that was shown is not shown again.
+    if !(x.w.part is .Routines) && s.armories[i].bells.made.is_some() { s.armories[i].bells.made = .None }
     let host = if x.agent.len() > 0 { s.desk.book.shelf(whose) ?? host } else { host }
     if x.agent.len() > 0 {
         let shelf = s.desk.book.shelves[host]
         s.armories[i].title = hermes.short_name(shelf.agent.title)
         s.armories[i].backup_folder = "${shelf.agent.home}/backups"
         s.armories[i].is_first = shelf.agent.is_default
-        s.armories[i].mind = if shelf.own.model.len() > 0 { shelf.own.clone() } else { hermes.Fit { model: shelf.agent.model.clone() } }
+        // Until one has spoken with it only its settings say what it thinks with.
+        s.armories[i].mind = if shelf.own.model.len() > 0 { shelf.own.clone() } else { hermes.Fit { model: if shelf.agent.model.len() > 0 { shelf.agent.model.clone() } else { s.armories[i].rules.model.clone() } } }
     }
     // As soon as it is back the page is read again.
     let (agent, was_up) = (x.agent.clone(), x.up)
@@ -481,6 +532,12 @@ fn State.arrange_setup(mut s: State) {
             sum: if s.armory(y.agent.name) is .Some(n) && s.armories[n].usage.find_index(|u| u.days == days) is .Some(k) { .Some(s.armories[n].usage[k].sum) } else { .None }
         } for y in s.desk.book.shelves if !y.is_groups()]
         s.armories[i].peers = peers
+    }
+    if s.desk.book.shelf(s.armories[i].agent) is .Some(n) {
+        s.armories[i].supplies = s.desk.book.shelves[n].supplies.clone()
+        s.armories[i].alone = s.desk.book.agents() < 2
+        if s.desk.book.shelves.any(|x| x.agent.managed) { s.armories[i].managed = true }
+        s.armories[i].east = s.desk.book.now - s.desk.time
     }
     let a = s.armories[i]
     let .Some(x) = s.setup else { return }
@@ -531,7 +588,11 @@ fn State.arrange_setup(mut s: State) {
 fn State.hear_squire(mut s: State, b: hermes.Brought) {
     // These are no matter of the settings.
     match b.outcome {
-        .Away(all) => return s.desk.found_away(b.agent, all)
+        .Away(all) => if b.chore is .Away { return s.desk.found_away(b.agent, all) } else {
+            s.desk.found_adopted(b.agent, all)
+            if s.armory(b.agent) is .Some(i) { let _ = s.armories[i].end(b.chore, .Fine, b.over) }
+            return
+        }
         .Places { own, all } => {
             if s.desk.book.shelf(b.agent) is .Some(n) {
                 s.desk.book.shelves[n].own_folder = own.clone()
@@ -543,7 +604,10 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
         _ => {}
     }
     let .Some(i) = s.armory(b.agent) else { return }
+    let used = s.armories[i].hearth.used.clone()
     let next = s.armories[i].end(b.chore, b.outcome, b.over)
+    // It thinks with another one of those on this computer: that is so from the next chat on.
+    if s.armories[i].hearth.used != used && b.chore is .HearthJobs { s.desk.relearn(b.agent, true) }
     // An agent that was made is somebody from now on.
     for c in next { s.chore(b.agent, c) }
     let went_well = !(b.outcome is .Failed { .. })
@@ -551,6 +615,20 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
         // Where to sign in is a page of the web.
         .SignIn(x) => if x.url.len() > 0 { s.bench.errands.push(.Launch { path: x.url.clone() }) }
         .Sample { text, .. } => if s.setup.is_some() { s.lay_out(text) }
+        .Told { path, name, text } => if s.setup.is_some() {
+            s.with_setup { mut x => x.showed = true }
+            s.bench.open = true
+            s.bench.read_out("$OF_HELPER$path", name, text)
+        }
+        .Carried { chat, name } => {
+            s.say_and_offer("“${hermes.first_line(name, 40)}” is here now", "Go to it", .Await { who: hermes.Who { agent: b.agent.clone(), chat: chat.clone() } })
+        }
+        .Opened { path } => if s.setup.is_some() && path.len() > 0 {
+            s.deed(.Open { key: "" })
+            s.deed(.Add { on: false })
+            s.lay_out(path)
+            s.pens = path.clone()
+        }
         .Created { name } => {
             s.close_setup()
             s.expected = .Some(name.clone())
@@ -569,8 +647,10 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
     // Which models there are to choose from, and which commands, comes from what it is set up with.
     match b.chore {
         .KeySet { .. } | .KeyDrop { .. } | .MakerKey { .. } | .EndpointAdd { .. } | .EndpointRemove { .. } | .EndpointUse { .. } | .MindSet { .. } | .SignIn { .. } | .SignOut { .. } => s.desk.relearn(b.agent, true)
-        .SkillSwitch { .. } | .SkillAdd { .. } | .SkillRemove { .. } | .PluginSwitch { .. } | .PluginAdd { .. } | .PluginRemove { .. } => s.desk.relearn(b.agent, false)
+        .SkillSwitch { .. } | .SkillAdd { .. } | .SkillNew { .. } | .SkillDrop { .. } | .SkillRemove { .. } | .PluginSwitch { .. } | .PluginAdd { .. } | .PluginRemove { .. } => s.desk.relearn(b.agent, false)
         .BackupMake => s.say_shortly("The backup is made")
+        .Pack { path } => s.say_and_offer("Saved as ${hermes.leaf_name(path)}", "Show it", .Reveal { path: path.clone() })
+        .Restart => s.say_shortly("Hermes is back")
         .Update | .Watch => if b.outcome is .Course(.Done) { s.say_shortly("Hermes is new") }
         // Everything is as it was then, so nothing of what was known is certain, not even who there is.
         .BackupRestore { .. } => {
@@ -585,10 +665,14 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
         }
         _ => {}
     }
+    let s_asked = s.armories[i].asked_for.clone()
     // What was filled in is done with.
     let here = s.setup is .Some(x) && x.agent == b.agent
     match b.chore {
         .VaultAdd { .. } => if here { s.deed(.Add { on: false }) }
+        .PurseAdd { .. } | .AnnexSave { .. } | .YardSsh { .. } | .DraftUse { .. } | .BellAdd { .. } => if here { s.deed(.Open { key: "" }) }
+        // What it was told before stands in the fields.
+        .AnnexForm { name } => if here { s.with_setup { mut x => if x.w.open == "annex:$name" { for f in s_asked { if f.kind != "secret" { x.w.fill("annex.${f.key}", f.value) } } } } }
         .VaultChange { .. } | .VaultOpen { .. } => if here { s.deed(.Open { key: "" }) }
         .ServerAdd { .. } | .EndpointAdd { .. } => if here && s.setup is .Some(x) && x.w.adding { s.deed(.Add { on: false }) }
         .RoutineSave { .. } => if here { s.deed(.Open { key: "" }) }

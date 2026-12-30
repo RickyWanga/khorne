@@ -5,8 +5,8 @@ namespace hermes
 priv fn in_all(text: str) -> str { std.text.join(["${l.code()}: ${l.say(text)}" for (l, _, _) in LANGUAGES], " | ") }
 
 test "what khorne says is there in every language, and what it does not know stays in English" {
-    assert in_all("Settings") == "en: Settings | it: Impostazioni | de: Einstellungen | es: Ajustes | fr: Réglages | pt: Ajustes"
-    assert in_all("Nobody has ever said this") == "en: Nobody has ever said this | it: Nobody has ever said this | de: Nobody has ever said this | es: Nobody has ever said this | fr: Nobody has ever said this | pt: Nobody has ever said this"
+    assert in_all("Settings") == "en: Settings | it: Impostazioni | de: Einstellungen | es: Ajustes | fr: Réglages | pt: Ajustes | ru: Настройки | ar: الإعدادات | zh: 设置 | zh-tw: 設定 | ja: 設定"
+    for (l, _, _) in LANGUAGES { assert l.say("Nobody has ever said this") == "Nobody has ever said this" }
     for (l, _, _) in LANGUAGES { assert l.say("") == "" && l.say_maybe("") == "" && l.say_time("") == "" }
     // All sentences into which something is put have to be there as well.
     for (form, kinds, _) in FORMS { for (l, code, _) in LANGUAGES {
@@ -34,6 +34,14 @@ test "several sentences, and what is only said now and then" {
     assert Language.Italian.say("2 new answers, and Hermes is at work") == "2 nuove risposte e Hermes è al lavoro"
     assert Language.German.say("4 backups, 3.2 GB") == "4 Backups, 3.2 GB" && Language.German.say("17 skills, 2 switched off. It picks one when it fits.") == "17 Fähigkeiten, 2 ausgeschaltet. Er nimmt eine, wenn sie passt."
     assert Language.French.say_steps("Terminal ×3, Linear Create Issue, Read File") == "Terminal ×3, Linear Create Issue, Lire fichier"
+}
+
+test "what is said about this computer is no part of another sentence" {
+    let it = Language.Italian
+    let row = Slat { key: "health/memory", title: "Working memory", about: "It takes 599 MB. 39 GB of 63 GB are free." }.said(it)
+    assert row.about == "Occupa 599 MB. 39 GB su 63 GB sono liberi." && Slat { key: "health/disk", about: "808 GB of 2.0 TB are free." }.said(it).about == "808 GB su 2.0 TB sono liberi."
+    // What stands before the first word of a form is a name or a number, and never a sentence.
+    assert it.say_maybe("It is full. 3 GB of 9 GB are free.") != "It is full. 3 GB su 9 GB sono liberi."
 }
 
 test "days are said as they are said there" {
@@ -89,4 +97,18 @@ test "what can be set is found in the language one reads it in, and in English" 
     assert all.contains("Abilità di Forge") && all.contains("Abilità di Hermes") && [f.said(.Italian) for f in d.find("skills for forge", false)].contains("Abilità di Forge")
     // A chat keeps its name, whatever that is.
     assert Find { act: .Look { who: Who { agent: "default", chat: "a" } }, sort: .Chat, title: "Settings", about: "" }.said(.Italian) == "Settings"
+}
+
+test "how many there are changes a word where it does" {
+    for (n, form) in [(1u64, 0u64), (2, 1), (4, 1), (5, 2), (11, 2), (12, 2), (21, 0), (22, 1), (111, 2), (101, 0)] { assert Language.Russian.form_for(n) == form }
+    for (n, form) in [(1u64, 0u64), (2, 1), (3, 2), (10, 2), (11, 3), (99, 3), (103, 2), (100, 3)] { assert Language.Arabic.form_for(n) == form }
+    assert Language.Russian.fitting_form("{} файл|{} файла|{} файлов", ["3"], "#") == "{} файла" && Language.Russian.fitting_form("{} файл|{} файла|{} файлов", ["1 201"], "#") == "{} файл" && Language.Russian.fitting_form("a|b|c", ["1.3 M"], "#") == "c"
+    assert Language.Italian.fitting_form("a|b", ["1"], "#") == "a|b" && Language.Russian.fitting_form("{}: {} файл|{}: {} файла|{}: {} файлов", ["2 days", "5"], "-#") == "{}: {} файлов"
+}
+
+test "days in the east, and in Russian and Arabic" {
+    assert Language.Chinese.say_time("19 Dec") == "12月19日" && Language.Chinese.say_time("Tuesday, 15 December, 04:20") == "12月15日 星期二 04:20" && Language.Japanese.say_time("March 2026") == "2026年3月" && Language.Taiwanese.say_time("yesterday 17:20") == "昨天 17:20" && Language.Japanese.say_time("Mon") == "月"
+    assert Language.Russian.say_time("15 December") == "15 декабря" && Language.Russian.say_time("December 2026") == "декабрь 2026" && Language.Russian.say_time("3 May") == "3 мая" && Language.Russian.say_time("3 March") == "3 марта" && Language.Arabic.say_time("Tuesday, 15 December") == "الثلاثاء، 15 ديسمبر"
+    assert Language.Arabic.say_names("Hermes, Forge and Scribe") == "Hermes، Forge وScribe" && Language.Japanese.say_names("Hermes and Forge") == "Hermes、Forge" && Language.Russian.say_names("Hermes and Forge") == "Hermes и Forge"
+    assert language_of("zh_CN.UTF-8") == .Some(.Chinese) && language_of("zh_TW.UTF-8") == .Some(.Taiwanese) && language_of("zh_HK") == .Some(.Taiwanese) && language_of("ja_JP") == .Some(.Japanese) && language_of("ar_EG") == .Some(.Arabic) && language_of("ru") == .Some(.Russian) && language_of("zh-tw") == .Some(.Taiwanese)
 }

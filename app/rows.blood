@@ -1,0 +1,81 @@
+/// Rows of a text that is being written. What is read from right to left begins at the right whatever the window is, and a row with both in it
+/// has its letters in several places. So whoever has to know where a letter is asks here.
+namespace khorne
+
+/// Bytes `from` to `to` of the text, in a place `wide` wide.
+struct Row_ {
+    from: u64
+    to: u64
+    /// It is read from right to left.
+    leftward: bool
+    /// It begins at the far end of its place, as it is read in the other direction than that.
+    turned: bool
+    wide: f32
+    pieces: Vec<hermes.Piece>
+    /// Where each of its characters begins, and where it ends.
+    stops: Vec<(u64, f32)>
+}
+
+/// `turned` is whether it is read in the other direction than its place.
+fn row_in(mut v: ui.View<Msg>, text: str, from: u64, to: u64, leftward: bool, turned: bool, wide: f32, f: ui.Font) -> Row_ {
+    let t = text[from..to].clone()
+    let pieces: Vec<hermes.Piece> = Vec.new()
+    let x: f32 = 0.0
+    for (part, emoji) in hermes.in_parts(t) {
+        let w = if emoji { emoji_width(f.size_pt) } else { v.measure_text(part, f) }
+        pieces.push(hermes.Piece { x, w, text: part.clone(), look: hermes.Look { emoji }, link: .None })
+        x += w
+    }
+    if leftward || hermes.may_turn(t) { pieces = hermes.arranged(pieces, leftward, |x, look| if look.emoji { emoji_width(f.size_pt) } else { v.measure_text(x, f) }) }
+    let r = Row_ { from, to, leftward, turned, wide, pieces, stops: Vec.new() }
+    r.stops.push((from, r.across(0.0)))
+    for i in 1..t.len() + 1 { if i == t.len() || t.is_char_boundary(i) { r.stops.push((from + i, r.across(x_of(r.pieces, i, |x, look| if look.emoji { emoji_width(f.size_pt) } else { v.measure_text(x, f) })))) } }
+    r
+}
+
+/// How far from the left of its place something is that is `x` from where it begins.
+fn Row_.across(r: Row_, x: f32) -> f32 { if r.turned { r.wide - x } else { x } }
+
+/// Where what is between two of its bytes lies.
+fn Row_.spans(r: Row_, mut v: ui.View<Msg>, a: u64, b: u64, f: ui.Font) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = Vec.new()
+    for (x, z) in spans_of(r.pieces, std.num.clamp(a, r.from, r.to) - r.from, std.num.max(b, r.from) - r.from, |t, look| if look.emoji { emoji_width(f.size_pt) } else { v.measure_text(t, f) }) {
+        out.push(if r.turned { (r.wide - z, r.wide - x) } else { (x, z) })
+    }
+    out
+}
+
+fn Row_.draw(r: Row_, mut v: ui.View<Msg>, left: f32, y: f32, h: f32, f: ui.Font, color: ui.Color) {
+    for q in r.pieces {
+        if q.look.emoji { continue }
+        let x = left + if r.turned { r.wide - q.x - q.w - 4.0 } else { q.x }
+        line(mut v, hermes.steered(q.text, r.leftward != q.against), x, y, q.w + 4.0, h, if r.turned { ui.Font { align: .Right, ..f } } else { f }, color)
+    }
+}
+
+/// Its emoji, which have to come after everything that is painted.
+fn Row_.draw_over(r: Row_, mut v: ui.View<Msg>, s: State, key: str, y: f32, h: f32, f: ui.Font) {
+    for i in 0..r.pieces.len() {
+        let q = r.pieces[i]
+        if !q.look.emoji { continue }
+        if s.emoji.find_index(|e| e.0 == q.text) is .Some(at) && !s.emoji[at].1.is_none() {
+            let size = f.size_pt * 1.16
+            let x = if r.turned { r.wide - q.x - q.w } else { q.x }
+            placed(mut v, "emoji$key-$i", x + (q.w - size) / 2.0, y + (h - size) / 2.0) { mut v => v.image("picture", ui.Size { w: size, h: size }, s.emoji[at].1) }
+        }
+    }
+}
+
+/// Which way each line of `text` is read that has one of these rows. One without letters goes with the one before it, and the first with the window.
+fn ways_of(text: str, rows: Vec<(u64, u64)>, leftward: bool) -> Vec<bool> {
+    let out: Vec<bool> = Vec.new()
+    let way = leftward
+    for (a, _) in rows {
+        // It goes on in the row before.
+        if a > 0 && text.byte(a - 1) != '\n' { out.push(way); continue }
+        let end = (try text.find_from("\n", a)).ok() ?? text.len()
+        way = hermes.reads_leftward(text[a..end]) ?? way
+        out.push(way)
+    }
+    out
+}

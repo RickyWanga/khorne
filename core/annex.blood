@@ -1,0 +1,139 @@
+/// A memory somewhere else as well, such as Honcho or Mem0. Each comes as a plugin, and says itself what it has to be told. What an agent
+/// writes down on this computer stays as it is.
+namespace hermes
+
+@derive(std.Eq)
+pub struct Annex {
+    pub name: str
+    pub about: str = ""
+    /// `ready`, `needs_config`, `unavailable` or `missing`.
+    pub state: str = "ready"
+    /// What it is built on is not there yet.
+    pub bare: bool = false
+}
+
+/// Something it has to be told: `text`, `secret`, `boolean`, `select`, `integer` or `number`.
+@derive(std.Eq)
+pub struct Asked_ {
+    pub key: str
+    pub name: str
+    pub kind: str = "text"
+    pub about: str = ""
+    pub hint: str = ""
+    pub needed: bool = false
+    pub value: str = ""
+    pub is_set: bool = false
+    pub options: Vec<str> = Vec.new()
+    pub url: str = ""
+    /// It only matters when another one has this value.
+    pub when: Option<(str, str)> = .None
+}
+
+/// Which there are, and which one is in use.
+@derive(std.Eq)
+pub struct Annexes { pub used: str = "", pub all: Vec<Annex> = Vec.new() }
+
+fn annexes_of(j: std.json.Cursor) -> Annexes fails { std.json.Bad } {
+    Annexes { used: j.opt_str("active")? ?? "", all: all_of<Annex>(j, "providers") { x => Annex { name: x.str_or("name", "")?, about: x.opt_str("description")? ?? "", state: x.str_or("status", "")?, bare: !(part_of(x, "setup")?.bool_or("dependencies_installed", true)?) } }? }
+}
+
+/// A value of any kind, in words.
+fn said_value(x: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    let v = x.opt_field(key)? ?? return ""
+    match v.kind()? { .Str => v.as_str()?, .Null => "", _ => std.text.from_utf8_lossy(v.raw()?).trim() }
+}
+
+fn asked_by(j: std.json.Cursor) -> Vec<Asked_> fails { std.json.Bad } {
+    let out: Vec<Asked_> = Vec.new()
+    let all = part_of(j, "fields")?
+    while all.next_elem()? is .Some(x) {
+        let when: Option<(str, str)> = .None
+        // `{"mode": "cloud"}`; it is `null` when it always matters.
+        if x.opt_field("when")? is .Some(there) && there.kind()? is .Object {
+            let w = part_of(x, "when")?
+            while w.next_field()? is .Some(f) {
+                let v = f.value
+                when = .Some((std.text.from_utf8_lossy(f.key_raw), match v.kind()? { .Str => v.as_str()?, _ => std.text.from_utf8_lossy(v.raw()?).trim() }))
+            }
+        }
+        out.push(Asked_ {
+            key: x.str_or("key", "")?, name: x.str_or("label", "")?, kind: x.str_or("kind", "text")?, about: x.opt_str("description")? ?? "", hint: x.opt_str("placeholder")? ?? "", needed: x.bool_or("required", false)?
+            value: said_value(x, "value")?, is_set: x.bool_or("is_set", false)?, options: all_of<str>(x, "options") { o => o.str_or("value", "")? }?, url: x.opt_str("url")? ?? "", when
+        })
+    }
+    out
+}
+
+/// What was filled in, the way it is handed over: numbers as numbers, and no secret that was left empty.
+fn Armory.annex_values(a: Armory, w: View_) -> str {
+    let out: Vec<str> = Vec.new()
+    for f in a.asked_for {
+        let v = w.field("annex.${f.key}")
+        if f.kind == "secret" && v.trim().len() == 0 || !a.matters(f, w) { continue }
+        let plain = v.trim()
+        let as_is = f.kind == "boolean" && plain is "true" | "false" || f.kind is "integer" | "number" && (try std.num.parse_f64(plain)).is_ok()
+        out.push("${std.json.encode(f.key.clone())}:${if as_is { plain } else { std.json.encode(plain) }}")
+    }
+    "{${std.text.join(out, ",")}}"
+}
+
+/// Whether a field is to be asked for, as the others are filled in now.
+fn Armory.matters(a: Armory, f: Asked_, w: View_) -> bool {
+    let .Some((key, value)) = f.when else { return true }
+    let _ = a
+    w.field("annex.$key") == value
+}
+
+/// The lines about them on the page of its memory.
+fn Armory.annex_rows(a: Armory) -> Vec<Slat> {
+    let out: Vec<Slat> = [head("A memory elsewhere as well", "What it writes down here stays as it is")]
+    for x in a.annexes.all {
+        let used = a.annexes.used == x.name
+        let buttons: Vec<Button> = Vec.new()
+        if used { buttons.push(button("Only here again", .Do { chore: .AnnexUse { name: "" } })) } else if x.bare { buttons.push(button("Fetch what it needs", .Do { chore: .AnnexInstall { name: x.name.clone() } })) } else if x.state == "ready" { buttons.push(button("Use it", .Do { chore: .AnnexUse { name: x.name.clone() } })) }
+        if x.state != "missing" && !x.bare { buttons.push(button(if x.state == "needs_config" { "Set it up" } else { "Settings" }, .Open { key: "annex:${x.name}" })) }
+        out.push(a.dressed(Slat { key: "annex:${x.name}", title: spoken(x.name), about: first_line(x.about, 200), note: if used { "in use" } else if x.state == "missing" { "is gone" } else { "" }, calls: x.state == "missing" || used && x.state != "ready", buttons }))
+    }
+    out.push(Slat { kind: .Buttons, key: "annex", buttons: [button(if a.annexes.all.len() == 0 { "Find one, such as Honcho or Mem0" } else { "Find another one" }, .Open { key: "annexes" })] })
+    out
+}
+
+/// Those that can be added.
+fn Armory.annex_shop(a: Armory, w: View_) -> Vec<Slat> {
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button("‹ Memory", .Open { key: "" })] }]
+    if !a.is_known(.PluginShop) {
+        out.push(if a.trouble("").len() > 0 { text_("none", "Hermes could not be asked what there is.") } else { waiting("shop") })
+        return out
+    }
+    out.push(text_("told", "What is said in its chats goes to whoever runs it, unless you run it yourself. What it says about that is shown before it is added."))
+    let shown = [x.clone() for x in a.plugin_shop if x.group == "memory" && fits(w.query, [x.name.clone(), x.about.clone(), x.by.clone()])]
+    // Those most have heard of come first.
+    shown.sort_by { (x: Ware, y: Ware) -> Ordering => (if x.id is "honcho" | "mem0" | "hindsight" | "supermemory" { 0u64 } else { 1 }).cmp(if y.id is "honcho" | "mem0" | "hindsight" | "supermemory" { 0u64 } else { 1 }).then(folded(x.name).cmp(folded(y.name))) }
+    for x in shown { out.push(a.ware_row(x, false)) }
+    if shown.len() == 0 { out.push(text_("none", "There is none like that.")) }
+    out
+}
+
+/// What one of them has to be told.
+fn Armory.annex_form(a: Armory, w: View_) -> Vec<Slat> {
+    let name = w.open[6..w.open.len()].clone()
+    let out: Vec<Slat> = [Slat { kind: .Buttons, key: "back", buttons: [button("‹ Memory", .Open { key: "" })] }, head(spoken(name))]
+    if a.asked_of != name {
+        out.push(if a.trouble("annex:$name").len() > 0 { a.dressed(Slat { kind: .Text, key: "annex:$name" }) } else { waiting("annex") })
+        return out
+    }
+    if a.annexes.all.find_index(|x| x.name == name) is .Some(i) { out.push(text_("about", first_line(a.annexes.all[i].about, 400))) }
+    for f in a.asked_for {
+        if !a.matters(f, w) { continue }
+        let key = "annex.${f.key}"
+        let note = in_a_row([first_line(f.about, 240), if f.kind == "secret" && f.is_set { "There is one already. A new one takes its place." } else { "" }])
+        match f.kind {
+            "boolean" => out.push(Slat { kind: .Chips, key, title: f.name.clone(), about: note, note: if w.field(key).len() > 0 { w.field(key) } else { "false" }, buttons: [button("Yes", .Fill { key: key.clone(), text: "true" }), button("No", .Fill { key: key.clone(), text: "false" })] })
+            "select" => out.push(Slat { kind: .Chips, key, title: f.name.clone(), about: note, note: w.field(key), buttons: [button(o, .Fill { key: key.clone(), text: o.clone() }) for o in f.options] })
+            _ => out.push(Slat { kind: .Field, key, title: f.name.clone(), about: if f.hint.len() > 0 { f.hint.clone() } else if f.kind == "secret" { "Paste it here" } else { "" }, note, secret: f.kind == "secret", buttons: if f.url.len() > 0 { [button("Get one", .Browse { url: f.url.clone() })] } else { Vec.new() } })
+        }
+    }
+    if a.asked_for.len() == 0 { out.push(text_("nothing", "There is nothing it has to be told.")) }
+    out.push(a.dressed(Slat { kind: .Buttons, key: "form:annex", buttons: [first(if a.annexes.used == name { "Save" } else { "Save it, and use it" }, .Hand { form: "annex/$name" }), button("Cancel", .Open { key: "" })] }))
+    out
+}

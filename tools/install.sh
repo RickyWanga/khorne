@@ -19,6 +19,6 @@ install -Dm644 assets/icon.svg "$icon"
 # the icon is in. It looks when the entry below is written.
 touch "$prefix/share/icons/hicolor"
 mkdir -p "$(dirname "$entry")"
-sed "s|^Exec=.*|Exec=\"$program\"|" assets/khorne.desktop > "$entry"
+sed "s|^Exec=khorne|Exec=\"$program\"|" assets/khorne.desktop > "$entry"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$(dirname "$entry")" || true
 echo "installed as $program"

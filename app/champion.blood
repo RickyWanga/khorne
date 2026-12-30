@@ -135,6 +135,7 @@ fn Look.layer(l: Look) -> hermes.Layer { if l.is_bright() { .Ink } else { .Lit }
 
 /// Asks for the figures as they are needed now.
 fn State.want_figures(mut s: State) {
+    if s.small { return s.want_small_faces() }
     s.want_thumbs()
     if s.look.is_loud() { return s.want_posters() }
     let by = if s.look.is_bright() { BY_DAY.clone() } else { "" }
@@ -219,7 +220,7 @@ fn seen_through(mut v: ui.View<Msg>, key: str, p: Printed, t: Stand, ink: ui.Col
     let (x1, y1) = (std.num.min(left + w, t.w), std.num.min(top + h, t.h))
     if x1 <= x0 || y1 <= y0 { return }
     placed(mut v, key, t.x + x0, t.y + y0) { mut v =>
-        v.image_inked("figure", ui.Size { w: x1 - x0, h: y1 - y0 }, p.id, ui.Inked { ink, u0: (x0 - left) / w, v0: (y0 - top) / h, u1: (x1 - left) / w, v1: (y1 - top) / h })
+        v.image_inked("figure", ui.Size { w: x1 - x0, h: y1 - y0 }, p.id, ui.Inked { mirrors: true, ink, u0: (x0 - left) / w, v0: (y0 - top) / h, u1: (x1 - left) / w, v1: (y1 - top) / h })
     }
 }
 
@@ -243,7 +244,7 @@ fn portraits(mut v: ui.View<Msg>, s: State, k: Ink) {
                 let small = s.print(s.print_of(i, "rail"))
                 let shade = if home || on || mood is .Asking { ink } else { ink.scale_alpha(between(0.72, 1.0, t)) }
                 if t < 0.02 && small is .Some(p) {
-                    placed(mut v, "small", at.x, at.y) { mut v => v.image_inked("figure", ui.Size { w: at.w, h: at.h }, p.id, ui.Inked { ink: shade }) }
+                    placed(mut v, "small", at.x, at.y) { mut v => v.image_inked("figure", ui.Size { w: at.w, h: at.h }, p.id, ui.Inked { mirrors: true, ink: shade }) }
                 } else if large is .Some(p) { seen_through(mut v, "large", p, at, shade) }
                 if t > 0.02 && s.has_cards() {
                     // Where something is said about it, it melts into the dark.

@@ -55,56 +55,61 @@ priv fn is_single(s: str) -> bool { !s.contains(" ") && !s.contains("+") && !s.c
 priv fn bracketed(s: str) -> str { if is_single(s) { s.clone() } else { "($s)" } }
 
 /// What stands at byte `i`: a group in braces, a command, or one character; as text, and where it is over.
-priv fn piece(t: str, from: u64) -> (str, u64) {
+priv fn piece(t: str, from: u64, depth: u64) -> (str, u64) {
     let i = from
     while i < t.len() && t.byte(i) == ' ' { i += 1 }
     if i >= t.len() { return ("", i) }
     if t.byte(i) == '{' {
-        let depth: u64 = 1
+        let open: u64 = 1
         let j = i + 1
         while j < t.len() {
-            if t.byte(j) == '{' { depth += 1 }
+            if t.byte(j) == '{' { open += 1 }
             if t.byte(j) == '}' {
-                depth -= 1
-                if depth == 0 { break }
+                open -= 1
+                if open == 0 { break }
             }
             j += 1
         }
-        return (spelled(t[i + 1..j]), std.num.min(j + 1, t.len()))
+        return (if depth < DEEPEST_PART { spelled_at(t[i + 1..j], depth + 1) } else { t[i + 1..j].clone() }, std.num.min(j + 1, t.len()))
     }
-    if t.byte(i) == '\\' { return command(t, i) }
+    if t.byte(i) == '\\' && depth < DEEPEST_PART { return command(t, i, depth + 1) }
     let j = i + 1
     while j < t.len() && !t.is_char_boundary(j) { j += 1 }
     (t[i..j].clone(), j)
 }
 
+/// How deep one part may lie within another. Nobody writes so many, but a model that has lost its way does.
+const DEEPEST_PART: u64 = 24
+
 /// A command such as `\frac{a}{b}` as text, and where it is over.
-priv fn command(t: str, i: u64) -> (str, u64) {
+priv fn command(t: str, i: u64, depth: u64) -> (str, u64) {
     let j = i + 1
     while j < t.len() && ((t.byte(j) >= 'a' && t.byte(j) <= 'z') || (t.byte(j) >= 'A' && t.byte(j) <= 'Z')) { j += 1 }
     if j == i + 1 {
         // `\,` and the like are blanks, `\{` and the like are themselves.
         if j >= t.len() { return ("", j) }
         let c = t.byte(j)
-        return (if c == ',' || c == ';' || c == ':' || c == ' ' { " " } else if c == '!' { "" } else if c == '\\' { "\n" } else { t[j..j + 1].clone() }, j + 1)
+        let end = j + 1
+        while end < t.len() && !t.is_char_boundary(end) { end += 1 }
+        return (if c == ',' || c == ';' || c == ':' || c == ' ' { " " } else if c == '!' { "" } else if c == '\\' { "\n" } else { t[j..end].clone() }, end)
     }
     let name = t[i + 1..j].clone()
     match name {
         "frac" | "dfrac" | "tfrac" => {
-            let (a, k) = piece(t, j)
-            let (b, end) = piece(t, k)
+            let (a, k) = piece(t, j, depth)
+            let (b, end) = piece(t, k, depth)
             return ("${bracketed(a)}/${bracketed(b)}", end)
         }
         "sqrt" => {
-            let (a, end) = piece(t, j)
+            let (a, end) = piece(t, j, depth)
             return ("√${bracketed(a)}", end)
         }
         "text" | "mathrm" | "mathbf" | "mathit" | "mathcal" | "mathbb" | "operatorname" | "textbf" | "boldsymbol" | "bm" | "displaystyle" | "mathsf" => {
-            let (a, end) = piece(t, j)
+            let (a, end) = piece(t, j, depth)
             return (a, end)
         }
         "hat" | "bar" | "vec" | "tilde" | "dot" | "overline" => {
-            let (a, end) = piece(t, j)
+            let (a, end) = piece(t, j, depth)
             return ("$a${match name { "hat" => "\u{302}", "bar" | "overline" => "\u{304}", "vec" => "\u{20d7}", "tilde" => "\u{303}", _ => "\u{307}" }}", end)
         }
         "left" | "right" | "big" | "Big" | "bigg" | "limits" | "nolimits" => return ("", j)
@@ -118,13 +123,15 @@ priv fn command(t: str, i: u64) -> (str, u64) {
 }
 
 /// A formula, without the signs around it, as text.
-pub fn spelled(t: str) -> str {
+pub fn spelled(t: str) -> str { spelled_at(t, 0) }
+
+priv fn spelled_at(t: str, depth: u64) -> str {
     let out = ""
     let i: u64 = 0
     while i < t.len() {
         let c = t.byte(i)
         if c == '^' || c == '_' {
-            let (a, end) = piece(t, i + 1)
+            let (a, end) = piece(t, i + 1, depth)
             out.push(if c == '^' { raised(a, ABOVE, "^") } else { raised(a, BELOW, "_") })
             i = end
             continue
@@ -134,7 +141,7 @@ pub fn spelled(t: str) -> str {
             i += 1
             continue
         }
-        let (a, end) = piece(t, i)
+        let (a, end) = piece(t, i, depth)
         // Blanks mean nothing here but for the eye.
         if c == ' ' && out.len() > 0 && !out.ends_with(" ") { out.push(" ") }
         out.push(if a.starts_with(" ") && out.ends_with(" ") { a.trim_start() } else { a })
@@ -157,6 +164,8 @@ pub fn with_formulas(text: str) -> str {
     let out = ""
     let from: u64 = 0
     let i: u64 = 0
+    // Where nothing closes one formula, nothing closes those after it either.
+    let open_ends: Vec<str> = Vec.new()
     while i < text.len() {
         let c = text.byte(i)
         if c == '`' {
@@ -174,7 +183,8 @@ pub fn with_formulas(text: str) -> str {
             continue
         }
         let start = i + open
-        let end = (try text.find_from(close, start)).ok() ?? text.len()
+        let end = if open_ends.contains(close) { text.len() } else { (try text.find_from(close, start)).ok() ?? text.len() }
+        if end == text.len() && !open_ends.contains(close) { open_ends.push(close.clone()) }
         if end >= text.len() || end == start || !is_formula(text, start, end, close) {
             i += open
             continue

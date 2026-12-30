@@ -30,6 +30,10 @@ pub struct Place {
     /// The folder of whoever uses it, and the one with what their programs have for the desktop.
     pub home: str = ""
     pub data: str = ""
+    /// The folder with what their programs are to be like.
+    pub config: str = ""
+    /// Where the bus of their desktop is, see attend.blood.
+    pub bus: str = ""
 }
 
 /// The longest wait before trying a gateway again.

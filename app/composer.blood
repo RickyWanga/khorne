@@ -16,13 +16,6 @@ fn nearest(stops: Vec<(u64, f32)>, x: f32) -> u64 {
     stops[best].0
 }
 
-/// Where the characters of `text[a..b]` start.
-priv fn stops_of(mut v: ui.View<Msg>, text: str, a: u64, b: u64, f: ui.Font) -> Vec<(u64, f32)> {
-    let out: Vec<(u64, f32)> = [(a, 0.0)]
-    for i in a + 1..b + 1 { if i == b || text.byte(i) & 0xc0 != 0x80 { out.push((i, mixed_width(mut v, text[a..i], f))) } }
-    out
-}
-
 // Letters and emoji in one line
 
 priv fn mixed_width(mut v: ui.View<Msg>, text: str, f: ui.Font) -> f32 {
@@ -30,31 +23,6 @@ priv fn mixed_width(mut v: ui.View<Msg>, text: str, f: ui.Font) -> f32 {
     let x: f32 = 0.0
     for (part, emoji) in hermes.in_parts(text) { x += if emoji { emoji_width(f.size_pt) } else { v.measure_text(part, f) } }
     x
-}
-
-priv fn mixed_line(mut v: ui.View<Msg>, text: str, left: f32, y: f32, h: f32, f: ui.Font, color: ui.Color) {
-    let x = left
-    for (part, emoji) in hermes.in_parts(text) {
-        let w = if emoji { emoji_width(f.size_pt) } else { v.measure_text(part, f) }
-        if !emoji { line(mut v, part, x, y, w + 4.0, h, f, color) }
-        x += w
-    }
-}
-
-/// The emoji of a line, which have to come after everything that is painted.
-priv fn mixed_over(mut v: ui.View<Msg>, s: State, key: str, text: str, left: f32, y: f32, h: f32, f: ui.Font) {
-    if !hermes.may_have_emoji(text) { return }
-    let x = left
-    let n: u64 = 0
-    for (part, emoji) in hermes.in_parts(text) {
-        let w = if emoji { emoji_width(f.size_pt) } else { v.measure_text(part, f) }
-        n += 1
-        if emoji && s.emoji.find_index(|e| e.0 == part) is .Some(at) && !s.emoji[at].1.is_none() {
-            let size = f.size_pt * 1.16
-            placed(mut v, "emoji$key-$n", x + (w - size) / 2.0, y + (h - size) / 2.0) { mut v => v.image("picture", ui.Size { w: size, h: size }, s.emoji[at].1) }
-        }
-        x += w
-    }
 }
 
 /// How the message is written: its letters, its lines, the room above and below, and how wide it can be.
@@ -164,7 +132,7 @@ priv fn send_button(mut v: ui.View<Msg>, s: State, side_pt: f32, pt: f32, k: Ink
 }
 
 /// Something below the message that can be pressed. `value` is how it is set, if it can be set.
-struct Lever { key: str, icon: Option<Icon> = .None, word: str, value: str = "", own: bool = false, does: Option<Msg> = .None, opens: Option<About> = .None }
+struct Lever { key: str, icon: Option<Icon> = .None, word: str, value: str = "", own: bool = false, scarce: bool = false, does: Option<Msg> = .None, opens: Option<About> = .None }
 
 /// What an agent does by itself when nothing else is set.
 const ITS_OWN: str = "its own"
@@ -193,6 +161,10 @@ fn State.levers(s: State, host: u64) -> Vec<Lever> {
     let (model, effort) = (if there { s.desk.in_use(host).0 } else { "" }, s.effort())
     out.push(Lever { key: "model", word: "Model", own: model.len() == 0, value: if model.len() > 0 { model } else { ITS_OWN }, does: .Some(.Models) })
     out.push(Lever { key: "effort", word: "Effort", own: effort.len() == 0, value: if effort.len() > 0 { effort_name(effort) } else { ITS_OWN }, opens: .Some(.Effort) })
+    // Whom it is for stands above it there.
+    if s.small { out.retain(|x| !(x.key is "with" | "talk" | "place" | "effort")) }
+    // What is nearly used up is worth knowing before something is said.
+    if s.desk.scarce(host) is .Some(r) { out.push(Lever { key: "left", word: "", value: "${r.left()} % left", scarce: true, does: .Some(.Setup { part: .Some(.Usage) }) }) }
     out
 }
 
@@ -234,14 +206,14 @@ fn how_wordy(all: Vec<Lever>, room: f32, measure: |str, bool| -> f32) -> Wordy {
 
 priv fn tools(mut v: ui.View<Msg>, s: State, host: u64, room: f32, k: Ink) {
     // What is set there may be a name. What an agent does by itself, and how long it thinks, is not.
-    let all = [Lever { word: k.say(x.word), value: if x.value == ITS_OWN || x.key is "effort" | "answers" { k.say(x.value) } else { x.value }, ..x.clone() } for x in s.levers(host)]
+    let all = [Lever { word: k.say(x.word), value: if x.value == ITS_OWN || x.key is "effort" | "answers" | "left" { k.say(x.value) } else { x.value }, ..x.clone() } for x in s.levers(host)]
     let how = how_wordy(all, room, |t: str, bold: bool| v.measure_text(t, font(SMALL + 0.2, if bold { STRONG } else { PLAIN })))
     for x in all {
         let (word, value) = x.says(how)
         v.row(x.key, ui.Box { w: if word.len() + value.len() > 0 { .Hug } else { .Fixed { pt: BARE } }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             if x.icon is .Some(i) { icon(mut v, "icon", i, 13.0, k.faint) }
             if word.len() > 0 { v.text("word", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, PLAIN, k.faint) })) }
-            if value.len() > 0 { v.text("value", value, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, STRONG, k.muted) })) }
+            if value.len() > 0 { v.text("value", value, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, STRONG, if x.scarce { k.trouble } else { k.muted }) })) }
         }
         if x.does is .Some(m) { v.on_click(m.clone()) } else if x.opens is .Some(about) { v.on_input { move e => opens(e, about) } }
     }
@@ -290,8 +262,9 @@ priv fn paper(mut v: ui.View<Msg>, s: State, hint: str, running: bool, pen: Pen,
 /// A text that is being written. `most` lines of it are seen; with `many` a new one begins with Enter.
 priv fn sheet_of_paper(mut v: ui.View<Msg>, s: State, d: hermes.Draft, hint: str, running: bool, pen: Pen, most: u64, many: bool, k: Ink) {
     let f = font(pen.pt, PLAIN)
+    let offers = !many && s.offered().len() > 0
     // What an input method is putting together stands where it will be.
-    let here = s.focused && many == s.setup.is_some()
+    let here = s.focused && many == s.setup.is_some() && !(s.was is .Script)
     let (from_, to_) = (d.caret, d.caret + if here { s.composing.text.len() } else { 0 })
     let text = if to_ > from_ { "${d.text[0..from_]}${s.composing.text}${d.text[from_..d.text.len()]}" } else { d.text.clone() }
     let caret = if to_ > from_ { from_ + s.composing.caret } else { d.caret }
@@ -303,37 +276,45 @@ priv fn sheet_of_paper(mut v: ui.View<Msg>, s: State, d: hermes.Draft, hint: str
     // One line more on each side, for the arrow keys.
     let from = if first > 0 { first - 1 } else { 0 }
     let to = std.num.min(lines.len(), end + 1)
-    let stops_at: Vec<Vec<(u64, f32)>> = [stops_of(mut v, text, lines[n].0, lines[n].1, f) for n in from..to]
+    let ways = ways_of(text, lines, s.is_leftward())
+    let rows: Vec<Row_> = [row_in(mut v, text, lines[n].0, lines[n].1, ways[n], ways[n] != s.is_leftward(), pen.width, f) for n in from..to]
+    let stops_at: Vec<Vec<(u64, f32)>> = [r.stops.clone() for r in rows]
     let (a, b) = d.selection()
     v.stack("writer", ui.Box { w: .Fixed { pt: pen.width }, h: .Fixed { pt: (end - first).to_f32() * pen.line + 2.0 * pen.pad } }) { mut v =>
         for n in first..end {
             let y = pen.pad + (n - first).to_f32() * pen.line
             let (la, lb) = lines[n]
-            if a < b && a <= lb && b >= la {
-                let x0 = x_at(stops_at[n - from], std.num.max(a, la))
-                // A selected end of line shows as a little more.
-                let x1 = x_at(stops_at[n - from], std.num.min(b, lb)) + if b > lb { 6.0 } else { 0.0 }
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0, y, x1 - x0, pen.line), fill: k.select })
-            }
-            if to_ > from_ && from_ < lb && to_ > la {
-                let x0 = x_at(stops_at[n - from], std.num.max(from_, la))
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0, y + pen.line - 3.0, x_at(stops_at[n - from], std.num.min(to_, lb)) - x0, 1.5), fill: k.glow })
-            }
-            mixed_line(mut v, text[la..lb], 0.0, y, pen.line, f, k.bright)
+            if a < b && a <= lb && b >= la { for (x, z) in rows[n - from].spans(mut v, a, b, f) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, z - x, pen.line), fill: k.select }) } }
+            if to_ > from_ && from_ < lb && to_ > la { for (x, z) in rows[n - from].spans(mut v, from_, std.num.min(to_, lb), f) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y + pen.line - 3.0, z - x, 1.5), fill: k.glow }) } }
+            rows[n - from].draw(mut v, 0.0, y, pen.line, f, k.bright)
         }
-        if text.len() == 0 { line(mut v, hint, 3.0, pen.pad, pen.width, pen.line, f, k.faint) }
+        if text.len() == 0 {
+            // What could be said next stands there as if it was written, only paler, and one key makes it so.
+            let ghost = if offers { within_lines(mut v, s.offered(), f, pen.width - 56.0, 1) } else { hint }
+            let way = if offers { hermes.reads_leftward(ghost) ?? s.is_leftward() } else { s.is_leftward() }
+            let g = row_in(mut v, ghost, 0, ghost.len(), way, way != s.is_leftward(), pen.width, f)
+            g.draw(mut v, if offers { 0.0 } else { 3.0 }, pen.pad, pen.line, f, k.faint)
+            if offers { placed(mut v, "tab", if g.turned { pen.width - v.measure_text(ghost, f) - 12.0 - v.measure_text(k.say("Tab"), font(10.4, MONO)) - 11.0 } else { v.measure_text(ghost, f) + 12.0 }, pen.pad + (pen.line - 18.0) / 2.0) { mut v => v.row("key", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.on_click(.TakeWords)
+                keycap(mut v, "cap", "Tab", k)
+            } } }
+        }
         if here {
             let x = x_at(stops_at[on - from], caret)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, pen.pad + (on - first).to_f32() * pen.line + 2.0, 1.5, pen.line - 4.0), fill: k.glow, caret: true })
         }
-        for n in first..end { mixed_over(mut v, s, "$n", text[lines[n].0..lines[n].1], 0.0, pen.pad + (n - first).to_f32() * pen.line, pen.line, f) }
+        for n in first..end { rows[n - from].draw_over(mut v, s, "$n", pen.pad + (n - first).to_f32() * pen.line, pen.line, f) }
     }
     let hinted = !many && s.hints is .Some(h) && h.all.len() > 0
     // With nothing written, or with what was said before, the arrows go through what was said before.
     let past: Past_ = if many { .Never } else if s.recalled.is_some() { .Both } else if text.len() == 0 { .Back } else { .Never }
     // What is written for something else is left first, and the agent works on.
-    let stops = running && s.detour.is_none() && s.recalled.is_none() && s.editing.is_none()
-    v.on_input { move e => if e.kind is .Wheel { dy, precise, .. } { if many { .Send(.Comb { by: if precise { dy } else { dy * 3.0 }, ease: !precise }) } else { rolled(e) } } else if hinted && e.kind is .Key { key: .Up | .Down | .Enter | .Tab | .Escape, .. } { hint_key(e, s) } else { heard(move e, pen, lines, stops_at, from, first, end, on, caret, stops, many, past) } }
+    // In the small window it only goes, and the agent goes on.
+    let stops = running && !s.small && s.detour.is_none() && s.recalled.is_none() && s.editing.is_none()
+    // What the arrows mean depends on the way the row is read.
+    let turns = rows[on - from].leftward
+    let takes = if offers && (hermes.reads_leftward(s.offered()) ?? s.is_leftward()) { ui.KeyIn.Left } else { ui.KeyIn.Right }
+    v.on_input { move e => if offers && e.kind is .Key { key, .. } && (key is .Tab | .Escape || key == takes) && !e.mods.shift && !e.mods.cmd && !e.mods.opt { .Send(if e.kind is .Key { key: .Escape, .. } { .DropWords } else { .TakeWords }) } else if e.kind is .Wheel { dy, precise, .. } { if many { .Send(.Comb { by: if precise { dy } else { dy * 3.0 }, ease: !precise }) } else { rolled(e) } } else if hinted && e.kind is .Key { key: .Up | .Down | .Enter | .Tab | .Escape, .. } { hint_key(e, s) } else { heard(move e, pen, lines, stops_at, from, first, end, on, caret, stops, many, past, turns) } }
 }
 
 /// A key while there are suggestions.
@@ -349,7 +330,7 @@ priv fn hint_key(e: ui.InputEvent, s: State) -> ui.Reply<Msg> {
     }
 }
 
-priv fn x_at(stops: Vec<(u64, f32)>, at: u64) -> f32 {
+fn x_at(stops: Vec<(u64, f32)>, at: u64) -> f32 {
     let x: f32 = 0.0
     for p in stops { if p.0 <= at { x = p.1 } }
     x
@@ -366,7 +347,7 @@ fn line_at(y: f32, pen: Pen, first: u64, end: u64) -> u64 {
 priv enum Past_ { Never, Back, Both }
 
 /// What a key or click in the composer means. Messages rather than changes, as drawing changes nothing.
-priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Vec<Vec<(u64, f32)>>, from: u64, first: u64, end: u64, on: u64, caret: u64, running: bool, many: bool, past: Past_) -> ui.Reply<Msg> {
+priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Vec<Vec<(u64, f32)>>, from: u64, first: u64, end: u64, on: u64, caret: u64, running: bool, many: bool, past: Past_, turns: bool) -> ui.Reply<Msg> {
     let m = e.mods
     match e.kind {
         .Focus => .Send(.Focus { on: true })
@@ -384,8 +365,7 @@ priv fn heard(move e: ui.InputEvent, pen: Pen, lines: Vec<(u64, u64)>, stops: Ve
             .Space => .Send(.Write { text: " " })
             .Backspace => .Send(.Erase { back: if m.cmd { .WordLeft } else { .Left } })
             .Delete => .Send(.Erase { back: if m.cmd { .WordRight } else { .Right } })
-            .Left => .Send(.Move { to: if m.cmd { .WordLeft } else { .Left }, select: m.shift })
-            .Right => .Send(.Move { to: if m.cmd { .WordRight } else { .Right }, select: m.shift })
+            .Left | .Right => .Send(.Move { to: if (key is .Left) == turns { if m.cmd { .WordRight } else { .Right } } else if m.cmd { .WordLeft } else { .Left }, select: m.shift })
             .Home => .Send(.Move { to: if m.cmd { .Start } else { .LineStart }, select: m.shift })
             .End => .Send(.Move { to: if m.cmd { .End } else { .LineEnd }, select: m.shift })
             // With these it is about another chat or agent.
@@ -427,6 +407,7 @@ fn State.typed(mut s: State, text: str, now: u64) {
     let kept = std.mem.replace(mut s.kept, "")
     // It is there already.
     if kept.len() > 0 && kept == text && now < s.kept_at + LATE { return }
+    if s.was is .Script && s.at_script() { return s.scrawl(.Type { text: text.clone() }) }
     s.pen { mut d => d.insert(text) }
 }
 
@@ -436,7 +417,7 @@ fn State.keep_composing(mut s: State) {
     if s.is_heard() { return }
     let c = std.mem.replace(mut s.composing, Composing {})
     if c.text.len() == 0 { return }
-    s.pen { mut d => d.insert(c.text) }
+    if s.was is .Script && s.at_script() { s.scrawl(.Type { text: c.text.clone() }) } else { s.pen { mut d => d.insert(c.text) } }
     s.kept = c.text.clone()
     s.kept_at = std.sync.wait_clock_ns()
     s.ops.push(OP_UNHAND)

@@ -190,7 +190,7 @@ test "a chat is renamed at once, and put away when it is archived" {
     assert d.thread.is_none() && d.book.shelves[0].chats[1].archived && d.put_away == .Some(Who { agent: "default", chat: "b" })
     // It is listed among those, once somebody wants to see them, and nowhere else.
     d.book.spot = .One { shelf: 0 }
-    let rows: fn(Desk) -> Vec<str> = { d => [match l { .Head { text, count, .. } => "$text $count", .Row { at, .. } => d.book.chat(at).id.clone() } for l in d.book.lines()] }
+    let rows: fn(Desk) -> Vec<str> = { d => [match l { .Head { text, count, .. } => "$text $count", .Row { at, .. } => d.book.chat(at).id.clone(), .Standing { .. } => "always" } for l in d.book.lines() if !(l is .Standing { .. })] }
     assert rows(d) == ["Earlier in January 0", "a", "Put away 1"] || rows(d)[rows(d).len() - 1] == "Put away 1"
     d.book.away = true
     let all = rows(d)
@@ -255,12 +255,12 @@ test "whoever is elsewhere is called when an agent waits or is done" {
     assert d.calls.len() == 0
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 1 })])] })
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 1 })])] })
-    assert d.calls == [Call { agent: "Hermes", title: "Chat b", waits: true, text: "" }]
+    assert d.calls == [Call { who: Who { agent: "default", chat: "b" }, agent: "Hermes", title: "Chat b", waits: true, text: "" }]
     d.calls.clear()
     d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Idle)])] })
     assert d.calls.len() == 0
     d.hear(Heard { agent: "default", events: [.Chats([Chat { reply: "**Twelve** of them.", ..chat_of_id("b", true) }])] })
-    assert d.calls == [Call { agent: "Hermes", title: "Chat b", waits: false, text: "Twelve of them." }]
+    assert d.calls == [Call { who: Who { agent: "default", chat: "b" }, agent: "Hermes", title: "Chat b", waits: false, text: "Twelve of them." }]
 }
 
 test "a question that was seen in the chat is still there in the list" {
@@ -339,6 +339,40 @@ test "two chats begun one after the other do not get mixed up" {
     d.begin()
     d.hear(Heard { agent: "default", events: [.NotBegun { key: 4, why: "no model" }] })
     assert d.notice == "“fourth” was not sent: no model"
+}
+
+test "nobody is called for what they have before them in the small window" {
+    let d = desk()
+    let there = Who { agent: "default", chat: "b" }
+    let is_done: fn(mut Desk, str) -> () = { mut d, reply =>
+        d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 1 })])] })
+        d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Idle)])] })
+        d.hear(Heard { agent: "default", events: [.Chats([Chat { reply: reply.clone(), ..chat_of_id("b", true) }])] })
+    }
+    d.looks_there(.Some(there.clone()), false)
+    is_done(mut d, "Twelve.")
+    assert d.calls.len() == 0 && !d.book.shelves[0].news.contains("b")
+    // It asks something, and they go without an answer: now they have to be called.
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Waiting { since: 1 })])] })
+    assert d.calls.len() == 0
+    d.looks_there(.None, false)
+    assert d.calls == [Call { who: there.clone(), agent: "Hermes", title: "Chat b", waits: true, text: "" }]
+    // From then on it is a chat like any other.
+    d.calls.clear()
+    is_done(mut d, "Thirteen.")
+    assert d.calls.len() == 1 && !d.calls[0].waits && d.book.shelves[0].news.contains("b")
+    // Whoever opens it there has seen what came in.
+    d.looks_there(.Some(there.clone()), true)
+    assert !d.book.shelves[0].news.contains("b")
+    // They read the end there and go, before it is known here that there was one. The next end is another one.
+    d.calls.clear()
+    d.hear(Heard { agent: "default", events: [.Doings([("b", Doing.Working { since: 1 })])] })
+    d.looks_there(.Some(there), true)
+    d.looks_there(.None, false)
+    is_done(mut d, "Fourteen.")
+    assert d.calls.len() == 0 && !d.book.shelves[0].news.contains("b")
+    is_done(mut d, "Fifteen.")
+    assert d.calls.len() == 1 && d.book.shelves[0].news.contains("b")
 }
 
 test "a chat keeps everything when Hermes calls it by another name" {

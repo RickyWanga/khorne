@@ -1,0 +1,57 @@
+namespace hermes
+
+test "what git says of a branch" {
+    let r = Repo { root: "/r", remote: "git@github.com:a/b.git", main: "main" }
+    branch_of("# branch.oid 1234\n# branch.head fix/attic\n# branch.upstream origin/fix/attic\n# branch.ab +3 -1\n1 .M N... 100644 a", mut r)
+    assert r.branch == "fix/attic" && r.upstream == "origin/fix/attic" && r.ahead == 3 && r.behind == 1 && r.can_request()
+    assert r.standing() == "3 commits only here, 1 commit only there"
+    r.behind = 0
+    assert r.standing() == "3 commits not pushed yet"
+    r.ahead = 0
+    assert r.standing() == "The same as origin/fix/attic"
+    let d = Repo { root: "/r" }
+    branch_of("# branch.oid (initial)\n# branch.head (detached)", mut d)
+    assert d.branch == "" && !d.can_request() && d.standing() == "No branch is open here, only one of its states" && d.is_stuck().starts_with("Without a branch") && r.is_stuck() == ""
+    // What was begun comes first: while it goes on there is often no branch open either.
+    d.amid = "A rebase was begun here and is not done"
+    assert d.standing() == d.amid && d.is_stuck().starts_with("Nothing is committed here until")
+    assert Repo { root: "/r", branch: "main" }.standing() == "It is only on this computer"
+    assert !(Repo { branch: "main", ..r.clone() }.can_request())
+}
+
+test "branches and the folders they are open in" {
+    let b = boughs_of("*\tmain\t1700000000\torigin/main\t/r\tThe attic is tidy\n \tfix/attic\t1600000000\t\t/r-fix-attic\tA start\twith a tab\n")
+    assert b.len() == 2 && b[0].here && b[0].about == "The attic is tidy" && b[0].at == 1_700_000_000 && !b[1].here && b[1].tree == "/r-fix-attic" && b[1].upstream == ""
+    let t = trees_of("worktree /r\nHEAD 12\nbranch refs/heads/main\n\nworktree /r-fix-attic\nHEAD 13\nbranch refs/heads/fix/attic\n\nworktree /r-loose\nHEAD 14\ndetached\nlocked on a stick\n")
+    assert t == [Tree { path: "/r", branch: "main", main: true }, Tree { path: "/r-fix-attic", branch: "fix/attic" }, Tree { path: "/r-loose", locked: true }]
+    assert folder_for("/home/me/khorne", "fix/attic") == "/home/me/khorne-fix-attic"
+}
+
+test "names of branches" {
+    for good in ["main", "fix/attic", "a-b_c.d", "größe"] { assert is_branch_name(good) }
+    for bad in ["", "-x", "a b", "a..b", "a/", "/a", ".a", "a.lock", "a~1", "HEAD", "@", "a\nb", "a:b"] { assert !is_branch_name(bad) }
+    assert as_branch_name("  tidy the  attic ") == "tidy-the-attic"
+}
+
+test "files somebody should have thought about before others get them" {
+    for bad in [".env", "server/.env.local", "certs/site.pem", "id_ed25519", "home/id_rsa_old", "google/credentials.json", "Keys.kdbx", ".npmrc"] { assert looks_secret(bad) && Changed { path: bad.clone(), mark: 'A' }.needs_thought() }
+    for fine in [".env.example", "id_ed25519.pub", "src/key.rs", "environment.yml", "keyboard.md", "monkey", ".envoy/x"] { assert !looks_secret(fine) && !(Changed { path: fine.clone(), mark: 'A' }.needs_thought()) }
+    // Others have it already, or would only get the name of a repository in there.
+    assert !(Changed { path: ".env", mark: 'M' }.needs_thought()) && Changed { path: "vendor/other/", mark: 'A' }.needs_thought()
+}
+
+test "what is asked of others, and how it fares" {
+    let m = merge_of("{\"number\":12,\"title\":\"Tidy\",\"url\":\"https://github.com/a/b/pull/12\",\"state\":\"OPEN\",\"isDraft\":true,\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"__typename\":\"StatusContext\",\"state\":\"PENDING\"}]}")
+    assert m == .Some(Merge { number: 12, title: "Tidy", url: "https://github.com/a/b/pull/12", state: "OPEN", draft: true, checks: .Running })
+    assert merge_of("{\"number\":1,\"statusCheckRollup\":[{\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"},{\"status\":\"IN_PROGRESS\"}]}") is .Some(x) && x.checks is .Failed
+    assert merge_of("{\"number\":1,\"statusCheckRollup\":[{\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]}") is .Some(y) && y.checks is .Fine
+    assert merge_of("no pull requests found").is_none() && merge_of("").is_none() && merge_of("{\"number\":3}") is .Some(z) && z.checks is .None_
+}
+
+test "why it did not work, in words one can do something with" {
+    assert blame_of("hint: Updates were rejected\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'x'") == "Others have pushed something since. Fetch it first."
+    assert blame_of("fatal: could not read Username for 'https://github.com': terminal prompts disabled").starts_with("Whoever keeps it for others")
+    assert blame_of("error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nPlease commit").starts_with("What you have changed")
+    assert blame_of("error: pathspec 'x' did not match any file(s) known to git") == "pathspec 'x' did not match any file(s) known to git"
+    assert as_message("feat: a\n\nBecause\nof b\n") == ("feat: a", "Because\nof b") && as_message(" one ") == ("one", "")
+}

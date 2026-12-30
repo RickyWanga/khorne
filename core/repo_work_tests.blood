@@ -1,0 +1,392 @@
+/// Git as it is, in a repository that is made for this and thrown away again. It has a second one that stands for where others get it from.
+namespace hermes
+
+priv fn made_for_tests() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let nonce = ""
+    for b in (try std.sys.Random.bytes(6)).ok() ?? [1u8] { nonce.push("$b") }
+    let box = "/tmp/khorne-repo-$nonce"
+    let script = "set -e; mkdir -p $box; cd $box; git init -q --bare -b main far.git; git init -q -b main near; cd near; git config user.name Nobody; git config user.email nobody@example.org; git config commit.gpgsign false; echo one > a.txt; echo two > b.txt; mkdir deep; echo three > deep/c.txt; git add -A; git commit -qm 'The first'; git remote add origin ../far.git; git push -qu origin main; git remote set-head origin main"
+    let (well, _, blame) = worked("sh", "/tmp", ["-c", script], 30)
+    assert well || blame == ""
+    box
+}
+
+/// What a line for the shell says in there, or `!` when it goes wrong.
+priv fn sh(root: str, line: str) -> str needs { std.sys.Process } {
+    let (well, said, _) = worked("sh", root, ["-c", line.clone()], 20)
+    if well { said.trim() } else { "!" }
+}
+
+priv fn seen_there(root: str) -> Vec<(str, u8, str)> needs { std.sys.Fs, std.sys.Process } { if compare(root) is .Compared { files, .. } { [(c.path.clone(), c.mark, c.from.clone()) for c in files] } else { Vec.new() } }
+
+/// Another one, that is only here. `line` says what is in it from the first commit on.
+priv fn repo_with(line: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let nonce = ""
+    for b in (try std.sys.Random.bytes(6)).ok() ?? [1u8] { nonce.push("$b") }
+    let root = "/tmp/khorne-repo-$nonce/near"
+    let said = sh("/tmp", "mkdir -p $root; cd $root; git init -q -b main; git config user.name Nobody; git config user.email nobody@example.org; git config commit.gpgsign false; $line; git add -A; git commit -qm first")
+    assert said != "!"
+    root
+}
+priv fn thrown(root: str) needs { std.sys.Process } { let _ = worked("rm", "/tmp", ["-rf", above(root)], 20) }
+
+/// What the button would do with everything in the list that is ticked by itself, but for `skip`.
+priv fn as_ticked(root: str, skip: Vec<str>, push: bool = false) -> RepoDeed needs { std.sys.Fs, std.sys.Process } {
+    let (files, gone, from): (Vec<str>, Vec<str>, Vec<str>) = (Vec.new(), Vec.new(), Vec.new())
+    if compare(root) is .Compared { files: all, .. } { for c in all {
+        if skip.contains(c.path) || c.needs_thought() || !c.has_a_name() { continue }
+        if c.mark == 'D' { gone.push(c.path.clone()) } else { files.push(c.path.clone()) }
+        if c.mark == 'R' { from.push(c.from.clone()) }
+    } }
+    .Commit { on: "main", files, gone, from, subject: "As ticked", body: "", push }
+}
+/// What was in the last commit, and what is left.
+priv fn came_of(root: str) -> str needs { std.sys.Process } { sh(root, "git show --format= --name-status HEAD | tr '\\t\\n' ' ;'; echo; git status --porcelain | tr '\\n' ';'") }
+
+/// The deed for a few files that are there.
+priv fn these(on: str, files: Vec<str>, subject: str, push: bool = false) -> RepoDeed { .Commit { on: on.clone(), files: files.clone(), gone: Vec.new(), from: Vec.new(), subject: subject.clone(), body: "", push } }
+
+test "a repository is looked at, committed to, pushed, and put back" {
+    provide { std.sys.Host } {
+        let box = made_for_tests()
+        let root = "$box/near"
+        let now: Repo = look_at_repo("$root/deep") ?? Repo { root: "" }
+        assert now.root == root && now.branch == "main" && now.main == "main" && now.upstream == "origin/main" && now.ahead == 0 && now.last == ["The first"] && now.branches.len() == 1 && now.trees.len() == 1 && !now.can_request() && now.is_stuck() == ""
+        // Something is changed, something is new, something gone, and something is called otherwise.
+        assert sh(root, "echo more >> a.txt; echo new > 'n w.txt'; git rm -q deep/c.txt; git mv b.txt d.txt") == ""
+        assert seen_there(root).contains(("d.txt", 'R', "b.txt")) && seen_there(root).len() == 4
+        let told = differences(root, ["a.txt", "n w.txt"], ["n w.txt"], Vec.new())
+        assert told.contains("+more") && told.contains("New files: n w.txt") && differences(root, Vec.new(), Vec.new(), Vec.new()) == ""
+        // Only what was chosen is committed.
+        assert do_in_repo(root, .Commit { on: "main", files: ["a.txt", "n w.txt"], gone: Vec.new(), from: Vec.new(), subject: "Two of them", body: "With \"why\" and $$more", push: false }) == ("", "2 files are committed")
+        assert seen_there(root).len() == 2 && asked_git(root, ["log", "-1", "--format=%B"]).trim() == "Two of them\n\nWith \"why\" and $$more"
+        assert do_in_repo(root, .Commit { on: "main", files: ["d.txt"], gone: ["deep/c.txt"], from: ["b.txt"], subject: "The rest", body: "", push: true }) == ("", "2 files are committed and pushed")
+        let after: Repo = look_at_repo(root) ?? Repo { root: "" }
+        assert after.ahead == 0 && after.last == ["The rest", "Two of them", "The first"]
+        assert do_in_repo(root, these("main", Vec.new(), "x")).0 == "There is nothing to commit"
+        let _ = worked("rm", "/tmp", ["-rf", box], 10)
+    }
+}
+
+test "what somebody has not picked is left as it is" {
+    provide { std.sys.Host } {
+        let box = made_for_tests()
+        let root = "$box/near"
+        // Half of what was changed in a file waits in the index for a commit of its own.
+        assert sh(root, "echo first >> a.txt; git add a.txt; echo second >> a.txt; echo new > n.txt; echo KEY=1 > .env; echo other > b.txt") == ""
+        assert do_in_repo(root, these("main", ["n.txt"], "One")) == ("", "1 file is committed")
+        assert sh(root, "git show --name-only --format= HEAD") == "n.txt" && sh(root, "git show :a.txt") == "one\nfirst" && sh(root, "git status --porcelain .env") == "?? .env"
+        // It goes wrong, and everything is as before.
+        assert sh(root, "printf '#!/bin/sh\\necho no >&2; exit 1\\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; echo m > m.txt") == ""
+        assert do_in_repo(root, these("main", ["m.txt", "b.txt"], "Two")) == ("no", "")
+        assert sh(root, "git status --porcelain m.txt b.txt") == "M b.txt\n?? m.txt" && sh(root, "git show :a.txt") == "one\nfirst" && sh(root, "ls .git | grep -c khorne- || true") == "0"
+        // One is called otherwise now, and there is another one where it was. That one is only in it when it is picked as well.
+        assert sh(root, "rm .git/hooks/pre-commit; git reset -q --hard; git mv b.txt d.txt; echo quite another > b.txt") == ""
+        assert do_in_repo(root, .Commit { on: "main", files: ["d.txt"], gone: Vec.new(), from: ["b.txt"], subject: "Three", body: "", push: false }).0 == "" && sh(root, "git show --no-renames --name-status --format= HEAD | tr '\\t\\n' ' ;'; cat b.txt; git status --porcelain b.txt") == "D b.txt;A d.txt;quite another\n?? b.txt"
+        // What is in a file with keys is not told anybody, nor what a tool would make readable, nor what is in a folder by now.
+        assert sh(root, "git add -f .env; git commit -qm env; echo KEY=2 > .env; echo x >> a.txt; echo '*.locked diff=lock' > .gitattributes; git config diff.lock.textconv 'echo in-the-clear #'; echo 1 > s.locked; git add s.locked; git commit -qm locked; echo 2 > s.locked; rm deep/c.txt; mkdir deep/c.txt; echo KEY=3 > deep/c.txt/.env; git add -A deep") == ""
+        let said = differences(root, ["a.txt", "s.locked", "deep/c.txt"], Vec.new(), [".env"])
+        assert said.contains("+x") && said.contains("+2") && !said.contains("KEY") && !said.contains("in-the-clear") && said.contains("not shown here: .env, deep/c.txt")
+        let _ = worked("rm", "/tmp", ["-rf", box], 10)
+    }
+}
+
+test "nothing is done that is not as somebody has seen it" {
+    provide { std.sys.Host } {
+        let box = made_for_tests()
+        let root = "$box/near"
+        // An agent has gone to another branch meanwhile, or to no branch at all.
+        assert sh(root, "git switch -qc other; echo x > x.txt") == ""
+        let one = these("main", ["x.txt"], "x", true)
+        assert do_in_repo(root, one) == ("By now “other” is open there. Look at it again.", "") && do_in_repo(root, .Push { on: "main" }).0.contains("“other”") && do_in_repo(root, .Pull { on: "main" }).0.contains("“other”")
+        assert sh(root, "git switch -q --detach") == "" && do_in_repo(root, one).0 == "By now no branch is open there. Look at it again."
+        assert (look_at_repo(root) ?? Repo { root: "" }).is_stuck().starts_with("Without a branch") && seen_there(root).len() == 1 && sh(root, "git log --oneline --all | wc -l") == "1"
+        // Only the branch that was seen is pushed, whatever git was told to do else.
+        assert sh(root, "git switch -q main; git config push.default matching; git push -q origin main:side; git branch side; git switch -q side; git add x.txt; git commit -qm side; git switch -q main; echo y > y.txt; git add y.txt; git commit -qm y") == ""
+        assert do_in_repo(root, .Push { on: "main" }) == ("", "It is pushed") && sh(root, "git rev-list --count origin/side..side; git rev-list --count origin/main..main") == "1\n0"
+        // One that was begun from what others have goes with that, and is pushed as what it is called.
+        assert sh(root, "git config push.default upstream; git switch -qc mine --track origin/main; echo z > z.txt; git add z.txt; git commit -qm z") == ""
+        assert (look_at_repo(root) ?? Repo { root: "" }).standing() == "Nobody else has this branch yet" || (look_at_repo(root) ?? Repo { root: "" }).remote.len() == 0
+        assert do_in_repo(root, .Push { on: "mine" }) == ("", "It is pushed") && sh(root, "git rev-list --count origin/main..main; git log -1 --format=%s origin/mine; git log -1 --format=%s origin/main") == "0\nz\ny"
+        assert look_at_repo(root) is .Some(m) && m.upstream == "origin/mine" && m.ahead == 0 && m.behind == 0
+        // Two have changed the same line. Git would take what stands between the marks for settled.
+        assert sh(root, "echo here > a.txt; git commit -qam here; git switch -qc there main; echo there > a.txt; git commit -qam there; git merge -q mine > /dev/null 2>&1; echo") == ""
+        let amid: Repo = look_at_repo(root) ?? Repo { root: "" }
+        assert amid.amid == "A merge was begun here and is not done" && amid.is_stuck().len() > 0
+        assert do_in_repo(root, these("there", ["a.txt"], "x")) == ("A merge was begun here and is not done", "") && sh(root, "git log -1 --format=%s") == "there"
+        let _ = worked("rm", "/tmp", ["-rf", box], 10)
+    }
+}
+
+test "what is taken back can be found again" {
+    provide { std.sys.Host } {
+        let box = made_for_tests()
+        let root = "$box/near"
+        let kept = "$root/.git/khorne-put-away"
+        assert sh(root, "echo bad >> a.txt; git add a.txt; echo worse >> a.txt; echo new > n.txt; ln -s nowhere link; git rm -q deep/c.txt; git mv b.txt d.txt; echo more >> d.txt") == ""
+        // There is no trash for what is in here, so it goes to where git keeps its own.
+        assert do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }) == ("", "a.txt is as it was, and what was there is in $kept/a.txt-2") && sh(root, "cat a.txt .git/khorne-put-away/a.txt .git/khorne-put-away/a.txt-2") == "one\none\nbad\none\nbad\nworse"
+        assert do_in_repo(root, .Restore { path: "n.txt", from: "", new: true })== ("", "n.txt is put away in $kept/n.txt") && do_in_repo(root, .Restore { path: "link", from: "", new: true }).0 == "" && !is_there("$root/link") && is_there("$kept/link")
+        assert do_in_repo(root, .Restore { path: "deep/c.txt", from: "", new: false }) == ("", "c.txt is as it was") && sh(root, "cat deep/c.txt") == "three"
+        assert do_in_repo(root, .Restore { path: "d.txt", from: "b.txt", new: false }).0 == "" && sh(root, "cat b.txt; git status --porcelain") == "two" && !is_there("$root/d.txt")
+        // It was committed since somebody has asked for that, or something is in the way.
+        assert sh(root, "echo late > n.txt; git add n.txt; git commit -qm late") == "" && do_in_repo(root, .Restore { path: "n.txt", from: "", new: true }).0 == "It is not what it was a moment ago. Look at it again." && is_there("$root/n.txt")
+        assert sh(root, "git mv b.txt e.txt; echo in the way > b.txt") == "" && do_in_repo(root, .Restore { path: "e.txt", from: "b.txt", new: false }).0.contains("another b.txt") && sh(root, "cat b.txt e.txt") == "in the way\ntwo"
+        // Something else stands where it was: a file or a link where its folder was, or a folder with something in it.
+        for other in ["rm -r deep; echo precious > deep", "rm -r deep; mkdir ../out; echo outside > ../out/c.txt; ln -s ../out deep", "git restore deep; rm deep/c.txt; mkdir deep/c.txt; echo inside > deep/c.txt/x"] {
+            assert sh(root, "$other") == "" && do_in_repo(root, .Restore { path: "deep/c.txt", from: "", new: false }).0.contains("in its old place")
+            assert sh(root, "cat deep 2>/dev/null || cat deep/c.txt 2>/dev/null || cat deep/c.txt/x") is "precious" | "outside" | "inside"
+            assert sh(root, "rm -rf deep; git restore deep") == ""
+        }
+        // One that is there already is not written over.
+        assert sh(root, "echo again >> a.txt") == "" && do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }).1.ends_with("khorne-put-away/a.txt-3")
+        let _ = worked("rm", "/tmp", ["-rf", box], 10)
+    }
+}
+
+test "branches are begun, opened elsewhere, and cleared away" {
+    provide { std.sys.Host } {
+        let box = made_for_tests()
+        let root = "$box/near"
+        assert do_in_repo(root, .Branch { name: "fix/attic" }) == ("", "On fix/attic, which is new")
+        assert do_in_repo(root, .Branch { name: "fix/attic" }).0.contains("already exists") && do_in_repo(root, .Branch { name: "-x" }).0 == "No branch can be called that"
+        let r: Repo = look_at_repo(root) ?? Repo { root: "" }
+        assert r.branch == "fix/attic" && r.upstream == "" && r.standing() == "Nobody else has this branch yet"
+        assert do_in_repo(root, .Push { on: "fix/attic" }) == ("", "It is pushed")
+        assert look_at_repo(root) is .Some(p) && p.upstream == "origin/fix/attic"
+        assert do_in_repo(root, .Switch { branch: "main" }) == ("", "On main")
+        let path = folder_for(root, "tidy")
+        assert do_in_repo(root, .Plant { branch: "tidy", path: path.clone() }) == ("", "tidy is open in near-tidy")
+        assert look_at_repo(path) is .Some(t) && t.branch == "tidy" && t.trees.len() == 2 && t.trees[0].main && t.trees[1] == Tree { path: path.clone(), branch: "tidy" }
+        // What was changed in there is not lost by mistake, and what git has never heard of is found again.
+        assert sh(path, "echo x > x.txt; echo .env > .gitignore; echo KEY=1 > .env") == "" && do_in_repo(root, .Fell { path: path.clone(), force: false }) == ("There is something in it that was not committed", "") && is_there("$path/x.txt")
+        assert sh(root, "git worktree lock ../near-tidy") == "" && do_in_repo(root, .Fell { path: path.clone(), force: true }).0.starts_with("Somebody has locked it") && sh(root, "git worktree unlock ../near-tidy") == ""
+        assert do_in_repo(root, .Fell { path: path.clone(), force: true }) == ("", "near-tidy is put away in $root/.git/khorne-put-away/near-tidy. Its branch is still there") && sh(root, "cat .git/khorne-put-away/near-tidy/.env; git branch --list tidy; git worktree list | wc -l") == "KEY=1\n  tidy\n1" && !is_there(path)
+        // Without a branch, what was committed in there would be lost.
+        assert sh(root, "git worktree add -q --detach ../near-loose; cd ../near-loose; echo l > l.txt; git add l.txt; git commit -qm loose") == ""
+        assert do_in_repo(root, .Fell { path: "$box/near-loose", force: true }).0.starts_with("No branch is open in it") && is_there("$box/near-loose/l.txt")
+        // Others have pushed something meanwhile.
+        assert sh(box, "git clone -q far.git other; cd other; git config user.name Other; git config user.email o@example.org; echo o > o.txt; git add -A; git commit -qm Others; git push -q") == ""
+        assert sh(root, "echo mine > m.txt") == ""
+        assert do_in_repo(root, these("main", ["m.txt"], "Mine", true)) == ("Others have pushed something since. Fetch it first.", "1 file is committed")
+        assert sh(root, "git fetch -q; git reset -q --hard HEAD~1") == ""
+        assert look_at_repo(root) is .Some(b) && b.behind == 1 && b.standing() == "1 commit to fetch"
+        assert do_in_repo(root, .Pull { on: "main" }) == ("", "What others have done is here") && look_at_repo(root) is .Some(c) && c.behind == 0
+        let _ = worked("rm", "/tmp", ["-rf", box], 10)
+    }
+}
+
+test "whoever has a copy of their own gets from one place and hands on to another" {
+    provide { std.sys.Host } {
+        let box = made_for_tests()
+        let root = "$box/near"
+        assert sh(root, "git init -q --bare -b main ../own.git; git remote add own ../own.git; git config remote.pushDefault own; echo x > x.txt; git add x.txt; git commit -qm x") == ""
+        assert look_at_repo(root) is .Some(a) && a.upstream == "origin/main" && a.ahead == 1
+        assert do_in_repo(root, .Push { on: "main" }) == ("", "It is pushed") && sh(root, "git log -1 --format=%s own/main; git log -1 --format=%s origin/main") == "x\nThe first"
+        // It is handed on, so nothing waits here anymore. What is new still comes from the others.
+        assert look_at_repo(root) is .Some(b) && b.upstream == "origin/main" && b.ahead == 0 && b.behind == 0
+        assert sh(root, "git reset -q --hard HEAD~1; git clone -q ../far.git ../other; cd ../other; git config user.name O; git config user.email o@example.org; echo o > o.txt; git add -A; git commit -qm Others; git push -q; cd ../near; git fetch -q") == ""
+        assert do_in_repo(root, .Pull { on: "main" }).0 == "" && sh(root, "git log -1 --format=%s") == "Others"
+        let _ = worked("rm", "/tmp", ["-rf", box], 10)
+    }
+}
+
+test "a commit has what the list shows, however the files have changed" {
+    provide { std.sys.Host } {
+        // Git is not to know of the keys anymore. They stay here, and nobody gets the new ones; it is all the same whether it was told to look past them.
+        for more in ["", "echo .env > .gitignore; "] {
+            let root = repo_with("echo OLD=1 > .env; echo a > a.txt")
+            assert sh(root, "git rm -q --cached .env; $more echo NEW=2 > .env; echo b >> a.txt") == ""
+            assert do_in_repo(root, as_ticked(root, [".gitignore"])).0 == "" && came_of(root) == "D .env;M a.txt;\n${if more.len() > 0 { "?? .gitignore;" } else { "?? .env;" }}" && sh(root, "cat .env") == "NEW=2"
+            thrown(root)
+        }
+        // They were moved to where others may see them, without the keys.
+        let root = repo_with("printf 'KEY=\\nHOST=x\\nPORT=1\\n' > .env")
+        assert sh(root, "git mv .env .env.example; echo .env > .gitignore; echo KEY=real > .env") == "" && do_in_repo(root, as_ticked(root, Vec.new())) == ("", "2 files are committed") && sh(root, "git ls-tree -r --name-only HEAD | tr '\\n' ' '; git status --porcelain") == ".env.example .gitignore"
+        // What was no secret is one now.
+        assert sh(root, "git mv .env.example prod.env; echo KEY=real >> prod.env") == "" && seen_there(root) == [("prod.env", 'R', ".env.example")] && do_in_repo(root, as_ticked(root, Vec.new())).0 == "There is nothing to commit"
+        thrown(root)
+        // A folder is a link now, a file a folder, and a folder a file.
+        let root = repo_with("mkdir src conf; echo 1 > src/a.c; echo x > server; echo 1 > conf/a")
+        assert sh(root, "mv src lib; ln -s lib src; rm server; mkdir server; echo m > server/main.py; echo K=1 > server/.env; rm -r conf; echo one > conf") == "" && do_in_repo(root, as_ticked(root, Vec.new())).0 == ""
+        assert sh(root, "git ls-tree -r --name-only HEAD | tr '\\n' ' '; git status --porcelain --untracked-files=all") == "conf lib/a.c server/main.py src ?? server/.env" && sh(root, "git cat-file -p HEAD:src") == "lib"
+        thrown(root)
+        // Names that mean something to git, or to a shell.
+        let root = repo_with("echo a > a.txt")
+        assert sh(root, "for n in -x --all ':(top)y' '*' 'with \"quotes\"' ' lead' 'trail ' 'a:b' '[ab]' '$$HOME'; do echo 1 > \"./$$n\"; done; printf 1 > \"$$(printf 'new\\nline')\"; echo other > ab") == "" && do_in_repo(root, as_ticked(root, ["ab"])) == ("", "11 files are committed") && sh(root, "git status --porcelain") == "?? ab"
+        // One that nobody can name is left out, and the others go.
+        assert sh(root, "touch \"$$(printf 'caf\\351.txt')\"") == "" && do_in_repo(root, as_ticked(root, Vec.new())) == ("", "1 file is committed")
+        thrown(root)
+    }
+}
+
+test "the index everybody uses stays as it is, but for what was committed" {
+    provide { std.sys.Host } {
+        // A hook sets things right and adds them. Something else waits in the index, and nobody has picked it.
+        let root = repo_with("echo a > a.txt; echo s > s.txt")
+        let hook: fn(str) -> str = { lines => "printf '%s\\n' '#!/bin/sh' $lines > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit" }
+        assert sh(root, "${hook("'for f in $$(git diff --cached --name-only); do tr a-z A-Z < $$f > $$f.t; mv $$f.t $$f; git add $$f; done'")}; echo hello > a.txt; echo half > h.txt; git add h.txt; echo waits > s.txt; git add s.txt; echo more >> s.txt") == ""
+        assert do_in_repo(root, as_ticked(root, ["h.txt", "s.txt"])) == ("", "1 file is committed") && came_of(root) == "M a.txt;\nA  h.txt;MM s.txt;" && sh(root, "git show HEAD:a.txt :a.txt :s.txt; cat a.txt") == "HELLO\nHELLO\nwaits\nHELLO"
+        // One refuses without a word, as people write them. Nothing has changed then, and nothing is pushed.
+        assert sh(root, "git init -q --bare ../far.git; git remote add origin ../far.git; ${hook("'grep -q FIXME a.txt && exit 1; exit 0'")}; echo FIXME >> a.txt; echo n > n.txt; git ls-files -s > ../before") == ""
+        assert do_in_repo(root, as_ticked(root, ["h.txt", "s.txt"], true)) == ("It did not work, and git does not say why", "") && sh(root, "git ls-files -s | cmp - ../before; git -C ../far.git for-each-ref; git log --format=%s | tr '\\n' ' '") == "As ticked first"
+        // One looks at some files only, and sees them.
+        assert sh(root, "${hook("'git diff --cached --name-only -- \"*.py\" | grep -q . && echo keys in there >&2 && exit 1; exit 0'")}; echo k > k.py") == "" && do_in_repo(root, these("main", ["k.py"], "x")) == ("keys in there", "")
+        // Somebody else is at it.
+        assert sh(root, "touch .git/index.lock") == "" && do_in_repo(root, these("main", ["n.txt"], "x")) == (BUSY, "") && do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }) == (BUSY, "") && sh(root, "rm .git/index.lock; tail -n 1 a.txt") == "FIXME"
+        // Nothing of it is left to be committed.
+        assert do_in_repo(root, these("main", ["a.txt"], "x")).0 == "" && do_in_repo(root, these("main", ["a.txt"], "x")).0 == NOT_AS_IT_WAS
+        thrown(root)
+        // The very first one, with something else in the index.
+        let root = repo_with("echo a > a.txt")
+        assert sh(root, "rm -rf .git; git init -q -b main; git config user.name N; git config user.email n@example.org; echo a > a.txt; echo s > s.txt; git add s.txt") == "" && do_in_repo(root, as_ticked(root, ["s.txt"])) == ("", "1 file is committed") && came_of(root) == "A a.txt;\nA  s.txt;"
+        // A repository in there is only in it when somebody wants that. Whether it was added already makes no difference.
+        assert sh(root, "mkdir in; cd in; git init -q -b main; git config user.name N; git config user.email n@example.org; echo x > x; git add x; git commit -qm x") == "" && seen_there(root).contains(("in/", 'A', "")) && sh(root, "git add in 2>/dev/null; echo") == "" && seen_there(root).contains(("in/", 'A', ""))
+        assert do_in_repo(root, as_ticked(root, ["s.txt"])).0 == "There is nothing to commit" && do_in_repo(root, these("main", ["in/"], "x")).0 == "" && sh(root, "git ls-tree HEAD in").starts_with("160000")
+        // What is changed within it is seen in there.
+        assert sh(root, "echo y >> in/x") == "" && !seen_there(root).any(|x| x.0 == "in") && !seen_there(root).any(|x| x.0 == "in/")
+        thrown(root)
+    }
+}
+
+test "whoever goes to another branch meanwhile is noticed" {
+    provide { std.sys.Host } {
+        let box = made_for_tests()
+        let root = "$box/near"
+        // While a hook was at it.
+        assert sh(root, "printf '#!/bin/sh\\ngit branch feature; git symbolic-ref HEAD refs/heads/feature\\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; echo b >> a.txt") == ""
+        assert do_in_repo(root, these("main", ["a.txt"], "Elsewhere", true)) == ("By now “feature” is open there, and that is where it was committed.", "1 file is committed") && sh(root, "git log -1 --format=%s main; git log -1 --format=%s feature; git branch -r | grep -c feature || true") == "The first\nElsewhere\n0"
+        // While something was fetched.
+        assert sh(root, "rm .git/hooks/pre-commit; git switch -q main; git clone -q ../far.git ../other; cd ../other; git config user.name O; git config user.email o@example.org; echo o > o.txt; echo theirs > local.cfg; git add -A; git commit -qm Others; git push -q; cd ../near; git config remote.origin.uploadpack 'sh -c \"git -C $root symbolic-ref HEAD refs/heads/feature; exec git-upload-pack \\\"\\$$@\\\"\" --'") == ""
+        assert do_in_repo(root, .Pull { on: "main" }) == ("By now “feature” is open there. Look at it again.", "What others have done is here") && sh(root, "git log -1 --format=%s feature") == "Elsewhere"
+        // What git was told to look past is not written over, neither by what others have done nor by another branch.
+        assert sh(root, "git config --unset remote.origin.uploadpack; git switch -q main; echo local.cfg >> .git/info/exclude; echo 'only here' > local.cfg") == ""
+        assert do_in_repo(root, .Pull { on: "main" }).0.starts_with("“local.cfg” is in the way") && do_in_repo(root, .Switch { branch: "origin-main" }).0.len() > 0 && sh(root, "git branch -q theirs origin/main") == "" && do_in_repo(root, .Switch { branch: "theirs" }).0.starts_with("“local.cfg” is in the way") && sh(root, "cat local.cfg; git branch --show-current") == "only here\nmain"
+        // A tag is called like the branch, and there are others that nobody was asked about.
+        assert sh(root, "git switch -qc v1.2; git tag v1.2; git tag -a v9 -m 'not out yet'; git config push.followTags true; echo c >> a.txt") == "" && look_at_repo(root) is .Some(r) && r.branch == "v1.2" && r.branches.any(|b| b.name == "v1.2" && b.here)
+        assert do_in_repo(root, these("v1.2", ["a.txt"], "x", true)) == ("", "1 file is committed and pushed") && sh(root, "git -C ../far.git tag; git -C ../far.git log -1 --format=%s refs/heads/v1.2") == "x"
+        // Two were taken over, and the first was settled by a commit. The second still waits.
+        assert sh(root, "git switch -qc side main; echo b > a.txt; git commit -qam s1; echo c > c; git add c; git commit -qm s2; git switch -q main; echo z > a.txt; git commit -qam m1; git cherry-pick main..side > /dev/null 2>&1; echo r > a.txt; git commit -qam settled") == ""
+        assert do_in_repo(root, .Push { on: "main" }).0 == "Something is being taken over and is not done"
+        // Both have gone on.
+        assert sh(root, "git cherry-pick --quit; git push -q --force origin main:other; git switch -qc other main; git reset -q --hard HEAD~1; echo 1 > one; git add one; git commit -qm one; git branch -q -u origin/other") == "" && do_in_repo(root, .Pull { on: "other" }).0.starts_with("Both sides have something new")
+        let _ = worked("rm", "/tmp", ["-rf", box], 10)
+    }
+}
+
+test "what takes too long is ended, and nobody finds a lock there afterwards" {
+    provide { std.sys.Host } {
+        let root = repo_with("echo a > a.txt")
+        assert sh(root, "printf '#!/bin/sh\\nsleep 7\\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; echo b > a.txt; git add a.txt") == ""
+        let (well, _, blame) = changed_there(root, ["git", "commit", "-qm", "x"], 1)
+        assert !well && blame == "It took too long" && !is_there("$root/.git/index.lock") && sh(root, "git status --porcelain") == "M  a.txt"
+        assert sh(root, "rm .git/hooks/pre-commit") == "" && run_git(root, ["commit", "-qm", "x"], 20) == ""
+        // Where names of commits are kept otherwise, git is asked for them.
+        if sh(root, "git init -q -b main --ref-format=reftable ../tables 2>/dev/null && echo yes") == "yes" {
+            let tables = "${above(root)}/tables"
+            assert sh(tables, "git config user.name N; git config user.email n@example.org; echo a > a; git add a; git commit -qm 1; git switch -qc side; echo b > a; git commit -qam 2; git switch -q main; echo c > a; git commit -qam 3; git cherry-pick side > /dev/null 2>&1; echo") == ""
+            assert look_at_repo(tables) is .Some(r) && r.amid == "Something is being taken over and is not done" && r.branch == "main"
+        }
+        thrown(root)
+    }
+}
+
+test "what is only in the index is put away as well" {
+    provide { std.sys.Host } {
+        let root = repo_with("echo a > a.txt; mkdir conf; echo 1 > conf/a")
+        let kept: fn(str) -> str = { what => "grep -rl '$what' .git/khorne-put-away | wc -l" }
+        // Added and then thrown away: there is nothing of it to be seen. Changed, put aside and then changed again; and then thrown away.
+        assert sh(root, "echo gone > n.txt; git add n.txt; rm n.txt; echo 'version one' > a.txt; git add a.txt; echo 'version two' > a.txt") == "" && seen_there(root) == [("a.txt", 'M', "")]
+        assert do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }).0 == "" && sh(root, "cat a.txt; ${kept("version one")}; ${kept("version two")}; ls .git/khorne-put-away | grep -c staged || true") == "a\n1\n1\n0"
+        assert sh(root, "echo 'version three' > a.txt; git add a.txt; rm a.txt") == "" && do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }) == ("", "a.txt is as it was") && sh(root, "cat a.txt; ${kept("version three")}") == "a\n1"
+        // It was called otherwise, and is gone now.
+        assert sh(root, "git reset -q; git mv a.txt b.txt; rm b.txt") == "" && seen_there(root) == [("a.txt", 'D', "")] && do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }).0 == "" && sh(root, "cat a.txt; git reset -q; git status --porcelain") == "a"
+        // A folder became a file. That one goes first, and then what was in the folder comes back.
+        assert sh(root, "rm -r conf; echo 'an hour of work' > conf") == "" && do_in_repo(root, .Restore { path: "conf/a", from: "", new: false }).0 == "There is another conf in its old place. Take that one back first."
+        assert do_in_repo(root, .Restore { path: "conf", from: "", new: true }).0 == "" && do_in_repo(root, .Restore { path: "conf/a", from: "", new: false }) == ("", "a is as it was") && sh(root, "cat conf/a; ${kept("an hour of work")}; git status --porcelain") == "1\n1"
+        // Git is not to know of it anymore, and it was changed since. Both are there again as they were, and what was new can be found.
+        assert sh(root, "git rm -q --cached a.txt; echo new > a.txt") == "" && do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }).0 == "" && sh(root, "cat a.txt; git status --porcelain") == "a"
+        thrown(root)
+    }
+}
+
+test "a folder with a repository in it is not cleared away" {
+    provide { std.sys.Host } {
+        let root = repo_with("echo a > a.txt")
+        let allowed = "git -c protocol.file.allow=always"
+        assert sh(root, "git init -q -b main ../lib; cd ../lib; git config user.name N; git config user.email n@example.org; echo l > l; git add l; git commit -qm l; cd ../near; $allowed submodule --quiet add ../lib lib 2>/dev/null; git commit -qm s; git worktree add -q -b w ../w; cd ../w; $allowed submodule --quiet update --init 2>/dev/null; cd lib; git config user.name N; git config user.email n@example.org; echo m > m; git add m; git commit -qm 'nowhere else'; cd ..; git add lib; git commit -qm s2") == ""
+        let w = "${above(root)}/w"
+        assert do_in_repo(root, .Fell { path: w.clone(), force: true }).0.starts_with("There is another repository in it") && sh(w, "git -C lib log -1 --format=%s") == "nowhere else"
+        // One that somebody has thrown away themselves is forgotten.
+        assert sh(root, "git worktree add -q -b v ../v; rm -rf ../v") == "" && do_in_repo(root, .Fell { path: "${above(root)}/v", force: false }) == ("", "There is no such folder anymore") && !sh(root, "git worktree list").contains("/v ")
+        // What is put aside in a submodule is not told, and it is taken back in there.
+        assert sh(root, "$allowed submodule --quiet update --init 2>/dev/null; git config diff.submodule diff; cd lib; echo KEY=1 > .env; git add .env; git -c user.name=N -c user.email=n@example.org commit -qm k") == "" && !differences(root, ["lib"], Vec.new(), Vec.new()).contains("KEY") && do_in_repo(root, .Restore { path: "lib", from: "", new: false }).0.starts_with("That is a repository of its own")
+        thrown(root)
+    }
+}
+
+/// A hook, as people write them.
+priv fn hook(name: str, lines: str) -> str { "printf '#!/bin/sh\\n$lines\\n' > .git/hooks/$name; chmod +x .git/hooks/$name" }
+
+test "nobody undoes what somebody else has committed in the same moment" {
+    provide { std.sys.Host } {
+        // While a hook looks at it, an agent wants to commit as well, and to go to another branch. Git tells it to wait, and what it does later has all of it.
+        let root = repo_with("echo a > a.txt; echo b > b.txt")
+        assert sh(root, "git switch -qc other; echo o > o.txt; git add o.txt; git commit -qm o; git switch -q main; ${hook("pre-commit", "unset GIT_INDEX_FILE; cd $root; echo agent >> b.txt; git commit -qnam agent 2>> ../agent.log; git switch -q other 2>> ../agent.log; exit 0")}; echo mine >> a.txt") == ""
+        assert do_in_repo(root, these("main", ["a.txt"], "Mine")) == ("", "1 file is committed") && sh(root, "grep -c index.lock ../agent.log; git branch --show-current; git log --format=%s | tr '\\n' ' '; git status --porcelain") == "2\nmain\nMine first  M b.txt"
+        assert sh(root, "chmod -x .git/hooks/pre-commit; git commit -qam agent; git show --format= --name-only HEAD; git show HEAD:a.txt HEAD:b.txt | tr '\\n' ' '; ls .git | grep -c 'khorne\\|lock' || true") == "b.txt\na mine b agent 0"
+        // Some hooks take long after it is done. It is committed, and git knows of it, also when nobody waits for the end of that.
+        assert sh(root, "${hook("post-commit", "sleep 7")}; echo more >> a.txt; echo waits > b.txt; git add b.txt") == ""
+        assert commit_these(root, "main", ["a.txt"], Vec.new(), Vec.new(), "Late", "", 2) == ("", "1 file is committed") && sh(root, "git log -1 --format=%s; git status --porcelain; ls .git | grep -c 'khorne\\|lock' || true") == "Late\nM  b.txt\n0"
+        // When it takes too long before that, nothing has changed.
+        assert sh(root, "chmod -x .git/hooks/post-commit; ${hook("pre-commit", "sleep 7")}; echo last >> a.txt; git ls-files -s > ../before") == ""
+        assert commit_these(root, "main", ["a.txt"], Vec.new(), Vec.new(), "Never", "", 1) == ("It took too long", "") && sh(root, "git ls-files -s | cmp - ../before; git log -1 --format=%s; ls .git | grep -c 'khorne\\|lock' || true") == "Late\n0"
+        thrown(root)
+    }
+}
+
+test "what git was told of single files stays so" {
+    provide { std.sys.Host } {
+        // Somebody has their own keys in a file that others have as well, and git was told not to look. A hook adds whatever has changed.
+        let root = repo_with("echo KEY= > a.conf; echo KEY= > b.conf; echo x > x.txt")
+        assert sh(root, "git update-index --skip-worktree a.conf; git update-index --assume-unchanged b.conf; echo KEY=mine > a.conf; echo KEY=mine > b.conf; ${hook("pre-commit", "git add -u")}; echo y > x.txt") == ""
+        assert do_in_repo(root, as_ticked(root, Vec.new())) == ("", "1 file is committed") && sh(root, "git show HEAD:a.conf HEAD:b.conf; cat a.conf; git ls-files -v | tr '\\n' ' '; git status --porcelain") == "KEY=\nKEY=\nKEY=mine\nS a.conf h b.conf H x.txt"
+        // On some disks nobody can see what may be run. Git knows it of each file, and it goes along.
+        assert sh(root, "chmod -x .git/hooks/pre-commit; echo run > a.sh; git add a.sh; git update-index --chmod=+x a.sh; git commit -qm sh; git config core.fileMode false; git mv a.sh b.sh; echo c > c.sh; git add c.sh; git update-index --chmod=+x c.sh") == ""
+        assert do_in_repo(root, as_ticked(root, Vec.new())) == ("", "2 files are committed") && sh(root, "git ls-tree HEAD b.sh c.sh | cut -c1-6 | tr '\\n' ' '; git status --porcelain") == "100755 100755"
+        thrown(root)
+    }
+}
+
+test "others may have gone on in a repository in there" {
+    provide { std.sys.Host } {
+        let root = repo_with("echo a > a.txt")
+        let allowed = "git -c protocol.file.allow=always"
+        assert sh(root, "git init -q -b main ../lib; cd ../lib; git config user.name N; git config user.email n@example.org; echo 1 > l; git add l; git commit -qm l1; cd ../near; $allowed submodule --quiet add ../lib lib 2>/dev/null; git commit -qm s1; cd ../lib; echo 2 > l; git commit -qam l2; cd ../near; git update-index --cacheinfo 160000,$$(git -C ../lib rev-parse HEAD),lib; git commit -qm s2; echo b > a.txt") == ""
+        // It is still here as it was before, and whoever commits something else does not send the others back to that.
+        assert seen_there(root) == [("a.txt", 'M', ""), ("lib/", 'M', "")] && do_in_repo(root, as_ticked(root, Vec.new())) == ("", "1 file is committed") && sh(root, "git diff-tree --name-only -r --no-commit-id HEAD") == "a.txt"
+        // Where git was told to look past it, it can be picked all the same.
+        assert sh(root, "git config submodule.lib.ignore all") == "" && do_in_repo(root, these("main", ["lib/"], "Back")) == ("", "1 file is committed") && sh(root, "git diff-tree --ignore-submodules=none --name-only -r --no-commit-id HEAD; git diff --cached --name-only --ignore-submodules=none") == "lib"
+        thrown(root)
+    }
+}
+
+test "whatever is cleared away or taken back, all versions of it can be found" {
+    provide { std.sys.Host } {
+        let root = repo_with("echo a > a.txt; echo s > server")
+        assert sh(root, "git worktree add -q -b w ../w; cd ../w; echo 'version one' > a.txt; git add a.txt; echo 'version two' > a.txt") == "" && do_in_repo(root, .Fell { path: "${above(root)}/w", force: true }).0 == ""
+        assert sh(root, "cat .git/khorne-put-away/w/a.txt .git/khorne-put-away/w/.only-staged/a.txt") == "version two\nversion one"
+        // It was put aside, called otherwise then, and only announced under that name.
+        assert sh(root, "echo 'version three' > a.txt; git add a.txt; echo 'version four' > a.txt; mv a.txt c.txt; git add -N c.txt") == "" && seen_there(root).any(|x| x.0 == "c.txt")
+        let from = if seen_there(root).any(|x| x.0 == "c.txt" && x.1 == 'R') { "a.txt" } else { "" }
+        assert do_in_repo(root, .Restore { path: "c.txt", from: from.clone(), new: from.len() == 0 }).0 == "" && sh(root, "grep -rl 'version four' .git/khorne-put-away | wc -l") == "1"
+        assert from.len() == 0 || sh(root, "cat a.txt; grep -rl 'version three' .git/khorne-put-away | wc -l") == "a\n1"
+        // A file became a folder. What is new in it goes first, and then nothing is in the way.
+        assert sh(root, "git reset -q --hard; mv server ../was; mkdir -p server/in; echo m > server/in/m") == "" && do_in_repo(root, .Restore { path: "server", from: "", new: false }).0.starts_with("There is another server")
+        assert do_in_repo(root, .Restore { path: "server/in/m", from: "", new: true }).0 == "" && do_in_repo(root, .Restore { path: "server", from: "", new: false }) == ("", "server is as it was") && sh(root, "cat server; git status --porcelain") == "s"
+        // A hook that complains does not change that it has worked.
+        assert sh(root, "${hook("post-checkout", "echo I do not like it >&2; exit 1")}; echo b > a.txt") == "" && do_in_repo(root, .Restore { path: "a.txt", from: "", new: false }).0 == ""
+        assert do_in_repo(root, .Branch { name: "n" }) == ("", "On n, which is new") && do_in_repo(root, .Switch { branch: "main" }) == ("", "On main") && do_in_repo(root, .Plant { branch: "v", path: "${above(root)}/v" }).0 == ""
+        thrown(root)
+    }
+}

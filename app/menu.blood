@@ -3,7 +3,7 @@ namespace khorne
 
 /// What a menu is about. What is in it is found when it is drawn.
 @derive(std.Eq)
-pub enum About { Chat { who: hermes.Who }, Memory { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 }, Thing { agent: str, path: str }, Answers }
+pub enum About { Boughs, Doc { path: str }, Chat { who: hermes.Who }, Memory { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 }, Thing { agent: str, path: str }, Answers }
 
 @derive(std.Eq)
 pub struct Menu { pub about: About, pub x: f32, pub y: f32, pub pick: u64 = NONE }
@@ -22,6 +22,12 @@ pub enum Doubt {
     Chore { title: str, text: str, yes: str, agent: str, chore: hermes.Chore }
     /// As what a chat is to be written down, and whether without keys and passwords.
     Write { who: hermes.Who, paper: hermes.Paper, clean: bool }
+    /// A new branch, maybe in a folder of its own; a file that is to be as after the last commit; and a folder that is cleared away.
+    Bough { name: str, apart: bool }
+    Restore { path: str, from: str, mark: u8 }
+    Fell { path: str, force: bool }
+    /// What was changed by hand is in no file yet, and something else is to come: `then` is done once that is settled.
+    Unsaved { path: str, after: After }
     /// Files are to be as they were, and maybe what was said since is to go as well.
     TakeBack { copy: str, files: Vec<str>, said: bool }
 }
@@ -48,6 +54,7 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
             [
                 Choice { text: "Rename…", icon: .Some(.Pen), msg: .Doubt { what: .Some(.Rename { who: who.clone(), title: c.title.clone() }) } }
                 Choice { text: if c.pinned { "Unpin" } else { "Pin" }, icon: .Some(.Pin), msg: .Pin { who: who.clone() } }
+                Choice { text: "Mark it as new", icon: .Some(.Eye), msg: .MarkNew { who: who.clone() } }
                 Choice { text: "Branch into a new chat", icon: .Some(.Branch), msg: .Change { who: who.clone(), what: .Branch } }
                 Choice { text: "Save as a file…", icon: .Some(.File), msg: .WriteDown { who: who.clone() } }
                 if s.desk.current() == .Some(at) { Choice { text: "Work in another folder…", icon: .Some(.Folder), msg: .Places } } else { Choice { text: "Make a project of its folder…", icon: .Some(.Folder), msg: .Plan { plan: .Some(s.plan_of(s.desk.book.belongs_to(at), c.folder)) } } }
@@ -60,6 +67,7 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
         .Agent { shelf } => [
             Choice { text: "New chat", icon: .Some(.Pen), msg: .Greet { shelf } }
             Choice { text: "What it has made", icon: .Some(.Books), msg: .MadeBy { agent: s.desk.book.shelves[shelf].agent.name.clone() } }
+            Choice { text: "What it has learned", icon: .Some(.Star), msg: .LoreOf { shelf } }
             Choice { text: "Settings of ${hermes.short_name(s.desk.book.shelves[shelf].agent.title)}", icon: .Some(.Gear), msg: .Arm { shelf } }
             Choice { text: "New agent…", icon: .Some(.Plus), msg: .Birth }
         ]
@@ -78,6 +86,8 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
             for p in s.library.sight.spread { if p.ends_with("/${t.agent}/${t.chat}") && p.contains("/${t.stuff}/") { out.push(Choice { text: "Put them on a pile again", icon: .Some(.Box), msg: .Spread { pile: p.clone() } }) } }
             out
         }
+        .Boughs => s.boughs()
+        .Doc { path } => [Choice { text: text.clone(), about: about.clone(), icon: .Some(.File), msg: .Press { path: path.clone(), shape: shape.clone() } } for (shape, text, about) in SHAPES]
         .Answers => {
             let c = s.at_table()
             [Choice { text: text.clone(), on: c.answers == how && (!(how is .Lead) || c.lead == lead), msg: .LetAnswer { how, lead: lead.clone() } } for (text, how, lead) in ways_to_answer(c)]
@@ -168,7 +178,7 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.col("card", ui.Box { w: .Fixed { pt: (s.inner() + wide) / 2.0 }, pad: side((s.inner() - wide) / 2.0, std.num.max(s.h * 0.24, 24.0), 0.0, 0.0) }) { mut v =>
             v.col("box", ui.Box { gap: 14.0, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: ui.Insets.all(24.0), shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.8 }) }) { mut v =>
                 v.on_click(.Nothing)
-                let (title, yes): (str, str) = match d { .Rename { .. } => ("Rename this chat", "Rename"), .Delete { who } => if who.agent == hermes.GROUPS { ("End this group?", "End it") } else { ("Delete this chat?", "Delete") }, .Chore { title, yes, .. } => (title.clone(), yes.clone()), .Write { .. } => ("Save this chat", "Save it…"), .TakeBack { files, .. } => (if files.len() == 1 { "Take back ${hermes.leaf_name(files[0])}?" } else { "Take back ${files.len()} files?" }, if files.len() == 1 { "Take it back" } else { "Take back the files" }) }
+                let (title, yes): (str, str) = match d { .Bough { apart, .. } => (if apart { "A branch of its own" } else { "New branch" }, "Begin it"), .Restore { path, .. } => ("Take back ${hermes.leaf_name(path)}?", "Take it back"), .Unsaved { path, .. } => ("${hermes.leaf_name(path)} is not saved", "Save"), .Fell { .. } => ("Clear this folder away?", "Clear it away"), .Rename { .. } => ("Rename this chat", "Rename"), .Delete { who } => if who.agent == hermes.GROUPS { ("End this group?", "End it") } else { ("Delete this chat?", "Delete") }, .Chore { title, yes, .. } => (title.clone(), yes.clone()), .Write { .. } => ("Save this chat", "Save it…"), .TakeBack { files, .. } => (if files.len() == 1 { "Take back ${hermes.leaf_name(files[0])}?" } else { "Take back ${files.len()} files?" }, if files.len() == 1 { "Take it back" } else { "Take back the files" }) }
                 let said = k.say(title)
                 headline(mut v, "title", said, fitting(mut v, said, 40.0, wide - 48.0), .Fill, k.bone)
                 match d {
@@ -181,12 +191,35 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
                         v.on_key(.Enter, ui.Mods {}, .Sure)
                         v.on_key(.Escape, ui.Mods {}, .Doubt { what: .None })
                     }
+                    .Bough { name, apart } => {
+                        v.field("field", k.say("Name"), name, ui.FieldSpec {
+                            h: .Fixed { pt: 40.0 }
+                            style: v.style(ui.Style { bg: .Some(k.bg), border: .Some(k.line), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY, PLAIN, k.bright) })
+                        }) { move t => .Doubt { what: .Some(.Bough { name: t, apart }) } }
+                        v.on_key(.Enter, ui.Mods {}, .Sure)
+                        v.on_key(.Escape, ui.Mods {}, .Doubt { what: .None })
+                        let branch = hermes.as_branch_name(name)
+                        let where = if s.git.repo is .Some(r) && branch.len() > 0 { home_as_tilde(hermes.folder_for(r.root, branch), s.home) } else { "" }
+                        v.text_box("about", k.say(if apart { if where.len() > 0 { "It is opened in $where, and a new chat works there. What is open here stays as it is." } else { "It is opened in a folder beside this one, and a new chat works there. What is open here stays as it is." } } else { "It begins with what is here now, and what you have not committed goes along." }), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+                    }
+                    .Restore { from, mark, .. } => {
+                        let about = match mark { 'A' => "There was nothing like it before, so it goes into the trash.", 'D' => "It is there again, as it was after the last commit.", 'R' => "It is called ${hermes.leaf_name(from)} again, as it was after the last commit. What is there now goes into the trash.", _ => "It is as it was after the last commit. What is there now goes into the trash." }
+                        v.text_box("about", k.say(about), .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+                    }
+                    .Unsaved { .. } => v.text_box("about", k.say("What you have changed in it is in no file yet."), .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+                    .Fell { path, force } => {
+                        v.text_box("about", k.say("The folder ${home_as_tilde(path, s.home)} goes into the trash, with all that is in it. Its branch stays, with everything that was committed there."), .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
+                        v.row("force", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 14.0 }) { mut v =>
+                            label(mut v, "text", k.say("Also what was not committed there"), words(PLAINLY, PLAIN, k.muted))
+                            switch_(mut v, "switch", "force", force, .Doubt { what: .Some(.Fell { path: path.clone(), force: !force }) }, k)
+                        }
+                    }
                     .Delete { who } => {
                         let name = if s.desk.book.at(who) is .Some(at) { s.desk.book.chat(at).title.clone() } else { "" }
                         v.text_box("about", k.say(if who.agent == hermes.GROUPS { "Nobody can read “$name” or say anything in it anymore. The agents stay, and so does what they have made." } else { "“$name” and everything said in it are gone for good. It can also only be put away." }), .Fill, .Hug, v.style(words(PLAINLY + 0.4, PLAIN, k.muted)))
                     }
                     .Write { who, paper, clean } => {
-                        for (key, one, name, about) in [("page", hermes.Paper.Page, "A page", "Looks like the chat, in any browser"), ("text", hermes.Paper.Text, "A text", "Markdown, to go on writing with"), ("data", hermes.Paper.Data, "Data", "JSON, with everything there is")] {
+                        for (key, one, name, about) in [("page", hermes.Paper.Page, "A page", "Looks like the chat, in any browser"), ("print", hermes.Paper.Print, "A PDF", "Who said what, to send or to print"), ("word", hermes.Paper.Word, "A Word document", "The same, to go on writing"), ("text", hermes.Paper.Text, "A text", "Markdown, to go on writing with"), ("data", hermes.Paper.Data, "Data", "JSON, with everything there is")] {
                             let on = paper == one
                             v.row(key, ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 12.0, pad: side(13.0, 0.0, 13.0, 0.0), style: v.style(ui.Style { bg: .Some(if on { k.picked } else { k.bg }), hover_bg: .Some(if on { k.picked } else { k.hover }), border: .Some(if on { k.bone } else { k.line }), border_w: 1.0 }) }) { mut v =>
                                 v.on_click(.Doubt { what: .Some(.Write { who: who.clone(), paper: one, clean }) })
@@ -208,6 +241,7 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
                 let all: Vec<(str, str, Msg)> = [("yes", yes, .Sure)]
                 // What was said since belongs to all that a message has changed, and not to one file of it.
                 if d is .TakeBack { copy, files, .. } && s.goes_back_whole(copy, files) { all.push(("said", "And what was said since", .TakeAllBack { copy: copy.clone(), files: files.clone() })) }
+                if d is .Unsaved { after, .. } { all.push(("drop", "Throw it away", .Scrawl { x: .Drop { after } })) }
                 all.push(("no", "Cancel", .Doubt { what: .None }))
                 let widths = [v.measure_text(k.say(a.1), font(14.0, STRONG)) + 31.0 for a in all]
                 v.spacer("before", .Fill, .Fixed { pt: 0.0 })

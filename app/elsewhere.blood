@@ -1,0 +1,189 @@
+/// khorne while somebody looks elsewhere: what it tells them, the sign in the tray, a computer that stays awake, and a key that works
+/// from anywhere. What is told, and when, is decided in core/vigil.blood, and said to the desktop in core/usher.blood. Here is
+/// what comes back from there, and the page of the settings that is about it.
+namespace khorne
+
+/// What the desktop has said of itself.
+@derive(std.Eq)
+pub struct Outside {
+    pub bus: bool = false
+    pub tray: bool = false
+    /// The key that works from anywhere, in the words of the desktop, or why there is none.
+    pub key: str = ""
+    pub why: str = ""
+    /// khorne begins with the computer.
+    pub begins: bool = false
+}
+
+/// Tells the desktop what there is to tell.
+fn State.tell_desktop(mut s: State) {
+    if s.small {
+        // The other khorne would tell somebody what they have before them.
+        let what = if s.frame.active && s.desk.thread is .Some(t) && t.chat.len() > 0 { hermes.key_of(hermes.Who { agent: t.agent.clone(), chat: t.chat.clone() }) } else { "" }
+        let over = what.len() > 0 && s.desk.thread is .Some(t) && !t.running && t.questions.len() == 0
+        if what != s.shows || over != s.shows_the_end {
+            s.shows = what.clone()
+            s.shows_the_end = over
+            s.cues.push(.Looks { what, over })
+        }
+        s.desk.calls.clear()
+        return
+    }
+    // What somebody has yet to decide about khorne itself comes first.
+    let now = std.sync.wait_clock_ns()
+    for c in s.vigil.look(mut s.desk, s.wishes, s.language, s.frame.active, now) { s.cues.push(c.clone()) }
+    // What waits a moment before it is told has to be looked at again then, also when nothing else happens.
+    if s.vigil.holds() && now >= s.looks_at {
+        s.looks_at = now + 1_200_000_000
+        s.later.push((1260, .Nothing))
+    }
+    let (called, open) = s.vigil.listen(mut s.desk, s.wishes)
+    if open is .Some(by) { s.bids.push(.Heed { by }) }
+    if called is .Some(who) { s.bench.errands.push(.Small { file: s.file.clone(), token: "", called: who.clone() }) }
+}
+
+/// Takes in what the desktop says.
+pub fn State.hear_hail(mut s: State, h: hermes.Hail) {
+    if s.small { return s.small_hail(h) }
+    match s.vigil.heed(mut s.desk, h) {
+        .Window { key, token } => s.come_with(key, token)
+        .Small { token } => s.bench.errands.push(.Small { file: s.file.clone(), token, called: "" })
+        .End => {
+            // What it asks has to be seen.
+            if s.is_unsaved() { s.forward = .Some("") }
+            s.on(.Goodbye)
+        }
+        .Nothing => {}
+    }
+    match h {
+        .Bound { key, why } => {
+            s.outside.key = key.clone()
+            s.outside.why = why.clone()
+        }
+        .Trays { there } => {
+            s.outside.bus = true
+            s.outside.tray = there
+        }
+        .Daylight { light } => {
+            s.outside.bus = true
+            s.see_daylight(light)
+        }
+        .SmallGone => if s.vigil.called_back(mut s.desk) is .Some(by) { s.bids.push(.Heed { by }) }
+        .Gone => s.outside = Outside { begins: s.outside.begins }
+        _ => {}
+    }
+}
+
+/// The computer is light or dark now.
+fn State.see_daylight(mut s: State, light: bool) {
+    if light == s.daylight { return }
+    s.daylight = light
+    if s.shines_along { s.dress(s.look.is_loud()) }
+}
+
+/// Comes to the front, and shows a chat there if it is one that is known.
+fn State.come_with(mut s: State, key: str, token: str) {
+    s.forward = .Some(token.clone())
+    if hermes.who_of(key) is .Some(who) { if s.desk.book.at(who).is_some() { s.on(.Look { who }) } else { s.desk.expect(who) } }
+}
+
+/// The window is closed. With a sign in the tray khorne stays, without a window.
+fn State.shut(mut s: State) {
+    if s.is_unsaved() { return s.doubt_unsaved(.Shut) }
+    if s.small {
+        // Somebody still has to say what came of it. When khorne is there anyway this one goes again.
+        if s.desk.book.anybody_works() || s.desk.thread is .Some(t) && t.running { s.bench.errands.push(.Another { file: s.file.clone(), args: ["--wait", "--once"], token: "" }) }
+        return s.later.push((1, .Quit))
+    }
+    if s.wishes.tray && s.outside.tray { s.bench.errands.push(.Another { file: s.file.clone(), args: ["--wait", "--instead"], token: "" }) }
+    s.later.push((if s.wishes.tray && s.outside.tray { 60 } else { 1 }, .Quit))
+}
+
+fn State.wish(mut s: State, w: hermes.Wishes) {
+    // Whoever has refused a key and asks for it again is asked again.
+    if w.key && !s.wishes.key { s.outside.why = "" }
+    if w.heeds != s.wishes.heeds {
+        s.vigil.by_hand = true
+        // What could not be done is tried again.
+        if s.vigil.watchword is .Refused { s.vigil.watchword = .Off }
+    }
+    s.wishes = w.clone()
+}
+
+/// Shows what it looks like when khorne tells something.
+fn State.try_telling(mut s: State) {
+    s.cues.push(.Tell {
+        key: "", title: s.language.say("This is how khorne tells you something"), text: s.language.say("It does so only while you look at something else."), urgent: false, sound: s.wishes.sound
+        deeds: [("default", s.language.say("Open"))], reply: ""
+    })
+}
+
+// The page
+
+/// Something that can be on or off, with what it means.
+priv fn wish_line(mut v: ui.View<Msg>, key: str, name: str, about: str, on: bool, move m: Msg, k: Ink) {
+    v.row(key, ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 11.0, 0.0, 11.0) }) { mut v =>
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text_box("name", k.say(name), .Fill, .Hug, v.style(words(PLAINLY, MEDIUM, if on { k.bright } else { k.muted })))
+            if about.len() > 0 { v.text_box("about", k.say(about), .Fill, .Hug, v.style(words(SMALL + 0.4, PLAIN, k.faint))) }
+        }
+        switch_(mut v, "switch", key, on, move m, k)
+    }
+    hair(mut v, "l-$key", k.line)
+}
+
+fn elsewhere_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    let x = s.wishes
+    if !s.outside.bus {
+        v.text_box("deaf", k.say("The desktop does not answer. khorne tells you nothing while you look at something else, and is in no tray."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 10.0, 0.0, 22.0), ..words(PLAINLY, PLAIN, k.trouble) }))
+    }
+    part(mut v, "tells", "What it tells you", "Only while you look at something else", k)
+    wish_line(mut v, "needs", "An agent needs you", "With buttons to answer right there, when all of it can be read", x.needs, .Wish { w: hermes.Wishes { needs: !x.needs, ..x.clone() } }, k)
+    wish_line(mut v, "done", "An agent is done", "With how its answer begins", x.done, .Wish { w: hermes.Wishes { done: !x.done, ..x.clone() } }, k)
+    wish_line(mut v, "alone", "An agent has done something by itself", "That is what its routines have come to", x.alone, .Wish { w: hermes.Wishes { alone: !x.alone, ..x.clone() } }, k)
+    wish_line(mut v, "words", "With what was said", "Without it only the agent and the name of the chat are seen, as somebody may stand behind you", x.words, .Wish { w: hermes.Wishes { words: !x.words, ..x.clone() } }, k)
+    wish_line(mut v, "sound", "With a sound", "", x.sound, .Wish { w: hermes.Wishes { sound: !x.sound, ..x.clone() } }, k)
+    v.row("try", ui.Box { h: .Fixed { pt: 66.0 }, align: .Center, pad: side(0.0, 0.0, 0.0, 10.0) }) { mut v => act(mut v, "do", "Try it", false, .TryTelling, k) }
+
+    part(mut v, "awake", "The computer stays awake", "The screen may go dark", k)
+    let ways: [(str, str); 3] = [("work", "While an agent is at work"), ("always", "As long as khorne is open"), ("never", "Never")]
+    v.col("ways", ui.Box { pad: side(0.0, 14.0, 0.0, 26.0) }) { mut v =>
+        let wide = [v.measure_text(k.say(y.1), font(14.0, STRONG)) + 34.0 for y in ways]
+        flowing(mut v, "all", wide, w, 36.0) { mut v, i => act(mut v, ways[i].0, ways[i].1, x.awake == ways[i].0, .Wish { w: hermes.Wishes { awake: ways[i].0.clone(), ..x.clone() } }, k) }
+    }
+
+    part(mut v, "tray", "When its window is closed", "", k)
+    let none = "Your desktop shows no tray. For GNOME there is one: the extension AppIndicator."
+    wish_line(mut v, "stay", "khorne stays in the tray", if s.outside.tray { "It goes on telling you what there is, and its menu says who needs you. Ctrl Q ends it for good" } else { none }, x.tray && s.outside.tray, if s.outside.tray { .Wish { w: hermes.Wishes { tray: !x.tray, ..x.clone() } } } else { .Nothing }, k)
+    wish_line(mut v, "begins", "It begins with the computer", "Without a window, so that you are told from the start", s.outside.begins, .BeginWith { on: !s.outside.begins }, k)
+    v.spacer("below", .Fill, .Fixed { pt: 26.0 })
+
+    part(mut v, "key", "Ask from anywhere", "", k)
+    let bound = x.key && s.outside.key.len() > 0
+    let about = if !x.key { "A key opens a small window, whatever you are doing. You ask, and read the answer there" } else if bound { "It is ${s.outside.key}. The desktop keeps it, whatever is in front" } else {
+        match s.outside.why {
+            "" => "The desktop asks you which one it is to be"
+            "seat" => "The desktop gives keys only to programs it knows. khorne has to be among your programs for that"
+            "refused" => "The desktop was told not to. Turn it off and on to be asked again"
+            _ => "Your desktop gives programs no keys. In its settings one can be given to this command: khorne --ask"
+        }
+    }
+    wish_line(mut v, "ask", "A key for that", about, x.key, .Wish { w: hermes.Wishes { key: !x.key, ..x.clone() } }, k)
+    let h = s.desk.heeding
+    let words = if h.words.len() > 0 { h.words.clone() } else { "hey hermes" }
+    let heard = if !x.heeds { "The microphone listens for these words all the time. That is done on this computer, and nothing of it is kept" } else { match s.vigil.watchword {
+        .On | .Called => "It listens for “$words”"
+        .Refused => if h.why == "off" { "It was turned off in Hermes. Turn it off and on here to have it again" } else { h.why.clone() }
+        _ => "Hermes gets ready for it. The first time it fetches what it needs for that"
+    } }
+    wish_line(mut v, "heeds", "“Hey Hermes” opens it as well", heard, x.heeds, .Wish { w: hermes.Wishes { heeds: !x.heeds, ..x.clone() } }, k)
+    v.row("do", ui.Box { h: .Fixed { pt: 66.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        act(mut v, "small", "Open the small window", false, .AskSmall, k)
+        if bound { act(mut v, "other", "Another key", false, .Rebind, k) }
+        if x.key && s.outside.why == "seat" && s.offers_a_seat_at_all() { act(mut v, "seat", "Put it there", false, .Settled { on: true }, k) }
+        if x.key && !bound && !(s.outside.why is "" | "seat" | "refused") { act(mut v, "copy", "Copy the command", false, .CopyText { key: "ask", text: "khorne --ask" }, k) }
+    }
+}
+
+/// Whether khorne is one file that could be among somebody's programs.
+priv fn State.offers_a_seat_at_all(s: State) -> bool { s.file.len() > 0 && s.seated == .Some(false) }

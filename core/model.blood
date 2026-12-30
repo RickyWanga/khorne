@@ -13,6 +13,8 @@ pub struct Agent {
     pub model: str = ""
     pub is_default: bool = false
     pub has_face: bool = false
+    /// It is looked after as an agent, so that all of them may write to each other.
+    pub managed: bool = false
 }
 
 /// What a chat is up to. Times are in seconds since 1970, 0 when unknown.
@@ -53,7 +55,13 @@ pub struct Chat {
     pub fresh: i64 = 0
     /// Who is in it, if it is a group.
     pub seats: Vec<Seat> = Vec.new()
+    /// It is the one that is always there; see [[STANDING]].
+    pub standing: bool = false
 }
+
+/// What Hermes calls the one chat of an agent that is always there. It never ends, and only in it agents write to each other. No other
+/// chat has this title. Here it is called like the agent.
+pub const STANDING: str = "Bot Chat"
 
 // Groups
 
@@ -137,8 +145,9 @@ pub enum ToolState { Running, Done, Failed }
 /// One thing in a chat.
 @derive(std.Eq)
 pub enum Item {
-    /// `at` is in seconds since 1970, 0 when unknown; `row` is its number in Hermes' store, 0 until it has one.
-    User { text: str, at: i64 = 0, row: u64 = 0, pictures: Vec<str> = Vec.new() }
+    /// `at` is in seconds since 1970, 0 when unknown; `row` is its number in Hermes' store, 0 until it has one. `by` is the name of
+    /// the agent that has written it, when it was one.
+    User { text: str, at: i64 = 0, row: u64 = 0, pictures: Vec<str> = Vec.new(), by: str = "" }
     /// `by` is who of a group it was, by what the group knows them by.
     Agent { text: str, row: u64 = 0, by: str = "" }
     Thought { text: str }
@@ -158,9 +167,47 @@ pub struct Fit { pub model: str = "", pub provider: str = "", pub effort: str = 
 @derive(std.Eq)
 pub struct Enclosed { pub path: str, pub data: str }
 
-/// Somebody who offers models.
+/// Somebody who offers models, and what is left of the plan one has with them.
 @derive(std.Eq)
-pub struct Supply { pub slug: str, pub name: str, pub models: Vec<str> }
+pub struct Supply { pub slug: str, pub name: str, pub models: Vec<str>, pub rations: Vec<Ration> = Vec.new() }
+
+/// How much of a plan may be used within a time, and how much of that was.
+@derive(std.Eq, std.Show)
+pub struct Ration {
+    /// What Hermes calls that time: `Session`, `Weekly`, `day`.
+    pub time: str
+    /// Up to 1.
+    pub used: f64
+    /// When it begins anew, in seconds since 1970; 0 when that is not known.
+    pub until: i64 = 0
+    /// Whose it is, when there is more than one account; and whether it is only about some of the models.
+    pub whose: str = ""
+    pub partly: bool = false
+    /// Hermes could not ask again since then, in seconds since 1970; 0 when this is how it is now.
+    pub since: i64 = 0
+}
+
+/// How much is left of it, in percent. Less than one percent is still something.
+pub fn Ration.left(r: Ration) -> u64 { let n = ((1.0 - r.used) * 100.0).round().to_u64(); if n == 0 && r.used < 0.9999 { 1 } else { std.num.min(n, 100) } }
+
+/// How long that time is, as one says it.
+pub fn Ration.name(r: Ration) -> str {
+    match r.time.lower() { "session" | "5h" | "5-hour" | "five_hour" => "these five hours", "weekly" | "week" | "7d" | "seven_day" => "this week", "day" | "daily" => "today", "month" | "monthly" => "this month", _ => r.time.clone() }
+}
+
+/// What is left with somebody, which is what is left of the time that has the least. What is about some models only does not count.
+pub fn Supply.tightest(s: Supply) -> Option<Ration> {
+    let out: Option<Ration> = .None
+    // With several accounts the next one goes on when one is used up, so it is the fullest that counts.
+    let whose: Vec<str> = Vec.new()
+    for r in s.rations { if !whose.contains(r.whose) { whose.push(r.whose.clone()) } }
+    for w in whose {
+        let least: Option<Ration> = .None
+        for r in s.rations { if r.whose == w && !r.partly && !(least is .Some(x) && x.used >= r.used) { least = .Some(r.clone()) } }
+        if least is .Some(x) && !(out is .Some(o) && o.used <= x.used) { out = .Some(x.clone()) }
+    }
+    out
+}
 
 /// Something that can be typed after a `/`: a command of Hermes, or a skill.
 @derive(std.Eq)
@@ -219,6 +266,81 @@ pub struct Process {
     pub says: str = ""
 }
 
+/// Something an agent has to do on the way to what was asked of it, as it has written it down for itself.
+@derive(std.Eq, std.Show)
+pub struct Todo {
+    pub id: str
+    pub text: str
+    pub state: TodoState = .Open
+    /// The one it is a part of; empty when it is none.
+    pub under: str = ""
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum TodoState { Open, Now, Done, Dropped }
+
+/// Where something stands that goes on by itself.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Pace { On, Paused, Done }
+
+/// What a chat is after. The agent goes on from turn to turn by itself, until somebody who only looks at what came of it finds
+/// that it is reached. Hermes calls it a goal.
+@derive(std.Eq, std.Show)
+pub struct Vow {
+    pub what: str
+    pub pace: Pace = .On
+    /// How many turns it took so far, and how many it may take; 0 for as many as it needs.
+    pub turns: u64 = 0
+    pub most: u64 = 0
+    /// Why it rests, or what was still missing when somebody looked last.
+    pub why: str = ""
+    /// It rests because it needs something of whoever has asked for it.
+    pub needs_you: bool = false
+    /// It waits for something before it goes on, and for what.
+    pub waits: bool = false
+    pub parts: Vec<str> = Vec.new()
+}
+
+/// What can be done about listening for the words an agent is called with. It is done by Hermes, on this computer.
+@derive(std.Eq)
+pub enum Heed {
+    /// Begins or ends. With `keep` Hermes writes down that it is to be so from now on.
+    Begin { keep: bool }
+    End { keep: bool }
+    /// Somebody was heard, and has said what they had to say.
+    Again
+    /// What the microphone has heard: 16 000 samples a second with 16 bits each, in base64.
+    Sound { pcm: str }
+}
+
+/// What is done again and again in a chat. Hermes calls it a loop.
+@derive(std.Eq, std.Show)
+pub struct Refrain {
+    pub what: str
+    pub pace: Pace = .On
+    /// How many seconds lie between two of them; 0 when that is up to the agent.
+    pub every: u64 = 0
+    /// How often it was done, and how often it is to be; 0 for as often as it takes.
+    pub times: u64 = 0
+    pub most: u64 = 0
+    pub until: str = ""
+    /// When it is due next, in seconds since 1970; 0 when nobody knows.
+    pub next: i64 = 0
+    pub why: str = ""
+}
+
+/// What a chat goes on with by itself.
+@derive(std.Eq, std.Show)
+pub struct Course_ { pub vow: Option<Vow> = .None, pub refrain: Option<Refrain> = .None }
+
+/// How many seconds something takes, as one says it: `10 minutes`.
+pub fn span_in_words(seconds: u64) -> str {
+    if seconds >= DAY.to_u64() && seconds % DAY.to_u64() == 0 { return counted(seconds / DAY.to_u64(), "day") }
+    if seconds >= 3600 && seconds % 3600 == 0 { return counted(seconds / 3600, "hour") }
+    if seconds >= 60 && seconds % 60 == 0 { return counted(seconds / 60, "minute") }
+    counted(seconds, "second")
+}
+
 /// How many are at something for a chat, as it is seen from outside: helpers with what they are out for, since when, and commands in
 /// the background.
 @derive(std.Eq, std.Show)
@@ -274,7 +396,7 @@ pub enum Reform {
 
 /// What a chat is written down as.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Paper { Page, Text, Data }
+pub enum Paper { Page, Text, Data, Print, Word }
 
 /// A change to a chat as a whole.
 @derive(std.Eq)
@@ -295,6 +417,8 @@ pub enum Change {
     Forget { row: u64 }
     /// Has what was said so far summarized, to make room.
     Compress
+    /// Whether there is something new in it for whoever reads it elsewhere. Here that is known better.
+    Unread { on: bool }
 }
 
 /// What an agent needs and must not read: the password of whoever uses this computer, a key, a code that was sent to them, what
@@ -313,6 +437,8 @@ pub struct Question {
     /// What it wants to run.
     pub command: str = ""
     pub choices: Vec<str> = Vec.new()
+    /// More than one of them can be the answer.
+    pub several: bool = false
     /// Who of a group asks.
     pub by: str = ""
     /// When it is about several things at once, the numbers of them. All of them are said in the text, and leave is given for all.
@@ -323,6 +449,13 @@ pub struct Question {
     pub lost: Option<str> = .None
 }
 
+
+/// A choice without what the agent, or Hermes for it, has put behind the one it would take itself; and whether it is that one.
+pub fn unadvised(choice: str) -> (str, bool) {
+    let t = choice.trim()
+    for mark in [" (Recommended)", " (recommended)"] { if t.ends_with(mark) { return (t[0..t.len() - mark.len()].trim(), true) } }
+    (t, false)
+}
 
 /// A chat as it is when it is opened.
 @derive(std.Eq)
@@ -344,6 +477,8 @@ pub struct Opening {
     /// What waits for its turn, and whether it waits until somebody says so.
     pub waiting: Vec<Queued> = Vec.new()
     pub held: bool = false
+    /// What it still has to do, as it has written that down.
+    pub todos: Vec<Todo> = Vec.new()
 }
 
 /// A group as it is now. What was said is told as a whole each time; entries that were there keep their keys.
@@ -385,6 +520,12 @@ pub enum Step {
     Waits { all: Vec<Queued>, held: bool }
     /// Somebody was sent for something, or does something for it, or is back. What is empty is not known.
     Sent { helper: Helper }
+    /// What it has to do, all of it as it is now.
+    Plans { todos: Vec<Todo> }
+    /// What the chat goes on with by itself.
+    Courses { course: Course_ }
+    /// What whoever has asked may want to say next.
+    Suggests { text: str }
     /// Steps were missed; the chat has to be opened again.
     Lost
 }
@@ -393,6 +534,11 @@ pub enum Step {
 @derive(std.Eq)
 pub enum Event {
     Up
+    /// It listens for the words somebody calls an agent with, or why it does not. When it wants to be given what the microphone hears, it is
+    /// in pieces of `feeds` samples; what is left of one would be filled up with silence.
+    Heeding { on: bool, words: str, why: str, feeds: u64 }
+    /// Somebody has said them. The agent has none when it is whoever is asked first.
+    Summoned { agent: str }
     Down { why: str, absent: bool }
     Agents(Vec<Agent>)
     /// The picture of agent `name`, as PNG, JPEG or WebP.
@@ -495,6 +641,11 @@ pub enum Order {
     Hurry { chat: str, id: str }
     /// What waits is to have its turn after all.
     Release { chat: str }
+    /// Has it listen for the words somebody calls an agent with.
+    Heed { how: Heed }
+    /// Asks what the chat goes on with by itself, or changes that: `goal.pause`, `loop.stop`.
+    Course { chat: str }
+    Steer { chat: str, what: str }
     /// Asks who is at something for a chat, and again as long as somebody is.
     Beside { chat: str }
     /// Tells a helper something, has it stop, or reads what it has done.
@@ -589,19 +740,21 @@ pub fn printable(s: str) -> str {
     out
 }
 
-/// Where the escape sequence that starts at `i` is over.
+/// Where the escape sequence that starts at `i` is over. Where it is cut off, what follows is there to be read.
 priv fn after_escape(s: str, i: u64) -> u64 {
     let n = s.len()
     let j = i + 1
     if j >= n { return n }
     let kind = s.byte(j)
-    j += 1
-    // Colors and cursor moves end with a letter, titles and links with a bell or another escape.
-    if kind == '[' { while j < n && (s.byte(j) < '@' || s.byte(j) > '~') { j += 1 } } else if kind == ']' {
-        while j < n && s.byte(j) != 0x07 && s.byte(j) != 0x1b { j += 1 }
-        if j < n && s.byte(j) == 0x1b { j += 1 }
-    } else { return std.num.min(j, n) }
-    std.num.min(j + 1, n)
+    // Titles, links and pictures end with a bell or another escape.
+    if kind == ']' || kind == 'P' || kind == '_' || kind == '^' || kind == 'X' {
+        while j < n && s.byte(j) != 0x07 && s.byte(j) != 0x1b && s.byte(j) != '\n' { j += 1 }
+        return if j < n && s.byte(j) == 0x07 { j + 1 } else if j + 1 < n && s.byte(j) == 0x1b && s.byte(j + 1) == '\\' { j + 2 } else { j }
+    }
+    // Colors and cursor moves end with a letter, and so does whatever says how letters are to be read.
+    if kind == '[' { j += 1 }
+    while j < n && s.byte(j) >= ' ' && s.byte(j) < (if kind == '[' { '@' } else { '0' }) { j += 1 }
+    if j < n && s.byte(j) >= '0' && s.byte(j) <= '~' { j + 1 } else { j }
 }
 
 /// What an agent is called where everything is an agent: `Lumiverse Agent` is `Lumiverse`.

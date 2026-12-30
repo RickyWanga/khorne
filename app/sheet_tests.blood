@@ -1,0 +1,46 @@
+/// Files and changes made ready for drawing, whatever is in them.
+namespace khorne
+
+/// What a sheet shows, one line below the other, each behind its sign.
+priv fn shown(x: Sheet) -> Vec<str> { ["${std.text.from_utf8_lossy([x.signs[i]])}${x.lines[i]}" for i in 0..x.lines.len()] }
+
+test "a diff that says something about itself" {
+    // Hermes shows the first 80 lines of a change, and says how many it has left out. That line begins with none of the signs.
+    let x = of_diff("@@ -0,0 +1,3 @@\n+import json\n+\n… omitted 45 diff line(s) across 1 additional file(s)/section(s)", "py")
+    assert shown(x) == ["@", "+import json", "+", "@45 more lines"] && x.numbers == [0, 1, 2, 0]
+    // In another language it says it in other words.
+    assert shown(of_diff("@@ -1 +1 @@\n-a\n… 7 Zeilen ausgelassen", "")) == ["@", "-a", "@7 more lines"]
+    // What is said of a file is no part of it.
+    assert shown(of_diff("@@ -1 +1 @@\n-a\na/x.py → /dev/null\nBinary files a/x and b/x differ", "")) == ["@", "-a", "@a/x.py → /dev/null", "@Binary files a/x and b/x differ"]
+    // A long one that khorne has cut off itself.
+    assert shown(of_diff("@@ -1 +1 @@\n-a\n…", "")) == ["@", "-a", "@…"]
+}
+
+/// Bits of text that have been in the way of somebody: letters of several bytes, marks of a diff, of Markdown and of a terminal.
+const BITS: [str; 44] = [
+    "…", "é", "à", "日本", "Привет", "👍🏽", "👨‍👩‍👧", "🇮🇹", "—", "“", " ", "\u{a0}", "\u{200b}", "\n", "\n", "\n", "\n\n", "\t", "+", "-", " ", "@@ -1,3 +4,5 @@", "@@", "\\ No newline", "+++ b/ü", "--- a/ü", "a/ü → b/ü", "```", "```diff\n"
+    "|", "|--|", "**", "_", "`", "$$", "$$x^2$$", "[", "](", "![", ")", "> ", "- ", "1. ", "def f(x):  # ü"
+]
+
+/// A text that is put together of them.
+priv fn anything(mut random: std.Tape) -> str { std.text.join([BITS[random.pick(BITS.len())].clone() for _ in 0..random.pick(60)], "") }
+
+test "whatever a tool has written can be shown" (seed: u64, mut random: std.Tape) {
+    let text = anything(mut random)
+    for lang in ["", "py", "diff", "md"] {
+        let x = of_diff(text, lang)
+        assert x.lines.len() == x.signs.len() && x.lines.len() == x.numbers.len() && x.lines.len() == x.tones.len()
+    }
+    let _ = (hermes.churn(text), hermes.is_diff(text))
+    // Every way in which a file is looked at.
+    for path in ["/a/x.py", "/a/x.md", "/a/x.csv", "/a/x.tsv", "/a/x"] { for source in [false, true] {
+        let (kind, lang) = hermes.kind_of(path)
+        let _ = of_file(hermes.Doc { path: path.clone(), kind, lang, text: text.clone() }, source)
+    } }
+    // What stands in a chat, and in the margin of it.
+    let _ = hermes.paragraphs(hermes.with_formulas(hermes.with_media(hermes.typed(text))))
+    let _ = hermes.step_words("write_file", nearer(text, "/a", "/a"))
+    let _ = (as_sentence(text, .Japanese), hermes.bare(text), hermes.curtailed(text, 3, 20), hermes.first_line(text, 5), short_folder(text))
+    let lines = hermes.visual(text, 30.0, |t| std.text.str_width(t).to_f32())
+    for (a, b) in lines { assert text.is_char_boundary(a) && text.is_char_boundary(b) }
+}

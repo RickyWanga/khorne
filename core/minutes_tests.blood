@@ -1,0 +1,18 @@
+namespace hermes
+
+test "a time as it is written for machines" {
+    assert from_iso("1970-01-01T00:00:00Z") == .Some(0) && from_iso("2026-12-23T15:04:37Z") == .Some(1798038277) && from_iso("2024-02-29T23:59:59Z") == .Some(1709251199)
+    assert from_iso("2026-13-23T15:04:37Z").is_none() && from_iso("yesterday").is_none() && from_iso("2026-1x-23T15:04:37Z").is_none()
+}
+
+test "a chat is made into something one would want to read" {
+    let text = "# Session: The log\n- Session ID: `x`\n- Model: `m`\n- Messages: 5\n\n## User - 2026-12-23T23:04:37Z\n\nWhy?\n@image:/me/a b.png\n\n## Assistant - 2026-12-23T23:05:00Z\n\n\n\n## Tool: read_file - 2026-12-23T23:05:01Z\n\n<details><summary>read_file</summary>\n\n```text\n## User - no time\n```\n\n</details>\n\n## Assistant - 2026-12-23T23:05:02Z\n\nIt **grew**.\n\n## What to do\n\nNothing.\n\n## Assistant - 2026-12-24T00:10:00Z\n\nReally.\n"
+    assert minutes_of(text, "The log", "Forge", 0, .English) == "# The log\n\n*23 December 2026*\n\n#### You, 23:04\n\nWhy?\n\n![](</me/a b.png>)\n\n#### Forge, 23:05\n\nIt **grew**.\n\n## What to do\n\nNothing.\n\n---\n\n*24 December 2026*\n\n#### Forge, 00:10\n\nReally.\n"
+    // An hour further east all of it was the day after.
+    assert minutes_of(text, "The log", "Forge", 3600, .English).contains("*24 December 2026*\n\n#### You, 00:04") && !minutes_of(text, "The log", "Forge", 3600, .English).contains("23 December")
+    assert minutes_of("", "", "Forge", 0, .English) == "# Chat\n"
+}
+
+test "what looks like a tag is kept" {
+    assert with_tags_kept("a <b> & </b> `<c>` <https://x.org> 1 < 2 größe<d>\n```\n<e>\n```\n<!-- f -->") == "a \\<b> & \\</b> `<c>` <https://x.org> 1 < 2 größe\\<d>\n```\n<e>\n```\n\\<!-- f -->"
+}

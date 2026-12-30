@@ -189,7 +189,7 @@ fn face(mut v: ui.View<Msg>, key: str, s: State, x: hermes.Seat, w: f32, h: f32,
                 let (iw, ih) = (q.w.to_f32(), q.h.to_f32())
                 let by = std.num.max(w / iw, h / ih)
                 let (u, t) = (w / (iw * by), h / (ih * by))
-                v.image_inked("figure", ui.Size { w, h }, q.id, ui.Inked { ink: light_of(mood, k.paper).0, u0: (1.0 - u) / 2.0, v0: (1.0 - t) * 0.4, u1: (1.0 + u) / 2.0, v1: (1.0 - t) * 0.4 + t })
+                v.image_inked("figure", ui.Size { w, h }, q.id, ui.Inked { mirrors: true, ink: light_of(mood, k.paper).0, u0: (1.0 - u) / 2.0, v0: (1.0 - t) * 0.4, u1: (1.0 + u) / 2.0, v1: (1.0 - t) * 0.4 + t })
             }
             return
         }
@@ -199,7 +199,7 @@ fn face(mut v: ui.View<Msg>, key: str, s: State, x: hermes.Seat, w: f32, h: f32,
         let (cw, ch) = (76.0f32, 76.0 * h / w)
         let (left, top) = (fx - cw / 2.0, std.num.clamp(fy - ch * 0.52, 0.0, std.num.max(t.h - ch, 0.0)))
         for (name, ink) in [("body", p.body), ("ink", k.press)] {
-            if s.print(s.print_of(i, "loud/rail/$name")) is .Some(q) { v.image_inked(name, ui.Size { w, h }, q.id, ui.Inked { ink, u0: left / t.w, v0: top / t.h, u1: (left + cw) / t.w, v1: std.num.min((top + ch) / t.h, 1.0) }) }
+            if s.print(s.print_of(i, "loud/rail/$name")) is .Some(q) { v.image_inked(name, ui.Size { w, h }, q.id, ui.Inked { mirrors: true, ink, u0: left / t.w, v0: top / t.h, u1: (left + cw) / t.w, v1: std.num.min((top + ch) / t.h, 1.0) }) }
         }
     }
 }
@@ -280,9 +280,10 @@ priv fn State.about_group(s: State, t: hermes.Thread, c: hermes.Circle, k: Ink) 
     if c.seats.find_index(|x| x.stance is .Asking) is .Some(i) { return k.say("${hermes.short_name(c.seats[i].title)} needs your leave for something") }
     let at_it = [x.clone() for x in c.seats if x.stance is .Working]
     if at_it.len() == 1 {
-        let round = match c.round { 0 | 1 => "", 2 => ", for the second time", 3 => ", for the third time", _ => ", for the ${c.round}th time" }
+        let round = match c.round { 0 | 1 => "", 2 => "for the second time", 3 => "for the third time", _ => "for the ${c.round}th time" }
         let who = hermes.short_name(at_it[0].title)
-        return k.say("${if at_it[0].tool.len() > 0 { "$who uses ${k.language.say_tool(at_it[0].tool)}" } else { "$who is speaking" }}$round")
+        let does = k.say(if at_it[0].tool.len() > 0 { "$who uses ${k.language.say_tool(at_it[0].tool)}" } else { "$who is speaking" })
+        return if round.len() > 0 { "$does${k.language.comma()}${k.say(round)}" } else { does }
     }
     if at_it.len() > 1 { return k.say("${hermes.named_together([hermes.short_name(x.title) for x in at_it])} are at it") }
     if t.running { return k.say("They are listening…") }
@@ -356,7 +357,7 @@ fn chairs(mut v: ui.View<Msg>, s: State, w: f32, chosen: Vec<str>, k: Ink, most:
             v.on_click(pick(a.name))
             v.stack("tile", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(if k.loud { ui.Color.mix_srgb(k.tile, k.red, t) } else { k.tile }), clip_children: true }) }) { mut v =>
                 let layers: Vec<(str, ui.Color)> = if k.loud { [("body", ui.Color.mix_srgb(paint_of(.Resting, k.paper).body, k.red, t)), ("ink", k.press)] } else { [("lit", ui.Color.mix_srgb(light_of(.Resting, k.paper).0, light_of(.Asking, k.paper).0, t))] }
-                for (name, ink) in layers { if s.print("${s.print_of(i, "chair")}/$name") is .Some(p) { v.image_inked(name, ui.Size { w: cw, h: ch }, p.id, ui.Inked { ink }) } }
+                for (name, ink) in layers { if s.print("${s.print_of(i, "chair")}/$name") is .Some(p) { v.image_inked(name, ui.Size { w: cw, h: ch }, p.id, ui.Inked { mirrors: true, ink }) } }
                 v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(k.red.with_alpha(if k.loud { 0.0 } else { t })), hover_border: .Some(k.bone), inherit_hover: true, border_w: 3.0 }) })
                 if on { v.row("mark", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if k.loud { k.black } else { k.red }) }), ..square(20.0) }) { mut v => icon(mut v, "done", .Done, 13.0, if k.loud { k.bone } else { k.black }) } } }
             }

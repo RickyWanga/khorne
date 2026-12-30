@@ -13,6 +13,8 @@ pub enum Strip {
     Wrote { n: u64, copy: str }
     /// One the repository says is changed.
     Changed { n: u64 }
+    /// A folder in which another branch of it is open.
+    Tree { n: u64 }
     Leaf { n: u64 }
     Nothing { text: str }
     /// A message that has led to changes, and the copy that was made before that.
@@ -25,7 +27,7 @@ pub enum Strip {
     Process { n: u64, lines: u64 }
 }
 
-fn strip_height(x: Strip) -> f32 { match x { .Head { .. } => 42.0, .Wrote { .. } => 48.0, .Changed { .. } => 34.0, .Leaf { .. } => 28.0, .Nothing { .. } => 92.0, .Turn { .. } => 60.0, .NoCopies => 64.0, .Undone { .. } => 48.0, .Helper { out, .. } => helper_high(out), .Process { lines, .. } => process_high(lines) } }
+fn strip_height(x: Strip) -> f32 { match x { .Head { .. } => 42.0, .Wrote { .. } => 48.0, .Changed { .. } => 34.0, .Tree { .. } => 48.0, .Leaf { .. } => 28.0, .Nothing { .. } => 92.0, .Turn { .. } => 60.0, .NoCopies => 64.0, .Undone { .. } => 48.0, .Helper { out, .. } => helper_high(out), .Process { lines, .. } => process_high(lines) } }
 
 /// Fills [[State.sheet]] or [[State.strips]] when they are to show something else than before.
 fn State.prepare(mut s: State) {
@@ -70,9 +72,13 @@ priv fn State.make_strips(mut s: State) -> Vec<Strip> {
                 for x in move deeds { out.push(x) }
             }
             if s.bench.root.len() > 0 {
-                out.push(.Head { text: "In ${hermes.leaf_name(s.bench.root)}", about: s.bench.branch.clone() })
+                out.push(.Head { text: "In ${hermes.leaf_name(s.bench.root)}", about: if s.git.repo.is_some() { "" } else { s.bench.branch.clone() } })
                 for n in 0..s.bench.files.len() { out.push(.Changed { n }) }
-                if s.bench.files.len() == 0 { out.push(.Nothing { text: "Everything is committed" }) }
+                if s.bench.files.len() == 0 { out.push(.Nothing { text: if s.bench.unheard { "Git does not answer. Look again later." } else { "Everything is committed" } }) }
+                if s.git.repo is .Some(r) && r.trees.len() > 1 {
+                    out.push(.Head { text: "Branches in folders of their own", about: "" })
+                    for n in 0..r.trees.len() { out.push(.Tree { n }) }
+                }
             }
             if out.len() == 0 { out.push(.Nothing { text: "Files that are written or changed in this chat show up here." }) }
         }
@@ -157,6 +163,14 @@ fn of_diff(diff: str, lang: str) -> Sheet {
         }
         if l.len() == 0 && x.lines.len() == 0 || l.starts_with("\\") { continue }
         let sign: u8 = if l.len() == 0 { ' ' } else { l.byte(0) }
+        // Something is said about the diff here, and no line of the file has such a sign: how much of it was left out, as a rule.
+        if !(sign is '+' | '-' | ' ') {
+            x.lines.push(remark_of(l))
+            x.signs.push('@')
+            x.numbers.push(0)
+            x.tones.push(Vec.new())
+            continue
+        }
         let text = if l.len() == 0 { "" } else { l[1..l.len()].clone() }
         let spans: Vec<syntax.Span> = Vec.new()
         syntax.lex_line(mut lexer, text, mut spans)
@@ -167,6 +181,15 @@ fn of_diff(diff: str, lang: str) -> Sheet {
         if sign != '-' { next += 1 }
     }
     x
+}
+
+/// What stands in a diff without being a part of it. That lines were left out, Hermes says in the language of the agent.
+priv fn remark_of(l: str) -> str {
+    let t = l.trim()
+    if !t.starts_with("…") { return t }
+    let n = ""
+    for i in 0..t.len() { if t.byte(i) >= '0' && t.byte(i) <= '9' { n.push(t[i..i + 1]) } else if n.len() > 0 { break } }
+    if n.len() == 0 { t } else { "$n more lines" }
 }
 
 /// `@@ -8,4 +12,5 @@` begins at line 12.

@@ -4,7 +4,7 @@
 namespace hermes
 
 /// Which khorne this is. A release has the same number, with a `v` before it.
-pub const VERSION: str = "0.5"
+pub const VERSION: str = "0.6"
 
 /// Where the newest one is told of. Nobody is asked while this is empty.
 pub const HEIR_URL: str = "https://api.github.com/repos/RickyWanga/khorne/releases/latest"
@@ -158,7 +158,7 @@ fn crown(h: Heir, file: str, out: std.sync.Sink<Fetched>, place: Place) -> Fetch
     // One that was begun by a khorne that was closed since is gone on with.
     if !(crowning_of(text_at(log)).is_none() && std.sys.Clock.wall().ns - changed_at(part) < 20_000_000_000) {
         for f in [log.clone(), part.clone()] { let _ = try std.sys.Fs.remove(f) }
-        if ran("setsid", ["--fork", "/bin/sh", "-c", "$FETCH$CROWN", h.file.clone(), file.clone(), place.own.clone(), h.sum.clone(), h.version.clone()], 10).is_none() { return .Crowned { why: "It could not be started" } }
+        if !let_loose(["/bin/sh", "-c", "$FETCH$CROWN", h.file.clone(), file.clone(), place.own.clone(), h.sum.clone(), h.version.clone()]) { return .Crowned { why: "It could not be started" } }
     }
     let (got, since): (u64, u64) = (0, std.sync.wait_clock_ns())
     while std.sync.wait_clock_ns() - since < MOST_SILENT_NS {
@@ -174,8 +174,34 @@ fn crown(h: Heir, file: str, out: std.sync.Sink<Fetched>, place: Place) -> Fetch
     .Crowned { why: "It takes too long. It may still go on in the background." }
 }
 
+/// Opens khorne once more with these words behind it, and lets go of it. `file` is where it is, when that is not where this one runs.
+pub fn another(file: str, args: Vec<str>, token: str) -> bool needs { std.sys.Process } {
+    let mine = if file.len() > 0 { file.clone() } else { (try std.sys.Process.self_path()).ok() ?? return false }
+    let all: Vec<str> = ["env", "XDG_ACTIVATION_TOKEN=$token", mine]
+    all.append_cloned(args)
+    let_loose(all)
+}
+
+/// Has a program go on by itself, also when khorne does not. Nobody hears what it says: if khorne listened at first and then no more, the next word it
+/// says would be its last.
+fn let_loose(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("setsid")
+    c.args = ["--fork"]
+    c.args.append_cloned(args)
+    c.stdout = .Null
+    c.stderr = .Null
+    c.timeout_ns = 10 * SECOND
+    (try std.sys.Process.run_status(c)).ok() is .Some(o) && o.status is .Code { code: 0 }
+}
+
+/// Has the small window come, for the agent that was `called` if one was, and says whether it does.
+pub fn ask_small(place: Place, file: str, token: str, called: str) -> bool needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
+    if called.len() == 0 { return summon(place, SMALL_NAME, .Ask, token) || another(file, ["--small"], token) }
+    another(file, ["--small", "--instead", "--called", called.clone()], token)
+}
+
 /// Opens khorne once more, to take over from this one.
-fn reopen(file: str) -> Fetched needs { std.sys.Process } { .Reopened { why: if ran("setsid", ["--fork", file.clone()], 10).is_some() { "" } else { "It could not be opened. Close khorne and open it again." } } }
+fn reopen(file: str) -> Fetched needs { std.sys.Process } { .Reopened { why: if another(file, ["--instead"], "") { "" } else { "It could not be opened. Close khorne and open it again." } } }
 
 // Among somebody's programs
 
@@ -188,8 +214,8 @@ fn has_entry(file: str, place: Place) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// The entry that opens `file`, from the one khorne has with it.
-fn entry_for(file: str, entry: str) -> str { std.text.join([if l.starts_with("Exec=") { "Exec=\"${file.replace("\\", "\\\\").replace("\"", "\\\"")}\"" } else { l.clone() } for l in entry.split("\n")], "\n") }
+/// The entry that opens `file`, from the one khorne has with it. What it is told besides, as in `khorne --ask`, stays.
+fn entry_for(file: str, entry: str) -> str { std.text.join([if l.starts_with("Exec=khorne") { "Exec=\"${file.replace("\\", "\\\\").replace("\"", "\\\"")}\"${l["Exec=khorne".len()..l.len()]}" } else { l.clone() } for l in entry.split("\n")], "\n") }
 
 /// The three files that make a program of it, where tools/install.sh puts them as well.
 priv fn seats(place: Place) -> [str; 3] { ["${place.home}/.local/bin/khorne", "${place.data}/icons/hicolor/scalable/apps/khorne.svg", "${place.data}/applications/khorne.desktop"] }
@@ -219,4 +245,23 @@ pub fn settle(file: str, place: Place) -> Fetched needs { std.sys.Fs, std.sys.Pr
 }
 
 /// Takes it away from there again. What it remembers stays.
-pub fn unsettle(place: Place) needs { std.sys.Fs } { for f in seats(place) { let _ = try std.sys.Fs.remove(f) } }
+pub fn unsettle(place: Place) needs { std.sys.Fs } {
+    for f in seats(place) { let _ = try std.sys.Fs.remove(f) }
+    let _ = try std.sys.Fs.remove(beginning_at(place))
+}
+
+/// Where a desktop looks for what begins with it.
+priv fn beginning_at(place: Place) -> str { "${place.config}/autostart/khorne.desktop" }
+
+/// Whether khorne begins with the computer, after it was seen to when somebody wants it otherwise. It begins without a window.
+fn begins(file: str, on: Option<bool>, place: Place) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let at = beginning_at(place)
+    if on is .Some(yes) {
+        if yes {
+            let mine = if file.len() > 0 { file.clone() } else { (try std.sys.Process.self_path()).ok() ?? "" }
+            let entry = entry_for(mine, "[Desktop Entry]\nType=Application\nName=khorne\nExec=khorne\nIcon=khorne\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n").replace("\"\nIcon", "\" --wait\nIcon")
+            if (try std.sys.Fs.make_dir_all(above(at))).is_err() || (try std.sys.write_text(at, entry)).is_err() { return false }
+        } else { let _ = try std.sys.Fs.remove(at) }
+    }
+    (try std.sys.Fs.exists(at)).ok() ?? false
+}

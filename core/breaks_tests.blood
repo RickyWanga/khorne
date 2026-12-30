@@ -1,0 +1,18 @@
+namespace hermes
+
+/// Where all it may be broken.
+priv fn parted(t: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 1..t.len() { if may_break(t, i) { out.push("${t[from..i]}|"); from = i } }
+    out.push(t[from..t.len()])
+    out
+}
+
+test "a line may end between characters that have no spaces" {
+    assert parted("Nothing here, not even (this).") == "Nothing here, not even (this)." && parted("größer als é") == "größer als é"
+    assert parted("今天，Hermes 在工作。") == "今|天，|Hermes 在|工|作。" && parted("「今日」はジャッジ") == "「今|日」|は|ジャッ|ジ"
+    let lines = broken([Words { text: "今天天气很好，我们去公园" }], 5.0, |t, _| { let n: f32 = 0.0; for i in 0..t.len() { if t.is_char_boundary(i) { n += 1.0 } }; n })
+    assert [l[0].text.clone() for l in lines] == ["今天天气很", "好，我们去", "公园"]
+    assert visual("ab 今天天气", 4.0, |t| { let n: f32 = 0.0; for i in 0..t.len() { if t.is_char_boundary(i) { n += 1.0 } }; n }) == [(0u64, 6u64), (6, 15)]
+}

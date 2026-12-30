@@ -4,7 +4,7 @@ namespace hermes
 
 const EARS: [(str, str); 9] = [("", "Whatever there is"), ("local", "This computer"), ("openai", "OpenAI"), ("groq", "Groq"), ("elevenlabs", "ElevenLabs"), ("mistral", "Mistral"), ("xai", "xAI"), ("gemini", "Gemini"), ("deepinfra", "DeepInfra")]
 const MOUTHS: [(str, str); 11] = [("edge", "Edge"), ("openai", "OpenAI"), ("elevenlabs", "ElevenLabs"), ("piper", "Piper"), ("kittentts", "KittenTTS"), ("neutts", "NeuTTS"), ("minimax", "MiniMax"), ("mistral", "Mistral"), ("xai", "xAI"), ("gemini", "Gemini"), ("deepinfra", "DeepInfra")]
-const TONGUES: [(str, str); 14] = [("", "Whichever it is"), ("en", "English"), ("it", "Italiano"), ("de", "Deutsch"), ("es", "Español"), ("fr", "Français"), ("pt", "Português"), ("nl", "Nederlands"), ("pl", "Polski"), ("tr", "Türkçe"), ("ru", "Русский"), ("ja", "日本語"), ("zh", "中文"), ("ko", "한국어")]
+const TONGUES: [(str, str); 15] = [("", "Whichever it is"), ("en", "English"), ("it", "Italiano"), ("de", "Deutsch"), ("es", "Español"), ("fr", "Français"), ("pt", "Português"), ("nl", "Nederlands"), ("pl", "Polski"), ("tr", "Türkçe"), ("ru", "Русский"), ("ar", "العربية"), ("ja", "日本語"), ("zh", "中文"), ("ko", "한국어")]
 /// Those that write along while somebody speaks.
 const QUICK: [str; 3] = ["openai", "xai", "elevenlabs"]
 

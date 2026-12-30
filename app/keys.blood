@@ -1,0 +1,199 @@
+/// The keys of the window: which there are, what they do, and the page of the settings on which they can be changed. Which can be is in
+/// core/keymap.blood.
+namespace khorne
+
+/// The keys as they are from the start, and what they do. Where there are fewer, the last are empty.
+const KEYS: [(str, [(str, str); 17]); 3] = [
+    ("Go somewhere", [
+        ("Ctrl K", "Find a chat, a message, a command")
+        ("Ctrl F", "Find in the open chat")
+        ("Ctrl Shift F", "Find in the list of chats")
+        ("Ctrl 1–9", "Go to an agent, Ctrl 0 to all of them")
+        ("Ctrl J", "The next one that needs you, or is new")
+        ("Ctrl ↑ ↓", "The agent above or below")
+        ("Alt ↑ ↓", "The chat above or below")
+        ("PgUp PgDn", "Move through the chat")
+        ("Ctrl G", "Groups, where several agents talk")
+        ("Ctrl L", "The library of what they made")
+        ("Ctrl P", "Projects, to look at one of them only")
+        ("Ctrl B", "Hide or show the list of chats")
+        ("Ctrl E", "Show or hide what is beside the chat")
+        ("Ctrl D", "What was changed, and Git")
+        ("Ctrl Shift E", "A terminal in its folder")
+        ("Ctrl H", "Helpers, and commands in the background")
+        ("Ctrl ,", "Settings of your agents, and of khorne")
+    ])
+    ("Write or speak", [
+        ("Ctrl N", "New chat")
+        ("Enter", "Send, Shift Enter begins a new line")
+        ("↑", "What you said before")
+        ("/", "Commands and skills")
+        ("@", "Name a file, or somebody in a group")
+        ("Ctrl V", "Paste text or a picture")
+        ("Ctrl T", "Speak, or hold it while you do")
+        ("Ctrl Shift T", "Talk, and nobody has to type")
+        ("Ctrl M", "Choose another model")
+        ("Ctrl O", "Work in another folder")
+        ("Ctrl Z", "Undo, Ctrl Shift Z does it again")
+        ("Ctrl A", "Select all of it")
+        ("Tab", "Take what could be said next")
+        ("Esc", "Stop the agent, or leave what is open")
+        ("", ""), ("", ""), ("", "")
+    ])
+    ("Everything else", [
+        ("Ctrl C", "Copy what is selected")
+        ("Ctrl S", "Save this chat as a file")
+        ("Ctrl Shift K", "The small window")
+        ("Two clicks", "Select a word, three a paragraph")
+        ("Right click", "What can be done with a chat")
+        ("Drop files", "They go with the message")
+        ("← ↑ → ↓", "Walk through the library")
+        ("Space", "Break in while an agent talks")
+        ("Ctrl +", "Make everything bigger")
+        ("Ctrl −", "Make everything smaller")
+        ("Hold Ctrl", "See which number an agent has")
+        ("F1", "This sheet")
+        ("Ctrl Q", "Quit")
+        ("", ""), ("", ""), ("", ""), ("", "")
+    ])
+]
+/// Those that only a terminal beside the chat has.
+const TERM_KEYS: [(str, str); 5] = [("Ctrl Shift N", "Another terminal"), ("Ctrl Shift W", "End this one"), ("Ctrl PgUp PgDn", "The one before, or the next"), ("Ctrl Shift A", "Put what is marked into the message"), ("Ctrl Shift C", "Copy, Ctrl Shift V pastes")]
+
+/// Where a key is asked for.
+fn asking_id(s: State) -> ui.Id { own_id(s, .Keys).child("asks") }
+
+// What a combination is to the window
+
+/// Keys that have a name rather than a letter.
+const NAMED: [(str, ui.KeyIn); 14] = [
+    ("Space", .Space), ("Enter", .Enter), ("Tab", .Tab), ("Insert", .Insert), ("Del", .Delete), ("Backspace", .Backspace), ("Home", .Home), ("End", .End), ("PgUp", .PageUp), ("PgDn", .PageDown), ("←", .Left), ("→", .Right), ("↑", .Up), ("↓", .Down)
+]
+
+fn key_in(c: hermes.Combo) -> Option<(ui.KeyIn, ui.Mods)> {
+    let mods = ui.Mods { cmd: c.ctrl, opt: c.alt, shift: c.shift }
+    for (name, key) in NAMED { if name == c.key { return .Some((key, mods)) } }
+    if c.key.len() > 1 && c.key.starts_with("F") && (try c.key[1..c.key.len()].clone().parse_u64()).ok() is .Some(n) && n > 0 && n < 25 { return .Some((.F { n: n.to_u8() }, mods)) }
+    let all = [ch for ch in c.key.lower().chars()]
+    if all.len() == 1 { .Some((.Char { ch: all[0] }, mods)) } else { .None }
+}
+
+/// The combination somebody has pressed. None as long as it is only Ctrl, Alt or Shift.
+fn combo_in(key: ui.KeyIn, m: ui.Mods) -> Option<hermes.Combo> {
+    let name = match key {
+        .F { n } => "F$n"
+        .Char { ch } => if ch < 33 || ch == 127 { "" } else {
+            let one = ""
+            if std.text.Char.check(ch) is .Some(x) { std.text.push_char(mut one, x) }
+            one.upper()
+        }
+        _ => { for (name, k) in NAMED { if k == key { return .Some(hermes.Combo { ctrl: m.cmd, alt: m.opt, shift: m.shift, key: name.clone() }) } }; "" }
+    }
+    if name.len() == 0 { .None } else { .Some(hermes.Combo { ctrl: m.cmd, alt: m.opt, shift: m.shift, key: name }) }
+}
+
+/// What something that can have other keys does.
+fn State.leads_to(s: State, id: str) -> Msg {
+    match id {
+        "find" => .Palette, "hunt" => .Hunt, "seek" => .Seek, "next" => .NextFor { cause: .None }, "groups" => .Groups, "library" => .Library, "list" => .Panel, "beside" => .Beside
+        "terminal" => .Side { to: .Terminal }, "changes" => .Side { to: .Changes }, "helpers" => .Side { to: .Helpers }, "projects" => .Projects, "settings" => .Settings, "new" => .Begin
+        "speak" => .Speak { key: true }, "talk" => .Talk, "model" => .Models, "folder" => .Places, "small" => .AskSmall, "help" => .Help, "quit" => .Goodbye
+        "save" => if s.desk.current() is .Some(at) && at.shelf < s.desk.book.agents() { .WriteDown { who: s.desk.book.who(at) } } else { .Nothing }
+        _ => .Nothing
+    }
+}
+
+/// Whether new keys are asked for. Whoever has gone elsewhere does not want any.
+fn State.is_rekeying(s: State) -> bool { s.rekeying.is_some() && s.setup is .Some(x) && x.w.part is .Keys }
+
+/// The keys of the whole window that somebody can change.
+fn own_keys(mut v: ui.View<Msg>, s: State) {
+    for x in hermes.SHORTCUTS { if hermes.combo_of(s.keymap.of(x.0)) is .Some(c) && key_in(c) is .Some((key, mods)) {
+        let m = s.leads_to(x.0)
+        if !(m is .Nothing) { v.key(key, mods, m) }
+    } }
+}
+
+// Changing them
+
+/// What was pressed while new keys are asked for.
+priv fn pressed_new(e: ui.InputEvent, id: str) -> ui.Reply<Msg> {
+    // A letter by itself comes as what is written.
+    if e.kind is .Text { text } { return .Send(.GiveKeys { id: id.clone(), keys: text.upper() }) }
+    let .Key { key, .. } = e.kind else { return .Pass }
+    let plain = !e.mods.cmd && !e.mods.opt && !e.mods.shift
+    if plain && key is .Escape { return .Send(.Rekey { id: .None }) }
+    if plain && key is .Backspace | .Delete { return .Send(.GiveKeys { id: id.clone(), keys: "" }) }
+    if combo_in(key, e.mods) is .Some(c) { .Send(.GiveKeys { id: id.clone(), keys: c.text() }) } else { .Take }
+}
+
+/// What it is that these are the keys of, in the words of the page.
+fn said_of(id: str) -> str {
+    for (_, keys) in KEYS { for (key, what) in keys { if key.len() > 0 && hermes.meant_by(key) == .Some(id.clone()) { return what.clone() } } }
+    ""
+}
+
+fn State.give_keys(mut s: State, id: str, keys: str) {
+    s.key_trouble = ""
+    if keys.len() > 0 && !(hermes.combo_of(keys) is .Some(c) && !c.is_taken() && key_in(c).is_some()) {
+        s.key_trouble = if hermes.combo_of(keys) is .Some(c) && !c.ctrl && !c.alt { "It takes Ctrl or Alt with it, or nobody could write anymore" } else { "$keys is needed for something that cannot have other keys" }
+        return
+    }
+    let before = s.keymap.rows()
+    let lost = s.keymap.set(id, keys)
+    s.rekeying = .None
+    if lost is .Some(x) { s.say_and_offer("“${s.language.say(said_of(x))}” has no keys anymore", "Undo", .PlainKeys { rows: before }) }
+}
+
+/// All keys, a group below the other or beside it.
+fn keys_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
+    let columns: u64 = if w > 900.0 { 3 } else if w > 560.0 { 2 } else { 1 }
+    let each = (w - 26.0 * (columns - 1).to_f32()) / columns.to_f32()
+    // It takes all keys while new ones are asked for. It stands above everything, where it is always on the screen.
+    if s.rekeying is .Some(id) {
+        v.row("asks", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } }) { mut v => v.on_click(.Nothing) }
+        v.on_input { move e => pressed_new(e, id) }
+    }
+    v.row("say", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 16.0, pad: side(0.0, 0.0, 0.0, 10.0) }) { mut v =>
+        v.text_box("how", k.say("Those with a frame can be changed: press one, and then the new keys."), .Fill, .Hug, v.style(words(PLAINLY - 0.4, PLAIN, k.faint)))
+        if s.keymap.rows().len() > 0 { act(mut v, "plain", "As they were", false, .PlainKeys { rows: Vec.new() }, k) }
+    }
+    v.row("columns", ui.Box { gap: 26.0, pad: side(0.0, 8.0, 0.0, 0.0) }) { mut v =>
+        for c in 0..columns {
+            v.col("c$c", ui.Box { w: .Fixed { pt: each } }) { mut v =>
+                for g in 0..KEYS.len() {
+                    if g % columns != c { continue }
+                    let (name, keys) = KEYS[g]
+                    v.text("g$g", k.say(name), v.style(ui.Style { pad: side(0.0, if g >= columns { 26.0 } else { 0.0 }, 0.0, 9.0), ..words(SMALL, STRONG, k.muted) }))
+                    for i in 0..keys.len() { if keys[i].0.len() > 0 { key_line(mut v, s, "g$g/$i", keys[i].0, keys[i].1, each, k) } }
+                }
+                if c == columns - 1 {
+                    v.text("terms", k.say("In a terminal"), v.style(ui.Style { pad: side(0.0, 26.0, 0.0, 9.0), ..words(SMALL, STRONG, k.muted) }))
+                    for i in 0..TERM_KEYS.len() { key_line(mut v, s, "t$i", TERM_KEYS[i].0, TERM_KEYS[i].1, each, k) }
+                }
+            }
+        }
+    }
+}
+
+priv fn key_line(mut v: ui.View<Msg>, s: State, key: str, keys: str, what: str, w: f32, k: Ink) {
+    let id = hermes.meant_by(keys)
+    let asked = id.is_some() && s.rekeying == id
+    let now = s.keymap.now(keys)
+    v.col(key, ui.Box { h: if asked && s.key_trouble.len() > 0 { .Fixed { pt: 62.0 } } else { .Fixed { pt: 36.0 } } }) { mut v =>
+        hair(mut v, "line", k.line)
+        v.row("row", ui.Box { h: .Fixed { pt: 35.0 }, align: .Center, gap: 12.0 }) { mut v =>
+            v.row("keys", ui.Box { w: .Hug, min_w: 112.0 }) { mut v =>
+                if id is .Some(x) {
+                    let color = if asked { k.red } else if s.keymap.is_own(x) { k.glow } else { k.line }
+                    v.row("cap", ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, pad: side(7.0, 0.0, 7.0, 0.0), style: v.style(ui.Style { bg: .Some(if asked { k.hover } else { ui.Color.clear() }), border: .Some(color), hover_border: .Some(if asked { k.red } else { k.bone }), border_w: 1.0 }) }) { mut v =>
+                        v.on_click(.Rekey { id: if asked { .None } else { .Some(x.clone()) } })
+                        v.text("text", if asked { k.say("Press them") } else if now.len() > 0 { k.say(now) } else { k.say("none") }, v.style(words(TINY, MONO, if asked { k.bright } else if now.len() > 0 { k.bone } else { k.faint })))
+                    }
+                } else { v.row("fixed", ui.Box { h: .Fixed { pt: 23.0 }, align: .Center, pad: side(8.0, 0.0, 0.0, 0.0) }) { mut v => v.text("text", k.say(keys), v.style(words(TINY, MONO, k.muted))) } }
+            }
+            label(mut v, "what", k.say(if asked { "Backspace takes them away, Esc leaves them" } else { what }), words(PLAINLY - 0.4, PLAIN, if asked { k.bone } else { k.muted }))
+        }
+        if asked && s.key_trouble.len() > 0 { v.text_box("trouble", k.say(s.key_trouble), .Fixed { pt: w }, .Hug, v.style(words(SMALL, PLAIN, k.trouble))) }
+    }
+}

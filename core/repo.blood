@@ -1,0 +1,206 @@
+/// The repository a folder is in: where it stands, what can be done with it, and what came of that. All of it is done by `git` on this
+/// computer, and by `gh` where something is on GitHub. Nothing leaves the computer that nobody has pressed a button for.
+namespace hermes
+
+/// Another line of work, and another folder in which one of them lies open.
+@derive(std.Eq)
+pub struct Bough { pub name: str, pub at: i64 = 0, pub about: str = "", pub upstream: str = "", pub tree: str = "", pub here: bool = false }
+@derive(std.Eq)
+pub struct Tree { pub path: str, pub branch: str = "", pub main: bool = false, pub locked: bool = false }
+
+/// What somebody is asked to take over.
+@derive(std.Eq)
+pub struct Merge { pub number: u64, pub title: str = "", pub url: str = "", pub state: str = "", pub draft: bool = false, pub checks: Checks = .None_ }
+/// How it fares with what tries it out by itself.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Checks { None_, Running, Fine, Failed }
+
+@derive(std.Eq)
+pub struct Repo {
+    pub root: str
+    /// Empty when no branch is open, but only one of its states.
+    pub branch: str = ""
+    /// The branch of others this one goes with, and how many commits are only here, or only there.
+    pub upstream: str = ""
+    pub ahead: u64 = 0
+    pub behind: u64 = 0
+    /// The branch everything comes together in, and where all of it is kept for others.
+    pub main: str = ""
+    pub remote: str = ""
+    pub branches: Vec<Bough> = Vec.new()
+    pub trees: Vec<Tree> = Vec.new()
+    /// The last commits: what they say, the newest first.
+    pub last: Vec<str> = Vec.new()
+    /// Something was begun and is not done, such as a merge.
+    pub amid: str = ""
+}
+
+/// What is to be done. Where it says `on`, that is the branch somebody has seen when they wanted it: an agent may have gone to another one since,
+/// and then nothing is done.
+@derive(std.Eq)
+pub enum RepoDeed {
+    /// Writes `files` down as they are now, and that those in `gone` are not there anymore, nor what was called otherwise before, `from`. With
+    /// `push` it is handed on to others.
+    Commit { on: str, files: Vec<str>, gone: Vec<str>, from: Vec<str>, subject: str, body: str, push: bool }
+    Push { on: str }
+    /// Takes over what others have done, as long as nothing here is in its way.
+    Pull { on: str }
+    Switch { branch: str }
+    /// Begins another branch from here.
+    Branch { name: str }
+    /// Has a file be as it was after the last commit: one that was changed, was called `from` before, or is `new` and was not there at all. What is
+    /// there now goes into the trash.
+    Restore { path: str, from: str, new: bool }
+    /// Opens a branch in a folder of its own, a new one if there is none, and closes one again.
+    Plant { branch: str, path: str }
+    Fell { path: str, force: bool }
+    /// Asks others to take over what is on this branch.
+    Request { on: str, title: str, body: str, draft: bool }
+}
+
+/// What it is called while it is done, and how it is said that it was.
+pub fn RepoDeed.doing(d: RepoDeed) -> str { match d { .Commit { .. } => "Committing", .Push { .. } => "Pushing", .Pull { .. } => "Fetching what is new", .Switch { .. } | .Branch { .. } => "Changing the branch", .Restore { .. } => "Taking it back", .Plant { .. } => "Making a folder for it", .Fell { .. } => "Clearing it away", .Request { .. } => "Asking for it" } }
+
+// What git says
+
+/// Whether git would take this for the name of a branch.
+pub fn is_branch_name(name: str) -> bool {
+    if name.len() == 0 || name.len() > 200 || name.starts_with("-") || name.starts_with("/") || name.starts_with(".") || name.ends_with("/") || name.ends_with(".") || name.ends_with(".lock") || name == "@" || name == "HEAD" { return false }
+    for bad in ["..", "@{", "//", "/.", "\\", " ", "~", "^", ":", "?", "*", "["] { if name.contains(bad) { return false } }
+    for i in 0..name.len() { if name.byte(i) < 33 || name.byte(i) == 127 { return false } }
+    true
+}
+
+/// A name for a branch from what somebody has typed.
+pub fn as_branch_name(typed: str) -> str {
+    let out = ""
+    for c in typed.trim().chars() { if c == ' ' || c == '\t' { if !out.ends_with("-") { out.push("-") } } else { std.text.push_char(mut out, c) } }
+    out
+}
+
+/// Where a branch gets a folder of its own: beside that of the repository.
+pub fn folder_for(root: str, branch: str) -> str { "$root-${branch.replace("/", "-")}" }
+
+/// What `git status --porcelain=v2 --branch` says of the branch.
+fn branch_of(said: str, mut r: Repo) {
+    for l in said.split("\n") {
+        if l.starts_with("# branch.head ") { r.branch = if l.ends_with("(detached)") { "" } else { l[14..l.len()].clone() } }
+        if l.starts_with("# branch.upstream ") { r.upstream = l[18..l.len()].clone() }
+        if l.starts_with("# branch.ab ") {
+            let p = l.split(" ")
+            if p.len() == 4 && p[2].len() > 1 && p[3].len() > 1 {
+                r.ahead = (try p[2][1..p[2].len()].clone().parse_u64()).ok() ?? 0
+                r.behind = (try p[3][1..p[3].len()].clone().parse_u64()).ok() ?? 0
+            }
+        }
+    }
+}
+
+/// How the branches are asked for, and what is said of them.
+const BOUGHS: str = "--format=%(HEAD)%09%(refname:lstrip=2)%09%(committerdate:unix)%09%(upstream:lstrip=2)%09%(worktreepath)%09%(contents:subject)"
+fn boughs_of(said: str) -> Vec<Bough> {
+    let out: Vec<Bough> = Vec.new()
+    for l in said.split("\n") {
+        let p = l.split("\t")
+        if p.len() < 6 { continue }
+        out.push(Bough { here: p[0] == "*", name: p[1].clone(), at: (try p[2].parse_i64()).ok() ?? 0, upstream: p[3].clone(), tree: p[4].clone(), about: p[5].clone() })
+    }
+    out
+}
+
+/// What `git worktree list --porcelain` says. The first one is where the repository itself is.
+fn trees_of(said: str) -> Vec<Tree> {
+    let out: Vec<Tree> = Vec.new()
+    for l in said.split("\n") {
+        if l.starts_with("worktree ") { out.push(Tree { path: l[9..l.len()].clone(), main: out.len() == 0 }) }
+        if l.starts_with("branch refs/heads/") && out.len() > 0 { out[out.len() - 1].branch = l[18..l.len()].clone() }
+        if (l == "locked" || l.starts_with("locked ")) && out.len() > 0 { out[out.len() - 1].locked = true }
+    }
+    out
+}
+
+/// What `gh pr view --json` says.
+fn merge_of(said: str) -> Option<Merge> { (try merge_in(said)).ok() ?? .None }
+priv fn merge_in(said: str) -> Option<Merge> fails { std.json.Bad } {
+    let x = std.json.Cursor.new(said)
+    let m = Merge { number: x.u64_or("number", 0)?, title: x.str_or("title", "")?, url: x.str_or("url", "")?, state: x.str_or("state", "")?, draft: x.bool_or("isDraft", false)? }
+    if m.number == 0 { return .None }
+    let rows = list_of(x, "statusCheckRollup")?
+    while rows.next_elem()? is .Some(c) {
+        // There are two kinds of them, which say it differently.
+        let (state, end) = (c.str_or("status", "")?, "${c.str_or("conclusion", "")?}${c.str_or("state", "")?}")
+        m.checks = if end is "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" || m.checks is .Failed { .Failed } else if state is "QUEUED" | "IN_PROGRESS" | "PENDING" | "WAITING" || end is "PENDING" | "EXPECTED" || m.checks is .Running { .Running } else { .Fine }
+    }
+    .Some(m)
+}
+
+/// How far it is with others, in a few words.
+pub fn Repo.standing(r: Repo) -> str {
+    let commits: fn(u64) -> str = { n => if n == 1 { "1 commit" } else { "$n commits" } }
+    if r.amid.len() > 0 { return r.amid.clone() }
+    if r.branch.len() == 0 { return "No branch is open here, only one of its states" }
+    if r.remote.len() == 0 { return "It is only on this computer" }
+    if r.upstream.len() == 0 { return "Nobody else has this branch yet" }
+    if r.ahead > 0 && r.behind > 0 { "${commits(r.ahead)} only here, ${commits(r.behind)} only there" } else if r.ahead > 0 { "${commits(r.ahead)} not pushed yet" } else if r.behind > 0 { "${commits(r.behind)} to fetch" } else { "The same as ${r.upstream}" }
+}
+
+/// Why nothing can be committed right now, or handed on. Git would do either, and it would hardly be what somebody wants.
+pub fn Repo.is_stuck(r: Repo) -> str {
+    if r.amid.len() > 0 { return "Nothing is committed here until that is done. End it in the terminal, or have your agent do it." }
+    if r.branch.len() == 0 { return "Without a branch nobody would find again what is committed here. Begin one first." }
+    ""
+}
+
+/// Whether somebody should have thought about it before a file is committed: a new one with keys in it, or a whole repository of its own, of
+/// which others would only get the name.
+pub fn Changed.needs_thought(c: Changed) -> bool { c.path.ends_with("/") || looks_secret(c.path) && (c.mark == 'A' || c.mark == 'R' && !looks_secret(c.from)) }
+
+/// Whether nobody is to be told what is in it.
+pub fn Changed.is_private(c: Changed) -> bool { c.path.ends_with("/") || looks_secret(c.path) || looks_secret(c.from) }
+
+/// What a change is known by. One file can stand there twice: as gone from the repository, and as new in the folder.
+pub fn Changed.key(c: Changed) -> str { if c.mark == 'D' { "${c.path}\0" } else { c.path.clone() } }
+
+/// Whether git can be told of it by its name. What is written in letters nobody can read cannot be named.
+pub fn Changed.has_a_name(c: Changed) -> bool { !c.path.contains("\u{FFFD}") && !c.from.contains("\u{FFFD}") }
+
+/// Whether a file looks like one in which there are keys or passwords.
+pub fn looks_secret(path: str) -> bool {
+    let n = leaf_name(path).lower()
+    if [".example", ".sample", ".template", ".dist", ".pub", ".md"].any(|e| n.ends_with(e)) { return false }
+    if n is ".netrc" | "_netrc" | ".npmrc" | ".pypirc" | ".pgpass" | ".htpasswd" | ".git-credentials" | ".envrc" | ".dev.vars" | ".vault-token" | ".dockercfg" | "credentials" | "kubeconfig" { return true }
+    // `.env`, `.env.local`, `.env-prod`, and `docker.env`.
+    if n == ".env" || n.starts_with(".env.") || n.starts_with(".env-") || n.starts_with(".env_") || n.ends_with(".env") { return true }
+    for w in ["secret", "credential", "service-account", "service_account", "serviceaccount", "firebase-adminsdk"] { if n.contains(w) && [".json", ".yaml", ".yml", ".toml", ".ini", ".txt", ".xml", ".properties"].any(|e| n.ends_with(e)) { return true } }
+    ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].any(|b| n.starts_with(b)) || [".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ppk", ".ovpn", ".tfvars", ".tfvars.json", ".tfstate", ".tfstate.backup"].any(|e| n.ends_with(e))
+}
+
+/// Whether somebody could be asked to take over what is here.
+pub fn Repo.can_request(r: Repo) -> bool { r.remote.contains("github.com") && r.branch.len() > 0 && r.main.len() > 0 && r.branch != r.main }
+
+/// What went wrong, without what git tells everybody about how it is used.
+fn blame_of(said: str) -> str {
+    let lines = [l.trim() for l in printable(said).split("\n") if l.trim().len() > 0 && !l.trim().starts_with("hint:")]
+    let bad = [l.clone() for l in lines if l.starts_with("fatal:") || l.starts_with("error:") || l.starts_with("! ") || l.contains("rejected") || l.contains("CONFLICT")]
+    let some = if bad.len() > 0 { bad } else { lines.clone() }
+    some.truncate(3)
+    let text = std.text.join([if l.starts_with("fatal: ") || l.starts_with("error: ") { l[7..l.len()].clone() } else { l.clone() } for l in some], " ")
+    if text.contains("could not read Username") || text.contains("Authentication failed") || text.contains("Permission denied (publickey") { return "Whoever keeps it for others does not let you in. Sign in there with git once, in a terminal." }
+    if text.contains("[rejected]") || text.contains("fetch first") || text.contains("non-fast-forward") { return "Others have pushed something since. Fetch it first." }
+    if text.contains("fast-forward") || text.contains("Diverging branches") { return "Both sides have something new. Bring them together in the terminal, or have your agent do it." }
+    if text.contains("index.lock") { return "Git is busy in there right now. Try again in a moment." }
+    if text.contains("--remove not passed") || text.contains("is a directory - add") || text.contains("beyond a symbolic link") { return "It is not what it was a moment ago. Look at it again." }
+    if text.contains("untracked working tree file") {
+        let i = lines.find_index(|l| l.contains("untracked working tree file")) ?? 0
+        return "“${if i + 1 < lines.len() { gist(lines[i + 1], 80) } else { "" }}” is in the way, and git would write over it. Put it somewhere else first."
+    }
+    if text.contains("would be overwritten") { return "What you have changed would be lost there. Commit it first, or take it back." }
+    gist(text, 260)
+}
+
+/// What a commit message says at first, and what comes below that.
+pub fn as_message(text: str) -> (str, str) {
+    let t = text.trim()
+    let i = (try t.find("\n")).ok() ?? return (t, "")
+    (t[0..i].trim(), t[i + 1..t.len()].trim())
+}

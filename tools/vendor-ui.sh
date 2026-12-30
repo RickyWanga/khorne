@@ -10,17 +10,17 @@
 set -eu
 cd "$(dirname "$0")/.."
 tag="v$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)"
-patched="$tag $(cat tools/ui.patch tools/ui-fonts.c tools/ui-sound.c tools/text-input/* tools/vendor-ui.sh | cksum)"
-# Fonts and figures are part of the program: this lists them for tools/ui-fonts.c. The checksum has them
+patched="$tag $(cat tools/ui.patch tools/ui-fonts.c tools/ui-sound.c tools/wayland/* tools/vendor-ui.sh | cksum)"
+# Fonts, figures and how a Word document looks are part of the program: this lists them for tools/ui-fonts.c. The checksum has them
 # compiled again when one changes.
 assets() {
     list=pkg/ui/linux/khorne_assets.h
-    sum="// $(cat assets/fonts/*.ttf assets/champions/*.webp | cksum)"
+    sum="// $(cat assets/fonts/*.ttf assets/champions/*.webp assets/paper/*.docx | cksum)"
     if [ "$(head -n 1 $list 2>/dev/null || true)" = "$sum" ]; then return; fi
     {
         echo "$sum"
         echo 'static const struct khorne_asset { const char *name; const unsigned char *at; unsigned long size; } khorne_assets[] = {'
-        for file in assets/fonts/*.ttf assets/champions/*.webp; do
+        for file in assets/fonts/*.ttf assets/champions/*.webp assets/paper/*.docx; do
             echo "{ \"$(basename "$file")\", (const unsigned char[]){"
             echo "#embed \"../../../$file\""
             echo "}, $(wc -c < "$file") },"
@@ -45,12 +45,13 @@ sed -i -e 's/Dep { name: "\(image\|http\)"/Dep { name: "\1", source: .Blood/' pk
 # GNOME draws no frame around a Wayland window, and `ui` has none of its own yet: this adds what khorne
 # needs to draw one and to be moved and resized by it. Text gets khorne's fonts and one for what they lack,
 # pictures can be drawn in one color, files can be let go over the window, and it can hear and speak. Input methods are in `ui`, but only
-# with the two files wayland-scanner makes of their protocol, text-input-unstable-v3.
+# with the files wayland-scanner makes of their protocol, text-input-unstable-v3. With those of xdg-activation-v1 a
+# window can come to the front.
 [ "${1:-}" = --plain ] && exit 0
 patch -s -p1 -d pkg < tools/ui.patch
 cp tools/ui-fonts.c pkg/ui/linux/khorne_fonts.c
 cp tools/ui-sound.c pkg/ui/linux/khorne_sound.c
-cp tools/text-input/* pkg/ui/linux/third_party/
+cp tools/wayland/* pkg/ui/linux/third_party/
 assets
 sed -i 's|"linux/text_linux.c", |&"linux/khorne_fonts.c", "linux/khorne_sound.c", |' pkg/ui/package.blood
 echo "$patched" > pkg/VERSION

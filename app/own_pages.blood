@@ -36,7 +36,8 @@ fn own_page(mut v: ui.View<Msg>, s: State, part: hermes.Part, w: f32, k: Ink) {
     v.scroll("own-$part", ui.Box { h: .Fill, pad: side(SETUP_EDGE, 6.0, 0.0, 50.0) }) { mut v =>
         v.col("in", ui.Box { w: .Fixed { pt: w } }) { mut v => match part {
             .Look => look_page(mut v, s, w, k)
-            .Keys => keys_page(mut v, w, k)
+            .Keys => keys_page(mut v, s, w, k)
+            .Elsewhere => elsewhere_page(mut v, s, w, k)
             _ => app_page(mut v, s, w, k)
         } }
     }
@@ -74,6 +75,7 @@ priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
         v.col("bright", ui.Box {}) { mut v => brightness(mut v, s, k) }
         v.col("large", ui.Box {}) { mut v => largeness(mut v, s, k) }
     } }
+    letters_part(mut v, s, k)
     part(mut v, "language", "In which language", if s.speaks is "" | "like" { "It is the one of your computer" } else { "" }, k)
     let all: Vec<(str, str)> = [("like", k.say("Like the computer"))]
     for (_, code, name) in hermes.LANGUAGES { all.push((code.clone(), name.clone())) }
@@ -131,87 +133,6 @@ priv fn app_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     v.text_box("text", k.say("khorne is free software under the MIT license, written in Blood. It is an independent project, and not made by the makers of Hermes."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 14.0), ..words(PLAINLY, PLAIN, k.muted) }))
     v.row("links", ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0 }) { mut v =>
         for (key, name, link) in [("site", "Website", "https://khorne.rickywanga.com"), ("source", "Source", "https://github.com/RickyWanga/khorne"), ("news", "What is new in each version", "https://github.com/RickyWanga/khorne/blob/main/NEWS.md")] { act(mut v, key, name, false, .Follow { link: link.clone() }, k) }
-    }
-}
-
-// All keys
-
-/// Where there are fewer, the last are empty.
-const KEYS: [(str, [(str, str); 14]); 3] = [
-    ("Go somewhere", [
-        ("Ctrl K", "Find a chat, a message, a command")
-        ("Ctrl F", "Find in the list of chats")
-        ("Ctrl 1–9", "Go to an agent, Ctrl 0 to all of them")
-        ("Ctrl J", "The next one that needs you, or is new")
-        ("Ctrl ↑ ↓", "The agent above or below")
-        ("Alt ↑ ↓", "The chat above or below")
-        ("PgUp PgDn", "Move through the chat")
-        ("Ctrl G", "Groups, where several agents talk")
-        ("Ctrl L", "The library of what they made")
-        ("Ctrl B", "Hide or show the list of chats")
-        ("Ctrl E", "Changes, files and a terminal")
-        ("Ctrl H", "Helpers, and commands in the background")
-        ("Ctrl P", "Projects, to look at one of them only")
-        ("Ctrl ,", "Settings of your agents, and of khorne")
-    ])
-    ("Write or speak", [
-        ("Ctrl N", "New chat")
-        ("Enter", "Send, Shift Enter begins a new line")
-        ("↑", "What you said before")
-        ("/", "Commands and skills")
-        ("@", "Name a file, or somebody in a group")
-        ("Ctrl V", "Paste text or a picture")
-        ("Ctrl T", "Speak, or hold it while you do")
-        ("Ctrl Shift T", "Talk, and nobody has to type")
-        ("Ctrl M", "Choose another model")
-        ("Ctrl O", "Work in another folder")
-        ("Ctrl Z", "Undo, Ctrl Shift Z does it again")
-        ("Ctrl A", "Select all of it")
-        ("Esc", "Stop the agent, or leave what is open")
-        ("", "")
-    ])
-    ("Everything else", [
-        ("Ctrl C", "Copy what is selected")
-        ("Ctrl S", "Save this chat as a file")
-        ("Two clicks", "Select a word, three a paragraph")
-        ("Right click", "What can be done with a chat")
-        ("Drop files", "They go with the message")
-        ("← ↑ → ↓", "Walk through the library")
-        ("Space", "Break in while an agent talks")
-        ("Ctrl +", "Make everything bigger")
-        ("Ctrl −", "Make everything smaller")
-        ("Hold Ctrl", "See which number an agent has")
-        ("F1", "This sheet")
-        ("Ctrl Q", "Quit")
-        ("", ""), ("", "")
-    ])
-]
-
-/// All keys, a group below the other or beside it.
-priv fn keys_page(mut v: ui.View<Msg>, w: f32, k: Ink) {
-    let columns: u64 = if w > 900.0 { 3 } else if w > 560.0 { 2 } else { 1 }
-    let each = (w - 44.0 * (columns - 1).to_f32()) / columns.to_f32()
-    v.row("columns", ui.Box { gap: 44.0, pad: side(0.0, 8.0, 0.0, 0.0) }) { mut v =>
-        for c in 0..columns {
-            v.col("c$c", ui.Box { w: .Fixed { pt: each } }) { mut v =>
-                for g in 0..KEYS.len() {
-                    if g % columns != c { continue }
-                    let (name, keys) = KEYS[g]
-                    v.text("g$g", k.say(name), v.style(ui.Style { pad: side(0.0, if g >= columns { 26.0 } else { 0.0 }, 0.0, 9.0), ..words(SMALL, STRONG, k.muted) }))
-                    for i in 0..keys.len() {
-                        let (key, what) = keys[i]
-                        if key.len() == 0 { continue }
-                        v.col("g$g/$i", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
-                            hair(mut v, "line", k.line)
-                            v.row("row", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-                                v.text_box("key", k.say(key), .Fixed { pt: 88.0 }, .Fixed { pt: 18.0 }, v.style(words(TINY, MONO, k.bone)))
-                                label(mut v, "what", k.say(what), words(PLAINLY - 0.4, PLAIN, k.muted))
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -298,7 +219,7 @@ priv fn itself(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.spacer("below", .Fill, .Fixed { pt: 14.0 })
 }
 
-priv fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {
+fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {
     v.row(key, ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 12.0 }) { mut v =>
         if k.loud { headline(mut v, "name", k.say(name), 28.0, .Hug, k.bone) } else { v.text("name", k.say(name), v.style(words(15.0, STRONG, k.bright))) }
         if hint.len() > 0 { v.text("hint", k.say(hint), v.style(words(16.0, FELL, k.faint))) }
@@ -320,9 +241,9 @@ priv fn look_card(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str
                     let file = hermes.CHAMPIONS[i].file
                     if loud {
                         v.stack("figure", ui.Box { h: .Fixed { pt: 104.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                            for (name, ink) in [("body", paint_of(mood, look.is_bright()).body), ("ink", k.press)] { if s.print("$file/card/$name") is .Some(p) { v.image_inked(name, ui.Size { w: 123.0, h: 104.0 }, p.id, ui.Inked { ink }) } }
+                            for (name, ink) in [("body", paint_of(mood, look.is_bright()).body), ("ink", k.press)] { if s.print("$file/card/$name") is .Some(p) { v.image_inked(name, ui.Size { w: 123.0, h: 104.0 }, p.id, ui.Inked { mirrors: true, ink }) } }
                         }
-                    } else if s.print("$file/thumb${if look.is_bright() { BY_DAY } else { "" }}") is .Some(p) { v.image_inked("figure", ui.Size { w: 85.0, h: 104.0 }, p.id, ui.Inked { ink: light_of(mood, look.is_bright()).0 }) }
+                    } else if s.print("$file/thumb${if look.is_bright() { BY_DAY } else { "" }}") is .Some(p) { v.image_inked("figure", ui.Size { w: 85.0, h: 104.0 }, p.id, ui.Inked { mirrors: true, ink: light_of(mood, look.is_bright()).0 }) }
                 }
             }
         }
@@ -339,6 +260,6 @@ priv fn thumb(mut v: ui.View<Msg>, s: State, i: u64, figure: str, choice: str, k
     let on = s.figure(i) == figure
     v.stack("t-$choice", ui.Box { w: .Fixed { pt: THUMB_W + 6.0 }, h: .Fixed { pt: THUMB_H + 6.0 }, pad: ui.Insets.all(3.0), style: v.style(ui.Style { bg: .Some(k.tile), border: .Some(if on { k.bone } else { ui.Color.clear() }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: 2.0 }) }) { mut v =>
         v.on_click(.Cast { agent: name.clone(), figure: choice.clone() })
-        if s.print("$figure/thumb${if s.look.is_bright() { BY_DAY } else { "" }}") is .Some(p) { v.image_inked("figure", ui.Size { w: THUMB_W, h: THUMB_H }, p.id, ui.Inked { ink: light_of(if on { .Asking } else { .Resting }, k.paper).0 }) }
+        if s.print("$figure/thumb${if s.look.is_bright() { BY_DAY } else { "" }}") is .Some(p) { v.image_inked("figure", ui.Size { w: THUMB_W, h: THUMB_H }, p.id, ui.Inked { mirrors: true, ink: light_of(if on { .Asking } else { .Resting }, k.paper).0 }) }
     }
 }

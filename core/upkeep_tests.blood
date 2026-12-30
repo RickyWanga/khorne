@@ -25,7 +25,9 @@ priv fn hear(mut a: Armory, c: Chore, o: Outcome, over: bool = true) -> Vec<Chor
 
 /// A page as a few words for each line.
 priv fn page_of(a: Armory, w: View_, now: i64 = NOON) -> str {
-    std.text.join(["${"${s.kind}".replace("Kind_.", "")}: ${s.title}${if s.note.len() > 0 { " (${s.note})" } else { "" }}${if s.trouble.len() > 0 { " !${s.trouble}" } else { "" }}${if s.buttons.len() > 0 { " [${std.text.join([b.text.clone() for b in s.buttons], ", ")}]" } else { "" }}" for s in a.page(w, now)], "\n")
+    let said = std.text.join(["${"${s.kind}".replace("Kind_.", "")}: ${s.title}${if s.note.len() > 0 { " (${s.note})" } else { "" }}${if s.trouble.len() > 0 { " !${s.trouble}" } else { "" }}${if s.buttons.len() > 0 { " [${std.text.join([b.text.clone() for b in s.buttons], ", ")}]" } else { "" }}" for s in a.page(w, now)], "\n")
+    // How Hermes is has tests of its own.
+    said.replace("\nHead: How it is\nWait: ", "")
 }
 
 test "how much something is, in words" {
@@ -361,6 +363,6 @@ test "what is saved before an update is Hermes' own setting" {
 test "what is about Hermes itself is there once, however many agents there are" {
     let d = demo("chat")
     let all = [f.title.clone() for f in d.find("updates", false)]
-    assert all.count(|t| t == "Updates") == 1 && d.find("usage for", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.agents()
+    assert all.count(|t| t == "Health and updates") == 1 && d.find("usage for", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.agents()
     assert Part.Updates.is_common() && Part.Backups.is_common() && !Part.Usage.is_common() && !Part.Logs.is_common()
 }

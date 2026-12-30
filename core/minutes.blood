@@ -1,0 +1,69 @@
+/// A chat on paper. Hermes writes one down with all that belongs to its own books; what somebody wants to read or hand on is who said
+/// what, and when.
+namespace hermes
+
+/// Makes `text`, a chat as Hermes writes it down, into a text one would send to somebody: `title` is what the chat is called, `who` the
+/// agent, and `east` how many seconds the clock on the wall is ahead of Greenwich. What tools gave back is left out.
+pub fn minutes_of(text: str, title: str, who: str, east: i64, l: Language) -> str {
+    let lines = text.split("\n")
+    let out = ""
+    let i: u64 = 0
+    out.push("# ${if title.len() > 0 { title } else { l.say("Chat") }}\n")
+    let (day, last): (i64, str) = (-1, "")
+    while i < lines.len() {
+        let .Some((speaker, at)) = heading_of(lines[i]) else {
+            i += 1
+            continue
+        }
+        // All of it, up to where somebody else says something.
+        let from = i + 1
+        i = from
+        while i < lines.len() && heading_of(lines[i]).is_none() { i += 1 }
+        let said = std.text.join([lines[k].clone() for k in from..i], "\n").trim()
+        if said.len() == 0 || !(speaker is "User" | "Assistant") { continue }
+        let local = at + east
+        if local / DAY != day {
+            let d = date_of(local)
+            out.push("${if day >= 0 { "\n---\n" } else { "" }}\n*${l.say_time("${d.day.to_u64()} ${MONTHS[(d.month - 1).to_u64()]} ${d.year}")}*\n")
+            day = local / DAY
+            last = ""
+        }
+        if speaker != last {
+            out.push("\n#### ${if speaker == "User" { l.say("You") } else { who }}, ${clock(local)}\n")
+            last = speaker
+        }
+        let (words, pictures) = as_written(said)
+        if words.len() > 0 { out.push("\n$words\n") }
+        for p in pictures { out.push("\n![](<$p>)\n") }
+    }
+    out
+}
+
+/// Who begins to say something in this line, and when: `## User - 2026-12-23T15:04:37Z`.
+priv fn heading_of(l: str) -> Option<(str, i64)> {
+    if !l.starts_with("## ") { return .None }
+    let cut = l.rfind(" - ") ?? return .None
+    let at = from_iso(l[cut + 3..l.len()].clone()) ?? return .None
+    let name = l[3..cut].trim()
+    .Some((if name.starts_with("Tool: ") { "Tool" } else { name }, at))
+}
+
+/// `2026-12-23T15:04:37Z` in seconds since 1970.
+fn from_iso(t: str) -> Option<i64> {
+    if t.len() < 19 || t.byte(4) != '-' || t.byte(7) != '-' || t.byte(10) != 'T' || t.byte(13) != ':' || t.byte(16) != ':' { return .None }
+    let n: fn(str, u64, u64) -> i64 = { t, a, b =>
+        let x: i64 = 0
+        for i in a..b { x = if t.byte(i) >= '0' && t.byte(i) <= '9' { x * 10 + (t.byte(i) - '0').to_i64() } else { -100_000_000 } }
+        x
+    }
+    let (y, m, d) = (n(t, 0, 4), n(t, 5, 7), n(t, 8, 10))
+    let (hour, minute, second) = (n(t, 11, 13), n(t, 14, 16), n(t, 17, 19))
+    if y < 1970 || m < 1 || m > 12 || d < 1 || d > 31 || hour < 0 || minute < 0 || second < 0 { return .None }
+    // The year begins in March, so that the day more comes at its end.
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = yy / 400
+    let of_era = yy - era * 400
+    let of_year = (153 * (m + (if m > 2 { -3 } else { 9 })) + 2) / 5 + d - 1
+    let days = era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+    .Some(days * DAY + hour * 3600 + minute * 60 + second)
+}

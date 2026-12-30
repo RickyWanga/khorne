@@ -1,0 +1,673 @@
+/// What khorne and the desktop have to say to each other: something to tell, wherever somebody is on this computer; a sign in the
+/// tray; a key that works from anywhere; and that the computer is to stay awake. It goes over the bus, see bus.blood. What is
+/// told, and when, is decided in vigil.blood; here it is said, and what comes back is understood.
+///
+/// It knows what is wanted and what is so, and does the next thing that brings the two together.
+namespace hermes
+
+/// What the desktop is to know or to do.
+@derive(std.Eq)
+pub enum Cue {
+    /// Tells somebody something. What was told under the same `key` before makes room for it. `deeds` are buttons: what they are
+    /// called here and what stands on them; `reply` stands where an answer can be written, on desktops that have that.
+    Tell { key: str, title: str, text: str, urgent: bool, sound: bool, deeds: Vec<(str, str)>, reply: str }
+    /// They know it by now.
+    Untell { key: str }
+    /// The computer stays awake because of this. Nothing lets it sleep.
+    Awake { why: str }
+    /// What stands in the tray, if anything does.
+    Post { sign: Option<Sign> }
+    /// A key that works from anywhere: what it is for, and which one it had best be. Nothing means none.
+    Bind { about: str, want: str }
+    /// Lets somebody choose another key.
+    Rebind
+    /// Which chat somebody has before them in the small window, as `agent/chat`, for the khorne that would tell them of it; empty for none. And
+    /// whether what was going on in it is over, for that one may only hear so when they are gone.
+    Looks { what: str, over: bool }
+}
+
+/// What stands in the tray.
+@derive(std.Eq)
+pub struct Sign {
+    pub title: str = "khorne"
+    pub glow: Glow = .Calm
+    pub lines: Vec<SignLine> = Vec.new()
+}
+
+/// A line of its menu. One without words is a rule between the others.
+@derive(std.Eq)
+pub struct SignLine { pub key: str = "", pub text: str = "", pub dim: bool = false, pub on: Option<bool> = .None }
+
+/// What comes from the desktop. A window may only come to the front with a `token`.
+@derive(std.Eq)
+pub enum Hail {
+    /// Something that was told was pressed: one of its buttons, or `default`, which is the whole of it.
+    Pressed { key: str, deed: str, token: str }
+    Replied { key: str, text: str }
+    /// It was put away, or the desktop has shown it long enough.
+    Closed { key: str }
+    /// A line of the menu in the tray, or the sign itself when `key` is empty.
+    Picked { key: str, token: str }
+    /// Somebody wants to ask something, from wherever they are.
+    Asked { token: str }
+    /// khorne was opened although it is there, perhaps to show something: a chat, as `agent/chat`.
+    Opened { what: str, token: str }
+    /// Which key it is now, in words; or why there is none.
+    Bound { key: str, why: str }
+    /// Whether there is a tray to stand in.
+    Trays { there: bool }
+    /// The computer has become light or dark, or was so all along.
+    Daylight { light: bool }
+    /// Another khorne has taken over from this one.
+    Replaced
+    /// The small window is gone.
+    SmallGone
+    /// This chat, as `agent/chat`, is what somebody has before them in the small window, or none is; and what was going on in it is `over`.
+    Looks { what: str, over: bool }
+    /// The desktop does not keep the computer awake, so somebody else has to.
+    CannotWake { why: str }
+    /// There is no bus, or it went away.
+    Gone
+}
+
+/// What khorne is called on the bus, and where it is found there.
+pub const BUS_NAME: str = "com.rickywanga.khorne"
+/// The small window is called otherwise: it can be there beside the other one.
+pub const SMALL_NAME: str = "com.rickywanga.khorne.small"
+const BUS_PATH: str = "/com/rickywanga/khorne"
+/// What an address of a chat begins with.
+const LINK: str = "khorne:"
+const THE_BUS: str = "org.freedesktop.DBus"
+const PROPS: str = "org.freedesktop.DBus.Properties"
+const NOTES: str = "org.freedesktop.Notifications"
+const PORTAL: str = "org.freedesktop.portal.Desktop"
+const PORTAL_PATH: str = "/org/freedesktop/portal/desktop"
+const KEYS_SIDE: str = "org.freedesktop.portal.GlobalShortcuts"
+const TRAY: str = "org.kde.StatusNotifierWatcher"
+const SIGN_SIDE: str = "org.kde.StatusNotifierItem"
+const SIGN_PATH: str = "/StatusNotifierItem"
+const MENU: str = "com.canonical.dbusmenu"
+const MENU_PATH: str = "/Menu"
+const APP: str = "org.freedesktop.Application"
+const SHINE: str = "org.freedesktop.portal.Settings"
+const COLORS: str = "org.freedesktop.appearance"
+
+/// What an answer will be to.
+@derive(std.Eq)
+priv enum Await { Hello, Name, Skills, Told { key: str }, Host, Placed, Entered, Shine, Handle { token: str }, Nothing }
+
+/// What a portal was asked for. It answers twice: at once with where, and when it is done with what came of it.
+@derive(std.Copy, std.Eq)
+priv enum Errand_ { Session, Keys, Wake }
+
+@derive(std.Eq)
+priv enum Gate { Unknown, Asking, Open, Shut }
+
+@derive(std.Eq)
+priv enum Hold { Free, Asking { why: str }, Held { at: str, why: str }, Refused }
+
+@derive(std.Eq)
+priv enum KeyState { Off, Making, Binding { session: str }, Bound { session: str }, Refused }
+
+/// Something that was told: under which key, what the desktop calls it, and what lets a window come to the front for it.
+priv struct Notice { key: str, id: u32 = 0, token: str = "", over: bool = false }
+
+/// A picture for the tray: how wide and high, and its pixels as the tray wants them.
+@derive(std.Eq)
+pub struct Pixmap { pub w: u64, pub h: u64, pub argb: Vec<u8> }
+
+pub struct Usher {
+    pub bus: Bus = Bus {}
+    /// What came from the desktop, oldest first.
+    pub hails: Vec<Hail> = Vec.new()
+    /// This program in the tray and in front of the portals.
+    pub pid: u64 = 0
+    pub name: str = ""
+    priv awaits: Vec<(u32, Await)> = Vec.new()
+    priv me: str = ""
+    priv owns: bool = false
+    /// It is known whether somebody else is there for that already, and nobody is. Until then nothing is asked of the desktop: one khorne that only
+    /// looks whether it is needed would take the key away from the one that has it.
+    priv needed: bool = false
+    /// What the desktop can do with what it is told, as far as it has said so; and what waits until it has.
+    priv skills: Option<Vec<str>> = .None
+    priv untold: Vec<Cue> = Vec.new()
+    /// What the other khorne has yet to hear of the small window.
+    priv looks: Option<(str, bool)> = .None
+    priv notices: Vec<Notice> = Vec.new()
+    priv sign: Option<Sign> = .None
+    priv tray: bool = false
+    priv placed: bool = false
+    priv pages: u32 = 1
+    /// What was given with the last press on the sign.
+    priv token: str = ""
+    priv gate: Gate = .Unknown
+    priv looked_out: bool = false
+    priv errands: Vec<(str, Errand_)> = Vec.new()
+    priv tokens: u64 = 0
+    priv awake: str = ""
+    priv hold: Hold = .Free
+    priv key: Option<(str, str)> = .None
+    priv keyed: KeyState = .Off
+    priv shown_key: str = ""
+}
+
+/// Enters the bus as `uid`, as `name` there. When it is `gentle` it leaves that to whoever has it already.
+pub fn usher_of(uid: u32, pid: u64, name: str = BUS_NAME, gentle: bool = false) -> Usher {
+    let u = Usher { bus: bus_of(uid), pid, name: name.clone() }
+    u.call(THE_BUS, "/org/freedesktop/DBus", THE_BUS, "Hello", [], .Hello)
+    // It lets the next khorne have its name, and takes it from the last one.
+    u.call(THE_BUS, "/org/freedesktop/DBus", THE_BUS, "RequestName", [.Text(name.clone()), .Count(if gentle { 5 } else { 7 })], .Name)
+    for (who, side) in [(NOTES, NOTES), (PORTAL, KEYS_SIDE), (PORTAL, "org.freedesktop.portal.Request"), (PORTAL, "org.freedesktop.portal.Session"), (PORTAL, SHINE)] { u.listen("type='signal',sender='$who',interface='$side'") }
+    for who in [NOTES, PORTAL, TRAY, SMALL_NAME] { u.listen("type='signal',sender='$THE_BUS',interface='$THE_BUS',member='NameOwnerChanged',arg0='$who'") }
+    u.listen("type='signal',sender='$TRAY',interface='$TRAY'")
+    u.call(NOTES, "/org/freedesktop/Notifications", NOTES, "GetCapabilities", [], .Skills)
+    u.look_for_tray()
+    u
+}
+
+priv fn Usher.listen(mut u: Usher, rule: str) { u.call(THE_BUS, "/org/freedesktop/DBus", THE_BUS, "AddMatch", [.Text(rule.clone())], .Nothing) }
+
+priv fn Usher.call(mut u: Usher, whom: str, path: str, side: str, name: str, move body: Vec<Val>, move for_: Await) {
+    let n = u.bus.say(Wire { whom: whom.clone(), path: path.clone(), side: side.clone(), name: name.clone(), body, quiet: for_ is .Nothing })
+    if !(for_ is .Nothing) { u.awaits.push((n, for_)) }
+}
+
+priv fn Usher.announce(mut u: Usher, path: str, side: str, name: str, move body: Vec<Val>) { let _ = u.bus.say(Wire { aim: .Signal, path: path.clone(), side: side.clone(), name: name.clone(), body, quiet: true }) }
+
+priv fn Usher.look_for_tray(mut u: Usher) { u.call(TRAY, "/StatusNotifierWatcher", PROPS, "Get", [.Text(TRAY), .Text("IsStatusNotifierHostRegistered")], .Host) }
+
+// What is wanted
+
+pub fn Usher.tell(mut u: Usher, c: Cue) {
+    match c {
+        .Tell { .. } => {
+            u.untold.push(c.clone())
+            u.tell_what_waits()
+        }
+        .Untell { key } => {
+            u.untold.retain(|x| !(x is .Tell { key: k, .. } && k == key))
+            let over: Vec<u32> = Vec.new()
+            for n in mut u.notices { if n.key == key {
+                // One whose number is not known yet is closed when it is.
+                n.over = true
+                if n.id > 0 { over.push(n.id) }
+            } }
+            for id in over { u.call(NOTES, "/org/freedesktop/Notifications", NOTES, "CloseNotification", [.Count(id)], .Nothing) }
+        }
+        .Awake { why } => {
+            if why == u.awake { return }
+            u.awake = why.clone()
+            // It is asked again, for there may be another reason why it went wrong.
+            if u.hold is .Refused { u.hold = .Free }
+        }
+        .Post { sign } => {
+            if sign == u.sign { return }
+            let (was, now) = (u.sign.clone(), sign.clone())
+            u.sign = sign.clone()
+            if u.placed { u.repaint(was, now) }
+        }
+        .Bind { about, want } => {
+            let next: Option<(str, str)> = if about.len() > 0 { .Some((about.clone(), want.clone())) } else { .None }
+            if next == u.key { return }
+            let same = next is .Some(n) && u.key is .Some(k) && n.1 == k.1
+            u.key = next
+            // Only its description is another one.
+            if same { return }
+            if u.keyed is .Bound { session } | .Binding { session } { u.end_session(session) }
+            u.keyed = .Off
+        }
+        .Looks { what, over } => u.looks = .Some((what.clone(), over))
+        .Rebind => if u.keyed is .Bound { session } { u.call(PORTAL, PORTAL_PATH, KEYS_SIDE, "ConfigureShortcuts", [.Path(session.clone()), .Text(""), props([])], .Nothing) }
+    }
+    u.settle()
+}
+
+priv fn Usher.end_session(mut u: Usher, session: str) { u.call(PORTAL, session, "org.freedesktop.portal.Session", "Close", [], .Nothing) }
+
+/// What is meant to be read has nothing in it that the desktop would take for a sign.
+priv fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+priv fn Usher.notify(mut u: Usher, c: Cue) {
+    let .Tell { key, title, text, urgent, sound, deeds, reply } = c else { return }
+    let skills = u.skills ?? Vec.new()
+    let buttons: Vec<str> = Vec.new()
+    if skills.contains("actions") {
+        for (name, words) in deeds {
+            buttons.push(name.clone())
+            buttons.push(words.clone())
+        }
+        if reply.len() > 0 && skills.contains("inline-reply") {
+            buttons.push("inline-reply")
+            buttons.push(reply.clone())
+        }
+    }
+    let hints: Vec<Val> = [prop("urgency", .Byte(if urgent { 2 } else { 1 })), prop("desktop-entry", .Text("khorne")), prop("category", .Text("im.received"))]
+    hints.push(if sound { prop("sound-name", .Text("message-new-instant")) } else { prop("suppress-sound", .Flag(true)) })
+    let before: u32 = if u.notices.find_index(|n| n.key == key) is .Some(i) { u.notices.remove(i) ?? Notice { key: "" } } else { Notice { key: "" } }.id
+    u.notices.push(Notice { key: key.clone(), id: before })
+    let body: Vec<Val> = [.Text("khorne"), .Count(before), .Text("khorne"), .Text(title.clone()), .Text(if skills.contains("body-markup") { plain(text) } else { text.clone() }), texts(buttons), props(hints), .Int(if urgent { 0 } else { -1 })]
+    u.call(NOTES, "/org/freedesktop/Notifications", NOTES, "Notify", body, .Told { key: key.clone() })
+}
+
+/// Tells what has waited until it was known whether it is for this one to say, and what the desktop can do with it.
+priv fn Usher.tell_what_waits(mut u: Usher) { if u.needed && u.skills.is_some() { for c in std.mem.take(mut u.untold) { u.notify(c) } } }
+
+/// Does the next thing for all that is not yet as it should be.
+priv fn Usher.settle(mut u: Usher) {
+    if u.me.len() == 0 || !u.needed { return }
+    // Whether there is another khorne that hears it is up to that one.
+    if std.mem.take(mut u.looks) is .Some((what, over)) { u.call(BUS_NAME, BUS_PATH, APP, "ActivateAction", [.Text("looks"), .List { of: "v", items: [any_of(.Text(what)), any_of(.Flag(over))] }, props([])], .Nothing) }
+    // The tray
+    if u.sign.is_some() && u.tray && !u.placed {
+        u.placed = true
+        u.call(TRAY, "/StatusNotifierWatcher", TRAY, "RegisterStatusNotifierItem", [.Text(u.me.clone())], .Placed)
+    }
+    // Everything else goes through the portal, which wants to know first who it is dealing with.
+    let wakes = match u.hold { .Free => u.awake.len() > 0, .Held { why, .. } => why != u.awake, _ => false }
+    let binds = u.keyed is .Off && u.key.is_some()
+    if !wakes && !binds && u.looked_out { return }
+    match u.gate {
+        .Unknown => {
+            u.gate = .Asking
+            return u.call(PORTAL, PORTAL_PATH, "org.freedesktop.host.portal.Registry", "Register", [.Text("khorne"), props([])], .Entered)
+        }
+        .Asking => return
+        _ => {}
+    }
+    if !u.looked_out {
+        u.looked_out = true
+        u.call(PORTAL, PORTAL_PATH, SHINE, "Read", [.Text(COLORS), .Text("color-scheme")], .Shine)
+    }
+    if u.hold is .Held { at, why } && why != u.awake {
+        u.call(PORTAL, at, "org.freedesktop.portal.Request", "Close", [], .Nothing)
+        u.hold = .Free
+    }
+    if u.hold is .Free && u.awake.len() > 0 {
+        let why = u.awake.clone()
+        u.hold = .Asking { why: why.clone() }
+        // 4 is that the computer does not go to sleep. The screen may.
+        let token = u.request(.Wake)
+        u.call(PORTAL, PORTAL_PATH, "org.freedesktop.portal.Inhibit", "Inhibit", [.Text(""), .Count(4), props([prop("handle_token", .Text(token.clone())), prop("reason", .Text(why))])], .Handle { token })
+    }
+    if binds {
+        u.keyed = .Making
+        let token = u.request(.Session)
+        u.call(PORTAL, PORTAL_PATH, KEYS_SIDE, "CreateSession", [props([prop("handle_token", .Text(token.clone())), prop("session_handle_token", .Text("khorne${u.pid}"))])], .Handle { token })
+    }
+}
+
+/// A name for something the portal is asked for.
+priv fn Usher.request(mut u: Usher, what: Errand_) -> str {
+    u.tokens += 1
+    let token = "khorne${u.pid}_${u.tokens}"
+    u.errands.push((token.clone(), what))
+    token
+}
+
+// What comes
+
+/// Takes what came over the bus. False when there is no use in going on.
+pub fn Usher.hear(mut u: Usher, bytes: [u8]) -> bool {
+    let said: Vec<Wire> = Vec.new()
+    let good = u.bus.hear(bytes, mut said)
+    for w in said {
+        match w.aim {
+            .Call => u.serve(w)
+            .Answer | .Refusal => if u.awaits.find_index(|a| a.0 == w.to) is .Some(i) {
+                let (_, what) = u.awaits.remove(i) ?? (0, .Nothing)
+                u.answered(what, w)
+            }
+            .Signal => u.happened(w)
+        }
+    }
+    u.settle()
+    good
+}
+
+priv fn Usher.answered(mut u: Usher, what: Await, w: Wire) {
+    let good = w.aim is .Answer
+    let first = if w.body.len() > 0 { w.body[0].clone() } else { Val.Flag(false) }
+    match what {
+        .Hello => u.me = first.str() ?? ""
+        .Name => {
+            // 1 is that it has the name now, 4 that it had it, and 3 that somebody else has it and keeps it.
+            u.owns = good && (first.count() == .Some(1) || first.count() == .Some(4))
+            if good && first.count() == .Some(3) { return u.hails.push(.Replaced) }
+            u.needed = true
+            u.tell_what_waits()
+        }
+        .Skills => {
+            u.skills = .Some(if good { [x.str() ?? "" for x in first.all()] } else { Vec.new() })
+            u.tell_what_waits()
+        }
+        .Told { key } => {
+            let id = (first.count() ?? 0).to_u32()
+            let over = false
+            for n in mut u.notices { if n.key == key {
+                n.id = id
+                over = n.over
+            } }
+            if !good { u.notices.retain(|n| n.key != key) } else if over { u.call(NOTES, "/org/freedesktop/Notifications", NOTES, "CloseNotification", [.Count(id)], .Nothing) }
+        }
+        .Host => u.see_tray(good && first.flag())
+        .Placed => if !good {
+            u.placed = false
+            u.see_tray(false)
+        }
+        // One that knows nothing of that lets khorne in all the same, or says no to what it asks for next.
+        .Entered => u.gate = if good || w.wrong.ends_with("UnknownInterface") || w.wrong.ends_with("UnknownMethod") { .Open } else { .Shut }
+        // 1 is dark, 2 is light, and 0 says that it does not matter.
+        .Shine => if good { u.hails.push(.Daylight { light: first.count() == .Some(2) }) }
+        .Handle { token } => if !good && u.errands.find_index(|e| e.0 == token) is .Some(i) {
+            let (_, errand) = u.errands.remove(i) ?? ("", .Wake)
+            u.came_of(errand, false, Val.Flag(false), first.str() ?? w.wrong)
+        } else if good && u.errands.find_index(|e| e.0 == token) is .Some(i) && u.errands[i].1 is .Wake {
+            // It holds as long as nobody closes it; there may be no second answer.
+            let _ = try u.errands.remove(i)
+            let why = if u.hold is .Asking { why } { why.clone() } else { "" }
+            u.hold = .Held { at: first.str() ?? "", why }
+        }
+        .Nothing => {}
+    }
+}
+
+priv fn Usher.see_tray(mut u: Usher, there: bool) {
+    if there == u.tray && u.tray { return }
+    u.tray = there
+    u.hails.push(.Trays { there })
+}
+
+/// What the portal has done, or not.
+priv fn Usher.came_of(mut u: Usher, what: Errand_, good: bool, results: Val, why: str) {
+    match what {
+        .Wake => if !good {
+            u.hold = .Refused
+            u.hails.push(.CannotWake { why: u.awake.clone() })
+        }
+        .Session => {
+            let session = if results.at("session_handle") is .Some(h) { h.str() ?? "" } else { "" }
+            if !good || session.len() == 0 { return u.no_key(why) }
+            let .Some((about, want)) = u.key else {
+                u.keyed = .Off
+                return u.end_session(session)
+            }
+            u.keyed = .Binding { session: session.clone() }
+            let token = u.request(.Keys)
+            let one: Val = .Group([.Text("ask"), props([prop("description", .Text(about.clone())), prop("preferred_trigger", .Text(want.clone()))])])
+            u.call(PORTAL, PORTAL_PATH, KEYS_SIDE, "BindShortcuts", [.Path(session), .List { of: "(sa{sv})", items: [one] }, .Text(""), props([prop("handle_token", .Text(token.clone()))])], .Handle { token })
+        }
+        .Keys => {
+            let .Binding { session } = u.keyed.clone() else { return }
+            if !good {
+                u.end_session(session)
+                return u.no_key(why)
+            }
+            u.keyed = .Bound { session }
+            u.say_key(if results.at("shortcuts") is .Some(all) { all } else { props([]) })
+        }
+    }
+}
+
+priv fn Usher.no_key(mut u: Usher, why: str) {
+    u.keyed = .Refused
+    // Who does not know it at all says it in a way that helps nobody.
+    let odd = why.contains("No such interface") || why.contains("UnknownMethod") || why.contains("UnknownInterface") || why.contains("ServiceUnknown") || why.contains("was not provided")
+    u.hails.push(.Bound { key: "", why: if u.gate is .Shut || why.contains("app id") { "seat" } else if odd { "none" } else if why.len() == 0 { "refused" } else { why.clone() } })
+}
+
+/// Tells which key it is.
+priv fn Usher.say_key(mut u: Usher, all: Val) {
+    let key = ""
+    for x in all.all() { if x is .Group(two) && two.len() == 2 && two[0].str() == .Some("ask") && two[1].at("trigger_description") is .Some(t) { key = t.str() ?? "" } }
+    if key == u.shown_key && key.len() > 0 { return }
+    u.shown_key = key.clone()
+    u.hails.push(.Bound { key, why: "" })
+}
+
+priv fn Usher.happened(mut u: Usher, w: Wire) {
+    if w.side == THE_BUS {
+        // One that has the name it wanted is told so; and that it lost it.
+        if w.name == "NameLost" && w.arg(0).str() == .Some(u.name.clone()) && u.owns {
+            u.owns = false
+            u.hails.push(.Replaced)
+        }
+        if w.name != "NameOwnerChanged" { return }
+        let (who, new) = (w.arg(0).str() ?? "", w.arg(2).str() ?? "")
+        if who == TRAY {
+            u.placed = false
+            if new.len() == 0 { u.see_tray(false) } else { u.look_for_tray() }
+        }
+        if who == SMALL_NAME && new.len() == 0 { u.hails.push(.SmallGone) }
+        if who == NOTES {
+            // What was told is gone with whoever was told.
+            u.notices.clear()
+            if new.len() > 0 { u.call(NOTES, "/org/freedesktop/Notifications", NOTES, "GetCapabilities", [], .Skills) }
+        }
+        if who == PORTAL {
+            u.gate = if new.len() > 0 { .Unknown } else { .Asking }
+            u.looked_out = false
+            u.errands.clear()
+            if !(u.hold is .Refused) { u.hold = .Free }
+            u.keyed = .Off
+        }
+        return
+    }
+    if w.side == NOTES {
+        let id = (w.arg(0).count() ?? 0).to_u32()
+        let .Some(i) = u.notices.find_index(|n| n.id == id && id > 0) else { return }
+        match w.name {
+            "ActivationToken" => u.notices[i].token = w.arg(1).str() ?? ""
+            "ActionInvoked" => {
+                let n = u.notices.remove(i) ?? Notice { key: "" }
+                u.hails.push(.Pressed { key: n.key, deed: w.arg(1).str() ?? "default", token: n.token })
+            }
+            "NotificationReplied" => {
+                let n = u.notices.remove(i) ?? Notice { key: "" }
+                u.hails.push(.Replied { key: n.key, text: w.arg(1).str() ?? "" })
+            }
+            "NotificationClosed" => {
+                let gone = u.notices[i].clone()
+                let _ = try u.notices.remove(i)
+                if !gone.over { u.hails.push(.Closed { key: gone.key }) }
+            }
+            _ => {}
+        }
+        return
+    }
+    if w.side == TRAY {
+        if w.name == "StatusNotifierHostRegistered" { u.see_tray(true) }
+        return
+    }
+    if w.side == "org.freedesktop.portal.Request" && w.name == "Response" {
+        let token = leaf_name(w.path)
+        let .Some(i) = u.errands.find_index(|e| e.0 == token) else { return }
+        let (_, errand) = u.errands.remove(i) ?? ("", .Wake)
+        let how = w.arg(0).count() ?? 2
+        // 1 is that somebody said no.
+        return u.came_of(errand, how == 0, w.arg(1), if how == 1 { "refused" } else { "" })
+    }
+    if w.side == "org.freedesktop.portal.Session" && w.name == "Closed" {
+        if u.keyed is .Bound { session } && session == w.path { u.no_key("refused") }
+        return
+    }
+    if w.side == SHINE {
+        if w.name == "SettingChanged" && w.arg(0).str() == .Some(COLORS) && w.arg(1).str() == .Some("color-scheme") { u.hails.push(.Daylight { light: w.arg(2).count() == .Some(2) }) }
+        return
+    }
+    if w.side == KEYS_SIDE {
+        let mine = u.keyed is .Bound { session } && w.arg(0).str() == .Some(session.clone())
+        if !mine { return }
+        if w.name == "Activated" { u.hails.push(.Asked { token: if w.arg(3).at("activation_token") is .Some(t) { t.str() ?? "" } else { "" } }) }
+        if w.name == "ShortcutsChanged" { u.say_key(w.arg(1)) }
+    }
+}
+
+// What others ask of khorne
+
+priv fn Usher.answer(mut u: Usher, w: Wire, move body: Vec<Val>) { if !w.quiet { let _ = u.bus.say(Wire { aim: .Answer, to: w.serial, whom: w.who.clone(), body, quiet: true }) } }
+priv fn Usher.refuse(mut u: Usher, w: Wire, why: str) { if !w.quiet { let _ = u.bus.say(Wire { aim: .Refusal, to: w.serial, whom: w.who.clone(), wrong: "org.freedesktop.DBus.Error.$why", body: [.Text("khorne has nothing like that")], quiet: true }) } }
+
+/// What was said with it, by its place.
+priv fn Wire.arg(w: Wire, i: u64) -> Val { if i < w.body.len() { w.body[i].clone() } else { .Flag(false) } }
+
+/// The token somebody sends along when they open something.
+priv fn token_in(v: Val) -> str {
+    for name in ["activation-token", "desktop-startup-id"] { if v.at(name) is .Some(t) && t.str() is .Some(s) && s.len() > 0 { return s } }
+    ""
+}
+
+priv fn Usher.serve(mut u: Usher, w: Wire) {
+    match "${w.side}.${w.name}" {
+        "org.freedesktop.DBus.Peer.Ping" => u.answer(w, [])
+        "org.freedesktop.DBus.Introspectable.Introspect" => u.answer(w, [.Text(described(w.path))])
+        "org.freedesktop.DBus.Properties.GetAll" => u.answer(w, [props(u.facts(w.path))])
+        "org.freedesktop.DBus.Properties.Get" => {
+            let all = props(u.facts(w.path))
+            if all.at(w.arg(1).str() ?? "") is .Some(v) { u.answer(w, [any_of(v)]) } else { u.refuse(w, "UnknownProperty") }
+        }
+        "org.freedesktop.DBus.Properties.Set" => u.refuse(w, "PropertyReadOnly")
+        "org.freedesktop.Application.Activate" => {
+            u.answer(w, [])
+            u.hails.push(.Opened { what: "", token: token_in(w.arg(0)) })
+        }
+        "org.freedesktop.Application.Open" => {
+            u.answer(w, [])
+            // It is what it is opened with, as an address.
+            let what = if w.arg(0).all().len() > 0 { w.arg(0).all()[0].str() ?? "" } else { "" }
+            u.hails.push(.Opened { what: if what.starts_with(LINK) { unescaped(what[LINK.len()..what.len()]) } else { "" }, token: token_in(w.arg(1)) })
+        }
+        "org.freedesktop.Application.ActivateAction" => {
+            match w.arg(0).str() ?? "" {
+                "ask" => {
+                    u.answer(w, [])
+                    u.hails.push(.Asked { token: token_in(w.arg(2)) })
+                }
+                "looks" => {
+                    u.answer(w, [])
+                    let all = w.arg(1).all()
+                    u.hails.push(.Looks { what: if all.len() > 0 { all[0].str() ?? "" } else { "" }, over: all.len() > 1 && all[1].flag() })
+                }
+                _ => u.refuse(w, "InvalidArgs")
+            }
+        }
+        "org.kde.StatusNotifierItem.ProvideXdgActivationToken" => {
+            u.token = w.arg(0).str() ?? ""
+            u.answer(w, [])
+        }
+        "org.kde.StatusNotifierItem.Activate" | "org.kde.StatusNotifierItem.SecondaryActivate" => {
+            u.answer(w, [])
+            u.hails.push(.Picked { key: "", token: std.mem.take(mut u.token) })
+        }
+        "org.kde.StatusNotifierItem.ContextMenu" | "org.kde.StatusNotifierItem.Scroll" => u.answer(w, [])
+        "com.canonical.dbusmenu.GetLayout" => {
+            let (from, deep) = (w.arg(0), w.arg(1))
+            let whole = from.count() == .Some(0)
+            u.answer(w, [.Count(u.pages), if whole { u.menu(deep != .Int(0)) } else { u.line(from.count() ?? 0) }])
+        }
+        "com.canonical.dbusmenu.GetGroupProperties" => {
+            let want = [x.count() ?? 0 for x in w.arg(0).all()]
+            let all: Vec<Val> = Vec.new()
+            for i in 0..u.lines().len() + 1 { if want.len() == 0 || want.contains(i) { all.push(.Group([.Int(i.to_i32()), props(u.looks(i))])) } }
+            u.answer(w, [.List { of: "(ia{sv})", items: all }])
+        }
+        "com.canonical.dbusmenu.GetProperty" => {
+            let all = props(u.looks(w.arg(0).count() ?? 0))
+            if all.at(w.arg(1).str() ?? "") is .Some(v) { u.answer(w, [any_of(v)]) } else { u.refuse(w, "InvalidArgs") }
+        }
+        "com.canonical.dbusmenu.Event" => {
+            u.answer(w, [])
+            u.pressed(w.arg(0), w.arg(1))
+        }
+        "com.canonical.dbusmenu.EventGroup" => {
+            u.answer(w, [.List { of: "i", items: [] }])
+            for e in w.arg(0).all() { if e is .Group(four) && four.len() == 4 { u.pressed(four[0], four[1]) } }
+        }
+        "com.canonical.dbusmenu.AboutToShow" => u.answer(w, [.Flag(false)])
+        "com.canonical.dbusmenu.AboutToShowGroup" => u.answer(w, [.List { of: "i", items: [] }, .List { of: "i", items: [] }])
+        _ => u.refuse(w, "UnknownMethod")
+    }
+}
+
+/// Which object has which sides. A few programs look there before they ask for anything.
+priv fn described(path: str) -> str {
+    let inside = match path {
+        "/StatusNotifierItem" => "<interface name=\"$SIGN_SIDE\"><method name=\"Activate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method><property name=\"Menu\" type=\"o\" access=\"read\"/></interface>"
+        "/Menu" => "<interface name=\"$MENU\"><property name=\"Version\" type=\"u\" access=\"read\"/></interface>"
+        "/com/rickywanga/khorne" => "<interface name=\"$APP\"><method name=\"Activate\"><arg type=\"a{sv}\" direction=\"in\"/></method></interface>"
+        "/" => "<node name=\"StatusNotifierItem\"/><node name=\"Menu\"/><node name=\"com\"/>"
+        "/com" => "<node name=\"rickywanga\"/>"
+        "/com/rickywanga" => "<node name=\"khorne\"/>"
+        _ => ""
+    }
+    "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>$inside</node>\n"
+}
+
+// The tray
+
+priv fn Usher.lines(u: Usher) -> Vec<SignLine> { if u.sign is .Some(s) { s.lines.clone() } else { Vec.new() } }
+
+priv fn as_pixmaps(all: Vec<Pixmap>) -> Val { .List { of: "(iiay)", items: [Val.Group([.Int(p.w.to_i32()), .Int(p.h.to_i32()), .List { of: "y", items: [Val.Byte(b) for b in p.argb] }]) for p in all] } }
+
+/// What can be read of an object.
+priv fn Usher.facts(u: Usher, path: str) -> Vec<Val> {
+    let s = u.sign ?? Sign {}
+    if path == SIGN_PATH {
+        let none = as_pixmaps([])
+        return [
+            prop("Category", .Text("Communications")), prop("Id", .Text("khorne")), prop("Title", .Text("khorne")), prop("Status", .Text(if s.glow is .Calls { "NeedsAttention" } else { "Active" }))
+            prop("WindowId", .Int(0)), prop("ItemIsMenu", .Flag(false)), prop("Menu", .Path(MENU_PATH)), prop("IconThemePath", .Text(""))
+            // Without a name the picture is taken, which is made for that.
+            prop("IconName", .Text("")), prop("IconPixmap", as_pixmaps(marks(s.glow))), prop("OverlayIconName", .Text("")), prop("OverlayIconPixmap", none.clone())
+            prop("AttentionIconName", .Text("")), prop("AttentionIconPixmap", as_pixmaps(marks(.Calls))), prop("AttentionMovieName", .Text(""))
+            prop("ToolTip", .Group([.Text(""), none, .Text(s.title.clone()), .Text("")]))
+        ]
+    }
+    if path == MENU_PATH { return [prop("Version", .Count(3)), prop("TextDirection", .Text("ltr")), prop("Status", .Text(if s.glow is .Calls { "notice" } else { "normal" })), prop("IconThemePath", texts([]))] }
+    Vec.new()
+}
+
+/// How a line of the menu looks; 0 is the menu itself.
+priv fn Usher.looks(u: Usher, i: u64) -> Vec<Val> {
+    if i == 0 { return [prop("children-display", .Text("submenu"))] }
+    let all = u.lines()
+    if i > all.len() { return Vec.new() }
+    let l = all[i - 1]
+    if l.text.len() == 0 { return [prop("type", .Text("separator"))] }
+    // One _ would stand for a key.
+    let out: Vec<Val> = [prop("label", .Text(l.text.replace("_", "__"))), prop("enabled", .Flag(!l.dim)), prop("visible", .Flag(true))]
+    if l.on is .Some(on) {
+        out.push(prop("toggle-type", .Text("checkmark")))
+        out.push(prop("toggle-state", .Int(if on { 1 } else { 0 })))
+    }
+    out
+}
+
+priv fn Usher.line(u: Usher, i: u64) -> Val { .Group([.Int(i.to_i32()), props(u.looks(i)), .List { of: "v", items: [] }]) }
+priv fn Usher.menu(u: Usher, deep: bool) -> Val { .Group([.Int(0), props(u.looks(0)), .List { of: "v", items: if deep { [any_of(u.line(i + 1)) for i in 0..u.lines().len()] } else { Vec.new() } }]) }
+
+priv fn Usher.pressed(mut u: Usher, which: Val, how: Val) {
+    if how.str() != .Some("clicked") { return }
+    let all = u.lines()
+    let i = which.count() ?? 0
+    if i == 0 || i > all.len() || all[i - 1].dim || all[i - 1].text.len() == 0 { return }
+    u.hails.push(.Picked { key: all[i - 1].key.clone(), token: std.mem.take(mut u.token) })
+}
+
+/// Tells the tray what has changed.
+priv fn Usher.repaint(mut u: Usher, was: Option<Sign>, now: Option<Sign>) {
+    let .Some(n) = now else {
+        // There is no way to take it away but to say that it is not needed.
+        return u.announce(SIGN_PATH, SIGN_SIDE, "NewStatus", [.Text("Passive")])
+    }
+    let w = was ?? Sign { title: "" }
+    if was.is_none() || w.glow != n.glow {
+        for what in ["NewIcon", "NewAttentionIcon"] { u.announce(SIGN_PATH, SIGN_SIDE, what, []) }
+        u.announce(SIGN_PATH, SIGN_SIDE, "NewStatus", [.Text(if n.glow is .Calls { "NeedsAttention" } else { "Active" })])
+    }
+    if w.title != n.title { u.announce(SIGN_PATH, SIGN_SIDE, "NewToolTip", []) }
+    if w.lines != n.lines {
+        u.pages += 1
+        u.announce(MENU_PATH, MENU, "LayoutUpdated", [.Count(u.pages), .Int(0)])
+    }
+}

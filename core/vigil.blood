@@ -1,0 +1,341 @@
+/// What khorne does while somebody looks elsewhere: whom it tells what, what stands in the tray, and whether the computer stays
+/// awake. Decided here from what the desk knows; how it is said to the desktop is in usher.blood.
+namespace hermes
+
+/// What somebody wants of khorne while they look elsewhere. How it is kept is in habits.blood.
+@derive(std.Eq)
+pub struct Wishes {
+    /// They are told when an agent needs them, when one is done, and what one has done by itself.
+    pub needs: bool = true
+    pub done: bool = true
+    pub alone: bool = true
+    /// With what was said, and with a sound.
+    pub words: bool = true
+    pub sound: bool = false
+    /// The computer stays awake: `work` while somebody is at it, `always`, or `never`.
+    pub awake: str = "work"
+    /// There is a sign in the tray, and khorne stays there when its window is closed.
+    pub tray: bool = false
+    /// There is a key to ask something with from anywhere.
+    pub key: bool = false
+    /// An agent can be called with its words, whatever somebody is doing.
+    pub heeds: bool = false
+}
+
+/// The key that is proposed: the one with the sign of the system on it, and K. What it is in the end is up to the desktop.
+pub const ASK_KEY: str = "LOGO+k"
+
+/// How much of a menu are chats.
+const MOST_LINES: u64 = 4
+/// A command is only decided on in a few words when all of it can be read there.
+const MOST_READ: u64 = 220
+
+/// Something that was told and may still be there: which chat it is about, whether it waits for somebody, and what it asked.
+@derive(std.Eq)
+priv struct Handout { who: Who, waits: bool, question: Option<Question> = .None }
+
+/// How it stands with listening for the words an agent is called with.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Watchword {
+    Off
+    /// It was asked for, and there is no answer yet.
+    Asked
+    On
+    /// Somebody was heard, and talks.
+    Called
+    /// It cannot be done, which [[Desk.heeding]] says why.
+    Refused
+}
+
+/// What was told so far, and what is so on the desktop.
+pub struct Vigil {
+    pub watchword: Watchword = .Off
+    /// Somebody has only just wanted it so.
+    pub by_hand: bool = false
+    /// Since when somebody talks.
+    priv called_at: i64 = 0
+    priv given: Vec<Handout> = Vec.new()
+    priv awake: str = ""
+    priv sign: Option<Sign> = .None
+    /// What is over, and since when that is known, in nanoseconds: somebody may be reading it in the small window at this moment.
+    priv held: Vec<(Call, u64)> = Vec.new()
+    /// The key that was asked for, and what it was said to be for.
+    priv bound: str = ""
+    priv bound_for: str = ""
+}
+
+/// Nothing was told yet.
+pub fn Vigil.new() -> Vigil { Vigil {} }
+
+/// Whether everything that was told is known by now.
+pub fn Vigil.is_over(v: Vigil) -> bool { v.given.len() == 0 && v.held.len() == 0 }
+
+/// What it is called on the desktop.
+pub fn key_of(who: Who) -> str { "${who.agent}/${who.chat}" }
+pub fn who_of(key: str) -> Option<Who> {
+    let i = (try key.find("/")).ok() ?? return .None
+    .Some(Who { agent: key[0..i].clone(), chat: key[i + 1..key.len()].clone() })
+}
+
+/// The buttons a question can be answered with where it is told: what it is answered with, and what stands on it. There are none
+/// when more has to be read or said for it.
+fn deeds_for(q: Question) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new()
+    if q.secret.is_some() || q.lost.is_some() || q.several { return out }
+    if q.approval {
+        if q.command.len() > MOST_READ || q.command.contains("\n") || q.text.len() > MOST_READ || q.command.len() + q.text.len() == 0 { return out }
+        for (name, words) in [("once", "Allow once"), ("deny", "Refuse")] { if q.choices.contains(name) { out.push((name.clone(), words.clone())) } }
+        return out
+    }
+    if q.choices.len() == 0 || q.choices.len() > 3 || q.choices.any(|c| c.len() > 40) { return out }
+    for c in q.choices { out.push((c.clone(), unadvised(c).0)) }
+    out
+}
+
+/// How long what is over waits before it is told, in nanoseconds. Whoever reads it in the small window has read it by then, on a busy computer
+/// as well.
+const GRACE: u64 = 2_000_000_000
+
+/// Something waits to be told, so that it has to be looked again in a moment.
+pub fn Vigil.holds(v: Vigil) -> bool { v.held.len() > 0 }
+
+/// What is to be said to the desktop `now`. `seen` is while the window is in front of them. Without a time nothing waits.
+pub fn Vigil.look(mut v: Vigil, mut d: Desk, w: Wishes, l: Language, seen: bool, now: u64 = 0) -> Vec<Cue> {
+    let out: Vec<Cue> = Vec.new()
+    let calls: Vec<Call> = Vec.new()
+    for (c, since) in std.mem.take(mut v.held) {
+        if now < since + GRACE {
+            v.held.push((c.clone(), since))
+            continue
+        }
+        // Whoever has read it meanwhile knows.
+        if d.book.at(c.who) is .Some(x) && d.book.shelves[x.shelf].news.contains(c.who.chat) { calls.push(c.clone()) }
+    }
+    for c in std.mem.take(mut d.calls) { if now > 0 && !c.waits && !seen { v.held.push((c.clone(), now)) } else { calls.push(c.clone()) } }
+    for c in calls {
+        // Who looks at the window sees it there.
+        if seen || !(if c.waits { w.needs } else if c.alone { w.alone } else { w.done }) { continue }
+        v.given.retain(|g| g.who != c.who)
+        let g = Handout { who: c.who.clone(), waits: c.waits, question: if c.waits { asked_in(d.book, c.who) } else { .None } }
+        out.push(told_as(c, g.question, w, l))
+        v.given.push(g)
+    }
+    let gone: Vec<Who> = Vec.new()
+    for g in mut v.given {
+        let at = d.book.at(g.who)
+        // It is answered, or read, or there is no such chat anymore.
+        let still = if at is .Some(x) { if g.waits { d.book.chat(x).doing is .Waiting { .. } } else { d.book.shelves[x.shelf].news.contains(g.who.chat) } } else { false }
+        if !still {
+            gone.push(g.who.clone())
+            continue
+        }
+        // What it asks may only be known by now, or it asks something else.
+        if !g.waits { continue }
+        let q = asked_in(d.book, g.who)
+        if q.is_some() && q != g.question && at is .Some(x) {
+            let one = d.book.asker(x)
+            out.push(told_as(Call { who: g.who.clone(), agent: one, title: d.book.chat(x).title.clone(), waits: true, text: "" }, q, w, l))
+            g.question = q
+        }
+    }
+    for who in gone {
+        out.push(.Untell { key: key_of(who) })
+        v.given.retain(|g| g.who != who)
+    }
+    // The computer
+    let why = match w.awake { "never" => "", "always" => l.say("khorne is open"), _ => if d.book.anybody_works() { l.say("An agent is at work") } else { "" } }
+    if why != v.awake {
+        v.awake = why.clone()
+        out.push(.Awake { why })
+    }
+    let sign: Option<Sign> = if w.tray { .Some(d.book.sign(l)) } else { .None }
+    if sign != v.sign {
+        v.sign = sign.clone()
+        out.push(.Post { sign })
+    }
+    let (about, want) = if w.key { (l.say("Ask an agent something"), ASK_KEY.clone()) } else { ("", "") }
+    if want != v.bound || about != v.bound_for {
+        v.bound = want.clone()
+        v.bound_for = about.clone()
+        out.push(.Bind { about, want })
+    }
+    out
+}
+
+/// The answer that is given with `deed` to what was told about a chat, if it was that: the question, and the choice.
+pub fn Vigil.answer(v: Vigil, key: str, deed: str) -> Option<(Who, str, str)> {
+    for g in v.given { if key_of(g.who) == key && g.question is .Some(q) && deeds_for(q).any(|x| x.0 == deed) { return .Some((g.who.clone(), q.id.clone(), deed.clone())) } }
+    .None
+}
+
+/// The question that can be answered in words, if what was told about a chat was one.
+pub fn Vigil.asked(v: Vigil, key: str) -> Option<(Who, Question)> {
+    for g in v.given { if key_of(g.who) == key && g.question is .Some(q) && !q.approval && q.secret.is_none() && q.lost.is_none() { return .Some((g.who.clone(), q.clone())) } }
+    .None
+}
+
+/// How long somebody may talk before it is listened again for the words although nobody has said that they are done, in seconds.
+const MOST_CALLED: i64 = 900
+
+/// Has it be listened for the words an agent is called with as long as somebody wants that. Says who was called, if somebody was; and
+/// by how much what the microphone hears is to be handed on from now on, when that has changed; 0 is not at all.
+pub fn Vigil.listen(mut v: Vigil, mut d: Desk, w: Wishes) -> (Option<str>, Option<u64>) {
+    let called: Option<str> = std.mem.take(mut d.summoned)
+    let up = d.book.shelves.len() > 0 && d.book.shelves[0].reach is .Up
+    let was = v.watchword
+    let open = was is .On && d.heeding.feeds > 0
+    if !w.heeds || !up {
+        if !(was is .Off | .Refused) && up { d.heed(.End { keep: v.by_hand }) }
+        v.watchword = .Off
+        v.by_hand = false
+        return (.None, if open { .Some(0) } else { .None })
+    }
+    match was {
+        .Off => {
+            d.heed(.Begin { keep: v.by_hand })
+            v.by_hand = false
+            v.watchword = .Asked
+        }
+        .Asked => if d.heeding.known {
+            v.watchword = if d.heeding.on { .On } else { .Refused }
+            if d.heeding.on && d.heeding.feeds > 0 { return (.None, .Some(d.heeding.feeds)) }
+        }
+        .On => {
+            if called.is_some() {
+                v.watchword = .Called
+                v.called_at = d.time
+                return (called, if open { .Some(0) } else { .None })
+            }
+            // Hermes was started anew, and has to be told once more.
+            if d.heeding.known && !d.heeding.on {
+                v.watchword = .Off
+                return (.None, .Some(0))
+            }
+        }
+        .Called => if d.time - v.called_at > MOST_CALLED { return (.None, v.called_back(mut d)) }
+        .Refused => {}
+    }
+    (.None, .None)
+}
+
+/// Whoever was called has done their part, so it is listened again.
+pub fn Vigil.called_back(mut v: Vigil, mut d: Desk) -> Option<u64> {
+    if !(v.watchword is .Called) { return .None }
+    d.heed(.Again)
+    v.watchword = .On
+    if d.heeding.feeds > 0 { .Some(d.heeding.feeds) } else { .None }
+}
+
+/// What somebody wants who has pressed something on the desktop.
+@derive(std.Eq)
+pub enum Wanted {
+    Nothing
+    /// The window, perhaps with a chat in it: `agent/chat`.
+    Window { key: str, token: str }
+    /// The small one, to ask something.
+    Small { token: str }
+    /// That khorne ends.
+    End
+}
+
+/// Heeds what comes from the desktop. What can be answered right there is, and nobody has to see the window for that.
+pub fn Vigil.heed(mut v: Vigil, mut d: Desk, h: Hail) -> Wanted {
+    match h {
+        .Pressed { key, deed, token } => {
+            let .Some((who, question, choice)) = v.answer(key, deed) else { return .Window { key: key.clone(), token: token.clone() } }
+            if d.book.at(who) is .Some(at) { d.settle(at, question, choice) }
+            .Nothing
+        }
+        .Replied { key, text } => {
+            if text.trim().len() == 0 { return .Nothing }
+            if v.asked(key) is .Some((who, q)) {
+                if d.book.at(who) is .Some(at) { d.settle(at, q.id, text.trim()) }
+                return .Nothing
+            }
+            let done = if who_of(key) is .Some(who) { d.say_beside(who, text.trim()) } else { false }
+            if done { .Nothing } else { .Window { key: key.clone(), token: "" } }
+        }
+        .Picked { key, token } => match key {
+            "" | "show" => .Window { key: "", token: token.clone() }
+            "ask" => .Small { token: token.clone() }
+            "quit" => .End
+            _ => if key.starts_with("open:") { .Window { key: key[5..key.len()].clone(), token: token.clone() } } else { .Nothing }
+        }
+        .Asked { token } => .Small { token: token.clone() }
+        .Opened { what, token } => .Window { key: what.clone(), token: token.clone() }
+        .Replaced => .End
+        // Whoever puts it away knows, and there is nothing left that could be pressed.
+        .Closed { key } => {
+            v.given.retain(|g| key_of(g.who) != key)
+            .Nothing
+        }
+        .Looks { what, over } => {
+            d.looks_there(who_of(what), over)
+            .Nothing
+        }
+        .SmallGone => {
+            d.looks_there(.None, false)
+            .Nothing
+        }
+        _ => .Nothing
+    }
+}
+
+priv fn asked_in(b: Book, who: Who) -> Option<Question> { if b.at(who) is .Some(at) { b.shelves[at.shelf].want(who.chat) } else { .None } }
+
+/// Who of them it is that needs somebody: in a group one of those who are in it.
+fn Book.asker(b: Book, at: At) -> str {
+    let c = b.chat(at)
+    if c.seats.find_index(|x| x.stance is .Asking) is .Some(n) { c.seats[n].title.clone() } else { b.shelves[at.shelf].agent.title.clone() }
+}
+
+/// Whether anybody is at it, or has somebody out for them.
+pub fn Book.anybody_works(b: Book) -> bool {
+    for s in 0..b.shelves.len() { for i in 0..b.shelves[s].chats.len() { let at = At { shelf: s, chat: i }; if b.chat(at).doing is .Working { .. } || b.is_at_work(at) { return true } } }
+    false
+}
+
+priv fn told_as(c: Call, q: Option<Question>, w: Wishes, l: Language) -> Cue {
+    let name = without_emoji(c.title)
+    let (said, reply) = (c.text.clone(), "")
+    let deeds: Vec<(str, str)> = [("default", l.say("Open"))]
+    if q is .Some(x) {
+        said = if x.approval { if x.command.len() > 0 { x.command.clone() } else { l.say_maybe(x.text) } } else if x.secret.is_some() { "" } else { first_line(bare(unmarked(x.text)), MOST_READ) }
+        // Without what it is about there is nothing to decide.
+        if w.words { for y in deeds_for(x) { deeds.push((y.0.clone(), if x.approval { l.say(y.1) } else { y.1.clone() })) } }
+        if !x.approval && x.secret.is_none() && x.lost.is_none() { reply = l.say("Answer") }
+    } else if !c.waits { reply = l.say("Answer") }
+    // An agent that is always there is talked with in a chat that is called like it.
+    let title = if c.alone { l.say("${c.agent} has done something by itself") } else if c.waits { l.say("${c.agent} needs you") } else { l.say("${c.agent} is done") }
+    let lines = [x.clone() for x in [if name == c.agent { "" } else { name }, if w.words { said } else { "" }] if x.len() > 0]
+    .Tell { key: key_of(c.who), title, text: std.text.join(lines, "\n"), urgent: c.waits, sound: w.sound, deeds, reply }
+}
+
+/// Puts chats into the menu, below what they have in common.
+priv fn Sign.part(mut s: Sign, head: str, all: Vec<SignLine>) {
+    if all.len() == 0 { return }
+    s.lines.push(SignLine { text: head.clone(), dim: true })
+    for i in 0..std.num.min(all.len(), MOST_LINES) { s.lines.push(all[i].clone()) }
+    s.lines.push(SignLine {})
+}
+
+/// The line for a chat: who it is about, and what.
+priv fn sign_line(who: Who, name: str, title: str) -> SignLine {
+    let what = without_emoji(title)
+    SignLine { key: "open:${key_of(who)}", text: gist(if what.len() > 0 && what != name { "$name · $what" } else { name.clone() }, 60) }
+}
+priv fn Book.line_of(b: Book, n: Note) -> SignLine { sign_line(n.who, if n.shelf is .Some(i) && !n.is_group { short_name(b.shelves[i].agent.title) } else { without_emoji(n.title) }, n.title) }
+
+/// What stands in the tray.
+fn Book.sign(b: Book, l: Language) -> Sign {
+    let x = b.brief()
+    let out = Sign { title: if x.head.len() > 0 { l.say(x.head) } else { "khorne" }, glow: if x.asks.len() > 0 { .Calls } else if x.work.len() > 0 { .AtWork } else { .Calm } }
+    out.part(l.say("Needs you"), [sign_line(p.note.who, p.name, p.note.title) for p in x.asks])
+    out.part(l.say("New"), [b.line_of(n) for n in x.news])
+    out.part(l.say("At work"), [b.line_of(n) for n in x.work])
+    out.lines.push(SignLine { key: "ask", text: l.say("Ask something…") })
+    out.lines.push(SignLine { key: "show", text: l.say("Open khorne") })
+    out.lines.push(SignLine {})
+    out.lines.push(SignLine { key: "quit", text: l.say("Quit khorne") })
+    out
+}

@@ -1,0 +1,194 @@
+/// How Hermes is: whether it runs and since when, how much room it has, and what its own check of everything says. What the page says of
+/// it is in upkeep_pages.blood, and squire.blood asks for it. No input or output.
+namespace hermes
+
+@derive(std.Eq)
+pub struct Health {
+    /// It runs as it should.
+    pub well: bool = false
+    /// When it began, which also tells one run from the next.
+    pub since: i64 = 0
+    pub run: str = ""
+    pub agents: u64 = 0
+    pub at_work: u64 = 0
+    /// In bytes: what it takes of the memory of this computer, what is free of that, and what there is; and the same of the disk.
+    pub takes: u64 = 0
+    pub free: u64 = 0
+    pub whole: u64 = 0
+    pub tight: bool = false
+    pub disk_free: u64 = 0
+    pub disk: u64 = 0
+    pub disk_tight: bool = false
+    /// Mistakes it did not expect, since it runs.
+    pub errors: u64 = 0
+    /// Messengers that are set up, and those it is in touch with.
+    pub messengers: u64 = 0
+    pub in_touch: u64 = 0
+    /// How the time before this one ended, when that was not on purpose.
+    pub last: str = ""
+}
+
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Mark_ { Fine, Could, Wrong }
+
+/// Something that was looked at.
+@derive(std.Eq)
+pub struct Finding { pub part: str, pub mark: Mark_, pub text: str, pub more: Vec<str> = Vec.new() }
+
+/// All that was looked at, and what Hermes says should be done.
+@derive(std.Eq)
+pub struct Checkup { pub all: Vec<Finding> = Vec.new(), pub advice: Vec<str> = Vec.new(), pub mended: bool = false }
+
+pub fn Checkup.count(c: Checkup, m: Mark_) -> u64 { c.all.count(|f| f.mark == m) }
+
+fn health_of(j: std.json.Cursor) -> Health fails { std.json.Bad } {
+    let h = Health { well: j.str_or("overall", "ok")? == "ok" && j.str_or("gateway_state", "running")? == "running", at_work: j.u64_or("active_agents", 0)? }
+    let names = strings_of(j, "profiles")?
+    h.agents = names.len()
+    let mb: u64 = 1_000_000
+    if j.opt_field("memory")? is .Some(m) {
+        h.run = m.str_or("boot_id", "")?
+        h.since = time_of(m, "boot_id")?
+        h.takes = m.u64_or("gateway_rss_mb", 0)? * mb
+        h.free = m.u64_or("system_available_mb", 0)? * mb
+        h.whole = m.u64_or("system_total_mb", 0)? * mb
+        h.tight = !(m.str_or("pressure", "ok")? is "ok" | "unknown" | "")
+        h.last = if m.bool_or("last_boot_oom_kill", false)? || m.bool_or("last_boot_suspected_oom", false)? || m.bool_or("last_boot_memory_starved", false)? { "The time before it ended because this computer ran out of memory." } else if m.bool_or("last_boot_watchdog_exit", false)? { "The time before it did not answer anymore, and began anew." } else if m.bool_or("last_boot_unclean", false)? { "The time before it ended in the middle of everything." } else { "" }
+    }
+    if j.opt_field("disk")? is .Some(d) {
+        h.disk_free = d.u64_or("free_mb", 0)? * mb
+        h.disk = d.u64_or("total_mb", 0)? * mb
+        h.disk_tight = !(d.str_or("pressure", "ok")? is "ok" | "unknown" | "")
+    }
+    if j.opt_field("components")? is .Some(c) {
+        if c.opt_field("dashboard")? is .Some(x) { h.errors = x.u64_or("recent_unhandled_errors", 0)? }
+        if c.opt_field("platforms")? is .Some(x) {
+            h.messengers = x.u64_or("configured", 0)?
+            h.in_touch = x.u64_or("connected", 0)?
+        }
+    }
+    h
+}
+
+/// Without the colors a terminal shows.
+fn uncolored(l: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < l.len() {
+        if l.byte(i) == 27 && i + 1 < l.len() && l.byte(i + 1) == '[' {
+            i += 2
+            while i < l.len() && !(l.byte(i) >= '@' && l.byte(i) <= '~') { i += 1 }
+            i += 1
+            continue
+        }
+        let j = i + 1
+        while j < l.len() && !l.is_char_boundary(j) { j += 1 }
+        out.push(l[i..j])
+        i = j
+    }
+    out
+}
+
+/// What `hermes doctor` says, line by line: `◆ Part`, then `✓ fine`, `⚠ could be better` or `✗ wrong`, with `→ more` below them, and
+/// at the end what should be done, numbered.
+fn checkup_of(lines: Vec<str>) -> Checkup {
+    let c = Checkup {}
+    let part = ""
+    let advises = false
+    for x in lines {
+        let l = uncolored(x)
+        let t = l.trim()
+        if t.len() == 0 { continue }
+        // It may have been run more than once, and the last one counts.
+        if t.starts_with("=== ") && t.contains(" started ") {
+            c = Checkup {}
+            advises = false
+            continue
+        }
+        if t.starts_with("◆ ") {
+            part = t["◆ ".len()..t.len()].clone()
+            advises = false
+        } else if marked_with(t) is .Some((mark, text)) {
+            if !advises { c.all.push(Finding { part: part.clone(), mark, text }) }
+        } else if t.starts_with("→") {
+            let n = c.all.len()
+            if n > 0 && !advises { c.all[n - 1].more.push(t["→".len()..t.len()].trim()) }
+        } else if t.contains("issue(s)") || t.starts_with("Found ") { advises = true } else if advises {
+            // `3. Add ~/.local/bin to your PATH`
+            let k: u64 = 0
+            while k < t.len() && t.byte(k) >= '0' && t.byte(k) <= '9' { k += 1 }
+            if k > 0 && k + 1 < t.len() && t.byte(k) == '.' { c.advice.push(t[k + 1..t.len()].trim()) }
+        }
+    }
+    c
+}
+
+priv fn marked_with(t: str) -> Option<(Mark_, str)> {
+    let all: [(str, Mark_); 5] = [("✓", .Fine), ("⚠️", .Could), ("⚠", .Could), ("✗", .Wrong), ("✘", .Wrong)]
+    for (sign, mark) in all { if t.starts_with(sign) { return .Some((mark, t[sign.len()..t.len()].trim())) } }
+    .None
+}
+
+/// How much is free of how much, in words.
+priv fn free_of(free: u64, whole: u64) -> str { "${weight(free)} of ${weight(whole)} are free" }
+
+/// The lines about how it is.
+fn Armory.health_rows(a: Armory, now: i64) -> Vec<Slat> {
+    let out: Vec<Slat> = [head("How it is")]
+    let h = a.health
+    let restarts = a.busy.contains(.Restart)
+    if !a.is_known(.Health) {
+        out.push(if a.trouble("health").len() > 0 { a.dressed(Slat { kind: .Text, key: "health" }) } else { waiting("health") })
+        return out
+    }
+    out.push(a.dressed(Slat {
+        key: "health", title: if restarts { "Hermes starts anew" } else if h.well { "Hermes is well" } else { "Something is wrong with Hermes" }
+        about: in_a_row([if restarts { "All agents are away for a moment." } else if h.since > 0 { "It runs since ${day_of(h.since + a.east, now, true)}, for ${counted(h.agents, "agent")}." } else { "" }, if h.at_work > 0 && !restarts { "${counted(h.at_work, "agent")} at work." } else { "" }])
+        note: if restarts || h.well { "" } else { "needs a look" }, calls: !h.well
+        buttons: [button("Restart it", .Ask { title: "Restart Hermes?", text: if h.at_work > 0 { "Whoever is at work now is interrupted. What was written so far stays, and it is back within a minute." } else { "Nobody is at work now. It is back within a minute." }, yes: "Restart it", chore: .Restart })]
+    }))
+    if h.last.len() > 0 && !restarts { out.push(text_("health/last", h.last)) }
+    if h.whole > 0 { out.push(Slat { key: "health/memory", title: "Working memory", about: "It takes ${weight(h.takes)}. ${free_of(h.free, h.whole)}.", note: if h.tight { "tight" } else { "" }, calls: h.tight }) }
+    if h.disk > 0 { out.push(Slat { key: "health/disk", title: "Disk", about: "${free_of(h.disk_free, h.disk)}.", note: if h.disk_tight { "tight" } else { "" }, calls: h.disk_tight }) }
+    if h.messengers > 0 { out.push(Slat { key: "health/messengers", title: "Messengers", about: "${h.in_touch} of ${h.messengers} are connected.", note: if h.in_touch < h.messengers { "needs a look" } else { "" }, calls: h.in_touch < h.messengers }) }
+    if h.errors > 0 { out.push(Slat { key: "health/errors", title: "Mistakes", about: "${counted(h.errors, "thing")} went wrong that it did not expect.", note: "Look at the log", calls: true, deed: .Some(.Turn { part: .Logs }) }) }
+    let looks = a.busy.any(|c| c is .Examine { .. })
+    let c = a.checkup
+    let buttons: Vec<Button> = [button(if c.all.len() > 0 { "Look through everything again" } else { "Look through everything" }, .Do { chore: .Examine { mend: false } })]
+    if c.advice.len() > 0 && !c.mended { buttons.push(button("Repair what can be repaired", .Ask { title: "Repair what can be repaired?", text: "Hermes goes through everything once more, and changes what it knows how to: settings of an older version, folders that are missing. Your chats stay as they are.", yes: "Repair it", chore: .Examine { mend: true } })) }
+    out.push(a.dressed(Slat { kind: .Buttons, key: "examine", buttons, busy: looks }))
+    if looks { out.push(text_("examines", "Hermes looks at itself: its files, its keys, its tools, and whom it can reach. This takes up to a minute.")) } else if c.all.len() > 0 { out.append_move(c.rows()) }
+    out
+}
+
+/// What came of looking at everything: what is wrong first, then what could be better. What is as it should be is only counted.
+fn Checkup.rows(c: Checkup) -> Vec<Slat> {
+    let (fine, wrong) = (c.count(.Fine), c.count(.Wrong))
+    let out: Vec<Slat> = [text_("checked", in_a_row([if c.mended { "What could be repaired is repaired." } else { "" }, if fine == 1 { "One thing is as it should be." } else { "$fine things are as they should be." }, if wrong == 0 { "Nothing is wrong." } else if wrong == 1 { "One thing is wrong." } else { "$wrong things are wrong." }]))]
+    if c.advice.len() > 0 {
+        out.push(head("What Hermes advises"))
+        for i in 0..c.advice.len() {
+            // `Do this; then that (and why)`
+            let t = c.advice[i]
+            let cut = t.len()
+            for sign in ["; ", " ("] { if (try t.find(sign)).ok() is .Some(n) && n > 12 { cut = std.num.min(cut, n) } }
+            out.push(Slat { key: "advice:$i", title: first_line(t[0..cut].clone(), 160), about: first_line(t[cut..t.len()].clone().trim().replace("; ", ""), 240) })
+        }
+    }
+    for (mark, title) in [(Mark_.Wrong, "What is wrong"), (.Could, "What could be better")] {
+        let all = [f.clone() for f in c.all if f.mark == mark && !(mark is .Could && f.is_spare())]
+        if all.len() == 0 { continue }
+        out.push(head(title))
+        for i in 0..all.len() { out.push(Slat { key: "found:$title/$i", title: first_line(all[i].text, 160), about: in_a_row([all[i].part.clone(), if all[i].more.len() > 0 { "· ${first_line(all[i].more[0], 200)}" } else { "" }]), calls: mark is .Wrong }) }
+    }
+    let spare = c.all.count(|f| f.mark is .Could && f.is_spare())
+    if spare > 0 { out.push(text_("spare", if spare == 1 { "And one that only matters to whoever makes use of it." } else { "And $spare that only matter to whoever makes use of them." })) }
+    out
+}
+
+/// Whether it is only missed by those who want to use it: a service nobody has signed in to, or a tool without its key.
+fn Finding.is_spare(f: Finding) -> bool {
+    let t = f.text.lower()
+    for x in ["optional", "not logged in", "missing", "not configured", "dependency not met", "unavailable", "github_token"] { if t.contains(x) { return true } }
+    false
+}
