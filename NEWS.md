@@ -32,7 +32,7 @@ in four more languages.
 - What a routine has brought always comes with its words. Sometimes only its name stood there until something else happened.
 - A program that khorne opens something with stays open. One that had something to complain about in its first moments was gone again at once.
 
-The tray, the key from anywhere and “Hey Hermes” wait on the page *Elsewhere* of the settings until you turn them on. Where a
+The tray, the key from anywhere and “Hey Hermes” wait on the page *Notifications and tray* of the settings until you turn them on. Where a
 desktop gives programs no keys, give one to `khorne --ask`. Chinese and Japanese are set in the fonts of your computer. `F1`
 shows all keys.
 

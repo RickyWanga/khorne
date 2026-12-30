@@ -2,7 +2,7 @@
 /// thing says whether it is so short that others could say something like it.
 namespace hermes
 
-const FORMS: [(str, str, bool); 398] = [
+const FORMS: [(str, str, bool); 399] = [
     ("All agents get back the chats, memory, settings and keys they had then: {}. What has changed since is gone, but it is put into a backup of its own first. New skills and agents stay.", "@", false)
     ("When {} has to sign in somewhere, it can do that with what you put here. Hermes writes it into the page. {} only gets to know that it is there, and so does the model it thinks with.", "--", false)
     ("Each of them reads what the others are for, and asks them when that helps. What they write to {} arrives in that chat, and so do the answers to it. It is the same for all agents.", "-", false)
@@ -334,6 +334,7 @@ const FORMS: [(str, str, bool); 398] = [
     ("{} backups", "#", false)
     ("{} changes", "#", false)
     ("{} commits", "#", false)
+    ("{} from “{}”", "~-", true)
     ("{} helpers", "#", false)
     ("{} is done", "-", true)
     ("{} is out.", "-", true)

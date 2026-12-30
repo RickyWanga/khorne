@@ -52,6 +52,7 @@ fn demo(scene: str) -> State {
     if name.starts_with("setup") || name == "birth" { s.demo_setup(name) }
     if name.starts_with("speaking") || name.starts_with("talk") || name.starts_with("reading") { s.demo_voice(name) }
     if name.starts_with("library") { s.demo_library() }
+    if name == "library/chat" { s.on(.SortByChat { who: hermes.Who { agent: "default", chat: "chat-4" } }) }
     if name == "group/new" { s.seat_everybody() }
     if name == "group/table" { s.on(.Table) }
     if name.starts_with("heir/") { s.demo_heir(name[5..name.len()].clone()) }
@@ -147,6 +148,7 @@ priv fn State.demo_library(mut s: State) {
 /// Something in the library is looked at closely: `text` or `picture`. Or it is looked for: `find`.
 priv fn look_closely(mut s: State, mut sh: ui.Window, what: str) needs { ui.WindowHost } {
     s.arrange()
+    if what == "chat" { return }
     if what == "find" { return s.on(.Rummage { text: "landlord" }) }
     if what == "none" { return s.on(.Rummage { text: "elephant" }) }
     let (agent, path): (str, str) = if what == "picture" { ("default", "/home/me/work/alfama.png") } else { ("default", "/home/me/work/why-so-long.md") }

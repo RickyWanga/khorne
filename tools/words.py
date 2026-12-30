@@ -40,7 +40,7 @@ NOT_FOR_PEOPLE = r"""^‹ |^::: \{|\bdir=(rtl|ltr)|^'Noto |^\*\{box-|^U\+0|^(dai
 # What stands in the holes: `#` is a number, `@` a time, `&` names, `~` something khorne has said itself, `?` what it may have said,
 # `%` a length of time, and `-` anything else.
 KINDS = {
-    "nothing since {}": "@", "next is {}, {}": "-@", "next {}, {}": "-@", "The next one is due {}": "@", "{} by {}, since {}": "~-@", "{} by your agents, since {}": "~@", "{} by your agent, since {}": "~@", "Earlier in {}": "@",
+    "nothing since {}": "@", "next is {}, {}": "-@", "next {}, {}": "-@", "The next one is due {}": "@", "{} by {}, since {}": "~-@", "{} from “{}”": "~-", "{} by your agents, since {}": "~@", "{} by your agent, since {}": "~@", "Earlier in {}": "@",
     "{} a day, most {}": "-~", "{} a week, most {}": "-~", "on {}": "@", "from {}": "@", "on weekdays at {}": "@", "every day at {}": "@", "every {} at {}": "@@", "{} ×{}": "~#", "went well {}": "@", "failed {}": "@", "{} ↑ and ↓ go through all of it.": "~", "{}. Hush": "~", "{}, {}. It picks one when it fits.": "~~", "{}, {} that come with Hermes": "~#", "{}, search to find one": "~", "{} wants the code it has sent you. {}": "~-",
     "What is there now could not be put away, so nothing was changed. {}": "?", "At work on {} things": "#", "Needs you {} times": "#", "Page {}": "#", "Line {}": "#", "Show all {}": "#", "used {} times": "#", "after {} steps": "#", "These are the newest {}. Search for words to find older ones.": "#",
     "{} read, {} written": "##", "{} of {}.": "##", "{} of {} are free": "##", "On top of that {} tokens were read once more from what is kept of a chat, which is cheaper.": "#", "{} chats · {}": "#-", "Hermes takes {} pictures with a message at most": "#", "Hermes reads {} files for a message at most, so {} were left out. It can be told of their folder instead.": "##", "And {} before that.": "~", "The last one: {}": "@",
@@ -221,7 +221,7 @@ def dictionary(name):
 # The made-up desks on which everything is seen once; see app/picture.blood.
 PAGES = """home one away away-list many chat forge scribe question secret secret/key secret/code secret/lock secret/login search fresh
 narrow group group/new group/table help birth heir/out heir/coming heir/ready heir/bar heir/seat speaking reading talk talk/speaks
-library library/text library/picture library/find library/none carried composing peek palette projects places plan project project/list
+library library/text library/picture library/find library/none library/chat carried composing peek palette projects places plan project project/list
 jump beside undo undo/ask helpers overhear waits waits/changing held out save menu/chat menu/group menu/memory menu/effort menu/agents
 menu/agent menu/thing menu/answers doubt/rename doubt/delete doubt/end pursuit rests picks git git/ask write hunt small small/answer menu/boughs menu/doc
 doubt/bough doubt/restore doubt/fell doubt/unsaved doubt/save""".split() + [f"setup-{x}" for x in """elsewhere chats chats/strays memory/map

@@ -417,8 +417,9 @@ priv fn State.amount(s: State, part: hermes.Part) -> str {
 /// How high the title of the settings is, with the room above it.
 priv fn nav_top(k: Ink) -> f32 { if k.loud { 112.0 } else { 86.0 } }
 const NAV_HEAD: f32 = 34.0
+const NAV_GAP: f32 = 10.0
 
-/// The list of all pages, where the chats are otherwise: those of an agent, those of all agents, and those of khorne.
+/// The list of all pages, where the chats are otherwise: those of khorne, those of all agents, and those of one of them.
 fn settings_nav(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
     let wide = s.cut().shelf
     v.row("title", ui.Box { h: .Fixed { pt: nav_top(k) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 12.0, if k.loud { 8.0 } else { 14.0 }) }) { mut v =>
@@ -444,26 +445,32 @@ fn settings_nav(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
 priv fn parts(mut v: ui.View<Msg>, s: State, x: Setup, wide: f32, k: Ink) {
     // In a low window they move closer together, so that all of them are seen. If even that is not enough there is the wheel.
     let tabs = if s.desk.book.agents() > 1 { whose_high(mut v, s, wide) } else { 0.0 }
-    let room = s.high() - nav_top(k) - SEEK - 2.0 - tabs - 2.0 * NAV_HEAD - 18.0
+    let room = s.high() - nav_top(k) - SEEK - 2.0 - tabs - 3.0 * NAV_HEAD - 2.0 * NAV_GAP - 18.0
     let each = std.num.clamp(room / hermes.PARTS.len.to_f32(), 23.0, 32.0)
-    if tabs > 0.0 { whose_tabs(mut v, s, x, wide, k) }
-    let last: hermes.Whose = .Agent
+    let last: Option<hermes.Whose> = .None
     for (part, key, title) in hermes.PARTS {
         let whose = part.whose()
-        if whose != last {
-            last = whose
-            let name = if whose is .All { if s.desk.book.agents() > 1 { k.say("All agents") } else { "Hermes" } } else { "khorne" }
+        if last != .Some(whose) {
+            last = .Some(whose)
+            let many = s.desk.book.agents() > 1
+            let name = match whose {
+                .App => "khorne"
+                .All => if many { k.say("All agents") } else { "Hermes" }
+                .Agent => if many { k.say("Each agent") } else { hermes.without_emoji(hermes.short_name(s.desk.book.shelves[s.whose()].agent.title)) }
+            }
             v.row("head-$key", ui.Box { h: .Fixed { pt: NAV_HEAD }, align: .End, gap: 10.0, pad: side(20.0, 0.0, 20.0, 7.0) }) { mut v =>
                 v.text("text", if k.loud { name.upper() } else { name }, v.style(words(if k.loud { TINY } else { SMALL }, STRONG, if k.loud { k.red } else { k.faint })))
                 v.row("line", ui.Box { h: .Fixed { pt: 9.0 } }) { mut v => hair(mut v, "line", k.seam) }
             }
+            if whose is .Agent && tabs > 0.0 { whose_tabs(mut v, s, x, wide, k) }
         }
-        nav_row(mut v, key, title, "", s.amount(part), x.w.part == part, each, .Setup { part: .Some(part) }, k)
+        if part.begins() { v.row("gap-$key", ui.Box { h: .Fixed { pt: NAV_GAP } }) { mut _v => } }
+        nav_row(mut v, key, title, "", s.amount(part), part is .Logs, x.w.part == part, each, .Setup { part: .Some(part) }, k)
     }
 }
 
-/// A line of the list: a page, what was found on it, and how much there is of it.
-priv fn nav_row(mut v: ui.View<Msg>, key: str, title_: str, about_: str, n: str, on: bool, high: f32, move m: Msg, k: Ink) {
+/// A line of the list: a page, what was found on it, and how much there is of it, which may be `bad`.
+priv fn nav_row(mut v: ui.View<Msg>, key: str, title_: str, about_: str, n: str, bad: bool, on: bool, high: f32, move m: Msg, k: Ink) {
     let (title, about) = (k.say(title_), k.say(about_))
     let bg = if on { if k.loud { k.red } else { k.picked } } else { k.side }
     v.stack(key, ui.Box { h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
@@ -474,7 +481,7 @@ priv fn nav_row(mut v: ui.View<Msg>, key: str, title_: str, about_: str, n: str,
                 label(mut v, "title", title, ui.Style { hover_color: .Some(if on && k.loud { k.black } else { k.bright }), inherit_hover: true, ..words(if high < 27.0 { 13.2 } else { 14.2 }, if on { STRONG } else { PLAIN }, if on { if k.loud { k.black } else { k.bright } } else { k.calm }) })
                 if about.len() > 0 { label(mut v, "about", about, words(SMALL, PLAIN, if on && k.loud { k.black.with_alpha(0.75) } else { k.faint })) }
             }
-            if n.len() > 0 { v.text("n", n, v.style(words(SMALL, PLAIN, if on && k.loud { k.black.with_alpha(0.7) } else { k.faint }))) }
+            if n.len() > 0 { v.text("n", n, v.style(words(SMALL, if bad { STRONG } else { PLAIN }, if on && k.loud { k.black.with_alpha(0.7) } else if bad { k.trouble } else { k.faint }))) }
         }
         if on && k.loud { slanted_end(mut v, 17.0, high, k.side) }
     }
@@ -484,7 +491,7 @@ priv fn nav_row(mut v: ui.View<Msg>, key: str, title_: str, about_: str, n: str,
 priv fn found_parts(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
     let all = hermes.settings_with(x.find, k.language)
     if all.len() == 0 { return v.text("none", k.say("Nothing is called that"), v.style(ui.Style { pad: side(20.0, 14.0, 20.0, 0.0), ..words(PLAINLY, PLAIN, k.faint) })) }
-    for (part, hint) in all { nav_row(mut v, "found-${part.title()}", part.title(), hint, if hint.len() == 0 { s.amount(part) } else { "" }, x.w.part == part, if hint.len() > 0 { 48.0 } else { 34.0 }, .Setup { part: .Some(part) }, k) }
+    for (part, hint) in all { nav_row(mut v, "found-${part.title()}", part.title(), hint, if hint.len() == 0 { s.amount(part) } else { "" }, part is .Logs, x.w.part == part, if hint.len() > 0 { 48.0 } else { 34.0 }, .Setup { part: .Some(part) }, k) }
 }
 
 const TAB_HIGH: f32 = 30.0

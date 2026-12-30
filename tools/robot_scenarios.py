@@ -2414,6 +2414,11 @@ def gathers(screen):
         screen.sees("and back to what was looked for", library=True, line=hangs("offer"))
         screen.key("Escape")
         screen.sees("everything again", hung=hangs("rename.py+3"))
+        screen.press("by:this-chat")
+        screen.sees("only what was made in the open chat", hung=lambda t: "offer.pdf" in t and "letter.docx" in t and "chapter.md" not in t, line=hangs("from “An offer for the cellar”"))
+        screen.shot("5-this-chat")
+        screen.press("by:this-chat")
+        screen.sees("and once more everything", hung=hangs("rename.py+3", "chapter.md"))
         # Somebody makes something meanwhile, which nobody here has asked for.
         name = unique()
         chat = gateway("forge", ("session.create", {"request_id": unique(), "source": "gui"}))[0]["session_id"]

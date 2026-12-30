@@ -91,10 +91,13 @@ fn Library.is_busy(l: Library) -> bool { l.searched.any(|x| x.busy) }
 
 // Coming and going
 
-/// Opens it. With an agent it shows what that one has made.
-fn State.open_library(mut s: State, agent: Option<str>) {
+/// Opens it, at what somebody wants to see of it or else at what was looked at last.
+fn State.open_library(mut s: State, sight: Option<hermes.Sight>) {
     if s.desk.book.shelves.len() == 0 { return }
-    if agent is .Some(name) { s.library.sight = hermes.Sight { agent: name.clone() } }
+    if sight is .Some(x) { s.library.sight = x.clone() } else if !s.library.open && s.library.sight.chat.len() > 0 && s.sighted() != s.open_one() {
+        // Another chat is open by now, and nobody has asked for the one from before.
+        s.library.sight = hermes.Sight {}
+    }
     if s.library.open { return s.aim = .Sieve }
     s.close_setup()
     s.sit()
@@ -216,8 +219,11 @@ fn State.hear_haul(mut s: State, h: hermes.Haul, whole: bool) {
     if h.why.len() > 0 || !whole && h.things.len() == 0 { return }
     let here: Set<str> = Set.new()
     for t in h.things { let _ = here.insert(t.path.clone()) }
+    let fresh = [t.clone() for t in h.things]
+    // Only what is new was looked at, so what was known of the chats before is kept.
+    if !whole { for x in mut fresh { if s.library.find(h.agent, x.path) is .Some(n) { x.remember(s.library.things[n]) } } }
     s.library.things.retain(|t| t.agent != h.agent || !whole && !here.contains(t.path))
-    for t in h.things { s.library.things.push(t.clone()) }
+    for x in fresh { s.library.things.push(x.clone()) }
     s.library.things.sort_by { (a: hermes.Thing, b: hermes.Thing) -> Ordering => b.at.cmp(a.at) }
     s.library.rev += 1
     if s.palette.is_some() { s.find_again() }
@@ -351,7 +357,29 @@ fn State.rummage(mut s: State, text: str) { s.library.sight = hermes.Sight { que
 fn State.sort_out(mut s: State, stuff: Option<hermes.Stuff>) { s.library.sight = hermes.Sight { stuff: if stuff == s.library.sight.stuff { .None } else { stuff }, spread: Vec.new(), ..s.library.sight.clone() } }
 
 /// Shows only what one agent has made; all of them for an empty name.
-fn State.sort_by_maker(mut s: State, agent: str) { s.library.sight = hermes.Sight { agent: if agent == s.library.sight.agent { "" } else { agent.clone() }, spread: Vec.new(), ..s.library.sight.clone() } }
+fn State.sort_by_maker(mut s: State, agent: str) { s.library.sight = hermes.Sight { agent: if agent == s.library.sight.agent && s.library.sight.chat.len() == 0 { "" } else { agent.clone() }, chat: "", spread: Vec.new(), ..s.library.sight.clone() } }
+
+/// Shows only what was made in one chat; the same once more shows all of it again.
+fn State.sort_by_chat(mut s: State, who: hermes.Who) {
+    let again = s.sighted() == .Some(who.clone())
+    s.library.sight = hermes.Sight { agent: if again { "" } else { who.agent.clone() }, chat: if again { "" } else { who.chat.clone() }, spread: Vec.new(), ..s.library.sight.clone() }
+}
+
+/// The chat of which one sees only what was made in it.
+fn State.sighted(s: State) -> Option<hermes.Who> { if s.library.sight.chat.len() > 0 { .Some(hermes.Who { agent: s.library.sight.agent.clone(), chat: s.library.sight.chat.clone() }) } else { .None } }
+
+/// The chat the library was opened from. What is made in a group is in chats of its own that no list has.
+fn State.open_one(s: State) -> Option<hermes.Who> {
+    let at = s.desk.current() ?? return .None
+    let who = s.desk.book.who(at)
+    if who.agent == hermes.GROUPS { .None } else { .Some(who) }
+}
+
+/// What the chat is called that is looked at.
+fn State.sighted_title(s: State) -> str {
+    let who = s.sighted() ?? return ""
+    if s.desk.book.at(who) is .Some(at) { s.desk.book.chat(at).title.clone() } else { "" }
+}
 
 /// Moves the wall. With `ease` it glides there.
 fn State.stroll(mut s: State, by: f32, ease: bool) {
@@ -433,9 +461,13 @@ fn State.look_up(mut s: State, agent: str, path: str) {
     s.regard(agent, path)
 }
 
+/// Where something was made: in the chat that is looked at, or else where it was handed over last.
+fn State.telling(s: State, t: hermes.Thing) -> hermes.Telling { t.told_in(s.library.sight.chat) ?? t.told_in("") ?? hermes.Telling { chat: t.chat.clone() } }
+
 /// The chat something was made in, if that is in the lists.
 fn State.chat_of(s: State, t: hermes.Thing) -> Option<hermes.Who> {
-    let at = s.desk.book.find(t.agent, t.chat) ?? s.desk.book.find(t.agent, t.owner) ?? return .None
+    let x = s.telling(t)
+    let at = s.desk.book.find(t.agent, x.chat) ?? s.desk.book.find(t.agent, x.owner) ?? return .None
     .Some(s.desk.book.who(at))
 }
 
@@ -444,8 +476,9 @@ fn State.whence(mut s: State, agent: str, path: str) {
     let .Some(i) = s.library.find(agent, path) else { return }
     let t = s.library.things[i].clone()
     let .Some(who) = s.chat_of(t) else { return }
+    let row = s.telling(t).row
     s.close_library()
-    s.act(.Read { who, row: t.row })
+    s.act(.Read { who, row })
 }
 
 /// Begins a message about it, to whoever has made it.

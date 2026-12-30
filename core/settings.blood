@@ -11,14 +11,18 @@ pub enum Part { Skills, Plugins, Tools, Servers, Routines, Minds, Voice, Chats, 
 @derive(std.Copy, std.Eq, std.Show)
 pub enum Whose { Agent, All, App }
 
-/// All of them in their order: what each is called in a word, and as a title. What an agent can do comes first, then what it
-/// may and who it is, and what it has done.
+/// All of them in their order: what each is called in a word, and as a title. What goes for everything comes first, then what
+/// goes for one agent: what it can do, what it may and who it is, and what it has done.
 pub const PARTS: [(Part, str, str); 20] = [
+    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Shortcuts"), (Part.Elsewhere, "elsewhere", "Notifications and tray"), (Part.App, "app", "This app")
+    (Part.Updates, "updates", "Health and updates"), (Part.Backups, "backups", "Backups")
     (Part.Skills, "skills", "Skills"), (Part.Plugins, "plugins", "Plugins"), (Part.Tools, "tools", "Tools"), (Part.Servers, "connections", "Connections"), (Part.Routines, "routines", "Routines")
-    (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Chats, "chats", "Chats"), (Part.Rules, "safety", "Safety"), (Part.Vault, "passwords", "Passwords"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Who it is")
-    (Part.Usage, "usage", "Usage"), (Part.Logs, "log", "Log"), (Part.Updates, "updates", "Health and updates"), (Part.Backups, "backups", "Backups")
-    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Shortcuts"), (Part.Elsewhere, "elsewhere", "Elsewhere"), (Part.App, "app", "This app")
+    (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Chats, "chats", "Chats"), (Part.Rules, "safety", "Safety"), (Part.Vault, "passwords", "Passwords"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Name and character")
+    (Part.Usage, "usage", "Usage"), (Part.Logs, "log", "Log")
 ]
+
+/// Whether something of another kind begins with it, among the pages of an agent.
+pub fn Part.begins(p: Part) -> bool { p is .Minds | .Usage }
 
 pub fn Part.title(p: Part) -> str {
     for (x, _, title) in PARTS { if x == p { return title.clone() } }

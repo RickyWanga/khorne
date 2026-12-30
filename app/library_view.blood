@@ -61,9 +61,12 @@ fn State.library_line(s: State) -> str {
     let who = if g.agent.len() > 0 && s.desk.book.shelf(g.agent) is .Some(i) { hermes.short_name(s.desk.book.shelves[i].agent.title) } else { "" }
     let q = g.query.trim()
     if q.len() > 0 { return if n == 0 { "Nothing is called that, nor is the chat it was made in" } else if n == 1 { "One has “$q” in its name, or in that of the chat" } else { "${hermes.thousands(n)} have “$q” in their name, or in that of the chat" } }
+    let title = s.sighted_title()
+    if g.chat.len() > 0 && n == 0 { return "Nothing was made in this chat yet" }
     let first = l.things[l.things.len() - 1].at
     let (one, many): (str, str) = if g.stuff is .Some(x) { match x { .Picture => ("1 picture", "${hermes.thousands(n)} pictures"), .Paper => ("1 document", "${hermes.thousands(n)} documents"), .Code => ("1 file of code", "${hermes.thousands(n)} files of code"), .Link => ("1 page of the web", "${hermes.thousands(n)} pages of the web"), .Other => ("1 archive", "${hermes.thousands(n)} archives"), _ => ("1 recording", "${hermes.thousands(n)} recordings") } } else { ("1 thing", "${hermes.thousands(n)} things") }
     let what = if n == 1 { one } else { many }
+    if g.chat.len() > 0 { return if title.len() > 0 { "$what from “$title”" } else { what.clone() } }
     let since = hermes.month_of(first)
     if who.len() > 0 { "$what by $who, since $since" } else if s.desk.book.agents() > 1 { "$what by your agents, since $since" } else { "$what by your agent, since $since" }
 }
@@ -84,15 +87,20 @@ fn State.kinds(s: State) -> Vec<Leaflet> {
     out
 }
 
-/// Those who have made something, if there is more than one of them.
+/// Those who have made something, if there is more than one of them, and the chat that is open or looked at.
 fn State.makers(s: State) -> Vec<Leaflet> {
     let l = s.library
     let all = [i for i in 0..s.desk.book.agents() if l.things.any(|t| t.agent == s.desk.book.shelves[i].agent.name)]
-    if all.len() < 2 { return Vec.new() }
-    let out: Vec<Leaflet> = [Leaflet { key: "everyone", text: "Everyone", n: "", on: l.sight.agent.len() == 0, msg: .SortByMaker { agent: "" } }]
+    let here = s.open_one()
+    // What there is nothing from is not offered.
+    let chat: Option<hermes.Who> = if l.sight.chat.len() > 0 { s.sighted() } else if here is .Some(w) && l.things.any(|t| t.agent == w.agent && t.told_in(w.chat).is_some()) { here.clone() } else { .None }
+    if all.len() < 2 && chat.is_none() { return Vec.new() }
+    let out: Vec<Leaflet> = [Leaflet { key: "everyone", text: if all.len() < 2 { "All chats" } else { "Everyone" }, n: "", on: l.sight.agent.len() == 0, msg: .SortByMaker { agent: "" } }]
+    if chat is .Some(w) { out.push(Leaflet { key: "this-chat", text: if here == .Some(w.clone()) { "This chat" } else { "One chat" }, n: "", on: l.sight.chat.len() > 0, msg: .SortByChat { who: w.clone() } }) }
+    if all.len() < 2 { return out }
     for i in all {
         let a = s.desk.book.shelves[i].agent
-        out.push(Leaflet { key: a.name.clone(), text: hermes.short_name(a.title), n: "", on: l.sight.agent == a.name, msg: .SortByMaker { agent: a.name.clone() } })
+        out.push(Leaflet { key: a.name.clone(), text: hermes.short_name(a.title), n: "", on: l.sight.agent == a.name && l.sight.chat.len() == 0, msg: .SortByMaker { agent: a.name.clone() } })
     }
     out
 }
@@ -199,13 +207,15 @@ priv fn wall_of_things(mut v: ui.View<Msg>, s: State, k: Ink) {
 priv fn last_words(mut v: ui.View<Msg>, s: State, k: Ink) {
     let l = s.library
     if l.planks.len() == 0 {
-        if l.things.len() == 0 { return }
+        // An empty chat is told of above.
+        if l.things.len() == 0 || l.sight.chat.len() > 0 && l.sight.query.trim_view().len() == 0 { return }
         v.text("none", k.say("There is nothing like that"), v.style(words(20.0, FELL, k.muted)))
         return
     }
     let gone: u64 = 0
     for x in l.searched { if l.sight.agent.len() == 0 || x.agent == l.sight.agent { gone += x.gone } }
-    if gone == 0 || l.sight.query.len() > 0 || l.sight.stuff is .Some(.Link) { return }
+    // Nobody knows from which chat they were.
+    if gone == 0 || l.sight.chat.len() > 0 || l.sight.query.len() > 0 || l.sight.stuff is .Some(.Link) { return }
     v.text("gone", k.say(if gone == 1 { "One more was made, but it is not where it was anymore" } else { "${hermes.thousands(gone)} more were made, but they are not where they were anymore" }), v.style(words(15.6, FELL, k.faint)))
 }
 
@@ -246,7 +256,7 @@ priv fn hung(mut v: ui.View<Msg>, s: State, t: hermes.Thing, h: hermes.Hung, k: 
 priv fn State.made_when(s: State, t: hermes.Thing, w: f32, k: Ink) -> str {
     let time = k.say_time(hermes.told_at(t.at, s.desk.book.now))
     let who = if s.library.sight.agent.len() == 0 && s.desk.book.agents() > 1 && s.desk.book.shelf(t.agent) is .Some(i) { "${hermes.short_name(s.desk.book.shelves[i].agent.title)}, " } else { "" }
-    if w > 170.0 && t.title.len() > 0 { "$who$time · ${t.title}" } else { "$who$time" }
+    if w > 170.0 && t.title.len() > 0 && s.library.sight.chat.len() == 0 { "$who$time · ${t.title}" } else { "$who$time" }
 }
 
 /// The edge of a thing: thin, bright under the pointer, and red around the one that was picked.
@@ -436,7 +446,7 @@ fn whence(mut v: ui.View<Msg>, s: State, k: Ink) {
         if t is .Some(t) {
             if s.desk.book.shelf(t.agent) is .Some(i) { v.text("who", hermes.short_name(s.desk.book.shelves[i].agent.title), v.style(words(PLAINLY - 0.4, STRONG, k.bright))) }
             v.text("time", k.say_time(hermes.told_at(t.at, s.desk.book.now)), v.style(words(PLAINLY - 0.4, PLAIN, k.faint)))
-            label(mut v, "chat", k.say(if t.title.len() > 0 { "in “${t.title}”" } else { "" }), words(16.4, FELL, k.muted))
+            label(mut v, "chat", k.say(if s.telling(t).title.len() > 0 { "in “${s.telling(t).title}”" } else { "" }), words(16.4, FELL, k.muted))
             if s.chat_of(t).is_some() { v.row("go", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: side(6.0, 0.0, 6.0, 0.0) }) }) { mut v =>
                 v.on_click(.Whence { agent: t.agent.clone(), path: t.path.clone() })
                 v.text("text", k.say("Go there"), v.style(ui.Style { hover_color: .Some(k.red), inherit_hover: true, ..words(PLAINLY - 0.4, STRONG, k.bone) }))

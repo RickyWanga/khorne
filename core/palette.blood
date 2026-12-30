@@ -34,6 +34,8 @@ pub enum Act {
     /// Shows everything the agents have made, or one thing of it.
     Library
     Made { agent: str, path: str }
+    /// Shows what was made in one chat.
+    MadeIn { who: Who }
     /// Lists the projects, looks at one of them only, or at everything again; and opens the page of one, or of a new one.
     Projects
     LookAt { project: Option<str> }
@@ -259,6 +261,7 @@ priv fn Desk.doings(d: Desk, narrow: bool) -> Vec<Find> {
     if groups is .Some(i) { out.push(Find { act: .Go { spot: .One { shelf: i } }, sort: .Agent, title: "Groups", about: "Go there", keys: "Ctrl G" }) }
     if d.book.agents() > 1 { out.push(Find { act: .Go { spot: .All }, sort: .Agent, title: "All agents", about: "The first page", keys: "Ctrl 0" }) }
     out.push(Find { act: .Library, sort: .Action, title: "The library", about: "Everything your agents have made: pictures, documents, code and links", keys: "Ctrl L" })
+    if here && d.current() is .Some(at) { out.push(Find { act: .MadeIn { who: d.book.who(at) }, sort: .Action, title: "What was made in this chat", about: "" }) }
     if d.book.shelves.any(|s| s.chats.any(|c| c.is_scheduled())) { out.push(Find { act: .Scheduled, sort: .Action, title: if d.book.scheduled { "Fold the scheduled runs" } else { "Show the scheduled runs" }, about: "" }) }
     out.push(Find { act: .Projects, sort: .Action, title: "Projects", about: "Look at one of them only, or make a new one", keys: "Ctrl P" })
     if d.book.lens is .Some(id) && d.book.project(id) is .Some(p) {

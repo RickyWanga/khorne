@@ -77,7 +77,8 @@ for s in (("one", "gui", None, 1, "compression", "The disks", "", work), ("two",
 write = lambda path: json.dumps([{"id": "x", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": path, "content": "x"})}}])
 for m in (("one", "user", "Look at https://not.mine/", None, None), ("one", "assistant", "", write("tool.py"), None), ("one", "assistant", "Saved to `%s/new.pdf`, as was `%s/old.pdf`. See [the manual](https://www.example.org/manual) and http://localhost:1/x" % (work, work), None, None),
           ("two", "assistant", "", write(work + "/gone.py"), None), ("two", "tool", json.dumps({"success": True, "image": work + "/chart.png"}), None, "image_generate"), ("two", "tool", "MEDIA:/etc/passwd", None, "terminal"),
-          ("kid", "assistant", "", write("~/../..%s/report.md" % work), None), ("two", "assistant", "I looked at %s/read.txt for that." % work, None, None), ("two", "assistant", "![A chart](chart.png)\nMEDIA:\"%s/my notes.md\"\nMEDIA:%s/spoken.mp3" % (work, work), None, None), ("bare", "user", "What  is\nthis?", None, None), ("bare", "assistant", "It is at https://example.org/bees.", None, None)):
+          ("kid", "assistant", "", write("~/../..%s/report.md" % work), None), ("two", "assistant", "I looked at %s/read.txt for that." % work, None, None), ("two", "assistant", "![A chart](chart.png)\nMEDIA:\"%s/my notes.md\"\nMEDIA:%s/spoken.mp3" % (work, work), None, None), ("bare", "user", "What  is\nthis?", None, None), ("bare", "assistant", "It is at https://example.org/bees.", None, None), ("bare", "assistant", "", write("tool.py"), None),
+          ("bare", "assistant", "It is saved in %s/read.txt, and %s/my notes.md." % (work, work), None, None)):
     db.execute("insert into messages (session_id, role, content, tool_calls, tool_name, timestamp) values (?,?,?,?,?,?)", (*m, now))
 db.commit()
 "#
@@ -90,13 +91,17 @@ test "everything an agent has made is found in what it has said" {
         let h = haul_of("default", ran("python3", trove_args("$root/home", 0), 20) ?? "")
         let lines = ["${t.stuff} ${t.path.replace("$root/work/", "")} (${t.title}, ${t.chat} ${t.row}${if t.w > 0 { ", ${t.w}x${t.h}" } else { "" }})".replace("Stuff.", "") for t in h.things]
         assert lines == [
-            "Link https://example.org/bees (What is this?, bare 11)", "Paper my notes.md (The disks again, two 9)", "Sound spoken.mp3 (The disks again, two 9)", "Picture chart.png (The disks again, two 9, 640x360)"
-            "Paper report.md (The disks again, two 0)", "Link https://www.example.org/manual (The disks again, two 0)", "Paper new.pdf (The disks again, two 0)", "Code tool.py (The disks again, two 0)"
+            "Paper read.txt (What is this?, bare 13)", "Code tool.py (What is this?, bare 12)", "Link https://example.org/bees (What is this?, bare 11)", "Paper my notes.md (The disks again, two 9)", "Sound spoken.mp3 (The disks again, two 9)", "Picture chart.png (The disks again, two 9, 640x360)"
+            "Paper report.md (The disks again, two 0)", "Link https://www.example.org/manual (The disks again, two 0)", "Paper new.pdf (The disks again, two 0)"
         ]
-        assert h.newest == 11 && h.gone == 1 && h.why == "" && h.things[3].label == "A chart" && h.things[5].label == "the manual" && h.things[1].size == 1
+        assert h.newest == 13 && h.gone == 1 && h.why == "" && h.things[5].label == "A chart" && h.things[7].label == "the manual" && h.things[3].size == 1
+        // What was written in one chat and once more in another is from both of them.
+        assert h.things[1].also == [Telling { chat: "two", owner: "tip", title: "The disks again" }] && h.things[2].also.len() == 0
+        let from: fn(Vec<Thing>, str) -> u64 = { all, chat => [true for t in all if (Sight { agent: "default", chat: chat.clone() }).takes(t)].len() }
+        assert from(h.things, "bare") == 3 && from(h.things, "two") == 7 && from(h.things, "tip") == 7 && from(h.things, "nobody") == 0
         // The next time only what is newer is looked at.
         let next = haul_of("default", ran("python3", trove_args("$root/home", 9), 20) ?? "")
-        assert next.things.len() == 1 && next.newest == 11
+        assert next.things.len() == 3 && next.newest == 13
         assert haul_of("default", ran("python3", trove_args("$root/nowhere", 0), 20) ?? "").why.len() > 0 && haul_of("x", "").things.len() == 0
         std.sys.Fs.remove_tree(root)?
     }

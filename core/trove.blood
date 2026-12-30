@@ -38,7 +38,7 @@ def add(row, chat, at, target, label="", sure=True):
     if target.startswith(("http://", "https://")):
         host = urllib.parse.urlsplit(target).hostname or ""
         if host and not host.startswith(("localhost", "127.", "0.0.0.0", "::1")):
-            out.append({"row": row, "chat": chat, "at": at, "kind": "link", "path": target.rstrip(".,;:!?*_"), "label": label[:200]})
+            out.append({"row": row, "chat": chat, "at": at, "kind": "link", "path": target.rstrip(".,;:!?*_"), "label": label[:200], "sure": True})
         return
     if "://" in target and not target.startswith("file://") or target.startswith(('#', 'data:', 'mailto:')):
         return
@@ -153,6 +153,9 @@ try:
         if x["path"] in seen:
             first = seen[x["path"]]
             first["label"] = first["label"] or x["label"]
+            # A chat that only speaks of what was there long before has not made it.
+            if x["sure"] or first.get("gone") or first.get("changed", 0) >= x["at"] - 3600:
+                first.setdefault("also", []).append({"chat": x["chat"], "row": x["row"]})
             continue
         if x["kind"] != "link":
             try:
@@ -192,13 +195,23 @@ try:
             title = " ".join((first and first[0] or "").split())[:120]
         return chat, title, owner
 
-    for x in all_:
+    def settle(x):
         if x["chat"] not in chats:
             chats[x["chat"]] = known_as(x["chat"])
         chat, x["title"], x["owner"] = chats[x["chat"]]
         if chat != x["chat"]:
             x["row"] = 0
         x["chat"] = chat
+
+    for x in all_:
+        settle(x)
+        others = {}
+        for y in x.pop("also", ()):
+            settle(y)
+            if y["chat"] != x["chat"]:
+                others.setdefault(y["chat"], y)
+        if others:
+            x["also"] = [*others.values()]
     print(json.dumps({"before": at if at > since else 0, "newest": top, "things": all_}))
 except sqlite3.Error as e:
     print(json.dumps({"before": 0, "newest": 0, "things": [], "why": str(e)}))
@@ -230,7 +243,28 @@ pub struct Thing {
     /// How wide and high a picture is, if that is known.
     pub w: u64 = 0
     pub h: u64 = 0
+    /// The other chats it was handed over in, the last one first.
+    pub also: Vec<Telling> = Vec.new()
 }
+
+/// Where something was handed over: the chat, another name it may be known by, what it is called, and the number of the message.
+@derive(std.Eq)
+pub struct Telling { pub chat: str, pub owner: str = "", pub title: str = "", pub row: u64 = 0 }
+
+priv fn Telling.is_in(t: Telling, chat: str) -> bool { t.chat == chat || t.owner == chat }
+
+/// Every chat it was handed over in, the last one first.
+priv fn Thing.tellings(t: Thing) -> Vec<Telling> {
+    let out: Vec<Telling> = [Telling { chat: t.chat.clone(), owner: t.owner.clone(), title: t.title.clone(), row: t.row }]
+    for x in t.also { out.push(x.clone()) }
+    out
+}
+
+/// Where it was handed over in that chat, if it was; for an empty name where that was last.
+pub fn Thing.told_in(t: Thing, chat: str) -> Option<Telling> { t.tellings().find(|x| chat.len() == 0 || x.is_in(chat)) }
+
+/// Takes over from what was known of it before in which other chats it was.
+pub fn Thing.remember(mut t: Thing, old: Thing) { for x in old.tellings() { if !t.tellings().any(|y| y.chat == x.chat) { t.also.push(x.clone()) } } }
 
 /// What an agent has made since the last time somebody looked.
 @derive(std.Eq)
@@ -252,7 +286,13 @@ fn haul_of(agent: str, said: str) -> Haul {
                 h.gone += 1
                 continue
             }
+            let also: Vec<Telling> = Vec.new()
+            if x.opt_field("also")? is .Some(rest) {
+                let others = rest
+                while others.next_elem()? is .Some(y) { also.push(Telling { chat: y.str_or("chat", "")?, owner: y.str_or("owner", "")?, title: first_line(bare(y.str_or("title", "")?), 120), row: y.u64_or("row", 0)? }) }
+            }
             h.things.push(Thing {
+                also
                 agent: agent.clone(), chat: x.str_or("chat", "")?, owner: x.str_or("owner", "")?, row: x.u64_or("row", 0)?, title: first_line(bare(x.str_or("title", "")?), 120), stuff: stuff_of(x.str_or("kind", "")?)
                 path: x.str_or("path", "")?, label: first_line(printable(x.str_or("label", "")?), 160), at: (x.opt_f64("at")? ?? 0.0).to_i64(), size: x.u64_or("size", 0)?, changed: x.opt_i64("changed")? ?? 0, w: x.u64_or("w", 0)?, h: x.u64_or("h", 0)?
             })
@@ -286,6 +326,8 @@ pub fn Thing.domain(t: Thing) -> str {
 pub struct Sight {
     /// Empty for all of them.
     pub agent: str = ""
+    /// Only what was handed over in this chat of that agent; empty for all of its chats.
+    pub chat: str = ""
     pub stuff: Option<Stuff> = .None
     pub query: str = ""
     /// Piles that were spread out.
@@ -297,12 +339,16 @@ pub fn alike(a: Stuff, b: Stuff) -> bool { a == b || a is .Sound | .Film && b is
 
 pub fn Sight.takes(s: Sight, t: Thing) -> bool {
     if s.agent.len() > 0 && t.agent != s.agent { return false }
+    if s.chat.len() > 0 && t.told_in(s.chat).is_none() { return false }
     if s.stuff is .Some(x) && !alike(x, t.stuff) { return false }
     let q = folded(s.query.trim())
     if q.len() == 0 { return true }
     let all = folded("${t.name()} ${t.path} ${t.title} ${t.agent}")
     !q.split(" ").any(|w| w.len() > 0 && !all.contains(w))
 }
+
+/// The chat something counts as from: the one that is looked at, or else where it was handed over last.
+pub fn Sight.chat_of(s: Sight, t: Thing) -> str { if s.chat.len() > 0 { s.chat.clone() } else { t.chat.clone() } }
 
 /// Something on the wall: which of the things, or a pile of them, and where in its row it lies.
 @derive(std.Eq)
@@ -350,10 +396,10 @@ pub fn hung_up(things: Vec<Thing>, s: Sight, width: f32, now: i64) -> Vec<Plank>
             let t = things[wanted[k]]
             let h = Hung { at: wanted[k], w: t.breadth() }
             if piles && t.stuff is .Code | .Link && s.stuff.is_none() {
-                let pile = "$group/${t.stuff}/${t.agent}/${t.chat}"
+                let pile = "$group/${t.stuff}/${t.agent}/${s.chat_of(t)}"
                 if done.contains(pile) { continue }
                 if !s.spread.contains(pile) {
-                    let n = [x for x in i..end if things[wanted[x]].stuff == t.stuff && things[wanted[x]].agent == t.agent && things[wanted[x]].chat == t.chat].len()
+                    let n = [x for x in i..end if things[wanted[x]].stuff == t.stuff && things[wanted[x]].agent == t.agent && s.chat_of(things[wanted[x]]) == s.chat_of(t)].len()
                     if n >= PILE {
                         done.push(pile.clone())
                         h.more = n - 1

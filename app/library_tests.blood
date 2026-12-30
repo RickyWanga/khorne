@@ -92,7 +92,7 @@ test "from a thing to where it was made, or to whoever made it" {
     s.on(.Library)
     let menu: fn(State, str, str) -> str = { s, agent, path => std.text.join([c.text.clone() for c in s.choices(.Thing { agent: agent.clone(), path: path.clone() })], "|") }
     assert menu(s, "default", "https://x.org/") == "Ask Hermes about it|Open in the browser|Copy the address"
-    assert menu(s, "forge", "/w/c.py") == "Go to where it was made|Ask Forge about it|Open with another program|Show it in its folder|Copy its path"
+    assert menu(s, "forge", "/w/c.py") == "Go to where it was made|All that was made in that chat|Ask Forge about it|Open with another program|Show it in its folder|Copy its path"
     s.on(.SpeakOf { agent: "forge", path: "/w/c.py" })
     assert !s.library.open && s.desk.thread is .Some(t) && t.agent == "forge" && t.chat == "" && s.draft.text == "@file:/w/c.py "
 }
@@ -155,4 +155,52 @@ test "things are found by their name from anywhere" {
         s.on(.Library)
         assert s.library.open && s.setup.is_none()
     }
+}
+
+test "only what was made in one chat" {
+    let s = in_the_library()
+    let by: fn(State) -> str = { s => std.text.join(["${x.text}${if x.on { "*" } else { "" }}" for x in s.makers()], "|") }
+    assert by(s) == "Everyone*|This chat|Hermes|Forge"
+    s.on(.SortByChat { who: hermes.Who { agent: "default", chat: "a" } })
+    s.arrange()
+    assert s.on_the_wall() == ["Today:", "a.png, b.md"] && s.library_line() == "2 things from “About a”" && by(s) == "Everyone|This chat*|Hermes|Forge"
+    // It narrows further by kind, and an agent picked instead shows all of its chats.
+    s.on(.SortOut { stuff: .Some(.Paper) })
+    s.arrange()
+    assert s.on_the_wall() == ["Today:", "b.md"]
+    s.on(.SortOut { stuff: .None })
+    s.on(.SortByMaker { agent: "default" })
+    assert s.library.sight.agent == "default" && s.library.sight.chat == ""
+    // The same once more shows everything again.
+    let one = hermes.Who { agent: "default", chat: "a" }
+    s.on(.SortByChat { who: one.clone() })
+    s.on(.SortByChat { who: one })
+    assert s.library.sight == hermes.Sight {}
+}
+
+test "what is spoken of again elsewhere is still from the chat before, and one goes there" {
+    let s = in_the_library()
+    s.hear_haul(hermes.Haul { agent: "default", newest: 95, things: [hermes.Thing { row: 9, ..found("default", "a.png", .Picture, 1, "z") }] }, false)
+    s.on(.MadeIn { who: hermes.Who { agent: "default", chat: "a" } })
+    s.arrange()
+    assert s.on_the_wall() == ["Today:", "a.png, b.md"] && s.library.things.len() == 6
+    s.on(.Whence { agent: "default", path: "/w/a.png" })
+    assert !s.library.open && s.goal is .Some(g) && g.row == 4 && g.who.chat == "a"
+}
+
+test "the library does not stay at a chat one has left" {
+    let s = in_the_library()
+    s.on(.Library)
+    s.on(.MadeIn { who: hermes.Who { agent: "default", chat: "a" } })
+    s.on(.Library)
+    s.on(.Library)
+    assert s.library.sight.chat == "a"
+    s.on(.Library)
+    s.on(.Look { who: hermes.Who { agent: "forge", chat: "b" } })
+    s.on(.Library)
+    assert s.library.open && s.library.sight == hermes.Sight {}
+    // One that has made nothing says so.
+    s.on(.MadeIn { who: hermes.Who { agent: "forge", chat: "none" } })
+    s.arrange()
+    assert s.on_the_wall().len() == 0 && s.library_line() == "Nothing was made in this chat yet"
 }

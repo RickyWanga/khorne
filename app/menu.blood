@@ -55,6 +55,7 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
                 Choice { text: "Rename…", icon: .Some(.Pen), msg: .Doubt { what: .Some(.Rename { who: who.clone(), title: c.title.clone() }) } }
                 Choice { text: if c.pinned { "Unpin" } else { "Pin" }, icon: .Some(.Pin), msg: .Pin { who: who.clone() } }
                 Choice { text: "Mark it as new", icon: .Some(.Eye), msg: .MarkNew { who: who.clone() } }
+                Choice { text: "What was made in it", icon: .Some(.Books), msg: .MadeIn { who: who.clone() } }
                 Choice { text: "Branch into a new chat", icon: .Some(.Branch), msg: .Change { who: who.clone(), what: .Branch } }
                 Choice { text: "Save as a file…", icon: .Some(.File), msg: .WriteDown { who: who.clone() } }
                 if s.desk.current() == .Some(at) { Choice { text: "Work in another folder…", icon: .Some(.Folder), msg: .Places } } else { Choice { text: "Make a project of its folder…", icon: .Some(.Folder), msg: .Plan { plan: .Some(s.plan_of(s.desk.book.belongs_to(at), c.folder)) } } }
@@ -78,12 +79,13 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
             let who = if s.desk.book.shelf(agent) is .Some(n) { hermes.short_name(s.desk.book.shelves[n].agent.title) } else { "" }
             let out: Vec<Choice> = Vec.new()
             if s.chat_of(t).is_some() { out.push(Choice { text: "Go to where it was made", icon: .Some(.Go), msg: .Whence { agent: agent.clone(), path: path.clone() } }) }
+            if s.library.sight.chat.len() == 0 && s.chat_of(t) is .Some(who) { out.push(Choice { text: "All that was made in that chat", icon: .Some(.Books), msg: .SortByChat { who } }) }
             if who.len() > 0 { out.push(Choice { text: "Ask $who about it", icon: .Some(.Pen), msg: .SpeakOf { agent: agent.clone(), path: path.clone() } }) }
             out.push(Choice { text: if link { "Open in the browser" } else { "Open with another program" }, icon: .Some(.Jump), msg: .Launch { path: path.clone() } })
             if !link { out.push(Choice { text: "Show it in its folder", icon: .Some(.Folder), msg: .Reveal { path: path.clone() } }) }
             out.push(Choice { text: if link { "Copy the address" } else { "Copy its path" }, icon: .Some(.Copy), msg: .CopyText { key: "thing", text: path.clone() } })
             // Those that were spread out can lie on a pile again.
-            for p in s.library.sight.spread { if p.ends_with("/${t.agent}/${t.chat}") && p.contains("/${t.stuff}/") { out.push(Choice { text: "Put them on a pile again", icon: .Some(.Box), msg: .Spread { pile: p.clone() } }) } }
+            for p in s.library.sight.spread { if p.ends_with("/${t.agent}/${s.library.sight.chat_of(t)}") && p.contains("/${t.stuff}/") { out.push(Choice { text: "Put them on a pile again", icon: .Some(.Box), msg: .Spread { pile: p.clone() } }) } }
             out
         }
         .Boughs => s.boughs()
