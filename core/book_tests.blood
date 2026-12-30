@@ -42,13 +42,13 @@ priv fn read(b: Book) -> str {
 test "one agent: every chat once, under what it has in common with others" {
     let b = book()
     b.spot = .One { shelf: 0 }
-    assert read(b) == "# Working 1\nChat w | 48s\n# Pinned 1\nChat p\n# Today\nChat a | 18:00\n# Yesterday\nChat b | 19:00\n# Last 7 days\nChat c | Wed\n# Earlier in December\nChat d | 6 Dec\n# November\nChat e | 16 Nov\n# November 2025\nChat f | Nov 2025\n# Scheduled runs 1 +\n"
+    assert read(b) == "# Pinned 1\nChat p\n# Working 1\nChat w | 48s\n# Today\nChat a | 18:00\n# Yesterday\nChat b | 19:00\n# Last 7 days\nChat c | Wed\n# Earlier in December\nChat d | 6 Dec\n# November\nChat e | 16 Nov\n# November 2025\nChat f | Nov 2025\n# Scheduled runs 1 +\n"
 }
 
 test "all agents: one list in one order, who needs somebody first" {
     let b = book()
     let t = read(b)
-    assert t.starts_with("# Needs you 1\nChat q | 5m\n# Working 1\nChat w | 48s\n# Pinned 1\n")
+    assert t.starts_with("# Needs you 1\nChat q | 5m\n# Pinned 1\nChat p\n# Working 1\nChat w | 48s\n")
     assert t.contains("# Today\nChat a | 18:00\nChat x | 16:00\n# Yesterday\n")
 }
 
@@ -58,7 +58,7 @@ test "groups fold, scheduled runs open" {
     b.pins = false
     b.scheduled = true
     let t = read(b)
-    assert t.contains("# Pinned 1 +\n# Today")
+    assert t.contains("# Pinned 1 +\n# Working 1\n")
     assert t.ends_with("# Scheduled runs 1\nChat s | 17:00\n")
 }
 
@@ -85,9 +85,9 @@ test "stepping follows the list and stops at its ends" {
     let b = book()
     b.spot = .One { shelf: 0 }
     let first = b.step(.None, 1) ?? At { shelf: 9, chat: 9 }
-    assert b.chat(first).id == "w"
+    assert b.chat(first).id == "p"
     let next = b.step(.Some(first), 1) ?? first
-    assert b.chat(next).id == "p"
+    assert b.chat(next).id == "w"
     assert b.step(.Some(first), -1) == .Some(first)
 }
 

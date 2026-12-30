@@ -2,7 +2,7 @@
 ///
 /// - One agent at a time. Agents are places to go to, on a rail; the list beside it belongs to the one
 ///   that was picked. "All" is a place too.
-/// - One list. Every chat is in it once: where it needs somebody, where it is pinned, or under its date.
+/// - One list. Every chat is in it once: where it needs somebody, where it is pinned, where it is at work, or under its date.
 /// - A heading says what its rows have in common, so that a row only has to say what is its own.
 namespace hermes
 
@@ -303,8 +303,8 @@ pub fn Book.lines(b: Book) -> Vec<Line> {
     let waiting = [(b.shelves[t.all[top.0].shelf].turn_of(b.chat(t.all[top.0]).id), top.0) for top in t.tops if t.home[top.0] is .Waiting]
     waiting.sort_by { (x: (u64, u64), y: (u64, u64)) -> Ordering => x.0.cmp(y.0) }
     b.group(mut out, .Waiting, "Needs you", t, [w.1 for w in waiting], true)
-    b.group(mut out, .Working, "Working", t, t.under_heading(.Working), true)
     b.group(mut out, .Pinned, "Pinned", t, t.under_heading(.Pinned), b.pins)
+    b.group(mut out, .Working, "Working", t, t.under_heading(.Working), true)
     let last = ""
     for (top, newest) in t.tops {
         if !(t.home[top] is .Dated) { continue }

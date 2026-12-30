@@ -56,15 +56,15 @@ test "one that is at something, asks or is pinned stands with such chats and say
     b.shelves[0].chats[2].pinned = true
     b.shelves[0].chats[3].doing = .Waiting { since: TREE_NOW }
     // What rests goes along with what it comes from.
-    assert pruned(b) == "Needs you: ~d Working: ~b .e Pinned: ~c Today: root"
+    assert pruned(b) == "Needs you: ~d Pinned: ~c Working: ~b .e Today: root"
     b.shelves[0].chats[0].pinned = true
-    assert pruned(b) == "Needs you: ~d Working: ~b .e Pinned: root .c"
+    assert pruned(b) == "Needs you: ~d Pinned: root .c Working: ~b .e"
     // They are not hidden with it.
     b.shelves[0].kin.push(off("f", "root"))
     b.shelves[0].chats.push(leaf("f", 0))
-    assert pruned(b).ends_with("Pinned: root .c .f")
+    assert pruned(b).contains(" Pinned: root .c .f Working:")
     b.pins = false
-    assert pruned(b).ends_with("Pinned: Today: ~f")
+    assert pruned(b).contains(" Pinned: Working: ~b .e Today: ~f")
 }
 
 test "whoever waits longest comes first, also when one was branched off the other" {
