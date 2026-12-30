@@ -582,6 +582,8 @@ fn in_chinese(said: str) -> str {
         "Skills" => "技能"
         "Library" => "作品库"
         "Settings" => "设置"
+        "Usage" => "用量"
+        "{} % left with {}" => "还剩 {}%，{}"
         "Not connected, trying again" => "没连上，正在重试"
         "Stop this turn" => "停下这一轮"
         // app/plan.blood
@@ -931,8 +933,8 @@ fn in_chinese(said: str) -> str {
         "Write it like a message to {}. What was sent comes along." => "像给 {} 发消息那样写。发来的内容会一起带上。"
         "Make the address" => "生成地址"
         // core/book.blood
-        "Working" => "在忙"
         "Pinned" => "置顶"
+        "Working" => "在忙"
         "Scheduled runs" => "定时任务"
         "Nothing found" => "没有找到"
         "Found" => "找到的"
@@ -1752,7 +1754,6 @@ fn in_chinese(said: str) -> str {
         "Passwords" => "密码"
         "Memory" => "记忆"
         "Name and character" => "名字和性格"
-        "Usage" => "用量"
         "Log" => "日志"
         "Notifications, when an agent is done" => "通知 智能体做完时提醒"
         "Notifications with a sound" => "通知 提示音 声音"

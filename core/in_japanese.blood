@@ -582,6 +582,8 @@ fn in_japanese(said: str) -> str {
         "Skills" => "スキル"
         "Library" => "ライブラリ"
         "Settings" => "設定"
+        "Usage" => "使用量"
+        "{} % left with {}" => "残り{}%、{}"
         "Not connected, trying again" => "つながっていません、再接続中"
         "Stop this turn" => "今の作業を止める"
         // app/plan.blood
@@ -931,8 +933,8 @@ fn in_japanese(said: str) -> str {
         "Write it like a message to {}. What was sent comes along." => "{}へのメッセージのように書きます。送られてきた内容も一緒に届きます。"
         "Make the address" => "アドレスを作る"
         // core/book.blood
-        "Working" => "作業中"
         "Pinned" => "ピン留め"
+        "Working" => "作業中"
         "Scheduled runs" => "日課の記録"
         "Nothing found" => "見つかりません"
         "Found" => "見つかったもの"
@@ -1752,7 +1754,6 @@ fn in_japanese(said: str) -> str {
         "Passwords" => "パスワード"
         "Memory" => "記憶"
         "Name and character" => "名前と性格"
-        "Usage" => "使用量"
         "Log" => "ログ"
         "Notifications, when an agent is done" => "通知 お知らせ 作業が終わったとき"
         "Notifications with a sound" => "通知の音 サウンド"

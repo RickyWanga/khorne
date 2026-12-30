@@ -61,7 +61,8 @@ The third look is for whoever wants none of that. It began with a mockup for a c
 
 - Two columns: the list and the chat. There is no rail. Whom one is with stands above the list, and a click on that leads to
   the others, each with how it is. The line below it says whether another one needs somebody.
-  Below that are the groups, the skills of the agent and the library, and at the foot a gear for the settings. The projects are
+  Below that are the groups, the skills of the agent and the library, and at the foot a gear for the settings and a dial for the
+  usage, with how much is left of the plan the next message goes on. The projects are
   behind the name as well. Nothing above the chats comes and goes: what is wrong with an agent stands beside the gear.
 - One bar. Its left part belongs to the list, its right part to the chat: what it is called, what it has changed, and how
   full it is. The model and the effort belong to the message.

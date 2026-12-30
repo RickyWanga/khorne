@@ -582,6 +582,8 @@ fn in_portuguese(said: str) -> str {
         "Skills" => "Habilidades"
         "Library" => "Biblioteca"
         "Settings" => "Ajustes"
+        "Usage" => "Consumo"
+        "{} % left with {}" => "{} % restante com {}"
         "Not connected, trying again" => "Sem conexão, tentando de novo"
         "Stop this turn" => "Parar este turno"
         // app/plan.blood
@@ -931,8 +933,8 @@ fn in_portuguese(said: str) -> str {
         "Write it like a message to {}. What was sent comes along." => "Escreva como uma mensagem para {}. O que foi enviado vai junto."
         "Make the address" => "Criar o endereço"
         // core/book.blood
-        "Working" => "Trabalhando"
         "Pinned" => "Fixadas"
+        "Working" => "Trabalhando"
         "Scheduled runs" => "Execuções programadas"
         "Nothing found" => "Nada encontrado"
         "Found" => "Encontradas"
@@ -1752,7 +1754,6 @@ fn in_portuguese(said: str) -> str {
         "Passwords" => "Senhas"
         "Memory" => "Memória"
         "Name and character" => "Nome e personalidade"
-        "Usage" => "Consumo"
         "Log" => "Registro"
         "Notifications, when an agent is done" => "Notificações, quando um agente termina"
         "Notifications with a sound" => "Notificações com um som"

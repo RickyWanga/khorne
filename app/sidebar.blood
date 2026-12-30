@@ -54,6 +54,8 @@ fn State.ways(s: State, k: Ink) -> Vec<Way> {
     if s.desk.book.groups().is_some() { all.push(Way { key: "groups", word: "Groups", icon: .Table, to: .Groups, on: groups, light: s.light_of_groups(groups, k) }) }
     all.push(Way { key: "projects", word: "Projects", icon: .Folder, to: .Projects })
     all.push(Way { key: "library", word: "Library", icon: .Books, to: .Library, on: s.library.open })
+    // Elsewhere it is a page of the settings.
+    if k.plain { all.push(Way { key: "usage", word: "Usage", icon: .Dial, to: .Setup { part: .Some(.Usage) } }) }
     // It says when there is a newer khorne.
     all.push(Way { key: "settings", word: "Settings", icon: .Gear, to: .Settings, on: settings, light: if s.succession.next().is_some() { .Some(if k.loud && settings { k.black } else { k.red }) } else { .None } })
     all

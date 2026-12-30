@@ -186,7 +186,13 @@ fn plain_head_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// How high the foot of the list is.
 const FOOT_WAY: f32 = 44.0
 
-/// The settings, and beside them what is wrong with the agent, or whether there is a newer khorne.
+/// What is left of the plan the next message goes on, and how bright that is.
+priv fn State.left_over(s: State, k: Ink) -> Option<(str, u64, ui.Color)> {
+    let (name, r) = s.desk.plan_of(s.desk.host()) ?? return .None
+    .Some((name, r.left(), if r.left() < hermes.SCARCE { k.trouble } else { k.muted }))
+}
+
+/// The settings and the usage, and beside them what is wrong with the agent, or whether there is a newer khorne.
 fn plain_foot_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.row("ways", ui.Box { h: .Fixed { pt: FOOT_WAY }, align: .Center, gap: 6.0, pad: side(INSET + 5.0, 0.0, INSET, 0.0) }) { mut v =>
         v.row("settings", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), ..square(32.0) }) { mut v =>
@@ -194,14 +200,21 @@ fn plain_foot_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
             icon(mut v, "icon", .Cog, 17.0, k.muted)
         }
         tipped(mut v, s, "Settings", s.keymap.now("Ctrl ,"))
-        // What is wrong with the agent goes before what is new.
         let host = s.desk.host()
+        // Of one that is away nobody can say what it has used, and what is wrong needs the room.
         if host < s.desk.book.shelves.len() && s.desk.book.shelves[host].is_away() {
             let renewal = s.renewal()
             spinner(mut v, "spinner", 10.0, if renewal.len() > 0 { k.glow } else { k.trouble })
             if s.can_start(host) { small_button(mut v, "start", .Again, "Start Hermes", .Reach { shelf: host }, k) } else { label(mut v, "away", k.say(if renewal.len() > 0 { renewal } else { "Not connected, trying again" }), words(SMALL, PLAIN, if renewal.len() > 0 { k.muted } else { k.trouble })) }
             return
         }
+        let left = s.left_over(k)
+        v.row("usage", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, align: .Center, gap: 7.0, pad: side(7.5, 0.0, 7.5, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+            v.on_click(.Setup { part: .Some(.Usage) })
+            icon(mut v, "icon", .Dial, 17.0, if left is .Some(x) && x.1 < hermes.SCARCE { k.trouble } else { k.muted })
+            if left is .Some(x) { v.text("left", "${x.1} %", v.style(words(SMALL, STRONG, x.2))) }
+        }
+        tipped(mut v, s, "Usage", if left is .Some(x) { "${x.1} % left with ${x.0}" } else { "" })
         let next = k.say(s.next_in_words())
         if next.len() > 0 { v.row("next", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: side(8.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
             v.on_click(.Setup { part: .Some(.App) })
@@ -247,7 +260,9 @@ fn plain_ranks(mut v: ui.View<Msg>, s: State, k: Ink) {
         sized(mut v, "ways", INSET, top + s.high() - foot, w - 2.0 * INSET, foot) { mut v =>
             v.col("row", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.side) }) }) { mut v => for x in s.ways(k) {
                 let next = if x.key == "settings" { k.say(s.next_in_words()) } else { "" }
-                way_line(mut v, x.key, if x.key == "settings" { .Cog } else { x.icon }, k.say(x.word), if next.len() > 0 { next } else if x.light.is_some() { "•" } else { "" }, x.light ?? k.faint, k)
+                let left: Option<(str, u64, ui.Color)> = if x.key == "usage" { s.left_over(k) } else { .None }
+                let (note, color): (str, ui.Color) = if left is .Some(l) { (k.say("${l.1} % left"), l.2) } else if next.len() > 0 { (next, x.light ?? k.faint) } else if x.light is .Some(c) { ("•", c) } else { ("", k.faint) }
+                way_line(mut v, x.key, if x.key == "settings" { .Cog } else { x.icon }, k.say(x.word), note, color, k)
                 v.on_click(x.to.clone())
             } }
         }

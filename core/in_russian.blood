@@ -582,6 +582,8 @@ fn in_russian(said: str) -> str {
         "Skills" => "Навыки"
         "Library" => "Библиотека"
         "Settings" => "Настройки"
+        "Usage" => "Расход"
+        "{} % left with {}" => "осталось {} % у {}"
         "Not connected, trying again" => "Не на связи, пробую снова"
         "Stop this turn" => "Остановить этот ход"
         // app/plan.blood
@@ -931,8 +933,8 @@ fn in_russian(said: str) -> str {
         "Write it like a message to {}. What was sent comes along." => "Пишите как сообщение для {}. То, что прислали, придёт вместе с ним."
         "Make the address" => "Создать адрес"
         // core/book.blood
-        "Working" => "В работе"
         "Pinned" => "Закреплённые"
+        "Working" => "В работе"
         "Scheduled runs" => "По расписанию"
         "Nothing found" => "Ничего не найдено"
         "Found" => "Найдено"
@@ -1752,7 +1754,6 @@ fn in_russian(said: str) -> str {
         "Passwords" => "Пароли"
         "Memory" => "Память"
         "Name and character" => "Имя и характер"
-        "Usage" => "Расход"
         "Log" => "Журнал"
         "Notifications, when an agent is done" => "Уведомления, когда агент закончил"
         "Notifications with a sound" => "Уведомления со звуком"

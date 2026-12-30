@@ -582,6 +582,8 @@ fn in_french(said: str) -> str {
         "Skills" => "Compétences"
         "Library" => "Bibliothèque"
         "Settings" => "Réglages"
+        "Usage" => "Consommation"
+        "{} % left with {}" => "reste {} % chez {}"
         "Not connected, trying again" => "Pas connecté, nouvel essai"
         "Stop this turn" => "Arrêter ce tour"
         // app/plan.blood
@@ -931,8 +933,8 @@ fn in_french(said: str) -> str {
         "Write it like a message to {}. What was sent comes along." => "Écris-le comme un message à {}. Ce qui a été envoyé vient avec."
         "Make the address" => "Créer l’adresse"
         // core/book.blood
-        "Working" => "Au travail"
         "Pinned" => "Épinglées"
+        "Working" => "Au travail"
         "Scheduled runs" => "Exécutions programmées"
         "Nothing found" => "Aucun résultat"
         "Found" => "Trouvées"
@@ -1752,7 +1754,6 @@ fn in_french(said: str) -> str {
         "Passwords" => "Mots de passe"
         "Memory" => "Mémoire"
         "Name and character" => "Nom et caractère"
-        "Usage" => "Consommation"
         "Log" => "Journal"
         "Notifications, when an agent is done" => "Notifications, quand un agent a terminé"
         "Notifications with a sound" => "Notifications avec un son"

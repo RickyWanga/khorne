@@ -582,6 +582,8 @@ fn in_arabic(said: str) -> str {
         "Skills" => "المهارات"
         "Library" => "المكتبة"
         "Settings" => "الإعدادات"
+        "Usage" => "الاستهلاك"
+        "{} % left with {}" => "بقي {}% لدى {}"
         "Not connected, trying again" => "غير متصل، يحاول من جديد"
         "Stop this turn" => "إيقاف هذه الجولة"
         // app/plan.blood
@@ -931,8 +933,8 @@ fn in_arabic(said: str) -> str {
         "Write it like a message to {}. What was sent comes along." => "يُكتب كرسالة إلى {}. ويأتي معه ما أُرسل."
         "Make the address" => "إنشاء العنوان"
         // core/book.blood
-        "Working" => "قيد العمل"
         "Pinned" => "المثبتة"
+        "Working" => "قيد العمل"
         "Scheduled runs" => "المحادثات المجدولة"
         "Nothing found" => "لا نتائج"
         "Found" => "النتائج"
@@ -1752,7 +1754,6 @@ fn in_arabic(said: str) -> str {
         "Passwords" => "كلمات السر"
         "Memory" => "الذاكرة"
         "Name and character" => "الاسم والشخصية"
-        "Usage" => "الاستهلاك"
         "Log" => "السجل"
         "Notifications, when an agent is done" => "إشعارات، حين ينهي وكيل عمله"
         "Notifications with a sound" => "إشعارات مع صوت"

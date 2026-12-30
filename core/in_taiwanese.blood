@@ -582,6 +582,8 @@ fn in_taiwanese(said: str) -> str {
         "Skills" => "技能"
         "Library" => "作品庫"
         "Settings" => "設定"
+        "Usage" => "用量"
+        "{} % left with {}" => "剩 {}%，{}"
         "Not connected, trying again" => "沒有連線，正在重試"
         "Stop this turn" => "停下這一輪"
         // app/plan.blood
@@ -931,8 +933,8 @@ fn in_taiwanese(said: str) -> str {
         "Write it like a message to {}. What was sent comes along." => "寫得像給 {} 的訊息。送來的內容會一起附上。"
         "Make the address" => "建立網址"
         // core/book.blood
-        "Working" => "工作中"
         "Pinned" => "已釘選"
+        "Working" => "工作中"
         "Scheduled runs" => "排程"
         "Nothing found" => "什麼都沒找到"
         "Found" => "找到"
@@ -1752,7 +1754,6 @@ fn in_taiwanese(said: str) -> str {
         "Passwords" => "密碼"
         "Memory" => "記憶"
         "Name and character" => "名稱與個性"
-        "Usage" => "用量"
         "Log" => "日誌"
         "Notifications, when an agent is done" => "通知 代理做完時"
         "Notifications with a sound" => "通知 聲音 音效"

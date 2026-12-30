@@ -232,12 +232,15 @@ pub fn Desk.star(mut d: Desk, provider: str, model: str) {
 }
 
 /// What is left of the plan the next message goes on, when that is little.
-pub fn Desk.scarce(d: Desk, shelf: u64) -> Option<Ration> {
+pub fn Desk.scarce(d: Desk, shelf: u64) -> Option<Ration> { if d.plan_of(shelf) is .Some(p) && p.1.left() < SCARCE { .Some(p.1) } else { .None } }
+
+/// With whom the plan is that the next message goes on, and what is left of it. When it has begun anew that is not known for a while.
+pub fn Desk.plan_of(d: Desk, shelf: u64) -> Option<(str, Ration)> {
     if shelf >= d.book.agents() { return .None }
     let (model, provider) = d.in_use(shelf)
     for s in d.book.shelves[shelf].supplies {
         if if provider.len() > 0 { s.slug != provider } else { !s.models.contains(model) } { continue }
-        return if s.tightest() is .Some(r) && r.left() < SCARCE && !(r.until > 0 && r.until < d.time) { .Some(r) } else { .None }
+        return if s.tightest() is .Some(r) && !(r.until > 0 && r.until < d.time) { .Some((s.name.clone(), r)) } else { .None }
     }
     .None
 }

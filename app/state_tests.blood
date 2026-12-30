@@ -244,6 +244,31 @@ test "in the plain look the agents are behind the name above the list" {
     s.on(.Enter { shelf: 0 })
     s.desk.book.shelves[0].reach = .Down { absent: true }
     assert s.desk.book.shelves[0].is_away() && s.plain_top() == high
+    // The other looks have the usage among the settings only.
+    let usage: fn(State) -> bool = { s => s.ways(s.look.ink()).any(|w| w.key == "usage") }
+    assert usage(s)
+    s.on(.Dress { look: .Quiet })
+    assert !usage(s)
+}
+
+test "what is left of a plan is that of whoever the next message goes to, until it begins anew" {
+    let s = State { desk: hermes.demo("chat") }
+    let left: fn(State) -> str = { s => if s.desk.plan_of(s.desk.host()) is .Some(p) { "${p.0} ${p.1.left()}" } else { "" } }
+    // It is the tightest of the times that counts.
+    assert left(s) == "Attic 38" && s.desk.scarce(s.desk.host()).is_none()
+    s.desk.with { mut t =>
+        t.model = "quiet-thinker"
+        t.provider = "cellar"
+    }
+    assert left(s) == "Cellar 7" && s.desk.scarce(s.desk.host()).is_some()
+    s.desk.with { mut t =>
+        t.model = "somebody-elses-large"
+        t.provider = "open-route"
+    }
+    assert left(s) == ""
+    s.desk.with { mut t => t.provider = "attic" }
+    s.desk.time += 3 * 3600
+    assert left(s) == "" && s.desk.plan_of(99).is_none()
 }
 
 /// A chat in the plain look with the panel open, in which models are chosen.
