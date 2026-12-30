@@ -26,7 +26,7 @@ priv struct Note_ { key: str, text: str, color: ui.Color, worth: u64, does: Opti
 /// What the open chat has changed, and how full it is.
 priv fn State.bar_notes(s: State, k: Ink) -> Vec<Note_> {
     let out: Vec<Note_> = Vec.new()
-    if s.at_home() || s.library.open || s.in_settings() || s.in_group() || s.is_fresh() { return out }
+    if s.at_home() || s.library.open || s.at_settings() || s.in_group() || s.is_fresh() { return out }
     let .Some(t) = s.desk.thread else { return out }
     let host = s.desk.book.shelf(t.agent) ?? return out
     if s.desk.book.shelves[host].is_away() { out.push(Note_ { key: "away", text: k.say("Reconnecting"), color: k.trouble, worth: 9 }) }
@@ -46,16 +46,16 @@ fn drops(e: ui.InputEvent, about: About) -> ui.Reply<Msg> {
 /// Above the list whom one is with; above the chat what it is called, and what it has changed.
 fn plain_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
     let c = s.cut()
-    // The library has all of the window, and the same way out of it.
-    let wall = s.library.open
+    // Without the list the library has all of the window, and the same way out of it.
+    let wall = s.library.open && s.is_slim()
     let beside = if s.at_home() { s.ranks_w() } else if wall { std.num.min(c.shelf, 264.0) } else if s.is_slim() { 0.0 } else { c.shelf }
     v.row("bar", ui.Box { h: .Fixed { pt: c.bar }, align: .Center, style: v.style(ui.Style { bg: .Some(k.bg) }) }) { mut v =>
         if beside > 0.0 {
             v.row("side", ui.Box { w: .Fixed { pt: beside }, h: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(if wall { k.bg } else { k.side }) }) }) { mut v => switcher(mut v, s, beside, k) }
             if !wall { v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
         }
-        let talks = !s.at_home() && !s.library.open && !s.in_settings()
-        let panel = !s.at_home() && !wall && (!s.in_settings() || s.is_slim())
+        let talks = !s.at_home() && !s.library.open && !s.at_settings()
+        let panel = !s.at_home() && (!s.at_settings() || s.is_slim())
         let room = s.inner() - beside - 24.0 - (if panel { 36.0 } else { 0.0 }) - (if talks { 36.0 } else { 0.0 }) - if s.frame.own { 134.0 } else { 0.0 }
         v.row("rest", ui.Box { h: .Fill, align: .Center, gap: 2.0, pad: side(12.0, 0.0, if s.frame.own { 0.0 } else { 10.0 }, 0.0) }) { mut v =>
             if panel {
@@ -114,7 +114,8 @@ fn switcher(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
     let host = s.desk.host()
     if host >= s.desk.book.shelves.len() { return }
     let x = s.desk.book.shelves[host]
-    let home = s.at_home()
+    // The library is about all of them when one comes from the first page.
+    let home = s.at_home() || s.library.open && s.desk.book.spot is .All
     let name = hermes.without_emoji(if home { k.say("All agents") } else if x.is_groups() { k.say("Groups") } else { hermes.short_name(x.agent.title) })
     v.row("line", ui.Box { h: .Fill, align: .Center, gap: 2.0, pad: side(INSET, 0.0, INSET, 0.0) }) { mut v =>
         v.row("who", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0, pad: side(if home { k.lead() } else { 10.0 }, 0.0, 9.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
@@ -178,7 +179,7 @@ fn plain_head_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
             way_line(mut v, "skills", .Bolt, k.say("Skills"), "", k.faint, k)
             v.on_click(.Setup { part: .Some(.Skills) })
         }
-        way_line(mut v, "library", .Books, k.say("Library"), "", k.faint, k)
+        way_line(mut v, "library", .Books, k.say("Library"), "", k.faint, k, s.library.open)
         v.on_click(.Library)
     }
 }

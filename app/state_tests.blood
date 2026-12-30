@@ -1317,3 +1317,87 @@ test "chats that were branched off each other are looked up once, and what is fo
     s.arrange()
     assert rows(s) == "a .b empty" && s.habits().folded.len() == 0
 }
+
+/// The quiet look, wide enough for a window over what is looked at.
+priv fn quietly(scene: str) -> State {
+    let s = State { desk: hermes.demo(scene) }
+    s.w = 1240.0
+    s.h = 820.0
+    s.on(.Dress { look: .Plain })
+    s
+}
+
+test "in the quiet look the settings float over what is looked at, and that stays" {
+    let s = quietly("home")
+    assert s.at_home() && !s.floats()
+    s.on(.Settings)
+    assert s.floats() && s.at_home() && !s.is_slim()
+    s.on(.Away)
+    assert !s.in_settings() && s.at_home()
+    // Beside a chat its list is there as before, and so is what stood beside it.
+    let c = quietly("chat")
+    c.on(.Beside)
+    let (left, talk, chat) = (c.left(), c.talk(), c.open_chat())
+    c.on(.Setup { part: .Some(.Skills) })
+    assert c.floats() && c.left() == left && c.talk() == talk && c.open_chat() == chat && c.bench.open
+    let (room, x, y, w, h) = c.float_at()
+    assert room == 1240.0 && x > 0.0 && x + w < 1240.0 && y >= c.cut().bar && y + h < 820.0 && c.setup_w() > 600.0
+    // Neither the list nor what stands beside it is moved by keys that are for what is behind.
+    c.on(.Panel)
+    c.on(.Beside)
+    assert c.floats() && c.left() == left && c.bench.open
+    c.on(.Settings)
+    assert !c.in_settings() && c.talk() == talk && c.aim is .Writer
+    // Where there is no room, and in the other looks, they are in the place of a chat.
+    c.on(.Settings)
+    c.w = 700.0
+    assert !c.floats() && c.at_settings()
+    c.w = 1240.0
+    c.on(.Dress { look: .Quiet })
+    assert !c.floats() && c.at_settings()
+}
+
+test "in the quiet look the list stays beside the library, and the settings float over that as well" {
+    let s = quietly("chat")
+    let left = s.left()
+    s.on(.Library)
+    assert s.library.open && !s.is_slim() && s.left() == left && left > 0.0
+    // The list can be put away and comes back, and that does not end the library.
+    s.on(.Panel)
+    assert s.library.open && s.is_slim()
+    s.on(.Panel)
+    assert s.library.open && s.left() == left
+    s.on(.Settings)
+    assert s.floats() && s.library.open
+    // The way back is one step after the other.
+    s.on(.Away)
+    assert !s.in_settings() && s.library.open && s.aim is .Sieve
+    s.on(.Settings)
+    s.on(.Library)
+    assert !s.in_settings() && s.library.open
+    s.on(.Library)
+    assert !s.library.open
+    // A click on a chat leads out of it.
+    s.on(.Library)
+    s.on(.Look { who: of("chat-3") })
+    assert !s.library.open && s.open_chat() == "default/chat-3"
+    // In the others it has all of the window.
+    s.on(.Dress { look: .Quiet })
+    s.on(.Library)
+    assert s.is_slim()
+}
+
+test "a file that a page of the settings shows gets room beside them" {
+    let s = quietly("home")
+    s.on(.Setup { part: .Some(.Skills) })
+    let w = s.float_at().3
+    s.hear_squire(hermes.Brought { agent: "default", chore: .SkillSample { id: "a" }, outcome: .Sample { name: "a", text: "/tmp/a/SKILL.md" } })
+    assert s.shows_beside() && s.beside() > 0.0 && s.floats()
+    let (room, x, _, less, _) = s.float_at()
+    assert room == s.inner() - s.beside() && less < w && x + less <= room
+    // It goes first, and then the settings.
+    s.on(.Away)
+    assert !s.shows_beside() && s.floats() && s.at_home()
+    s.on(.Away)
+    assert !s.in_settings() && s.at_home()
+}

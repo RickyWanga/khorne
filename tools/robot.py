@@ -285,6 +285,9 @@ center-new-windows=true
     def press(self, name, times=1, button=0x110):
         if name.startswith(("work:", "still:", "came:", "seen:", "next:")) or name.startswith("pick:") and "/" in name:
             return self.press_there(name)
+        # What the settings float over is out of reach until they are shut.
+        if self.look_of_it == "plain" and (name.startswith(("agent:", "chat:")) or name in ("new", "groups", "projects", "library", "home", "switch")) and self.told().get("floats"):
+            self.press("shut")
         # In the plain look the agents are behind the name above the list, with the groups and the projects.
         if self.look_of_it == "plain" and name not in self.told().get("at", {}):
             # What works on a message is behind one button.

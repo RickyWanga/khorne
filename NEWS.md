@@ -2,6 +2,13 @@
 
 <!-- khorne shows these items before it updates. Each has to be on one line: 0.3 leaves out what comes after the first. -->
 
+## 0.6.2
+
+In the quiet look nothing takes the place of what you are looking at anymore.
+
+- The settings are a window of their own in the quiet look. The chat stays behind it, and `Esc` or a click beside it leads back.
+- The list of chats stays beside the library there.
+
 ## 0.6.1
 
 The library no longer ends khorne, and it is plain what is updated: khorne or Hermes.

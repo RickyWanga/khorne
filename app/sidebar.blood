@@ -37,7 +37,7 @@ fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
         }
         v.col("end", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 0.0, if k.loud { 0.0 } else { 10.0 }), gap: if k.loud { 0.0 } else { 4.0 } }) { mut v =>
             for x in s.ways(k) { way(mut v, x, k) }
-            if !k.loud && !s.at_home() && (!s.in_settings() || s.is_slim()) { plain_button(mut v, "panel", .Panel, 16.0, k.faint, .Panel, k) }
+            if !k.loud && !s.at_home() && (!s.at_settings() || s.is_slim()) { plain_button(mut v, "panel", .Panel, 16.0, k.faint, .Panel, k) }
         }
         if !k.loud { v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) } }
     }
@@ -117,7 +117,7 @@ fn shelf(mut v: ui.View<Msg>, s: State, k: Ink) {
     let c = s.cut()
     v.col("shelf", ui.Box { w: .Fixed { pt: c.shelf }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.side), clip_children: true }) }) { mut v =>
         // The settings have a list of their own.
-        if s.in_settings() && s.setup is .Some(x) { return settings_nav(mut v, s, x, k) }
+        if s.at_settings() && s.setup is .Some(x) { return settings_nav(mut v, s, x, k) }
         v.col("top", ui.Box { h: .Fixed { pt: s.top_high() }, style: v.style(ui.Style { clip_children: true }) }) { mut v => if k.plain { plain_head_of_list(mut v, s, k) } else { top(mut v, s, k) } }
         handle(mut v, s)
         seek(mut v, s, k)
@@ -274,7 +274,7 @@ const STANDS: f32 = 50.0
 priv fn standing(mut v: ui.View<Msg>, s: State, shelf: u64, at: Option<hermes.At>, note: str, k: Ink) {
     let x = s.desk.book.shelves[shelf]
     let name = hermes.short_name(x.agent.title)
-    let on = if at is .Some(a) { s.desk.current() == .Some(a) } else { s.desk.thread is .Some(t) && t.standing && t.chat.len() == 0 }
+    let on = !s.library.open && if at is .Some(a) { s.desk.current() == .Some(a) } else { s.desk.thread is .Some(t) && t.standing && t.chat.len() == 0 }
     let c: Option<hermes.Chat> = if at is .Some(a) { .Some(s.desk.book.chat(a).to_owned()) } else { .None }
     let news = c is .Some(y) && x.news.contains(y.id)
     let asks = c is .Some(y) && y.doing is .Waiting { .. }
@@ -315,7 +315,8 @@ priv fn row(mut v: ui.View<Msg>, s: State, at: hermes.At, note_: str, shape: her
     let note = k.say_note(note_)
     let c = s.desk.book.chat(at)
     let a = s.desk.book.shelves[at.shelf].agent
-    let on = s.desk.current() == .Some(at)
+    // In the library it is only what one comes back to.
+    let on = s.desk.current() == .Some(at) && !s.library.open
     let news = s.desk.book.shelves[at.shelf].news.contains(c.id)
     let waits = c.doing is .Waiting { .. }
     let (bg, ink, soft): (ui.Color, ui.Color, ui.Color) = if on && k.loud { (if waits { k.bone } else { k.red }, k.black, k.black.with_alpha(0.7)) } else if on { (k.picked, k.bright, k.muted) } else { (k.side, if news || !(c.doing is .Idle) || s.desk.book.is_at_work(at) { k.bright } else { k.calm }, k.faint) }

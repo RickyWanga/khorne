@@ -115,7 +115,7 @@ fn State.open_setup(mut s: State, part: hermes.Part) {
 
 fn State.open_page(mut s: State, agent: str, part: hermes.Part) {
     if s.desk.book.shelf(agent).is_none() { return }
-    s.close_library()
+    if !s.can_float() { s.close_library() }
     s.table = .None
     s.put_away()
     let (w, find) = if s.setup is .Some(x) { (x.w.turned(part), x.find.clone()) } else { (hermes.View_ { part }, "") }
@@ -178,11 +178,13 @@ fn State.close_setup(mut s: State) {
     // What was looked at because of it is of no use beside a chat.
     s.put_away()
     s.setup = .None
-    s.aim = .Writer
+    s.aim = s.rest()
 }
 
 /// Shows a file beside the page.
 priv fn State.lay_out(mut s: State, path: str) {
+    // What hangs in the library is shown there as well, and there is one place for that.
+    s.close_library()
     let open = s.bench.open
     s.with_setup { mut x =>
         if !x.showed { x.beside = open }

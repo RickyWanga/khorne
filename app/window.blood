@@ -24,7 +24,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         v.row("cols", ui.Box { h: .Fill }) { mut v =>
                             if !k.plain { rail(mut v, s, k) }
                             if !s.is_slim() { shelf(mut v, s, k) }
-                            if s.talk() > 0.0 { if s.library.open { library(mut v, s, k) } else if s.setup is .Some(x) && x.agent.len() > 0 { setup(mut v, s, x, k) } else { chat(mut v, s, k) } }
+                            if s.talk() > 0.0 { if s.library.open { library(mut v, s, k) } else if s.at_settings() && s.setup is .Some(x) { setup(mut v, s, x, k) } else { chat(mut v, s, k) } }
                             if s.bench.open { bench(mut v, s, Ink { language: s.language, ..s.look.sheet() }) }
                         }
                     }
@@ -38,6 +38,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 list_seam(mut v, s, k)
                 drawer(mut v, s, k)
                 peek(mut v, s, k)
+                float(mut v, s, k)
                 questions(mut v, s, k)
                 birth(mut v, s, k)
                 palette(mut v, s, k)
@@ -181,7 +182,7 @@ priv fn keys(mut v: ui.View<Msg>, s: State) {
 }
 
 /// Moves what is on the screen by a part of its height: a page of the setup, or else the chat.
-priv fn State.leafed(s: State, part: f32) -> Msg { if s.library.open { .Stroll { by: s.h * part, ease: true } } else if s.setup.is_some() { .Comb { by: s.h * part, ease: true } } else { .Scroll { by: s.h * part, ease: true } } }
+priv fn State.leafed(s: State, part: f32) -> Msg { if s.at_wall() { .Stroll { by: s.h * part, ease: true } } else if s.setup.is_some() { .Comb { by: s.h * part, ease: true } } else { .Scroll { by: s.h * part, ease: true } } }
 
 /// A few words that go away by themselves, in the middle of the lower edge.
 fn toast(mut v: ui.View<Msg>, s: State, k: Ink) {

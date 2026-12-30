@@ -97,6 +97,8 @@ fn State.told(s: State) -> str {
         "talk_of ${quoted(if s.in_group() && s.desk.thread is .Some(t) { std.text.join([spoken_of(e.item) for e in t.entries], "\n") } else { "" })}"
         "answered ${quoted(if s.desk.thread is .Some(t) { std.text.join(["$command: ${hermes.bare(text)}" for e in t.entries if e.item is .Answer { command, text }], "\n") } else { "" })}"
         "library ${s.library.open}"
+        "floats ${s.floats()}"
+        "slim ${s.is_slim()}"
         "gathering ${s.library.is_busy()}"
         "things ${s.library.things.len()}"
         "hung ${quoted(std.text.join(s.on_the_wall(), " | "))}"
@@ -332,10 +334,10 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         let line = main.child("foot").child("above").child("in").child("q${q.id}").child("in").child("secret")
         for (name, id) in [("secret", line.child("box").child("field")), ("give", line.child("give")), ("not-now", line.child("not"))] { all.push((name.clone(), id)) }
     } } }
-    for i in 0..b.agents() { for r in 0..i + 1 { all.push(("whose:${b.shelves[i].agent.name}", shelf.child("parts").child("whose").child("all").child("r$r").child("w-${b.shelves[i].agent.name}"))) } }
-    for (part, _, title) in hermes.PARTS { all.push(("found:${title.lower()}", shelf.child("parts").child("found-$title"))) }
-    for (name, id) in [("new", begin.child("new")), ("shut", shelf.child("title").child("end").child("shut")), ("birth", bar.child("birth")), ("sieve", sieve_id(s)), ("pages", setup_id(s).child("head").child("title").child("pages")), ("add", setup_id(s).child("head").child("tools").child("add"))] { all.push((name.clone(), id)) }
-    for (_, key, _) in hermes.PARTS { all.push(("part:$key", shelf.child("parts").child(key))) }
+    for i in 0..b.agents() { for r in 0..i + 1 { all.push(("whose:${b.shelves[i].agent.name}", nav_id(s).child("parts").child("whose").child("all").child("r$r").child("w-${b.shelves[i].agent.name}"))) } }
+    for (part, _, title) in hermes.PARTS { all.push(("found:${title.lower()}", nav_id(s).child("parts").child("found-$title"))) }
+    for (name, id) in [("new", begin.child("new")), ("shut", if s.floats() { float_id().child("end").child("shut") } else { shelf.child("title").child("end").child("shut") }), ("birth", bar.child("birth")), ("sieve", sieve_id(s)), ("pages", setup_id(s).child("head").child("title").child("pages")), ("add", setup_id(s).child("head").child("tools").child("add"))] { all.push((name.clone(), id)) }
+    for (_, key, _) in hermes.PARTS { all.push(("part:$key", nav_id(s).child("parts").child(key))) }
     if s.setup is .Some(x) {
         let list = slats_id(s)
         let at = x.list.shown()

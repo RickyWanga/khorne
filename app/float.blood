@@ -1,0 +1,75 @@
+/// The settings of the quiet look: a window of their own over whatever is looked at, which stays there with its list. In the other looks,
+/// and where there is no room for that, they stand in the place of a chat; see setup_view.blood.
+namespace khorne
+
+/// How large it gets, how wide the list of its pages is, and how much of what is behind it is seen around it.
+const FLOAT_W: f32 = 1098.0
+const FLOAT_H: f32 = 780.0
+const FLOAT_NAV: f32 = 266.0
+const FLOAT_ROUND: f32 = 14.0
+/// In a window that is narrower than this they take all of it.
+const FLOAT_LEAST: f32 = 760.0
+
+/// Whether the settings would be a window of their own.
+fn State.can_float(s: State) -> bool { s.look.is_plain() && !s.small && s.inner() >= FLOAT_LEAST }
+
+/// Whether they are one now.
+pub fn State.floats(s: State) -> bool { s.in_settings() && s.can_float() }
+
+/// Whether the settings are in the place of a chat.
+pub fn State.at_settings(s: State) -> bool { s.in_settings() && !s.can_float() }
+
+/// Whether the library is what the keys are for: nothing floats over it.
+fn State.at_wall(s: State) -> bool { s.library.open && !s.floats() }
+
+/// Whether a page has a file shown beside it. The window makes room for that, as it is to be read.
+fn State.shows_beside(s: State) -> bool { s.setup is .Some(x) && x.showed && s.bench.open }
+
+/// How wide the part of the window is over which it floats, and where in there it is: from the left, from above, how wide and how high.
+fn State.float_at(s: State) -> (f32, f32, f32, f32, f32) {
+    let showed = s.shows_beside()
+    let room = s.inner() - if showed { s.beside() } else { 0.0 }
+    let (edge, top): (f32, f32) = (if showed { 16.0 } else { 44.0 }, s.cut().bar + 4.0)
+    let high = s.h - 2.0 * s.frame.margin()
+    let (w, h) = (std.num.min(room - 2.0 * edge, FLOAT_W), std.num.min(high - top - 26.0, FLOAT_H))
+    (room, (room - w) / 2.0, std.num.max((high - h) / 2.0, top), w, h)
+}
+
+/// How wide a page of the settings is with everything around it, and how high the list of them.
+fn State.setup_talk(s: State) -> f32 { if s.floats() { s.float_at().3 - FLOAT_NAV - 1.0 } else { s.talk() } }
+fn State.nav_high(s: State) -> f32 { if s.floats() { s.float_at().4 } else { s.high() } }
+fn State.nav_wide(s: State) -> f32 { if s.floats() { FLOAT_NAV } else { s.cut().shelf } }
+
+fn float_id() -> ui.Id { ui.key("root").child("frame").child("window").child("float").child("card").child("box") }
+/// Where the list of all pages is.
+fn nav_id(s: State) -> ui.Id { if s.floats() { float_id().child("cols").child("nav") } else { s.shelf_at() } }
+
+fn float(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if !s.floats() { return }
+    let .Some(x) = s.setup else { return }
+    let (room, left, top, w, h) = s.float_at()
+    // The file has all of the window then, and the way back from it.
+    if w < FLOAT_NAV + 300.0 { return }
+    v.stack("float", ui.Box { w: .Fixed { pt: room }, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x000000).with_alpha(if s.look.is_bright() { 0.3 } else { 0.58 })), fade_enter: true }) }) { mut v => v.on_click(.Settings) }
+        // The window can still be moved and closed.
+        if room >= s.inner() { v.row("bar", ui.Box { h: .Fixed { pt: s.cut().bar }, align: .Center }) { mut v =>
+            v.space()
+            window_buttons(mut v, s.frame, k)
+        } }
+        v.row("card", ui.Box { w: .Fixed { pt: left + w }, h: .Fixed { pt: top + h }, pad: side(left, top, 0.0, 0.0) }) { mut v =>
+            v.stack("box", ui.Box { h: .Fill, style: v.style(ui.Style {
+                bg: .Some(k.bg), radius: FLOAT_ROUND, clip_children: true, border: .Some(k.rule), border_w: 1.0
+                shadow_blur: 60.0, shadow_dy: 18.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 10.0
+            }) }) { mut v =>
+                v.on_click(.Nothing)
+                v.row("cols", ui.Box { h: .Fill }) { mut v =>
+                    v.col("nav", ui.Box { w: .Fixed { pt: FLOAT_NAV }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.side) }) }) { mut v => settings_nav(mut v, s, x, k) }
+                    v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) })
+                    setup(mut v, s, x, k)
+                }
+                v.row("end", ui.Box { h: .Fixed { pt: 44.0 }, justify: .End, align: .Center, pad: side(0.0, 4.0, 8.0, 0.0) }) { mut v => plain_button(mut v, "shut", .Close, 14.0, k.muted, .Settings, k) }
+            }
+        }
+    }
+}

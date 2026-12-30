@@ -852,7 +852,7 @@ pub fn State.is_leftward(s: State) -> bool { s.language.is_leftward() }
 
 /// Whether there is no list of chats beside the rail: nobody wants it, or what is right of the chat needs
 /// the room.
-pub fn State.is_slim(s: State) -> bool { s.small || s.library.open || s.narrow && !s.in_settings() || (s.bench.open && s.inner() - s.cut().rail - s.cut().shelf - s.bench_w < CHAT_LEAST) || s.inner() < 760.0 }
+pub fn State.is_slim(s: State) -> bool { s.small || s.library.open && !s.look.is_plain() || s.narrow && !s.at_settings() || (s.bench.open && s.inner() - s.cut().rail - s.cut().shelf - s.bench_w < CHAT_LEAST) || s.inner() < 760.0 }
 
 pub fn State.cut(s: State) -> Cut {
     let c = s.look.cut()
@@ -865,7 +865,7 @@ pub fn State.cut(s: State) -> Cut {
 /// Whether all that is on the screen is about agent `i`.
 fn State.is_about(s: State, i: u64) -> bool {
     if s.library.open { return s.library.sight.agent == s.desk.book.shelves[i].agent.name }
-    if s.in_settings() && s.setup is .Some(x) { return x.w.part.whose() is .Agent && x.agent == s.desk.book.shelves[i].agent.name }
+    if s.at_settings() && s.setup is .Some(x) { return x.w.part.whose() is .Agent && x.agent == s.desk.book.shelves[i].agent.name }
     s.desk.host() == i
 }
 
@@ -874,7 +874,7 @@ pub fn State.high(s: State) -> f32 { s.h - 2.0 * s.frame.margin() - s.cut().bar 
 
 /// Whether the first page is shown: all agents are looked at. With one agent there is none, once it is known
 /// that there is only one.
-pub fn State.at_home(s: State) -> bool { !s.small && !s.library.open && !s.in_settings() && s.desk.book.spot is .All && (s.desk.book.agents() > 1 || !s.desk.book.shelves.any(|x| x.read)) }
+pub fn State.at_home(s: State) -> bool { !s.small && !s.library.open && !s.at_settings() && !s.shows_beside() && s.desk.book.spot is .All && (s.desk.book.agents() > 1 || !s.desk.book.shelves.any(|x| x.read)) }
 
 /// Whether the open chat asks for something that is to stay secret.
 fn State.is_whispering(s: State) -> bool { s.desk.thread is .Some(t) && t.questions.any(|q| q.secret.is_some()) }
@@ -1334,7 +1334,7 @@ priv fn State.take(mut s: State, move m: Msg) {
         }
         .Reach { shelf } => s.desk.reach(shelf)
         // The settings are always beside their list, unless there is no room for it.
-        .Panel => if s.library.open { s.close_library() } else if s.is_slim() && (!s.narrow || s.in_settings()) { s.drawer = !s.drawer } else if !s.in_settings() {
+        .Panel => if s.floats() {} else if s.library.open && !s.look.is_plain() { s.close_library() } else if s.is_slim() && (!s.narrow || s.at_settings()) { s.drawer = !s.drawer } else if !s.at_settings() {
             s.narrow = !s.narrow
             s.drawer = false
         }
@@ -1512,7 +1512,7 @@ priv fn State.take(mut s: State, move m: Msg) {
             if !as_it_is { s.bright = light } else { s.bench.errands.push(.Daylight) }
             s.dress(s.look.manner())
         }
-        .Beside => if s.library.open { if s.bench.open { s.lay_by() } else { s.regard_pick() } } else {
+        .Beside => if s.floats() { if s.shows_beside() { s.step_out() } } else if s.library.open { if s.bench.open { s.lay_by() } else { s.regard_pick() } } else {
             // The first page has no room beside it: it goes to an agent, and is open there.
             if s.come_in() && s.bench.open { return }
             s.bench.toggle()
@@ -1555,7 +1555,12 @@ priv fn State.take(mut s: State, move m: Msg) {
         .Widen { x } => if s.taken is .Some(from) { s.bench_w = std.num.clamp(from - x, BENCH_LEAST, s.inner() - s.cut().rail - CHAT_LEAST) }
         .Follow { link } => if link.starts_with("http://") || link.starts_with("https://") || link.starts_with("mailto:") { s.bench.errands.push(.Launch { path: link }) } else { s.show(link) }
         .Launch { path } => s.bench.errands.push(.Launch { path })
-        .Library => if s.library.open { s.close_library() } else { s.open_library(.None) }
+        .Library => {
+            // It is what lies behind the settings, or takes their place.
+            let floated = s.floats()
+            if floated { s.close_setup() }
+            if !s.library.open { s.open_library(.None) } else if !floated { s.close_library() }
+        }
         .Groups => if s.desk.book.groups() is .Some(shelf) { if s.library.open || !s.desk.book.at_groups() { s.on(.Enter { shelf }) } else if s.is_slim() { s.drawer = !s.drawer } }
         .Convene => s.convene()
         .Seat { agent } => s.seat(agent)
@@ -1694,7 +1699,7 @@ priv fn State.take(mut s: State, move m: Msg) {
             s.aim = .Writer
         }
         // Whoever speaks or is read to is silenced first.
-        .Away => if s.hush() {} else if s.hunt.is_some() && s.above().is_none() { s.end_hunt() } else if s.library.open && s.above().is_none() { s.step_back_there() } else if s.in_settings() && s.above().is_none() { s.step_out() } else if s.doubt.is_some() { s.doubt = .None } else if s.detour.is_some() { s.leave_detour() } else if s.recalled.is_some() { s.on(.Past { by: -1000 }) } else if s.editing.is_some() { s.on(.Edit { key: .None }) } else if s.drawer { s.drawer = false } else if s.bench.open && s.bench.has_doc() { s.bench.close() }
+        .Away => if s.hush() {} else if s.hunt.is_some() && s.above().is_none() { s.end_hunt() } else if s.at_wall() && s.above().is_none() { s.step_back_there() } else if s.in_settings() && s.above().is_none() { s.step_out() } else if s.doubt.is_some() { s.doubt = .None } else if s.detour.is_some() { s.leave_detour() } else if s.recalled.is_some() { s.on(.Past { by: -1000 }) } else if s.editing.is_some() { s.on(.Edit { key: .None }) } else if s.drawer { s.drawer = false } else if s.bench.open && s.bench.has_doc() { s.bench.close() }
         .Speak { key } => s.speak(key)
         .SpeakOut => s.finish(true)
         .Aloud { key, text } => s.aloud(key, text)
@@ -1844,7 +1849,7 @@ priv fn State.take(mut s: State, move m: Msg) {
         .SelectAll => s.write { mut d => d.select_all() }
         .Undo => s.write { mut d => d.undo() }
         .Redo => s.write { mut d => d.redo() }
-        .Copy { cut } => if s.library.open {
+        .Copy { cut } => if s.at_wall() {
             if s.mark is .Some(m) { s.clips.push(.Marked(m)) } else if s.library.pick is .Some((_, path)) {
                 s.clips.push(.Write(path.clone()))
                 s.say_shortly("Its path is copied")
@@ -2427,7 +2432,7 @@ pub fn State.settle(mut s: State, scene: ui.Scene<Msg>) -> bool {
 }
 
 /// What takes text on the screen.
-fn State.field_id(s: State, which: Aim) -> ui.Id { match which { .Script => script_id(), .Within => script_find_id(), .Subject => subject_id(), .PleaTitle => title_id(), .Keys => asking_id(s), .Search => s.search_id(), .Palette => palette_field(), .Leaf => leaf_field(), .Term => pane_id(), .Doubt => if s.doubt is .Some(.Rename { .. } | .Bough { .. }) { doubt_field() } else { doubt_box() }, .Menu => menu_id(), .Finder => finder_id(s), .Secret => secret_field(s), .Sieve => if s.library.open { rummage_id() } else { sieve_id(s) }, .Wall => if s.library.open && s.is_covered() { body_id() } else { library_id() }, .Table => table_id(), .Plan => plan_field(), .Hunt => hunt_field(), .Writer | .Stay => if !s.library.open && s.is_covered() { body_id() } else { s.writer_id() } } }
+fn State.field_id(s: State, which: Aim) -> ui.Id { match which { .Script => script_id(), .Within => script_find_id(), .Subject => subject_id(), .PleaTitle => title_id(), .Keys => asking_id(s), .Search => s.search_id(), .Palette => palette_field(), .Leaf => leaf_field(), .Term => pane_id(), .Doubt => if s.doubt is .Some(.Rename { .. } | .Bough { .. }) { doubt_field() } else { doubt_box() }, .Menu => menu_id(), .Finder => finder_id(s), .Secret => secret_field(s), .Sieve => if s.at_wall() { rummage_id() } else { sieve_id(s) }, .Wall => if s.library.open && s.is_covered() { body_id() } else { library_id() }, .Table => table_id(), .Plan => plan_field(), .Hunt => hunt_field(), .Writer | .Stay => if !s.library.open && s.is_covered() { body_id() } else { s.writer_id() } } }
 
 fn State.field_at(s: State, id: ui.Id) -> Option<Aim> {
     for a in [Aim.Keys, Aim.Script, Aim.Within, Aim.Subject, Aim.PleaTitle, Aim.Secret, Aim.Sieve, Aim.Finder, Aim.Wall, Aim.Writer, Aim.Search, Aim.Palette, Aim.Leaf, Aim.Term, Aim.Doubt, Aim.Menu, Aim.Table, Aim.Plan, Aim.Hunt] { if s.field_id(a) == id { return .Some(a) } }

@@ -66,6 +66,9 @@ This one is for whoever wants none of that. It began with a mockup for a calmer 
   Below that are the groups, the skills of the agent and the library, and at the foot a gear for the settings and a dial for the
   usage, with how much is left of the plan the next message goes on. The projects are
   behind the name as well. Nothing above the chats comes and goes: what is wrong with an agent stands beside the gear.
+- The list is always there, beside the library as well. It is gone only when somebody puts it away.
+- The settings are a window of their own over whatever is looked at, with a list of their pages. What is behind it stays as it is, and
+  a click there shuts them. When a page shows a file, that has its room at the right. In a window narrower than 760 they take all of it.
 - One bar. Its left part belongs to the list, its right part to the chat: what it is called, what it has changed, and how
   full it is. The model and the effort belong to the message.
 - The message has a frame of its own. At its left are signs for what is added to it, at its right one button for what works on

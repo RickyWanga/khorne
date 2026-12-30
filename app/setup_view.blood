@@ -2,7 +2,7 @@
 /// comes from core/pages.blood.
 namespace khorne
 
-fn setup_id(s: State) -> ui.Id { if s.is_birth() { ui.key("root").child("frame").child("window").child("birth").child("card").child("box") } else { inside().child("setup").child("all") } }
+fn setup_id(s: State) -> ui.Id { if s.is_birth() { ui.key("root").child("frame").child("window").child("birth").child("card").child("box") } else if s.floats() { float_id().child("cols").child("setup").child("all") } else { inside().child("setup").child("all") } }
 fn slats_id(s: State) -> ui.Id { setup_id(s).child("body").child("list") }
 /// Where the keys go on a page: to the field that was opened, to the first one of a form, to what is looked for, or to the
 /// page itself.
@@ -15,17 +15,17 @@ fn sieve_id(s: State) -> ui.Id {
 }
 
 /// Where one looks for something among all that can be set.
-fn finder_id(s: State) -> ui.Id { s.shelf_at().child("finder").child("field") }
+fn finder_id(s: State) -> ui.Id { nav_id(s).child("finder").child("field") }
 
 /// The widest a page gets, and the room left and right of it.
 const SETUP: f32 = 860.0
 const SETUP_EDGE: f32 = 36.0
 
-fn State.setup_w(s: State) -> f32 { std.num.min(s.talk() - 2.0 * SETUP_EDGE, SETUP) }
+fn State.setup_w(s: State) -> f32 { std.num.min(s.setup_talk() - 2.0 * SETUP_EDGE, SETUP) }
 
 /// A page of the settings, in the place of a chat.
 fn setup(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
-    let w = s.talk()
+    let w = s.setup_talk()
     let own = x.w.part.whose() is .App
     v.stack("setup", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
         banner(mut v, s, x, w, k)
@@ -132,15 +132,15 @@ priv fn setup_head(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
     let (ink, soft) = if k.loud { (p.text, p.soft) } else { (k.bone, k.muted) }
     let title = k.say(x.w.part.title())
     let size: f32 = if k.loud { 92.0 } else if k.plain { 50.0 } else { 66.0 }
-    let room = s.talk() - 2.0 * SETUP_EDGE - if s.has_banner() { FACE + 20.0 } else { 0.0 }
+    let room = s.setup_talk() - 2.0 * SETUP_EDGE - if s.has_banner() { FACE + 20.0 } else { 0.0 }
     let seeks = k.say(x.w.seeks())
     let add = x.w.addable()
     let many = x.w.picks().len() > 0
     // The place for what can be done with the page is only there with something in it, or where its agent stands behind it.
     let bare = seeks.len() == 0 && add.len() == 0 && !many && (k.loud || !s.has_banner())
-    v.col("head", ui.Box { h: .Fixed { pt: if bare { if k.loud { band_high(k) + 6.0 } else if k.plain { 84.0 } else { 122.0 } } else if k.plain { 134.0 } else { HEAD_HIGH } }, pad: side(SETUP_EDGE, if k.loud { 15.0 } else if k.plain { 8.0 } else { 25.0 }, SETUP_EDGE, 0.0) }) { mut v =>
+    v.col("head", ui.Box { h: .Fixed { pt: if bare { if k.loud { band_high(k) + 6.0 } else if s.floats() { 92.0 } else if k.plain { 84.0 } else { 122.0 } } else if s.floats() { 142.0 } else if k.plain { 134.0 } else { HEAD_HIGH } }, pad: side(SETUP_EDGE, if k.loud { 15.0 } else if s.floats() { 16.0 } else if k.plain { 8.0 } else { 25.0 }, SETUP_EDGE, 0.0) }) { mut v =>
         v.row("title", ui.Box { h: .Fixed { pt: head_high(size) }, align: .End }) { mut v =>
-            if !s.is_slim() { return headline(mut v, "text", title, fitting(mut v, title, size, room, k), .Fixed { pt: room }, ink, k) }
+            if !s.is_slim() || s.floats() { return headline(mut v, "text", title, fitting(mut v, title, size, room, k), .Fixed { pt: room }, ink, k) }
             // The other pages are not beside this one then, so its title leads to them.
             let pt = fitting(mut v, title, size, room - 34.0, k)
             v.row("pages", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 12.0 }) { mut v =>
@@ -176,7 +176,7 @@ priv fn setup_head(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
         }
         v.row("under", ui.Box { w: .Fixed { pt: s.setup_w() } }) { mut v => hair(mut v, "line", k.line) }
     }
-    handle(mut v, s)
+    if !s.floats() { handle(mut v, s) }
 }
 
 // The lines
@@ -416,19 +416,19 @@ priv fn State.amount(s: State, part: hermes.Part) -> str {
 }
 
 /// How high the title of the settings is, with the room above it.
-priv fn nav_top(k: Ink) -> f32 { if k.plain { 46.0 } else if k.loud { 112.0 } else { 86.0 } }
+priv fn nav_top(s: State, k: Ink) -> f32 { if s.floats() { 58.0 } else if k.plain { 46.0 } else if k.loud { 112.0 } else { 86.0 } }
 const NAV_HEAD: f32 = 34.0
 const NAV_GAP: f32 = 10.0
 
 /// The list of all pages, where the chats are otherwise: those of khorne, those of all agents, and those of one of them.
 fn settings_nav(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
-    let wide = s.cut().shelf - if k.plain { 2.0 * INSET } else { 0.0 }
-    v.row("title", ui.Box { h: .Fixed { pt: nav_top(k) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 12.0, if k.loud { 8.0 } else { 14.0 }) }) { mut v =>
+    let wide = s.nav_wide() - if k.plain { 2.0 * INSET } else { 0.0 }
+    v.row("title", ui.Box { h: .Fixed { pt: nav_top(s, k) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 12.0, if k.loud { 8.0 } else { 14.0 }) }) { mut v =>
         let size: f32 = if k.plain { 40.0 } else if k.loud { 84.0 } else { 58.0 }
         headline(mut v, "name", k.say("Settings"), fitting(mut v, k.say("Settings"), size, wide - 76.0, k), .Fill, k.bone, k)
-        v.row("end", ui.Box { w: .Hug, h: .Fixed { pt: head_high(size) }, align: .Center }) { mut v => plain_button(mut v, "shut", .Close, 14.0, k.muted, .Settings, k) }
+        if !s.floats() { v.row("end", ui.Box { w: .Hug, h: .Fixed { pt: head_high(size) }, align: .Center }) { mut v => plain_button(mut v, "shut", .Close, 14.0, k.muted, .Settings, k) } }
     }
-    handle(mut v, s)
+    if !s.floats() { handle(mut v, s) }
     hair(mut v, "over", k.line)
     v.stack("finder", ui.Box { h: .Fixed { pt: SEEK } }) { mut v =>
         v.field("field", k.say("Find a setting"), x.find, ui.FieldSpec {
@@ -446,7 +446,7 @@ fn settings_nav(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
 priv fn parts(mut v: ui.View<Msg>, s: State, x: Setup, wide: f32, k: Ink) {
     // In a low window they move closer together, so that all of them are seen. If even that is not enough there is the wheel.
     let tabs = if s.desk.book.agents() > 1 { whose_high(mut v, s, wide) } else { 0.0 }
-    let room = s.high() - nav_top(k) - SEEK - 2.0 - tabs - 3.0 * NAV_HEAD - 2.0 * NAV_GAP - 18.0
+    let room = s.nav_high() - nav_top(s, k) - SEEK - 2.0 - tabs - 3.0 * NAV_HEAD - 2.0 * NAV_GAP - 18.0
     let each = std.num.clamp(room / hermes.PARTS.len.to_f32(), 23.0, 32.0)
     let last: Option<hermes.Whose> = .None
     for (part, key, title) in hermes.PARTS {
