@@ -87,14 +87,14 @@ priv fn small_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         }
         if host < b.shelves.len() {
             v.row("name", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 10.0, pad: side(8.0, 0.0, 0.0, 0.0) }) { mut v =>
-                headline(mut v, "title", hermes.short_name(b.shelves[host].agent.title), 27.0, .Hug, k.bone)
+                headline(mut v, "title", hermes.short_name(b.shelves[host].agent.title), 27.0, .Hug, k.bone, k)
                 let x = b.scene(host)
                 if !(x.mood is .Resting) { v.text("mood", k.say(shortly(x)), v.style(words(SMALL, MEDIUM, light_of(x.mood, k.paper).0))) }
             }
             v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Agents, x: e.rect.x, y: e.rect.y + e.rect.h }) }) } else { .Pass } }
         }
         v.space()
-        v.row("big", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 7.0, pad: side(8.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+        v.row("big", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 7.0, pad: side(8.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
             v.on_click(.HandOver)
             icon(mut v, "icon", .Jump, 12.0, k.faint)
             v.text("text", k.say(if s.is_fresh() { "Open khorne" } else { "Go on in khorne" }), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))

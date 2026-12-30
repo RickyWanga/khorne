@@ -213,9 +213,9 @@ fn film(scene: str, script: str, w: f32, h: f32) -> bool needs { ui.WindowHost, 
                 "look" => match a {
                     "light" | "dark" => {
                         s.bright = a == "light"
-                        s.dress(s.look.is_loud())
+                        s.dress(s.look.manner())
                     }
-                    _ => s.dress(a == "loud")
+                    _ => s.dress(manner_of(a))
                 }
                 "settings" => s.on(.Settings)
                 _ => {}

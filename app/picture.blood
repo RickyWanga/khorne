@@ -1,11 +1,11 @@
 /// The made-up desks of `hermes.demo` as pictures of the window, drawn without opening one.
 namespace khorne
 
-/// `scene`, and how it looks and speaks: `chat`, `chat:loud`, `chat:light`, `chat:it`, or all of them, `chat:loud:light:it`.
+/// `scene`, and how it looks and speaks: `chat`, `chat:loud`, `chat:plain`, `chat:light`, `chat:it`, or all of them, `chat:loud:light:it`.
 fn demo(scene: str) -> State {
     let worn = scene.split(":")
-    let (name, loud, bright) = (worn[0].clone(), worn.contains("loud"), worn.contains("light"))
-    let s = State { desk: hermes.demo(name), focused: name != "search", look: look_of(loud, bright), bright, home: "/home/me" }
+    let (name, manner, bright) = (worn[0].clone(), if worn.contains("loud") { Manner.Loud } else if worn.contains("plain") { Manner.Plain } else { Manner.Quiet }, worn.contains("light"))
+    let s = State { desk: hermes.demo(name), focused: name != "search", look: look_of(manner, bright), bright, home: "/home/me" }
     for x in worn { if x != name && hermes.language_of(x).is_some() { s.speak_in(x) } }
     match name {
         "waits/changing" => s.on(.Reword { id: .Some("2") })
@@ -68,7 +68,7 @@ priv fn State.demo_choice(mut s: State, scene: str) {
     let about: Option<About> = match scene {
         "menu/chat" => .Some(.Chat { who: who.clone() }), "menu/group" => .Some(.Chat { who: group.clone() }), "menu/memory" => .Some(.Memory { who: who.clone() }), "menu/effort" => .Some(.Effort), "menu/agents" => .Some(.Agents)
         "menu/boughs" => .Some(.Boughs), "menu/doc" => .Some(.Doc { path: "/home/me/work/why-so-long.md" })
-        "menu/agent" => .Some(.Agent { shelf: 0 }), "menu/thing" => .Some(.Thing { agent: "default", path: "/home/me/work/why-so-long.md" }), "menu/answers" => .Some(.Answers), _ => .None
+        "menu/switch" => .Some(.Switch), "menu/agent" => .Some(.Agent { shelf: 0 }), "menu/thing" => .Some(.Thing { agent: "default", path: "/home/me/work/why-so-long.md" }), "menu/answers" => .Some(.Answers), _ => .None
     }
     if scene == "menu/thing" { s.demo_library() }
     if scene is "menu/boughs" | "doubt/bough" | "doubt/restore" | "doubt/restore/moved" | "doubt/fell" { s.demo_git(false) }

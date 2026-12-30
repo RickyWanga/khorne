@@ -247,6 +247,77 @@ def switches(screen):
         screen.sees("the name leads to all of them, too", home=True)
 
 
+def plains(screen):
+    """The plain look: the agents behind a name, what they can do and have made above the chats, and a message in a frame of its own."""
+    with screen.khorne():
+        screen.key("Ctrl", ",")
+        screen.press("part:look")
+        screen.press("look:plain")
+        screen.sees("it is plain", look="Look.Plain", settings=True)
+        screen.look_of_it = "plain"
+        screen.shot("1-settings", 0.6)
+        screen.key("Ctrl", "0")
+        screen.sees("the first page has the agents in a list", home=True)
+        screen.shot("2-home", 0.6)
+        screen.press("agent:scribe")
+        screen.sees("one of them leads to its chats", home=False, spot="scribe")
+        screen.press("switch")
+        screen.sees("its name leads to the others", menu=True)
+        screen.shot("3-switch", 0.4)
+        screen.press("choice:forge")
+        screen.sees("one is with another now", menu=False, spot="forge")
+        screen.press("new")
+        screen.sees("the pen begins a new chat", chat="forge/")
+        screen.shot("4-new", 0.4)
+        words = f"please remove the junk, {unique()}"
+        screen.press("writer")
+        screen.write(words)
+        screen.press("send")
+        chat = until("the round button sends it", lambda: [i for i, c in chats("forge").items() if words in (c["preview"] or c["title"])])[0]
+        until("it asks", lambda: busy(chat, "forge") == "waiting")
+        screen.shot("5-asked", 0.8)
+        time.sleep(0.6)
+        screen.press("ask:0")
+        until("and may", lambda: busy(chat, "forge") == "idle")
+        # What it works with is said below the message.
+        screen.press("effort")
+        screen.sees("how long it thinks can be set there", menu=True)
+        screen.shot("6-effort", 0.4)
+        screen.key("Escape")
+        screen.press("more")
+        screen.sees("the title has what can be done with the chat", menu=True)
+        screen.key("Escape")
+        screen.press("model")
+        screen.sees("and so can the model", palette=True)
+        screen.key("Escape")
+        screen.press("beside")
+        screen.sees("something can stand beside it", beside=lambda b: bool(b))
+        screen.shot("7-beside", 0.6)
+        screen.press("beside")
+        screen.sees("and leave", beside="")
+        screen.press("panel")
+        screen.sees("without the list there is only the chat", narrow=True)
+        screen.shot("8-narrow", 0.4)
+        screen.press("panel")
+        screen.press("skills")
+        screen.sees("what the agent can do is a click away", settings=True, setup="skills")
+        screen.shot("9-skills", 0.4)
+        screen.key("Escape")
+        screen.press("library")
+        screen.sees("and so is what they have made", library=True)
+        screen.key("Escape")
+        screen.press("settings")
+        screen.sees("and the settings", settings=True)
+        screen.key("Escape")
+        screen.press("projects")
+        screen.sees("the projects are behind the name", palette=True)
+        screen.key("Escape")
+        screen.press("home")
+        screen.sees("and the line above the list leads back to all of them", home=True)
+    with screen.khorne(remember=True):
+        screen.sees("it is as plain the next time", look="Look.Plain")
+
+
 def drafts(screen):
     """What was typed for one chat is still there after a look at another."""
     with screen.khorne():
@@ -1094,7 +1165,7 @@ def dresses(screen):
         screen.shot("2-settings", 0.6)
         screen.press("look:loud")
         screen.sees("it can be loud", look="Look.Loud")
-        for _ in range(4):
+        for _ in range(8):
             if "figure:scribe/own" in screen.told()["at"] and screen.told()["at"]["figure:scribe/own"][1] < 790:
                 break
             screen.move(1000, 600)
@@ -4628,12 +4699,14 @@ def translates(screen):
         screen.shot("5-italian", 0.8)
 
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "unfolds", "answers", "stays", "wakes", "beckons", "lingers", "heeds", "raises", "rekeys", "commits", "scribes", "hunts", "stars", "stands", "pursues", "ticks", "picks", "offers", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "pens", "learns", "kindles", "pairs", "shelves", "yards", "rings", "carries", "aides", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "packs", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "heals", "restores",
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "plains", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "unfolds", "answers", "stays", "wakes", "beckons", "lingers", "heeds", "raises", "rekeys", "commits", "scribes", "hunts", "stars", "stands", "pursues", "ticks", "picks", "offers", "shells", "renames", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "pens", "learns", "kindles", "pairs", "shelves", "yards", "rings", "carries", "aides", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "packs", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "heals", "restores",
        "waits", "sends", "tends", "moves", "stows", "writes", "prints", "sends_afar", "repeats", "undoes", "misses", "sorts", "keeps", "spares", "shines", "translates",
        # The loud look has its own first page, rail, composer and paper; what they do is the same.
        "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "beckons:loud",
        # Seen in a mirror: what is read from right to left. Whatever is pointed at, pulled or let go has to be where it looks.
-       "mirrors:ar", "points:ar", "frames:ar", "narrows:ar", "scrolls:ar", "drops:ar", "kinds:ar", "scribes:ar", "fills:ar", "homes:ar", "thinks:ar:loud", "gathers:ar", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud", "waits:loud", "hunts:loud", "pursues:loud", "picks:loud", "sorts:loud", "shines:loud"]
+       "mirrors:ar", "points:ar", "frames:ar", "narrows:ar", "scrolls:ar", "drops:ar", "kinds:ar", "scribes:ar", "fills:ar", "homes:ar", "thinks:ar:loud", "gathers:ar", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud", "waits:loud", "hunts:loud", "pursues:loud", "picks:loud", "sorts:loud", "shines:loud",
+       # The plain one has another way to the agents, another bar, and another frame for the message.
+       "homes:plain", "switches:plain", "talks:plain", "approves:plain", "settles:plain", "selects:plain", "drafts:plain", "searches:plain", "narrows:plain", "stops:plain", "speaks:plain", "converses:plain", "gathers:plain", "points:plain:ar", "scrolls:plain", "drops:plain", "hunts:plain"]
 # These need GNOME Shell rather than its bare compositor.
 SHELL = ["composes", "raises"]
 # While these run, nothing else can. "raises" presses whatever GNOME has told last, which had best be its own.

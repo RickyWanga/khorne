@@ -22,7 +22,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     bar(mut v, s, k)
                     if home { v.space() } else {
                         v.row("cols", ui.Box { h: .Fill }) { mut v =>
-                            rail(mut v, s, k)
+                            if !k.plain { rail(mut v, s, k) }
                             if !s.is_slim() { shelf(mut v, s, k) }
                             if s.talk() > 0.0 { if s.library.open { library(mut v, s, k) } else if s.setup is .Some(x) && x.agent.len() > 0 { setup(mut v, s, x, k) } else { chat(mut v, s, k) } }
                             if s.bench.open { bench(mut v, s, Ink { language: s.language, ..s.look.sheet() }) }
@@ -31,9 +31,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 // The agents stand above what is behind them: a page, or in a narrow window the rail of the first page.
                 let small = home && !k.loud && !s.has_cards()
-                if k.loud { posters(mut v, s, k) } else if !small { portraits(mut v, s, k) }
-                if home { home_page(mut v, s, k) } else { numbers(mut v, s, k) }
-                if small { portraits(mut v, s, k) }
+                if k.loud { posters(mut v, s, k) } else if !small && !k.plain { portraits(mut v, s, k) }
+                if home { home_page(mut v, s, k) } else if !k.plain { numbers(mut v, s, k) }
+                if small && !k.plain { portraits(mut v, s, k) }
                 seam(mut v, s, k)
                 list_seam(mut v, s, k)
                 drawer(mut v, s, k)
@@ -60,9 +60,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 /// The name, what all agents together are up to, and the window's buttons.
 priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.desk.book
+    if k.plain { return plain_bar(mut v, s, k) }
     let c = s.cut()
     v.row("bar", ui.Box { h: .Fixed { pt: c.bar }, align: .Center, style: v.style(ui.Style { bg: .Some(k.bg) }) }) { mut v =>
-        v.row("logo", ui.Box { w: if k.loud { .Fixed { pt: c.rail } } else { .Hug }, h: .Fill, align: .Center, justify: if k.loud { .Center } else { .Start }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if k.loud { k.red } else { ui.Color.clear() }), pad: if k.loud { side(0.0, 0.0, 0.0, 0.0) } else { side(24.0, 0.0, 8.0, 0.0) } }) }) { mut v =>
+        v.row("logo", ui.Box { w: if k.loud { .Fixed { pt: c.rail } } else { .Hug }, h: .Fill, align: .Center, justify: if k.loud { .Center } else { .Start }, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(if k.loud { k.red } else { ui.Color.clear() }), pad: if k.loud { side(0.0, 0.0, 0.0, 0.0) } else { side(24.0, 0.0, 8.0, 0.0) } }) }) { mut v =>
             v.on_click(.Home)
             v.text("name", "KHORNE", v.style(ui.Style { hover_color: .Some(if k.loud { k.black } else { k.red }), inherit_hover: true, ..words(if k.loud { 23.0 } else { 21.0 }, HEAD, if k.loud { k.red } else { k.bone }) }))
         }
@@ -185,7 +186,7 @@ priv fn State.leafed(s: State, part: f32) -> Msg { if s.library.open { .Stroll {
 fn toast(mut v: ui.View<Msg>, s: State, k: Ink) {
     if s.toast.len() == 0 { return }
     v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: side(if s.at_home() { 0.0 } else { s.left() }, 0.0, s.beside(), 130.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(16.0, 0.0, 16.0, 0.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v =>
+        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, pad: side(16.0, 0.0, 16.0, 0.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v =>
             v.text("text", k.say(s.toast), v.style(words(PLAINLY, MEDIUM, k.bright)))
             if s.toast_does is .Some((word, m)) { v.row("do", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: side(18.0, 0.0, 0.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.on_click(m.clone())

@@ -27,7 +27,7 @@ do.
 | Large type | names, titles, headings, buttons | names and titles only |
 | Print grain | yes | no |
 
-What both keep:
+What all of them keep:
 
 - The list is flat with plain headings, as in the first Hermes Desktop. Agents are never nested in it.
 - A button that decides something never moves while the pointer is on its way to it.
@@ -48,6 +48,24 @@ What both keep:
 - Charts have one color, blood, and few lines. What the pointer is on is said in words above the chart, in a line that is
   always there, and every number can be copied.
 - Red is never what broke. That is orange, and says so in words.
+
+### Plain
+
+The third look is for whoever wants none of that. It began with a mockup for a calmer Hermes Desktop by Christian Lutz
+(<https://claude.ai/artifact/3xT5WqoDNn4uZLxrRE6v5z>), and takes over how it is built rather than each color of it. What it has of its own is in
+`app/plain.blood`.
+
+- Two columns: the list and the chat. There is no rail. Whom one is with stands above the list, and a click on that leads to
+  the others, each with how it is. The line below it says whether another one needs somebody.
+  Below that are the skills of the agent and the library, and at the foot a gear for the settings. The groups and the projects
+  are behind the name as well.
+- One bar. Its left part belongs to the list, its right part to the chat: what it is called, what it has changed, and how
+  full it is. The model and the effort belong to the message and stand below it, in the same frame, from the first one on.
+- Greys with a little warmth. Red is the only color, and only where something happens, is new, or can be done. What needs
+  somebody is bright, as in the other looks, and orange is what broke.
+- One family of letters, few sizes. Nothing is in capitals, slanted for the looks of it, or engraved larger than a face.
+- The words are at most 640 wide and stand in the middle. What an agent has done is one line above them.
+- Corners are round. The one of the message and the buttons in it share a center.
 
 `champions.html` holds the structure and the loud look, `quiet.css` everything that is different in the quiet one.
 

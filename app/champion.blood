@@ -65,7 +65,7 @@ fn Stand.towards(a: Stand, b: Stand, t: f32) -> Stand {
 }
 
 /// How wide the place of the agents is on the quiet first page. In a narrow window they stand there as they do beside a chat.
-fn State.ranks_w(s: State) -> f32 { if s.look.is_loud() { 0.0 } else if s.inner() < 800.0 { s.cut().rail } else { std.num.clamp(s.inner() * 0.245, 232.0, 330.0) } }
+fn State.ranks_w(s: State) -> f32 { if s.look.is_plain() { if s.inner() < 800.0 { 220.0 } else { s.cut().shelf } } else if s.look.is_loud() { 0.0 } else if s.inner() < 800.0 { s.cut().rail } else { std.num.clamp(s.inner() * 0.245, 232.0, 330.0) } }
 
 /// Whether each of them has a card there.
 fn State.has_cards(s: State) -> bool { s.ranks_w() > s.cut().rail }
@@ -144,7 +144,7 @@ fn State.want_figures(mut s: State) {
         let version = if s.faces.find_index(|x| "$OWN:${x.0}" == f) is .Some(a) { s.faces[a].2 } else { 0 }
         let key = if version > 0 { "$f@$version" } else { f.clone() }
         {
-            if s.at_home() {
+            if s.look.is_plain() {} else if s.at_home() {
                 // Only what is seen of it, which is less than half.
                 let (t, p) = (s.at_page(i), s.at_page(i).part())
                 let w = std.num.clamp((t.scale * p.wide.to_f32() * s.dots / 40.0).ceil().to_u64() * 40, 80, 1200)
@@ -179,7 +179,7 @@ const BY_DAY: str = "/day"
 
 /// What a print of agent `i` is called.
 fn State.print_of(s: State, i: u64, use: str) -> str {
-    let use_of = if s.look is .Paper { "$use$BY_DAY" } else { use.clone() }
+    let use_of = if s.look is .Paper | .Chalk { "$use$BY_DAY" } else { use.clone() }
     let f = s.figure(i)
     let version = if s.faces.find_index(|x| "$OWN:${x.0}" == f) is .Some(a) { s.faces[a].2 } else { 0 }
     if version > 0 { "$f@$version/$use_of" } else { "$f/$use_of" }
@@ -239,7 +239,7 @@ fn portraits(mut v: ui.View<Msg>, s: State, k: Ink) {
             let t = std.num.clamp(far * (1.0 + 0.12 * i.to_f32()) - if home { 0.0 } else { 0.0 }, 0.0, 1.0)
             let at = rail.towards(page, t)
             v.stack("a$i", ui.Box { h: .Fill }) { mut v =>
-                if t < 0.99 { sized(mut v, "ground", at.x, at.y, at.w, at.h) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.tile.with_alpha(1.0 - t)) }) }) } }
+                if t < 0.99 { sized(mut v, "ground", at.x, at.y, at.w, at.h) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(k.tile.with_alpha(1.0 - t)) }) }) } }
                 let large = s.print(s.print_of(i, "page"))
                 let small = s.print(s.print_of(i, "rail"))
                 let shade = if home || on || mood is .Asking { ink } else { ink.scale_alpha(between(0.72, 1.0, t)) }

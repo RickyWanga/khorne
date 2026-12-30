@@ -1,0 +1,344 @@
+/// What is built in another way in the plain look: one bar for the list and the chat, the agents as lines of a list, or behind the
+/// name above the chats, and a message in a frame of its own. What it looks like is in theme.blood; what is not here it shares with the quiet look.
+/// It began with a mockup by Christian Lutz, who wanted Hermes Desktop calmer.
+namespace khorne
+
+/// How far a line of the list is from its edges, and what is in it from those of the line.
+const INSET: f32 = 8.0
+
+/// Where what is in a line of the list begins.
+fn Ink.lead(k: Ink) -> f32 { if k.plain { 14.0 } else { 20.0 } }
+
+/// How high what stands above the list is.
+fn State.plain_top(s: State) -> f32 {
+    let x = s.desk.host()
+    let away = x < s.desk.book.shelves.len() && s.desk.book.shelves[x].is_away()
+    (if s.is_slim() { 48.0 } else { 2.0 }) + s.plain_lines().to_f32() * 32.0 + 2.0 + if away { if s.can_start(x) { 66.0 } else { 28.0 } } else { 0.0 }
+}
+
+/// How many lines lead elsewhere from above the chats: to all agents, to what this one can do, and to what they have made.
+priv fn State.plain_lines(s: State) -> u64 { 1 + (if s.desk.book.agents() > 1 { 1 } else { 0 }) + if s.desk.book.at_groups() { 0 } else { 1 } }
+
+/// Whether nothing can be begun with an agent before Hermes runs again.
+priv fn State.can_start(s: State, host: u64) -> bool { s.desk.book.shelves[host].is_lost(s.desk.time) && s.renewal().len() == 0 }
+
+// The bar
+
+/// Something in the bar about the open chat. What is worth less goes first where there is no room.
+priv struct Note_ { key: str, text: str, color: ui.Color, worth: u64, does: Option<Msg> = .None, opens: Option<About> = .None }
+
+/// What the open chat has changed, and how full it is.
+priv fn State.bar_notes(s: State, k: Ink) -> Vec<Note_> {
+    let out: Vec<Note_> = Vec.new()
+    if s.at_home() || s.library.open || s.in_settings() || s.in_group() || s.is_fresh() { return out }
+    let .Some(t) = s.desk.thread else { return out }
+    let host = s.desk.book.shelf(t.agent) ?? return out
+    if s.desk.book.shelves[host].is_away() { out.push(Note_ { key: "away", text: k.say("Reconnecting"), color: k.trouble, worth: 9 }) }
+    let busy = out_in_words(t)
+    if busy.len() > 0 { out.push(Note_ { key: "out", text: k.say(busy), color: k.glow, worth: 5, does: .Some(s.beside_with(.Helpers)) }) }
+    let files = t.touches()
+    if files > 0 { out.push(Note_ { key: "changes", text: k.say(if files == 1 { "1 file changed" } else { "$files files changed" }), color: k.glow, worth: 6, does: .Some(s.beside_with(.Changes)) }) }
+    if t.filled > 0 { out.push(Note_ { key: "memory", text: "${t.filled} %", color: if t.filled >= 80 { k.bone } else { k.faint }, worth: if t.filled >= 80 { 8 } else { 3 }, opens: .Some(.Memory { who: hermes.Who { agent: t.agent.clone(), chat: t.chat.clone() } }) }) }
+    out
+}
+
+/// Opens a menu below what was pressed.
+fn drops(e: ui.InputEvent, about: About) -> ui.Reply<Msg> {
+    if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: about.clone(), x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }) } else { .Pass }
+}
+
+/// Above the list whom one is with; above the chat what it is called, and what it has changed.
+fn plain_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let c = s.cut()
+    // The library has all of the window, and the same way out of it.
+    let wall = s.library.open
+    let beside = if s.at_home() { s.ranks_w() } else if wall { std.num.min(c.shelf, 264.0) } else if s.is_slim() { 0.0 } else { c.shelf }
+    v.row("bar", ui.Box { h: .Fixed { pt: c.bar }, align: .Center, style: v.style(ui.Style { bg: .Some(k.bg) }) }) { mut v =>
+        if beside > 0.0 {
+            v.row("side", ui.Box { w: .Fixed { pt: beside }, h: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(if wall { k.bg } else { k.side }) }) }) { mut v => switcher(mut v, s, beside, k) }
+            if !wall { v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
+        }
+        let talks = !s.at_home() && !s.library.open && !s.in_settings()
+        let panel = !s.at_home() && !wall && (!s.in_settings() || s.is_slim())
+        let room = s.inner() - beside - 24.0 - (if panel { 36.0 } else { 0.0 }) - (if talks { 36.0 } else { 0.0 }) - if s.frame.own { 134.0 } else { 0.0 }
+        v.row("rest", ui.Box { h: .Fill, align: .Center, gap: 2.0, pad: side(12.0, 0.0, if s.frame.own { 0.0 } else { 10.0 }, 0.0) }) { mut v =>
+            if panel { plain_button(mut v, "panel", .Panel, 15.0, k.faint, .Panel, k) }
+            let reads = read_in_words(s)
+            let hush = if reads.len() > 0 { k.say("$reads. Hush") } else { "" }
+            if hush.len() > 0 { room -= v.measure_text(hush, font(SMALL, STRONG)) + 70.0 }
+            room -= sight_wide(mut v, s)
+            let title = if talks && !s.in_group() && !s.is_fresh() && s.desk.thread is .Some(t) { hermes.without_emoji(t.title) } else { "" }
+            let notes = s.bar_notes(k)
+            let wide: f32 = 0.0
+            for n in notes { wide += note_wide(mut v, n) }
+            let need = if title.len() > 0 { std.num.min(v.measure_text(title, font(PLAINLY, STRONG)) + 40.0, 230.0) } else { 0.0 }
+            while notes.len() > 0 && wide + need > room {
+                let least: u64 = 0
+                for i in 1..notes.len() { if notes[i].worth < notes[least].worth { least = i } }
+                wide -= note_wide(mut v, notes[least])
+                let _ = (try notes.remove(least)).ok()
+            }
+            if title.len() > 0 {
+                let w = std.num.clamp(v.measure_text(title, font(PLAINLY, STRONG)) + 2.0, 20.0, std.num.max(room - wide - 40.0, 60.0))
+                let who: Option<hermes.Who> = if s.desk.current() is .Some(at) { .Some(s.desk.book.who(at)) } else { .None }
+                v.row("title", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 6.0, pad: side(8.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(if who.is_some() { k.hover } else { ui.Color.clear() }) }) }) { mut v =>
+                    v.text_box("text", title, .Fixed { pt: w }, .Fixed { pt: 20.0 }, v.style(words(PLAINLY, STRONG, k.bright)))
+                    if who.is_some() { icon(mut v, "open", .Open, 11.0, k.faint) }
+                }
+                if who is .Some(x) { v.on_input { move e => drops(e, .Chat { who: x.clone() }) } }
+            }
+            sight_chip(mut v, s, k)
+            v.space()
+            if hush.len() > 0 { v.row("reads", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 9.0, pad: side(10.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+                v.on_click(.Silence)
+                wave(mut v, "wave", s, 34.0, 16.0, k.red, k.red.with_alpha(0.5))
+                v.text("text", hush, v.style(words(SMALL, STRONG, k.bone)))
+            } }
+            for n in notes {
+                v.row(n.key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: side(7.0, 0.0, 7.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(if n.does.is_some() || n.opens.is_some() { k.hover } else { ui.Color.clear() }) }) }) { mut v => v.text("text", n.text, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, PLAIN, n.color) })) }
+                if n.does is .Some(m) { v.on_click(m.clone()) } else if n.opens is .Some(about) { v.on_input { move e => drops(e, about) } }
+            }
+            if talks { plain_button(mut v, "beside", .Beside, 15.0, if s.bench.open { k.glow } else { k.faint }, .Beside, k) }
+        }
+        window_buttons(mut v, s.frame, k)
+    }
+    handle(mut v, s)
+}
+
+priv fn note_wide(mut v: ui.View<Msg>, n: Note_) -> f32 { v.measure_text(n.text, font(SMALL + 0.4, PLAIN)) + 16.0 }
+
+/// Whom one is with, which leads to the others; a search, and a new chat.
+fn switcher(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
+    let host = s.desk.host()
+    if host >= s.desk.book.shelves.len() { return }
+    let x = s.desk.book.shelves[host]
+    let home = s.at_home()
+    let name = hermes.without_emoji(if home { k.say("All agents") } else if x.is_groups() { k.say("Groups") } else { hermes.short_name(x.agent.title) })
+    v.row("line", ui.Box { h: .Fill, align: .Center, gap: 2.0, pad: side(INSET, 0.0, INSET, 0.0) }) { mut v =>
+        v.row("who", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0, pad: side(if home { k.lead() } else { 10.0 }, 0.0, 9.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+            if !home { if x.is_groups() { icon(mut v, "groups", .Table, 16.0, k.muted) } else {
+                face(mut v, "face", s, hermes.Seat { id: x.agent.name.clone(), handle: x.agent.name.clone(), agent: x.agent.name.clone(), title: x.agent.title.clone() }, 22.0, 26.0, s.desk.book.scene(host).mood, k)
+            } }
+            let most = wide - 2.0 * INSET - 66.0 - 58.0
+            v.text_box("name", name, .Fixed { pt: std.num.min(v.measure_text(name, font(14.4, STRONG)) + 2.0, most) }, .Fixed { pt: 21.0 }, v.style(words(14.4, STRONG, k.bright)))
+            icon(mut v, "open", .Open, 11.0, k.faint)
+        }
+        v.on_input { move e => drops(e, .Switch) }
+        v.space()
+        plain_button(mut v, "find", .Search, 15.0, k.muted, .Palette, k)
+        v.row("new", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: 15.0, bg: .Some(k.picked), hover_bg: .Some(k.red) }), ..square(30.0) }) { mut v =>
+            v.on_click(.Begin)
+            icon(mut v, "icon", .Pen, 14.0, k.bright)
+        }
+    }
+}
+
+// The list
+
+/// A line that leads somewhere, with a picture before it and a note at its end.
+priv fn way_line(mut v: ui.View<Msg>, key: str, i: Icon, text: str, note: str, color: ui.Color, k: Ink) {
+    v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 10.0, pad: side(k.lead(), 0.0, 10.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+        icon(mut v, "icon", i, 14.0, k.faint)
+        label(mut v, "text", text, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, PLAIN, k.calm) })
+        if note.len() > 0 { v.text("note", note, v.style(words(SMALL, STRONG, color))) }
+    }
+}
+
+/// What the other agents are up to, in the words that matter most, and how bright they are.
+priv fn State.elsewhere_in_words(s: State, k: Ink) -> (str, ui.Color) {
+    let n = s.desk.book.badge()
+    if n.waiting > 0 { return ("${n.waiting} ${k.language.say_for(n.waiting, if n.waiting == 1 { "needs you" } else { "need you" })}", k.bone) }
+    if n.news > 0 { return ("${n.news} ${k.language.say_for(n.news, "new")}", k.glow) }
+    if n.working > 0 { return ("${n.working} ${k.language.say_for(n.working, "at work")}", k.muted) }
+    ("", k.faint)
+}
+
+/// Above the list of chats: the way to what all agents are up to, and what is wrong with this one.
+fn plain_head_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let host = s.desk.host()
+    if host >= s.desk.book.shelves.len() { return }
+    if s.is_slim() { v.row("side", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center }) { mut v => switcher(mut v, s, s.cut().shelf, k) } } else { v.spacer("above", .Fill, .Fixed { pt: 2.0 }) }
+    v.col("in", ui.Box { pad: side(INSET, 0.0, INSET, 0.0) }) { mut v =>
+        if s.desk.book.agents() > 1 {
+            let (note, color) = s.elsewhere_in_words(k)
+            way_line(mut v, "all", .Inbox, k.say("All agents"), note, color, k)
+            v.on_click(.Home)
+        }
+        let x = s.desk.book.shelves[host]
+        // Groups have no skills of their own.
+        if !x.is_groups() {
+            way_line(mut v, "skills", .Bolt, k.say("Skills"), "", k.faint, k)
+            v.on_click(.Setup { part: .Some(.Skills) })
+        }
+        way_line(mut v, "library", .Books, k.say("Library"), "", k.faint, k)
+        v.on_click(.Library)
+        if x.is_away() {
+            let renewal = s.renewal()
+            v.row("away", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0, pad: side(k.lead(), 0.0, 10.0, 0.0) }) { mut v =>
+                spinner(mut v, "spinner", 10.0, if renewal.len() > 0 { k.glow } else { k.trouble })
+                label(mut v, "text", k.say(if renewal.len() > 0 { renewal } else { "Not connected, trying again" }), words(SMALL, PLAIN, if renewal.len() > 0 { k.muted } else { k.trouble }))
+            }
+            if s.can_start(host) { v.row("start", ui.Box { pad: side(k.lead(), 0.0, 0.0, 0.0) }) { mut v => act(mut v, "do", "Start Hermes", true, .Reach { shelf: host }, k) } }
+        }
+    }
+}
+
+/// How high the foot of the list is.
+const FOOT_WAY: f32 = 44.0
+
+/// The settings, and whether there is a newer khorne.
+fn plain_foot_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
+    v.row("ways", ui.Box { h: .Fixed { pt: FOOT_WAY }, align: .Center, gap: 6.0, pad: side(INSET + 5.0, 0.0, INSET, 0.0) }) { mut v =>
+        v.row("settings", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), ..square(32.0) }) { mut v =>
+            v.on_click(.Settings)
+            icon(mut v, "icon", .Cog, 17.0, k.muted)
+        }
+        let next = k.say(s.next_in_words())
+        if next.len() > 0 { v.row("next", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: side(8.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+            v.on_click(.Setup { part: .Some(.App) })
+            v.text("text", next, v.style(words(SMALL, STRONG, k.glow)))
+        } }
+    }
+}
+
+/// Whom one can go to from the name above the list, and what else is about more than one chat.
+fn State.whom_else(s: State) -> Vec<Choice> {
+    let (home, host) = (s.at_home(), s.desk.host())
+    let all = [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), about: s.desk.book.scene(i).word, on: !home && i == host, msg: .Enter { shelf: i } } for i in 0..s.desk.book.agents()]
+    if s.desk.book.agents() > 1 { all.push(Choice { text: "All agents", icon: .Some(.Inbox), on: home, msg: .Home }) }
+    if s.desk.book.groups() is .Some(g) { all.push(Choice { text: "Groups", icon: .Some(.Table), on: !home && g == host, msg: .Groups }) }
+    all.push(Choice { text: "Projects", icon: .Some(.Folder), msg: .Projects })
+    all.push(Choice { text: "New agent…", icon: .Some(.Plus), msg: .Birth })
+    all
+}
+
+// The first page
+
+/// How high the line of an agent is there.
+fn State.plain_card(s: State) -> f32 { std.num.clamp((s.high() - s.plain_ways()) / std.num.max(s.desk.book.agents(), 1).to_f32(), 40.0, 60.0) }
+
+/// How much room the ways take below them.
+fn State.plain_ways(s: State) -> f32 { s.ways(Look.Plain.ink()).len().to_f32() * 32.0 + 14.0 }
+
+/// The agents, one line for each: who it is, how it is, and what that is about.
+fn plain_ranks(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let (w, h, top) = (s.ranks_w(), s.plain_card(), s.cut().bar)
+    v.stack("ranks", ui.Box { h: .Fill }) { mut v =>
+        sized(mut v, "ground", 0.0, top, w, s.high()) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.side) }) }) }
+        for i in 0..s.desk.book.agents() {
+            placed(mut v, "cell$i", INSET, top + 2.0 + i.to_f32() * h) { mut v =>
+                v.stack("in", ui.Box { w: .Fixed { pt: w - 2.0 * INSET }, h: .Fixed { pt: h - 2.0 }, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+                    v.on_click(.Enter { shelf: i })
+                    plain_agent(mut v, s, i, h - 2.0, k)
+                }
+                v.on_input { move e => what_with(e, i) }
+            }
+        }
+        let foot = s.plain_ways()
+        sized(mut v, "ways", INSET, top + s.high() - foot, w - 2.0 * INSET, foot) { mut v =>
+            v.col("row", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.side) }) }) { mut v => for x in s.ways(k) {
+                let next = if x.key == "settings" { k.say(s.next_in_words()) } else { "" }
+                way_line(mut v, x.key, if x.key == "settings" { .Cog } else { x.icon }, k.say(x.word), if next.len() > 0 { next } else if x.light.is_some() { "•" } else { "" }, x.light ?? k.faint, k)
+                v.on_click(x.to.clone())
+            } }
+        }
+        sized(mut v, "edge", w, top, 1.0, s.high()) { mut v => v.rect("line", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) }
+    }
+}
+
+priv fn plain_agent(mut v: ui.View<Msg>, s: State, i: u64, h: f32, k: Ink) {
+    let a = s.desk.book.shelves[i].agent
+    let x = s.desk.book.scene(i)
+    let tone = match x.mood { .Asking => k.bone, .Working | .Done => k.glow, .Away => k.trouble, .Resting => k.faint }
+    v.row("words", ui.Box { h: .Fill, align: .Center, gap: 11.0, pad: side(10.0, 0.0, 10.0, 0.0) }) { mut v =>
+        face(mut v, "face", s, hermes.Seat { id: a.name.clone(), handle: a.name.clone(), agent: a.name.clone(), title: a.title.clone() }, 30.0, 36.0, x.mood, k)
+        v.col("about", ui.Box { gap: 1.0 }) { mut v =>
+            v.row("name", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                label(mut v, "text", hermes.short_name(a.title), words(14.2, STRONG, k.bright))
+                v.text("word", if x.time.len() > 0 { x.time } else { k.say(shortly(x)) }, v.style(words(SMALL, MEDIUM, tone)))
+            }
+            // What can be done about it stands where it says what is wrong.
+            if s.rescue(i).len() > 0 { v.row("answers", ui.Box { h: .Fixed { pt: 22.0 } }) { mut v => small_button(mut v, "start", .Again, s.rescue(i), .Reach { shelf: i }, k) } } else if h > 44.0 { label(mut v, "line", line_of(x, k), words(SMALL, PLAIN, if x.mood is .Resting | .Away { k.faint } else { k.muted })) }
+        }
+    }
+}
+
+// The message
+
+/// The message, which grows, in a frame of its own. What it goes with, and what works on it, stands below it.
+fn plain_writer(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let (host, hint_) = s.hint()
+    let said = k.say(hint_)
+    let running = if s.desk.thread is .Some(t) { t.running } else { false }
+    let room = s.column()
+    let button: f32 = 34.0
+    // One button is enough for both, until there is something to send while the agent works.
+    let ready = s.draft.text.trim_view().len() > 0 || s.enclosed.len() > 0
+    let pen = Pen { pt: BODY, line: LINE, pad: 5.0, width: room - 14.0 - 7.0 - button - 6.0 - (if running && ready { button + 4.0 } else { 0.0 }) }
+    let hint = within_lines(mut v, said, font(pen.pt, PLAIN), pen.width - 8.0, 1)
+    if running && s.desk.thread is .Some(t) && t.questions.len() == 0 && t.circle.is_none() {
+        v.row("going", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 9.0, pad: side(s.column_at() + 4.0, 0.0, 0.0, 4.0) }) { mut v =>
+            spinner(mut v, "mark", 13.0, k.red)
+            v.text("what", k.say(if t.doing.len() > 0 { t.doing } else { "Writing" }), v.style(words(SMALL + 0.4, MEDIUM, k.muted)))
+            if t.since > 0 && s.desk.time - t.since >= 3 { v.text("since", hermes.ticking(s.desk.time - t.since), v.style(words(TINY, MONO, k.faint))) }
+        }
+    }
+    v.row("box", ui.Box { pad: side(s.column_at(), 0.0, 0.0, 16.0) }) { mut v =>
+        v.col("column", ui.Box { w: .Fixed { pt: room }, style: v.style(ui.Style { radius: 23.0, bg: .Some(k.raised), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0 }) }) { mut v =>
+            if s.enclosed.len() > 0 { v.col("pictures", ui.Box { pad: side(14.0, 12.0, 14.0, 2.0) }) { mut v => enclosures(mut v, s, k) } }
+            v.row("line", ui.Box { align: .End, pad: side(15.0, 6.0, 6.0, 6.0) }) { mut v =>
+                paper(mut v, s, hint, running, pen, k)
+                v.space()
+                if running { v.row("stop", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: button / 2.0, bg: .Some(k.picked), hover_bg: .Some(k.hover) }), ..square(button) }) { mut v =>
+                    v.on_click(.Stop)
+                    icon(mut v, "icon", .Stop, 14.0, k.glow)
+                } }
+                if ready || !running {
+                    v.spacer("gap", .Fixed { pt: 4.0 }, .Fixed { pt: button })
+                    send_button(mut v, s, button, 16.0, k)
+                }
+            }
+            let heard = s.is_dictated()
+            v.row("tools", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 20.0, pad: side(16.0, 0.0, 14.0, 10.0) }) { mut v => if heard { dictating(mut v, s, room - 30.0, k) } else { tools(mut v, s, host, room - 30.0, k) } }
+        }
+    }
+}
+
+/// Nothing was said yet: the question stands right above the message, with what could be begun with.
+fn plain_welcome(mut v: ui.View<Msg>, s: State, k: Ink) {
+    v.col("welcome", ui.Box { h: .Fill, justify: .End, pad: side(s.column_at() + 4.0, 0.0, 0.0, 22.0), style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+        headline(mut v, "title", k.say("What should be done?"), 62.0, .Fixed { pt: s.column() }, k.bone, k)
+        v.col("tips", ui.Box { w: .Fixed { pt: std.num.min(360.0, s.column()) } }) { mut v =>
+            for i in 0..TIPS.len() { v.row("t$i", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
+                v.on_click(.Try { text: k.say(TIPS[i]) })
+                label(mut v, "text", k.say(TIPS[i]), ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, PLAIN, k.muted) })
+            } }
+        }
+    }
+}
+
+/// This look on its card in the settings: a list, something that was said, an answer, and the line for the next message.
+fn plain_sample(mut v: ui.View<Msg>, look: Look, w: f32, h: f32) {
+    let k = look.ink()
+    v.canvas_static("sample", ui.Size { w, h }) { mut c =>
+        let beside = (w * 0.3).round()
+        shape(mut c, [pt(0.0, 0.0), pt(beside, 0.0), pt(beside, h), pt(0.0, h)], k.side)
+        shape(mut c, [pt(beside, 0.0), pt(w, 0.0), pt(w, h), pt(beside, h)], k.bg)
+        for i in 0..5u64 {
+            let y = 16.0 + i.to_f32() * 18.0
+            if i == 1 { stroke(mut c, 6.0, y, beside - 12.0, 13.0, k.picked) }
+            stroke(mut c, 13.0, y, (beside - 26.0) * [0.6f32, 0.9, 0.75, 0.95, 0.55][i], 4.0, if i == 1 { k.bright } else { k.rule })
+        }
+        let (x, room) = (beside + 20.0, w - beside - 40.0)
+        stroke(mut c, x + room * 0.5, 20.0, room * 0.5, 15.0, k.picked)
+        for i in 0..3u64 { stroke(mut c, x, 42.0 + i.to_f32() * 11.0, room * [0.94f32, 0.86, 0.5][i], 4.0, k.faint) }
+        stroke(mut c, x, h - 18.0, room, 17.0, k.raised)
+        stroke(mut c, x + room - 14.0, h - 18.0, 11.0, 11.0, k.red)
+    }
+}
+
+/// A line with round ends.
+priv fn stroke(mut c: ui.canvas.Ctx, x: f32, y: f32, long: f32, thick: f32, ink: ui.Color) {
+    c.line(pt(x + thick / 2.0, y), pt(x + long - thick / 2.0, y), ui.canvas.StrokeStyle { width: thick, ink })
+    for at in [x + thick / 2.0, x + long - thick / 2.0] { c.arc(pt(at, y), thick / 4.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: thick / 2.0, ink }) }
+}

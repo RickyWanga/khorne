@@ -110,7 +110,7 @@ fn plan_page(mut v: ui.View<Msg>, s: State, k: Ink) {
                 let had = p.clone()
                 v.field("field", k.say("The new website"), p.name, ui.FieldSpec {
                     h: .Fixed { pt: 40.0 }
-                    style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY - 0.4, PLAIN, if p.name.len() > 0 { k.bright } else { k.faint.with_alpha(0.7) }) })
+                    style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY - 0.4, PLAIN, if p.name.len() > 0 { k.bright } else { k.faint.with_alpha(0.7) }) })
                 }) { move t => .Plan { plan: .Some(Plan { name: t, trouble: "", ..had.clone() }) } }
                 v.on_key(.Escape, ui.Mods {}, shut.clone())
                 v.on_key(.Enter, ui.Mods {}, .KeepPlan)
@@ -119,7 +119,7 @@ fn plan_page(mut v: ui.View<Msg>, s: State, k: Ink) {
                 v.text("title", k.say(if p.folders.len() > 1 { "Its folders. New chats begin in the first one" } else { "Its folder" }), v.style(words(PLAINLY, STRONG, k.text)))
                 for i in 0..p.folders.len() {
                     let path = p.folders[i].clone()
-                    v.row("f$i", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 12.0, pad: side(13.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(k.well) }) }) { mut v =>
+                    v.row("f$i", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 12.0, pad: side(13.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(k.well) }) }) { mut v =>
                         icon(mut v, "icon", .Folder, 14.0, k.faint)
                         label(mut v, "path", home_as_tilde(path, s.home), words(CODE, MONO, k.text))
                         if i > 0 {
@@ -131,7 +131,7 @@ fn plan_page(mut v: ui.View<Msg>, s: State, k: Ink) {
                     }
                 }
                 v.row("more", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center }) { mut v => act(mut v, "add", if p.folders.len() == 0 { "Choose a folder" } else { "Add another folder" }, false, .ChooseFolder { plan: true }, k) }
-                v.text_box("about", k.say("Every chat that works in there belongs to it, those there are already as well."), .Fill, .Hug, v.style(words(16.4, FELL, k.faint)))
+                v.text_box("about", k.say("Every chat that works in there belongs to it, those there are already as well."), .Fill, .Hug, v.style(k.told(16.4, k.faint)))
             }
             if s.desk.book.agents() > 1 { v.col("agents", ui.Box { gap: 11.0 }) { mut v =>
                 v.text("title", k.say("Who knows of it"), v.style(words(PLAINLY, STRONG, k.text)))
@@ -152,7 +152,7 @@ fn plan_page(mut v: ui.View<Msg>, s: State, k: Ink) {
                         }
                     }
                 }
-                if p.id.len() > 0 { v.text_box("about", k.say("To forget it leaves its folders and its chats as they are."), .Fill, .Hug, v.style(words(16.4, FELL, k.faint))) }
+                if p.id.len() > 0 { v.text_box("about", k.say("To forget it leaves its folders and its chats as they are."), .Fill, .Hug, v.style(k.told(16.4, k.faint))) }
             }
         }
     }
@@ -169,7 +169,7 @@ priv fn with_or_without(all: Vec<str>, one: str) -> Vec<str> {
 /// What is looked at stands in the bar, wherever one is, with the way out of it.
 fn sight_chip(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(p) = s.in_sight_of() else { return }
-    v.row("sight", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(k.picked) }) }) { mut v =>
+    v.row("sight", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(k.picked) }) }) { mut v =>
         v.row("name", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(10.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Projects)
             icon(mut v, "icon", .Folder, 12.0, k.on_picked)

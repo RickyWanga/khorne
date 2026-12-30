@@ -69,24 +69,24 @@ fn queue(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
     v.col("queue", ui.Box { pad: side(0.0, 2.0, 0.0, 8.0) }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: if t.held { 44.0 } else { 26.0 } }, align: .Center, gap: 10.0 }) { mut v =>
             if t.held {
-                label(mut v, "text", k.say(if n == 1 { "You have stopped it. This still waits:" } else { "You have stopped it. These still wait:" }), words(17.4, FELL, k.bone))
+                label(mut v, "text", k.say(if n == 1 { "You have stopped it. This still waits:" } else { "You have stopped it. These still wait:" }), k.told(17.4, k.bone))
                 act(mut v, "go-on", "Go on", true, .Release, k)
                 act(mut v, "unsend", if n == 1 { "Drop it" } else { "Drop them" }, false, .Unsend, k)
             } else { label(mut v, "text", k.say(if n == 1 { "Next" } else { "Next, one after the other" }), words(SMALL, STRONG, k.muted)) }
         }
         for i in 0..std.num.min(n, MOST_WAITING) { waiting_line(mut v, s, t, t.waiting[i], i, k) }
-        if n > MOST_WAITING { label(mut v, "more", k.say("and ${n - MOST_WAITING} more"), words(16.4, FELL, k.faint)) }
+        if n > MOST_WAITING { label(mut v, "more", k.say("and ${n - MOST_WAITING} more"), k.told(16.4, k.faint)) }
     }
 }
 
 priv fn waiting_line(mut v: ui.View<Msg>, s: State, t: hermes.Thread, q: hermes.Queued, i: u64, k: Ink) {
     let on = s.detour is .Some(.Reword { id }) && id == q.id
-    v.row("w$i", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
+    v.row("w$i", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
         if q.better && !on { v.on_click(.Reword { id: .Some(q.id.clone()) }) } else { v.on_click(.Nothing) }
         v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { k.red }) }) })
         let text = hermes.first_line(hermes.bare(q.text), 200)
         label(mut v, "text", if text.len() > 0 { text } else { k.say(if q.pictures.len() == 1 { "A picture" } else { "${q.pictures.len()} pictures" }) }, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, PLAIN, if on { k.bone } else { k.text }) })
-        if on { slanted_words(mut v, "on", k.say("you are changing it"), 16.0, k.bone) } else {
+        if on { slanted_words(mut v, "on", k.say("you are changing it"), 16.0, k.bone, k) } else {
             // The agent can only read it while it works.
             if q.now && t.running && t.questions.len() == 0 { word_button(mut v, "now", "Say it now", .Hurry { id: q.id.clone() }, k) }
             if q.better { word_button(mut v, "change", "Change", .Reword { id: .Some(q.id.clone()) }, k) }
@@ -111,7 +111,7 @@ fn purpose(mut v: ui.View<Msg>, s: State, k: Ink) {
         ("Only the helper reads this: ${hermes.first_line(goal, 90)}", "Leave it", .Nudge { helper: .None })
     } else if s.recalled is .Some(n) { ("${if n == 0 { "What you said last." } else { "You said this before." }} ↑ and ↓ go through all of it.", "", .Nothing) } else { return }
     v.row("purpose", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0 }) { mut v =>
-        label(mut v, "text", k.say(text), words(17.0, FELL, k.bone))
+        label(mut v, "text", k.say(text), k.told(17.0, k.bone))
         if no.len() > 0 { small_button(mut v, "no", .Close, no, m.clone(), k) }
     }
 }
@@ -121,7 +121,7 @@ fn away_line(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(at) = s.desk.current() else { return }
     if !s.desk.book.chat(at).archived { return }
     v.row("away-line", ui.Box { h: .Fixed { pt: 50.0 }, align: .Center, gap: 12.0 }) { mut v =>
-        label(mut v, "text", k.say("This chat was put away. It comes back when you go on with it."), words(17.4, FELL, k.muted))
+        label(mut v, "text", k.say("This chat was put away. It comes back when you go on with it."), k.told(17.4, k.muted))
         act(mut v, "back", "Bring it back", false, .BringBack { who: s.desk.book.who(at) }, k)
     }
 }

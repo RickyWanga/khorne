@@ -12,6 +12,7 @@ in four more languages.
 - Reports and chats become a PDF or a Word document, set like something that was printed.
 - Ask from anywhere: a key opens a small window, whatever you are doing, and so does “Hey Hermes” if you like.
 - khorne can stay in the tray when its window is closed. Its notes can be answered right there, and the computer stays awake while an agent is at work.
+- A third look, *Plain*: greys and one accent, the agents behind one name, and all the room for the chat. It is in the settings, dark and light, and began with a mockup by Christian Lutz.
 - khorne speaks Russian, Arabic, Chinese in both ways of writing it, and Japanese. In Arabic the whole window is read from right to left.
 - What an agent has to do stands above the message, and how far it is. A goal or a loop can be paused, changed or ended there.
 - What you could say next stands pale in the empty message, and `Tab` takes it. When an agent lets you choose, you can choose several.

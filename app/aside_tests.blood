@@ -310,6 +310,10 @@ test "khorne is as bright as it was told to be, or as the computer is" {
     assert s.look is .Paper && s.habits().light == "light"
     s.on(.Dress { look: .Loud })
     assert s.look is .Sun && s.habits().look == "loud"
+    // The plain one has a day as well, and is remembered like the others.
+    s.on(.Dress { look: .Plain })
+    assert s.look is .Chalk && s.habits().look == "plain" && hermes.habits_of("{\"look\":\"plain\"}").look == "plain" && hermes.habits_of("{\"look\":\"shiny\"}").look == "quiet"
+    s.on(.Dress { look: .Loud })
     s.on(.Shine { as_it_is: true, light: false })
     assert s.look is .Loud && s.bench.errands.any(|e| e is .Daylight) && s.habits().light == "along"
 }

@@ -97,7 +97,7 @@ fn process_high(lines: u64) -> f32 { 72.0 + if lines > 0 { lines.to_f32() * 17.0
 /// A helper: what it was sent for, what it is doing, and what it says.
 fn helper_strip(mut v: ui.View<Msg>, s: State, n: u64, h: hermes.Helper, k: Ink) {
     let out = h.end.is_none()
-    v.col_at("strip", n, ui.Box { h: .Fixed { pt: helper_high(out) }, gap: 3.0, pad: side(PAGE_EDGE, 9.0, PAGE_EDGE, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), clip_children: true }) }) { mut v =>
+    v.col_at("strip", n, ui.Box { h: .Fixed { pt: helper_high(out) }, gap: 3.0, pad: side(PAGE_EDGE, 9.0, PAGE_EDGE, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), clip_children: true }) }) { mut v =>
         if h.chat.len() > 0 { v.on_click(.Overhear { helper: .Some(h.id.clone()) }) }
         v.row("top", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 10.0 }) { mut v =>
             if out { pulse(mut v, "mark", 7.0, k.red) } else { icon(mut v, "mark", if h.end is .Some(.Done { .. }) { .Done } else { .Close }, 12.0, if h.end is .Some(.Failed { .. }) { k.trouble } else { k.faint }) }
@@ -109,7 +109,7 @@ fn helper_strip(mut v: ui.View<Msg>, s: State, n: u64, h: hermes.Helper, k: Ink)
         if out {
             let doing = k.say(if h.step.len() == 0 { "it has just gone" } else { h.step }).lower()
             v.row("doing", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center, gap: 8.0 }) { mut v =>
-                slanted_words(mut v, "step", doing, 17.0, k.muted)
+                slanted_words(mut v, "step", doing, 17.0, k.muted, k)
                 label(mut v, "about", h.about, words(TINY, MONO, k.faint))
             }
         }
@@ -134,12 +134,12 @@ fn process_strip(mut v: ui.View<Msg>, s: State, n: u64, p: hermes.Process, lines
             v.text("time", hermes.ticking((if on { s.desk.time } else { p.until }) - p.since), v.style(words(TINY, MONO, if on { k.glow } else { k.faint })))
         }
         v.row("how", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 18.0 }) { mut v =>
-            slanted_words(mut v, "text", k.say(if on { "still running" } else if p.ended { "was ended" } else if p.code == 0 { "went well" } else { "ended with ${p.code}" }), 17.0, if !on && p.code != 0 && !p.ended { k.trouble } else { k.muted })
+            slanted_words(mut v, "text", k.say(if on { "still running" } else if p.ended { "was ended" } else if p.code == 0 { "went well" } else { "ended with ${p.code}" }), 17.0, if !on && p.code != 0 && !p.ended { k.trouble } else { k.muted }, k)
             if on { word_button(mut v, "stop", "End it", .Quell { process: p.id.clone() }, k) }
         }
         if lines > 0 {
             let all = p.says.split("\n")
-            v.col("says", ui.Box { pad: side(12.0, 8.0, 12.0, 8.0), style: v.style(ui.Style { bg: .Some(k.well), clip_children: true }) }) { mut v => for i in all.len() - lines..all.len() { v.text_box("l$i", all[i], .Fill, .Fixed { pt: 17.0 }, v.style(words(TINY, MONO, k.muted))) } }
+            v.col("says", ui.Box { pad: side(12.0, 8.0, 12.0, 8.0), style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), clip_children: true }) }) { mut v => for i in all.len() - lines..all.len() { v.text_box("l$i", all[i], .Fill, .Fixed { pt: 17.0 }, v.style(words(TINY, MONO, k.muted))) } }
         }
     }
 }
@@ -160,7 +160,7 @@ fn still_out(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
     v.row("out", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.on_click(.Side { to: .Helpers })
         beat(mut v, "beat", k.red)
-        label(mut v, "text", k.say(if out.len() == 1 { "A helper is still out: ${hermes.first_line(out[0].goal, 90)}" } else { "${out.len()} helpers are still out. It goes on when they are back." }), ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(17.0, FELL, k.muted) })
+        label(mut v, "text", k.say(if out.len() == 1 { "A helper is still out: ${hermes.first_line(out[0].goal, 90)}" } else { "${out.len()} helpers are still out. It goes on when they are back." }), ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..k.told(17.0, k.muted) })
     }
 }
 
@@ -171,7 +171,7 @@ fn helper_bar(mut v: ui.View<Msg>, s: State, id: str, k: Ink) {
     let h = t.helpers[i]
     let out = h.end.is_none()
     if out { pulse(mut v, "mark", 7.0, k.red) }
-    label(mut v, "doing", if out { "${k.say(if h.step.len() > 0 { h.step } else { "at it" }).lower()}${if h.since > 0 { ", ${hermes.ticking(s.desk.time - h.since)}" } else { "" }}" } else { k.say("It is back.") }, words(17.0, FELL, k.muted))
+    label(mut v, "doing", if out { "${k.say(if h.step.len() > 0 { h.step } else { "at it" }).lower()}${if h.since > 0 { ", ${hermes.ticking(s.desk.time - h.since)}" } else { "" }}" } else { k.say("It is back.") }, k.told(17.0, k.muted))
     if out {
         word_button(mut v, "tell", "Tell it something", .Nudge { helper: .Some(id.clone()) }, k)
         word_button(mut v, "stop", "Call it back", .Recall { helper: id.clone() }, k)

@@ -46,7 +46,7 @@ fn code_block(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str, lan
     let lines = hermes.visual(text, width - 2.0 * CODE_LEFT, |x| std.text.str_width(x).to_f32() * advance)
     let n = std.num.min(lines.len(), most)
     let head: f32 = if name.len() > 0 { 30.0 } else { 0.0 }
-    v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(k.well), clip_children: true, direction: facing(v, false) }) }) { mut v =>
+    v.col(key, ui.Box { style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), clip_children: true, direction: facing(v, false) }) }) { mut v =>
         if name.len() > 0 {
             v.row("head", ui.Box { h: .Fixed { pt: head }, align: .Center, pad: side(16.0, 4.0, 8.0, 0.0) }) { mut v =>
                 if k.loud { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 5.0, head), fill: k.red }) }
@@ -263,8 +263,8 @@ priv fn spoken_line(mut v: ui.View<Msg>, pieces: Vec<hermes.Piece>, left: f32, y
         if q.look.emoji { continue }
         let x = q.x + left
         let f = hand.font(q.look)
-        if q.look.code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 4.0, y + 2.0, q.w + 8.0, high - 4.0), fill: if k.paper { k.well } else { ui.Color.mix_srgb(k.bg, k.red, 0.12) } }) }
-        let c = if q.look.link { k.glow } else if q.look.gone { k.faint } else if q.look.code { if k.paper { rgb(0x8a1020) } else { rgb(0xffc9c2) } } else if (q.look.bold || hand.strong) && color == k.text { k.bright } else { color }
+        if q.look.code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 4.0, y + 2.0, q.w + 8.0, high - 4.0), fill: if k.plain { if k.paper { k.well } else { k.hover } } else if k.paper { k.well } else { ui.Color.mix_srgb(k.bg, k.red, 0.12) } }) }
+        let c = if q.look.link { k.glow } else if q.look.gone { k.faint } else if q.look.code { if k.plain { k.bright } else if k.paper { rgb(0x8a1020) } else { rgb(0xffc9c2) } } else if (q.look.bold || hand.strong) && color == k.text { k.bright } else { color }
         // Rounding must not cut the last letter.
         line(mut v, if q.look.code { hand.shown(q.text, q.look) } else { hermes.steered(hand.shown(q.text, q.look), leftward != q.against) }, x, y, q.w + 4.0, high, f, c)
         if q.look.gone || q.look.link { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, if q.look.gone { y + high * 0.52 } else { y + high * 0.82 }, q.w, 1.0), fill: c.with_alpha(0.7) }) }
@@ -286,7 +286,7 @@ priv fn over_line(mut v: ui.View<Msg>, s: State, pieces: Vec<hermes.Piece>, n: s
         let to = if q.link is .Some(l) { l.clone() } else if q.look.code && hermes.is_path(q.text) { q.text.clone() } else { "" }
         if to.len() > 0 {
             placed(mut v, "door$n-$i", q.x + left - 4.0, y + 1.0) { mut v =>
-                v.row("door", ui.Box { w: .Fixed { pt: q.w + 8.0 }, h: .Fixed { pt: high - 2.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.glow.with_alpha(0.12)), border: .Some(ui.Color.clear()), hover_border: .Some(k.glow.with_alpha(0.55)), border_w: 1.0 }) }) { mut v => v.on_click(.Follow { link: to.clone() }) }
+                v.row("door", ui.Box { w: .Fixed { pt: q.w + 8.0 }, h: .Fixed { pt: high - 2.0 }, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.glow.with_alpha(0.12)), border: .Some(ui.Color.clear()), hover_border: .Some(k.glow.with_alpha(0.55)), border_w: 1.0 }) }) { mut v => v.on_click(.Follow { link: to.clone() }) }
             }
         }
     }
@@ -297,11 +297,11 @@ priv fn shown_picture(mut v: ui.View<Msg>, s: State, name: str, width: f32, k: I
     let path = s.place_of(name)
     let web = hermes.kind_of(path).0 is .Web
     let .Some(p) = s.photo(path, 0) else {
-        v.row("wait", ui.Box { w: .Fixed { pt: std.num.min(width, 320.0) }, h: .Fixed { pt: 160.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.well) }) }) { mut v => spinner(mut v, "spinner", 16.0, k.glow) }
+        v.row("wait", ui.Box { w: .Fixed { pt: std.num.min(width, 320.0) }, h: .Fixed { pt: 160.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(k.well) }) }) { mut v => spinner(mut v, "spinner", 16.0, k.glow) }
         return
     }
     if p.why.len() > 0 {
-        v.row("missing", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, align: .Center, gap: 9.0, style: v.style(ui.Style { bg: .Some(k.well), hover_bg: .Some(k.hover) }), pad: side(12.0, 0.0, 14.0, 0.0) }) { mut v =>
+        v.row("missing", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, align: .Center, gap: 9.0, style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), hover_bg: .Some(k.hover) }), pad: side(12.0, 0.0, 14.0, 0.0) }) { mut v =>
             v.on_click(.Follow { link: name.clone() })
             file_icon(mut v, "icon", path, 15.0, k)
             v.text("name", hermes.leaf_name(path), v.style(words(PLAINLY, MEDIUM, k.text)))
@@ -312,7 +312,7 @@ priv fn shown_picture(mut v: ui.View<Msg>, s: State, name: str, width: f32, k: I
     // Higher than this it would push everything else away.
     let most: f32 = 420.0
     let shown = if size.h > most && !web { ui.Size { w: size.w * most / size.h, h: most } } else { size }
-    v.stack("picture", ui.Box { w: .Fixed { pt: shown.w }, h: .Fixed { pt: std.num.min(shown.h, 620.0) }, style: v.style(ui.Style { clip_children: true, border: .Some(k.line), hover_border: .Some(k.red), border_w: 1.0 }) }) { mut v =>
+    v.stack("picture", ui.Box { w: .Fixed { pt: shown.w }, h: .Fixed { pt: std.num.min(shown.h, 620.0) }, style: v.style(ui.Style { radius: k.round, clip_children: true, border: .Some(k.line), hover_border: .Some(k.red), border_w: 1.0 }) }) { mut v =>
         v.on_click(.Follow { link: name.clone() })
         v.image("picture", shown, p.id)
     }

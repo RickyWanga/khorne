@@ -78,7 +78,7 @@ pub fn State.hear_hail(mut s: State, h: hermes.Hail) {
 fn State.see_daylight(mut s: State, light: bool) {
     if light == s.daylight { return }
     s.daylight = light
-    if s.shines_along { s.dress(s.look.is_loud()) }
+    if s.shines_along { s.dress(s.look.manner()) }
 }
 
 /// Comes to the front, and shows a chat there if it is one that is known.

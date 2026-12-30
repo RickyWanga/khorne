@@ -203,8 +203,8 @@ test "an agent is the champion that was chosen for it, or its own picture, or th
     assert s.figure(0) == "scaevola"
 }
 
-test "both looks have room for everything at any size" {
-    for look in [Look.Quiet, Look.Loud] { for (w, h) in [(640.0f32, 420.0f32), (900.0, 600.0), (1240.0, 820.0), (2560.0, 1440.0)] {
+test "all looks have room for everything at any size" {
+    for look in [Look.Quiet, Look.Loud, Look.Plain] { for (w, h) in [(640.0f32, 420.0f32), (900.0, 600.0), (1240.0, 820.0), (2560.0, 1440.0)] {
         let s = state_of_two()
         s.look = look
         s.w = w
@@ -217,6 +217,42 @@ test "both looks have room for everything at any size" {
         assert s.talk() == 0.0 || (s.talk() >= 399.0 && s.column() >= 300.0 && s.column_at() + s.column() <= s.talk() + 1.0)
         assert s.beside() >= 340.0
     } }
+}
+
+test "in the plain look the agents are behind the name above the list" {
+    let s = state_of_two()
+    s.w = 1240.0
+    s.h = 820.0
+    s.on(.Dress { look: .Plain })
+    // On the first page they are lines of a list, and no rail stands beside it.
+    assert s.at_home() && s.cut().rail == 0.0 && s.has_cards() && s.ranks_w() == s.cut().shelf
+    s.on(.Enter { shelf: 1 })
+    let all = s.whom_else()
+    assert !all[0].on && all[1].on && all[0].msg is .Enter { shelf: 0 } && all[2].msg is .Home && all[all.len() - 1].msg is .Birth
+    s.on(all[0].msg.clone())
+    assert s.desk.host() == 0 && s.left() == s.cut().shelf
+    s.on(.Home)
+    assert s.at_home() && s.whom_else()[2].on
+    // The groups and the projects are there as well, as nothing else beside a chat leads to them.
+    assert s.whom_else().any(|c| c.msg is .Projects) && s.whom_else().any(|c| c.msg is .Groups)
+    // Groups have no skills, so there is a line less above their list.
+    s.on(.Enter { shelf: 0 })
+    let high = s.plain_top()
+    s.on(.Groups)
+    assert s.desk.book.at_groups() && s.plain_top() == high - 32.0
+}
+
+test "in the plain look the words stand in the middle, and what was said leaves room beside it" {
+    let s = state_of_two()
+    s.w = 1600.0
+    s.h = 900.0
+    s.on(.Dress { look: .Plain })
+    s.on(.Enter { shelf: 0 })
+    assert !s.has_aside() && s.column() == PLAIN_COLUMN && s.bubble_most() < s.column() - 32.0
+    assert std.f32.abs(s.column_at() * 2.0 + s.column() - s.talk()) < 1.0
+    // Without the list there is no less of anything, only more room.
+    s.on(.Panel)
+    assert s.is_slim() && s.left() == 0.0 && s.column() == PLAIN_COLUMN
 }
 
 /// A window with made-up agents that are set up in some way.

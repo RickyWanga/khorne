@@ -2,7 +2,7 @@
 namespace khorne
 
 @derive(std.Copy, std.Eq)
-enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More, Gear, Plus, Mic, Talk, Loud, Books, Table, Undo, Flag, Again, Star, Starred, Up }
+enum Icon { Go, Search, Pin, Open, Shut, Close, Less, Larger, Smaller, Send, Stop, Clock, Panel, Copy, Done, Down, Jump, Beside, Back, File, Picture, Folder, Eye, Pen, Branch, Box, Bin, More, Gear, Plus, Mic, Talk, Loud, Books, Table, Undo, Flag, Again, Star, Starred, Up, Inbox, Bolt, Cog }
 
 fn icon(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color) { icon_styled(mut v, key, i, pt, color, ui.StyleId.none()) }
 
@@ -36,6 +36,23 @@ fn icon_styled(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color,
             .Open => {
                 c.line(at(4.0, 6.2, k), at(8.0, 10.2, k), pen)
                 c.line(at(8.0, 10.2, k), at(12.0, 6.2, k), pen)
+            }
+            .Inbox => {
+                // A tray in which things arrive.
+                let all: [(f32, f32, f32, f32); 11] = [(2.4, 9.0, 4.6, 3.0), (4.6, 3.0, 11.4, 3.0), (11.4, 3.0, 13.6, 9.0), (13.6, 9.0, 13.6, 13.2), (13.6, 13.2, 2.4, 13.2), (2.4, 13.2, 2.4, 9.0), (2.4, 9.0, 5.6, 9.0), (5.6, 9.0, 6.6, 10.8), (6.6, 10.8, 9.4, 10.8), (9.4, 10.8, 10.4, 9.0), (10.4, 9.0, 13.6, 9.0)]
+                for (x0, y0, x1, y1) in all { c.line(at(x0, y0, k), at(x1, y1, k), pen) }
+            }
+            .Cog => {
+                // A wheel with eight teeth: where a word stands beside it, sliders say the same.
+                c.arc(at(8.0, 8.0, k), 2.0 * k, 0.0, 6.2832, pen)
+                c.arc(at(8.0, 8.0, k), 4.7 * k, 0.0, 6.2832, pen)
+                let tooth = ui.canvas.StrokeStyle { width: 2.2 * std.num.max(k, 0.8), ink: color }
+                let all: [(f32, f32); 8] = [(1.0, 0.0), (0.7071, 0.7071), (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071), (0.0, -1.0), (0.7071, -0.7071)]
+                for (x, y) in all { c.line(at(8.0 + x * 5.2, 8.0 + y * 5.2, k), at(8.0 + x * 6.9, 8.0 + y * 6.9, k), tooth) }
+            }
+            .Bolt => {
+                let all: [(f32, f32, f32, f32); 6] = [(9.2, 1.8, 3.4, 9.0), (3.4, 9.0, 7.6, 9.0), (7.6, 9.0, 6.8, 14.2), (6.8, 14.2, 12.6, 7.0), (12.6, 7.0, 8.4, 7.0), (8.4, 7.0, 9.2, 1.8)]
+                for (x0, y0, x1, y1) in all { c.line(at(x0, y0, k), at(x1, y1, k), pen) }
             }
             .Up => {
                 c.line(at(4.0, 9.8, k), at(8.0, 5.8, k), pen)

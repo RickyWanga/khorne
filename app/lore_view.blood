@@ -198,7 +198,7 @@ priv fn sky_said(mut v: ui.View<Msg>, s: State, l: hermes.Lore, k: Ink) {
         let most = std.num.max(l.stars[often[0]].uses, 1).to_f32()
         for n in 0..often.len() {
             let t = l.stars[often[n]]
-            v.stack("o$n", ui.Box { h: .Fixed { pt: 25.0 }, style: v.style(ui.Style { hover_bg: .Some(k.hover) }) }) { mut v =>
+            v.stack("o$n", ui.Box { h: .Fixed { pt: 25.0 }, style: v.style(ui.Style { radius: k.round, hover_bg: .Some(k.hover) }) }) { mut v =>
                 v.on_click(.Lore { at: .Some(often[n]), hold: true })
                 v.row("bar", ui.Box { h: .Fill, align: .End }) { mut v => v.rect("fill", ui.Box { w: .Fixed { pt: std.num.max((LORE_SIDE - 14.0) * t.uses.to_f32() / most, 2.0) }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(star_ink(t, k)) }) }) }
                 v.row("words", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }) { mut v =>
@@ -210,7 +210,7 @@ priv fn sky_said(mut v: ui.View<Msg>, s: State, l: hermes.Lore, k: Ink) {
         }
         v.spacer("gap-key", .Fill, .Fixed { pt: 20.0 })
     }
-    v.text_box("how", k.say(if l.stars.any(|t| !t.mind) { "What it did lately stands close to the middle, and what it does often is large." } else { "So far there is only what it has written down. What it can do joins it once it has done it." }), .Fill, .Hug, v.style(words(16.4, FELL, k.muted)))
+    v.text_box("how", k.say(if l.stars.any(|t| !t.mind) { "What it did lately stands close to the middle, and what it does often is large." } else { "So far there is only what it has written down. What it can do joins it once it has done it." }), .Fill, .Hug, v.style(k.told(16.4, k.muted)))
     v.spacer("gap-list", .Fill, .Fixed { pt: 12.0 })
     let kinds: [(str, str, hermes.Star); 5] = [
         ("own", "Learned by itself", hermes.Star { id: "", name: "", own: true, uses: 1 }), ("came", "Came along, and was of use", hermes.Star { id: "", name: "", uses: 1 }), ("new", "Not used so far", hermes.Star { id: "", name: "" })
@@ -236,12 +236,12 @@ priv fn star_said(mut v: ui.View<Msg>, s: State, a: hermes.Armory, l: hermes.Lor
         v.spacer("gap", .Fill, .Fixed { pt: 8.0 })
         v.text_box("text", hermes.curtailed(t.text, 14, 560), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.text)))
         v.spacer("gap2", .Fill, .Fixed { pt: 8.0 })
-        v.text_box("how", k.say("It has this in mind in every chat."), .Fill, .Hug, v.style(words(16.0, FELL, k.faint)))
+        v.text_box("how", k.say("It has this in mind in every chat."), .Fill, .Hug, v.style(k.told(16.0, k.faint)))
         v.spacer("gap3", .Fill, .Fixed { pt: 12.0 })
         small_button(mut v, "read", .File, "Open the file", .Deed { deed: .Show { path: if t.you { "~memories/USER.md" } else { "~memories/MEMORY.md" } } }, k)
     } else {
         let name = t.name.replace("-", " ").replace("_", " ")
-        headline(mut v, "name", name, std.num.max(fitting(mut v, name, 42.0, room), 19.0), .Fill, k.bright)
+        headline(mut v, "name", name, std.num.max(fitting(mut v, name, 42.0, room, k), 19.0), .Fill, k.bright, k)
         v.spacer("gap", .Fill, .Fixed { pt: 4.0 })
         v.text("sort", k.say(if t.own { "Learned by itself" } else if t.uses > 0 { "Came along, and was of use" } else { "Not used so far" }), v.style(words(SMALL, STRONG, if t.own { k.glow } else { k.muted })))
         let known = a.skills.find_index(|x| x.name == t.name)
@@ -264,7 +264,7 @@ priv fn star_said(mut v: ui.View<Msg>, s: State, a: hermes.Armory, l: hermes.Lor
         v.spacer("gap6", .Fill, .Fixed { pt: 3.0 })
         for n in 0..std.num.min(kin.len(), 7) {
             let x = l.stars[kin[n]]
-            v.row("w$n", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 8.0, style: v.style(ui.Style { hover_bg: .Some(k.hover) }) }) { mut v =>
+            v.row("w$n", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 8.0, style: v.style(ui.Style { radius: k.round, hover_bg: .Some(k.hover) }) }) { mut v =>
                 v.on_click(.Lore { at: .Some(kin[n]), hold: true })
                 v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(star_ink(x, k)), radius: if x.mind { 0.0 } else { 3.5 } }), ..square(7.0) })
                 label(mut v, "name", if x.mind { hermes.first_line(x.text, 60) } else { x.name }, words(SMALL + 0.4, PLAIN, k.text))

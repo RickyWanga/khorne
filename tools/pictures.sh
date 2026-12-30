@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the pictures of the readme anew, with made-up agents: assets/{home,loud,light,chat,group,library,project,undo,git,small,tongues,setup,usage,banner}.webp and
+# Makes the pictures of the readme anew, with made-up agents: assets/{home,loud,plain,light,chat,group,library,project,undo,git,small,tongues,setup,usage,banner}.webp and
 # assets/social.jpg, which is for the settings of the repository on GitHub. Needs build/khorne (tools/build.sh --dev), ImageMagick, and
 # Chrome or Chromium for the banner.
 #     tools/pictures.sh [NAME...]
@@ -25,10 +25,11 @@ banner() {
     "$browser" --headless=new --hide-scrollbars --allow-file-access-from-files --user-data-dir="$box/browser" --force-device-scale-factor=2 --window-size="$1" \
         --virtual-time-budget=2500 --run-all-compositor-stages-before-draw --screenshot="$box/banner.png" "file://$PWD/design/banner.html$2" >/dev/null 2>&1
 }
-for what in ${*:-home loud light chat group library project undo git small tongues setup usage banner}; do
+for what in ${*:-home loud plain light chat group library project undo git small tongues setup usage banner}; do
     case "$what" in
     home) shot home home ;;
     loud) shot home:loud loud ;;
+    plain) shot chat:plain plain ;;
     light) split chat:light home:loud:light light ;;
     chat) shot beside:loud chat ;;
     group) shot group/asks group ;;

@@ -1,10 +1,13 @@
 /// Colors, fonts and measures. Nothing else in the window names a color or a size of text.
 ///
-/// It has two looks. In the quiet one everything is dark, and an agent's state is the light that falls on its
+/// It has three looks. In the quiet one everything is dark, and an agent's state is the light that falls on its
 /// champion: embers at rest, blood at work, bone when it needs somebody. In the loud one the state fills whole
 /// posters. Red never means "broken"; that is orange, and says so in words.
 ///
-/// Both can be bright. The quiet one is then ink on paper: what was light is drawn in sepia, in blood and in black. What a color is
+/// In the plain one nothing is engraved and nothing shouts: greys, one kind of letters, round corners, and red only where something
+/// happens or can be done. The agents are lines of a list there, and the chat has all the room.
+///
+/// All of them can be bright. The quiet one is then ink on paper: what was light is drawn in sepia, in blood and in black. What a color is
 /// called says what it is for, not how light it is: `bone` is always what stands out most, and by day that is black.
 namespace khorne
 
@@ -26,15 +29,26 @@ const LIST_LEAST: f32 = 220.0
 const LIST_MOST: f32 = 520.0
 /// The widest a transcript gets; longer lines are hard to read.
 const COLUMN: f32 = 720.0
+/// In the plain look they are kept to about eighty letters.
+const PLAIN_COLUMN: f32 = 640.0
 
-/// How loud it is, and how bright: ink on paper is the quiet look by day, and a poster in the sun the loud one.
+/// How loud it is, and how bright: ink on paper is the quiet look by day, a poster in the sun the loud one, and chalk the plain one.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Look { Quiet, Loud, Paper, Sun }
+pub enum Look { Quiet, Loud, Plain, Paper, Sun, Chalk }
+
+/// The same without how bright it is: what is chosen in the settings and remembered.
+@derive(std.Copy, std.Eq, std.Show)
+pub enum Manner { Quiet, Loud, Plain }
+
+pub fn manner_of(word: str) -> Manner { match word { "loud" => .Loud, "plain" => .Plain, _ => .Quiet } }
+pub fn Manner.word(m: Manner) -> str { match m { .Quiet => "quiet", .Loud => "loud", .Plain => "plain" } }
+pub fn Look.manner(l: Look) -> Manner { match l { .Quiet | .Paper => .Quiet, .Loud | .Sun => .Loud, .Plain | .Chalk => .Plain } }
 
 pub fn Look.is_loud(l: Look) -> bool { l is .Loud | .Sun }
-pub fn Look.is_bright(l: Look) -> bool { l is .Paper | .Sun }
+pub fn Look.is_plain(l: Look) -> bool { l is .Plain | .Chalk }
+pub fn Look.is_bright(l: Look) -> bool { l is .Paper | .Sun | .Chalk }
 
-pub fn look_of(loud: bool, bright: bool) -> Look { if loud { if bright { .Sun } else { .Loud } } else if bright { .Paper } else { .Quiet } }
+pub fn look_of(m: Manner, bright: bool) -> Look { match m { .Quiet => if bright { .Paper } else { .Quiet }, .Loud => if bright { .Sun } else { .Loud }, .Plain => if bright { .Chalk } else { .Plain } } }
 
 /// The measures that differ between the looks.
 @derive(std.Copy)
@@ -57,6 +71,8 @@ fn Look.cut(l: Look) -> Cut {
     match l {
         .Quiet | .Paper => Cut { bar: 40.0, rail: 88.0, shelf: 284.0, say: 108.0, foot: 88.0, aside: 138.0, gap: 18.0, gutter: 36.0 }
         .Loud | .Sun => Cut { bar: 34.0, rail: 104.0, shelf: 280.0, say: 128.0, foot: 86.0, aside: 148.0, gap: 18.0, gutter: 34.0 }
+        // The agents are in the list, and what an agent has done is a line above its words.
+        .Plain | .Chalk => Cut { bar: 48.0, rail: 0.0, shelf: 264.0, say: 108.0, foot: 76.0, aside: 0.0, gap: 0.0, gutter: 28.0 }
     }
 }
 
@@ -103,7 +119,23 @@ struct Ink {
     press: ui.Color
     /// The language in which everything is said.
     language: hermes.Language = .English
+    /// It is the plain look, and how round corners are there.
+    plain: bool = false
+    round: f32 = 0.0
 }
+
+/// How large in the plain look is what would be a headline elsewhere.
+priv fn plain_head(pt: f32) -> f32 { std.num.clamp(pt * 0.42, 13.5, 27.0) }
+
+/// Large words: headlines, names and titles.
+fn Ink.head(k: Ink, pt: f32, color: ui.Color) -> ui.Style { if k.plain { words(plain_head(pt), STRONG, color) } else { words(pt, HEAD, color) } }
+
+/// They are capitals, but not in the plain look.
+fn Ink.cased(k: Ink, text: str) -> str { if k.plain { text.clone() } else { text.upper() } }
+
+/// What khorne tells beside the matter: slanted, or in the plain look small.
+fn Ink.told_font(k: Ink, pt: f32) -> ui.Font { if k.plain { font(if pt > 18.0 { 14.4 } else if pt > 15.9 { 13.2 } else { 11.8 }, PLAIN) } else { font(pt, FELL) } }
+fn Ink.told(k: Ink, pt: f32, color: ui.Color) -> ui.Style { ui.Style { color: .Some(color), font: k.told_font(pt) } }
 
 /// What khorne has to say, in the language of whoever reads it. Names, titles and what others have said stay as they are.
 fn Ink.say(k: Ink, text: str) -> str {
@@ -138,8 +170,29 @@ fn Look.ink(l: Look) -> Ink {
         trouble: rgb(0xa8430f), good: rgb(0x2f6b2a), select: ui.Color.from_rgb(0xc4122b, 0.2)
         tile: rgb(0xe8dcc6), card: rgb(0xfcf7ec), calm: rgb(0x40302c), seam: rgb(0xd6c7ae), press: rgb(0x070304)
     }
+    // Greys with a little warmth, each step with one thing it is for.
+    let plain = Ink {
+        loud: false, paper: false, plain: true, round: 7.0
+        bg: rgb(0x141211), side: rgb(0x0d0c0b), raised: rgb(0x1d1b1a), hover: rgb(0x232120), picked: rgb(0x2b2928), on_picked: rgb(0xedebe8), well: rgb(0x211f1e)
+        line: rgb(0x2f2d2c), rule: rgb(0x3e3c3b)
+        text: rgb(0xe3e0dc), bright: rgb(0xf6f4f1), muted: rgb(0xaba8a5), faint: rgb(0x8b8886)
+        red: rgb(0xe0263e), glow: rgb(0xf4566a), bone: rgb(0xf0ede9), black: rgb(0x0e0d0c)
+        trouble: rgb(0xff9466), good: rgb(0x9ccf8f), select: ui.Color.from_rgb(0xe0263e, 0.32)
+        tile: rgb(0x232120), card: rgb(0x181615), calm: rgb(0xc4c1bd), seam: ui.Color.clear(), press: rgb(0x0e0d0c)
+    }
+    let chalk = Ink {
+        loud: false, paper: true, plain: true, round: 7.0
+        bg: rgb(0xfefdfb), side: rgb(0xf7f5f3), raised: rgb(0xffffff), hover: rgb(0xeeecea), picked: rgb(0xe6e3e0), on_picked: rgb(0x171615), well: rgb(0xf3f1ef)
+        line: rgb(0xe2dfdc), rule: rgb(0xcfccc9)
+        text: rgb(0x292726), bright: rgb(0x121110), muted: rgb(0x5a5755), faint: rgb(0x6f6c6a)
+        red: rgb(0xcf1b33), glow: rgb(0xb8142b), bone: rgb(0x171615), black: rgb(0xfefdfb)
+        trouble: rgb(0xa8430f), good: rgb(0x2f6b2a), select: ui.Color.from_rgb(0xcf1b33, 0.18)
+        tile: rgb(0xe9e6e3), card: rgb(0xffffff), calm: rgb(0x454240), seam: ui.Color.clear(), press: rgb(0x0e0d0c)
+    }
     match l {
         .Quiet => quiet
+        .Plain => plain
+        .Chalk => chalk
         .Loud => Ink {
             loud: true
             bg: rgb(0x070304), side: rgb(0x0d0608), raised: rgb(0x16090c), hover: rgb(0x1a0c0f), picked: rgb(0xda1530), on_picked: rgb(0x070304), well: rgb(0x14080b)
@@ -168,6 +221,7 @@ fn Ink.on_bone(k: Ink) -> Ink {
 fn Look.sheet(l: Look) -> Ink {
     let k = l.ink()
     match l {
+        .Plain | .Chalk => k
         .Quiet => Ink { bg: rgb(0x0f0809), side: rgb(0x0f0809), ..k }
         .Paper => Ink { bg: rgb(0xf8f2e6), side: rgb(0xf8f2e6), ..k }
         // By day the sheet is the dark one.
@@ -218,8 +272,8 @@ fn label(mut v: ui.View<Msg>, key: str, text: str, st: ui.Style) {
 }
 
 /// A few words in the slanted font, with the room it leans into.
-fn slanted_words(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color) {
-    v.text_box(key, text, .Fixed { pt: v.measure_text(text, font(size, FELL)) + size * 0.24 }, .Fixed { pt: size * 1.45 }, v.style(words(size, FELL, color)))
+fn slanted_words(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color, k: Ink) {
+    v.text_box(key, text, .Fixed { pt: v.measure_text(text, k.told_font(size)) + size * 0.24 }, .Fixed { pt: size * 1.45 }, v.style(k.told(size, color)))
 }
 
 /// As much of `text` as fits into `lines` lines that are `w` wide, and "…" when that is not all of it.
@@ -246,9 +300,12 @@ fn within_lines(mut v: ui.View<Msg>, text: str, f: ui.Font, w: f32, lines: u64) 
 }
 
 /// A line of capitals in the font for headlines, `pt` points large, cut close above and below.
-fn headline(mut v: ui.View<Msg>, key: str, text: str, pt: f32, w: ui.Sizing, color: ui.Color) {
-    head_text(mut v, key, hermes.without_emoji(text).upper(), pt, w, words(pt, HEAD, color))
+fn headline(mut v: ui.View<Msg>, key: str, text: str, pt: f32, w: ui.Sizing, color: ui.Color, k: Ink) {
+    head_text(mut v, key, k.cased(hermes.without_emoji(text)), pt, w, k.head(pt, color))
 }
+
+/// How wide that is.
+fn head_wide(mut v: ui.View<Msg>, text: str, pt: f32, k: Ink) -> f32 { v.measure_text(k.cased(text), k.head(pt, k.bone).font) + 2.0 }
 
 /// Capitals in the font for headlines, one line of them.
 fn head_text(mut v: ui.View<Msg>, key: str, text: str, pt: f32, w: ui.Sizing, st: ui.Style) {
@@ -305,7 +362,7 @@ fn fade(from: ui.Color, to: ui.Color, vertical: bool) -> Option<ui.Gradient> { .
 
 /// A key as it looks on a keyboard.
 fn keycap(mut v: ui.View<Msg>, key: str, text: str, k: Ink) {
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { border: .Some(k.line), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, border: .Some(k.line), border_w: 1.0, pad: side(5.0, 0.0, 5.0, 0.0) }) }) { mut v =>
         v.text("text", k.say(text), v.style(words(10.4, MONO, k.faint)))
     }
 }

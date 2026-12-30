@@ -186,7 +186,7 @@ priv fn key_line(mut v: ui.View<Msg>, s: State, key: str, keys: str, what: str, 
             v.row("keys", ui.Box { w: .Hug, min_w: 112.0 }) { mut v =>
                 if id is .Some(x) {
                     let color = if asked { k.red } else if s.keymap.is_own(x) { k.glow } else { k.line }
-                    v.row("cap", ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, pad: side(7.0, 0.0, 7.0, 0.0), style: v.style(ui.Style { bg: .Some(if asked { k.hover } else { ui.Color.clear() }), border: .Some(color), hover_border: .Some(if asked { k.red } else { k.bone }), border_w: 1.0 }) }) { mut v =>
+                    v.row("cap", ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, pad: side(7.0, 0.0, 7.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(if asked { k.hover } else { ui.Color.clear() }), border: .Some(color), hover_border: .Some(if asked { k.red } else { k.bone }), border_w: 1.0 }) }) { mut v =>
                         v.on_click(.Rekey { id: if asked { .None } else { .Some(x.clone()) } })
                         v.text("text", if asked { k.say("Press them") } else if now.len() > 0 { k.say(now) } else { k.say("none") }, v.style(words(TINY, MONO, if asked { k.bright } else if now.len() > 0 { k.bone } else { k.faint })))
                     }

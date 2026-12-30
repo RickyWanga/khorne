@@ -80,7 +80,7 @@ fn seam(mut v: ui.View<Msg>, s: State, k: Ink) {
     if k.loud { return leaning(mut v, s, k) }
     placed(mut v, "seam", s.inner() - s.beside() - 4.0, s.cut().bar) { mut v =>
         v.row("grip", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fill, justify: .Center }) { mut v =>
-            v.rect("line", ui.Box { w: .Fixed { pt: if s.taken.is_some() { 2.0 } else { 1.0 } }, h: .Fill, style: v.style(ui.Style { bg: .Some(if s.taken.is_some() { k.red } else { k.line }), hover_bg: .Some(k.red), inherit_hover: true }) })
+            v.rect("line", ui.Box { w: .Fixed { pt: if s.taken.is_some() { 2.0 } else { 1.0 } }, h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(if s.taken.is_some() { k.red } else { k.line }), hover_bg: .Some(k.red), inherit_hover: true }) })
         }
         v.on_input { move e => match e.kind {
             .Down { button: .Left, .. } => .Send(.Grasp { x: .Some(e.rect.x + e.x) })
@@ -97,7 +97,7 @@ fn list_seam(mut v: ui.View<Msg>, s: State, k: Ink) {
     if s.at_home() || s.is_slim() { return }
     placed(mut v, "list-seam", s.left() - 4.0, s.cut().bar) { mut v =>
         v.row("grip", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fill, justify: .Center }) { mut v =>
-            v.rect("line", ui.Box { w: .Fixed { pt: if s.list_taken.is_some() { 2.0 } else { 1.0 } }, h: .Fill, style: v.style(ui.Style { bg: .Some(if s.list_taken.is_some() { k.red } else { ui.Color.clear() }), hover_bg: .Some(k.red), inherit_hover: true }) })
+            v.rect("line", ui.Box { w: .Fixed { pt: if s.list_taken.is_some() { 2.0 } else { 1.0 } }, h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(if s.list_taken.is_some() { k.red } else { ui.Color.clear() }), hover_bg: .Some(k.red), inherit_hover: true }) })
         }
         v.on_input { move e => match e.kind {
             .Down { button: .Left, clicks } => .Send(if clicks == 2 { .PlainList } else { .GraspList { x: .Some(e.rect.x + e.x) } })
@@ -130,7 +130,7 @@ priv fn tabs(mut v: ui.View<Msg>, s: State, k: Ink) {
 
 /// A button with a picture on it and nothing else.
 fn plain_button(mut v: ui.View<Msg>, key: str, i: Icon, pt: f32, color: ui.Color, move m: Msg, k: Ink) {
-    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), ..square(28.0) }) { mut v =>
+    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), ..square(28.0) }) { mut v =>
         if !(m is .Nothing) { v.on_click(move m) }
         icon(mut v, "icon", i, pt, color)
     }
@@ -154,7 +154,7 @@ priv fn title_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
     let (back, change) = (wide[2], wide[3] + 6.0)
     let spare = room + 8.0 - must
     v.col("title", ui.Box { pad: side(PAGE_EDGE, 8.0, PAGE_EDGE - 8.0, 12.0) }) { mut v =>
-        headline(mut v, "name", name, std.num.max(fitting(mut v, name, size, room), 24.0), .Fill, k.bright)
+        headline(mut v, "name", name, std.num.max(fitting(mut v, name, size, room, k), 24.0), .Fill, k.bright, k)
         v.row("about", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: if spare < 0.0 { 3.0 } else { 12.0 } }) { mut v =>
             v.row("back", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.on_click(.Back)
@@ -247,7 +247,7 @@ priv fn strips(mut v: ui.View<Msg>, s: State, k: Ink) {
                 .Undone { copy } => undone_strip(mut v, s, n, copy, k)
                 .Helper { n: i, .. } => if s.desk.thread is .Some(t) && i < t.helpers.len() { helper_strip(mut v, s, n, t.helpers[i], k) }
                 .Process { n: i, lines } => if s.desk.thread is .Some(t) && i < t.processes.len() { process_strip(mut v, s, n, t.processes[i], lines, k) }
-                .Nothing { text } => v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, align: .Center, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v => v.text_box("text", k.say(text), .Fill, .Hug, v.style(words(17.0, FELL, k.faint))) }
+                .Nothing { text } => v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, align: .Center, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v => v.text_box("text", k.say(text), .Fill, .Hug, v.style(k.told(17.0, k.faint))) }
             }
         }
     }
@@ -260,7 +260,7 @@ fn churned(mut v: ui.View<Msg>, added: u64, removed: u64, k: Ink) {
 }
 
 priv fn strip_row(mut v: ui.View<Msg>, n: u64, h: f32, move m: Msg, k: Ink, body: |mut ui.View<Msg>| -> ()) {
-    v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v =>
+    v.row_at("strip", n, ui.Box { h: .Fixed { pt: h }, align: .Center, gap: 10.0, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v =>
         v.on_click(move m)
         body(mut v)
     }
@@ -297,7 +297,7 @@ priv fn changed(mut v: ui.View<Msg>, s: State, n: u64, i: u64, f: hermes.Changed
     strip_row(mut v, n, strip_height(.Changed { n: 0 }), .ShowChanged { n: i }, k) { mut v =>
         // Whether it is a part of the next commit.
         let part = !s.is_left_out(f)
-        v.row("part", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if part { k.red } else { k.well }), border: .Some(if part { k.red } else { k.rule }), hover_border: .Some(k.bone), border_w: 1.0 }), ..square(14.0) }) { mut v =>
+        v.row("part", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(if part { k.red } else { k.well }), border: .Some(if part { k.red } else { k.rule }), hover_border: .Some(k.bone), border_w: 1.0 }), ..square(14.0) }) { mut v =>
             v.on_click(.LeaveOut { key: f.key() })
             if part { icon(mut v, "icon", .Done, 10.0, k.black) }
         }
@@ -342,7 +342,7 @@ priv fn document(mut v: ui.View<Msg>, s: State, d: hermes.Doc, k: Ink) {
             } else { picture_row(mut v, s, d, n, width, k) }
         }
     }
-    if d.cut { placed(mut v, "cut", PAGE_EDGE, 0.0) { mut v => v.text("text", k.say("Only the beginning is shown"), v.style(ui.Style { bg: .Some(k.raised), pad: ui.Insets.xy(10.0, 4.0), ..words(TINY, STRONG, k.bone) })) } }
+    if d.cut { placed(mut v, "cut", PAGE_EDGE, 0.0) { mut v => v.text("text", k.say("Only the beginning is shown"), v.style(ui.Style { radius: k.round, bg: .Some(k.raised), pad: ui.Insets.xy(10.0, 4.0), ..words(TINY, STRONG, k.bone) })) } }
 }
 
 /// How much room the numbers of its lines take.
@@ -428,9 +428,9 @@ priv fn picture_row(mut v: ui.View<Msg>, s: State, d: hermes.Doc, n: u64, width:
     v.col_at("row", n, ui.Box { align: .Center, gap: 10.0, pad: if d.kind is .Web { side(0.0, 0.0, 0.0, 20.0) } else { side(PAGE_EDGE, 10.0, PAGE_EDGE, if n + 1 == std.num.max(d.pages, 1) { 40.0 } else { 0.0 }) } }) { mut v =>
         if d.kind is .Other { return nothing_to_show(mut v, d, k) }
         let .Some(p) = s.photo(d.path, n) else {
-            v.row("wait", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: if paper { room * 1.414 } else { 220.0 } }, align: .Center, justify: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(k.well) }) }) { mut v =>
+            v.row("wait", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: if paper { room * 1.414 } else { 220.0 } }, align: .Center, justify: .Center, gap: 10.0, style: v.style(ui.Style { radius: k.round, bg: .Some(k.well) }) }) { mut v =>
                 spinner(mut v, "spinner", 16.0, k.glow)
-                v.text("text", k.say(if d.kind is .Web { "A browser draws this page…" } else if paper { "Page ${n + 1}" } else { "Reading…" }), v.style(words(17.0, FELL, k.faint)))
+                v.text("text", k.say(if d.kind is .Web { "A browser draws this page…" } else if paper { "Page ${n + 1}" } else { "Reading…" }), v.style(k.told(17.0, k.faint)))
             }
             return
         }
@@ -450,7 +450,7 @@ fn fitted(p: Photo, room: f32, fill: bool) -> ui.Size {
 
 priv fn nothing_to_show(mut v: ui.View<Msg>, d: hermes.Doc, k: Ink) {
     v.col("nothing", ui.Box { gap: 16.0, pad: side(0.0, 40.0, 0.0, 0.0) }) { mut v =>
-        v.text("why", k.say(if d.why.len() > 0 { d.why } else { "${hermes.weight(d.size)}, nothing khorne can show" }), v.style(words(18.0, FELL, k.muted)))
+        v.text("why", k.say(if d.why.len() > 0 { d.why } else { "${hermes.weight(d.size)}, nothing khorne can show" }), v.style(k.told(18.0, k.muted)))
         if d.why != "There is no such file" { v.row("row", ui.Box {}) { mut v => act(mut v, "open", "Open with another program", true, .Launch { path: d.path.clone() }, k) } }
     }
 }

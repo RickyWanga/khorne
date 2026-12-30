@@ -223,7 +223,7 @@ PAGES = """home one away away-list many chat forge scribe question secret secret
 narrow group group/new group/table help birth heir/out heir/coming heir/ready heir/bar heir/seat speaking reading talk talk/speaks
 library library/text library/picture library/find library/none library/chat carried composing peek palette projects places plan project project/list
 jump beside undo undo/ask helpers overhear waits waits/changing held out save menu/chat menu/group menu/memory menu/effort menu/agents
-menu/agent menu/thing menu/answers doubt/rename doubt/delete doubt/end pursuit rests picks git git/ask write hunt small small/answer menu/boughs menu/doc
+menu/agent menu/thing menu/answers menu/switch doubt/rename doubt/delete doubt/end pursuit rests picks git git/ask write hunt small small/answer menu/boughs menu/doc
 doubt/bough doubt/restore doubt/fell doubt/unsaved doubt/save""".split() + [f"setup-{x}" for x in """elsewhere chats chats/strays memory/map
 memory/annexes memory/annex=honcho models/local models/local=somebody/larkspur-9b routines/plans routines/plan=brief routines/form=bell
 routines/form=routine skills/form=skill safety/form=ssh models/form=purse skills skills+ plugins
@@ -259,7 +259,7 @@ def fits(code, only):
     if "," in code:
         return any([fits(c, only) for c in code.split(",")])
     made_up = "\n".join(s for f in [*ROOT.glob("core/demo*.blood"), ROOT / "app/picture.blood"] for _, s in strings(f.read_text())).lower()
-    pages = [page + look for page in (only or PAGES) for look in ("", ":loud")]
+    pages = [page + look for page in (only or PAGES) for look in ("", ":loud", ":plain")]
     found = {}
     with tempfile.TemporaryDirectory() as box, ThreadPoolExecutor(16) as many:
         there = many.map(lambda page: written(f"{page}:{code}", box), pages)

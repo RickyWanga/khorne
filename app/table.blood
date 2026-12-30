@@ -177,7 +177,7 @@ priv fn mood_of(x: hermes.Stance) -> hermes.Mood { match x { .Working => .Workin
 fn face(mut v: ui.View<Msg>, key: str, s: State, x: hermes.Seat, w: f32, h: f32, mood: hermes.Mood, k: Ink) {
     let p = paint_of(mood, k.paper)
     let ground = if k.loud { p.ground } else { k.tile }
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ground), clip_children: true }) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { radius: 0.7 * k.round, bg: .Some(ground), clip_children: true }) }) { mut v =>
         let .Some(i) = s.shelf_of(x) else {
             // Somebody from elsewhere has no figure here.
             v.row("first", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("letter", hermes.first_line(x.title, 1).replace("…", "").upper(), v.style(words(h * 0.6, HEAD, if k.loud { p.text } else { light_of(mood, k.paper).1 }))) }
@@ -233,7 +233,7 @@ priv fn faces_of(mut v: ui.View<Msg>, s: State, c: hermes.Circle, k: Ink) {
                     face(mut v, "face", s, y, FACE_W, FACE_H, mood_of(y.stance), k)
                     // Whoever is at it is underlined, and whoever needs somebody is framed.
                     if y.stance is .Working { v.col("under", ui.Box { h: .Fill, justify: .End }) { mut v => running(mut v, "run", FACE_W, if k.loud { k.bone } else { k.glow }) } }
-                    v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(if y.stance is .Asking { k.bone } else if y.stance is .Failed | .Away { k.trouble.with_alpha(0.7) } else { ui.Color.clear() }), hover_border: .Some(k.bone), inherit_hover: true, border_w: 2.0 }) })
+                    v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(if y.stance is .Asking { k.bone } else if y.stance is .Failed | .Away { k.trouble.with_alpha(0.7) } else { ui.Color.clear() }), hover_border: .Some(k.bone), inherit_hover: true, border_w: 2.0 }) })
                 }
                 let word = k.say(s.in_a_word(y))
                 label(mut v, "name", if word.len() > 0 { word } else { hermes.short_name(y.title) }, ui.Style { text_align: .Some(.Center), hover_color: .Some(k.bright), inherit_hover: true, ..words(TINY - 0.8, if word.len() > 0 { STRONG } else { MEDIUM }, match y.stance { .Working => k.glow, .Asking => k.bone, .Failed | .Away => k.trouble, _ => k.faint }) })
@@ -245,18 +245,18 @@ priv fn faces_of(mut v: ui.View<Msg>, s: State, c: hermes.Circle, k: Ink) {
 /// What a group is called, those in it, and what it is about.
 fn table_header(mut v: ui.View<Msg>, s: State, x: hermes.Thread, k: Ink) {
     let c = s.group() ?? hermes.Circle {}
-    let edge = s.cut().gutter
+    let edge = if k.plain { s.column_at() } else { s.cut().gutter }
     let size: f32 = if k.loud { 62.0 } else { 46.0 }
     let step = FACE_STEP
     let whole = s.talk() - 2.0 * edge - 70.0
     // Where there is no room for all of them beside the name, they stand below it.
     let beside = whole - step * c.seats.len().to_f32() >= 230.0
     let room = if beside { whole - step * c.seats.len().to_f32() - 16.0 } else { whole }
-    v.col("header", ui.Box { pad: side(edge, if k.loud { 18.0 } else { 20.0 }, 14.0, 10.0), gap: 6.0 }) { mut v =>
+    v.col("header", ui.Box { pad: side(edge, if k.loud { 18.0 } else if k.plain { 6.0 } else { 20.0 }, if k.plain { edge } else { 14.0 }, 10.0), gap: 6.0 }) { mut v =>
         v.row("line", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
             v.col("words", ui.Box { gap: 5.0 }) { mut v =>
-                headline(mut v, "title", x.title, std.num.max(fitting(mut v, x.title, size, room), size * 0.6), .Fill, k.bone)
-                label(mut v, "about", s.about_group(x, c, k), words(16.6, FELL, k.muted))
+                headline(mut v, "title", x.title, std.num.max(fitting(mut v, x.title, size, room, k), size * 0.6), .Fill, k.bone, k)
+                label(mut v, "about", s.about_group(x, c, k), k.told(16.6, k.muted))
             }
             if beside {
                 faces_of(mut v, s, c, k)
@@ -267,7 +267,8 @@ fn table_header(mut v: ui.View<Msg>, s: State, x: hermes.Thread, k: Ink) {
                 let who = s.desk.book.who(at)
                 v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Chat { who: who.clone() }, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }) } else { .Pass } }
             }
-            plain_button(mut v, "beside", .Beside, 16.0, if s.bench.open { k.glow } else { k.muted }, .Beside, k)
+            // In the plain look that is in the bar.
+            if !k.plain { plain_button(mut v, "beside", .Beside, 16.0, if s.bench.open { k.glow } else { k.muted }, .Beside, k) }
         }
         if !beside { faces_of(mut v, s, c, k) }
     }
@@ -303,18 +304,18 @@ fn above_message(mut v: ui.View<Msg>, s: State, k: Ink) {
             v.row("at-${x.id}", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 10.0, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v =>
                 face(mut v, "face", s, x, 24.0, 28.0, .Working, k)
                 v.text("name", hermes.short_name(x.title), v.style(words(PLAINLY, STRONG, k.text)))
-                label(mut v, "what", k.say(if x.tool.len() > 0 { "uses ${k.language.say_tool(x.tool)}" } else { "is speaking" }), words(17.0, FELL, k.muted))
+                label(mut v, "what", k.say(if x.tool.len() > 0 { "uses ${k.language.say_tool(x.tool)}" } else { "is speaking" }), k.told(17.0, k.muted))
                 if next.len() > 0 { v.text("next", k.say("then ${hermes.named_together(next)}"), v.style(words(SMALL, PLAIN, k.faint))) }
                 beat(mut v, "beat", k.red)
             }
         }
         if all.len() == 0 { v.row("listening", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 10.0, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v =>
-            label(mut v, "what", k.say("They are listening…"), words(17.0, FELL, k.muted))
+            label(mut v, "what", k.say("They are listening…"), k.told(17.0, k.muted))
             beat(mut v, "beat", k.red)
         } }
     }
     if c.paused { v.row("paused", ui.Box { h: .Fixed { pt: 52.0 }, align: .Center, gap: 14.0 }) { mut v =>
-        label(mut v, "text", k.say("They have more to say, but have stopped by themselves."), words(17.4, FELL, k.bone))
+        label(mut v, "text", k.say("They have more to say, but have stopped by themselves."), k.told(17.4, k.bone))
         act(mut v, "go-on", "Let them go on", true, .GoOn, k)
     } }
 }
@@ -325,11 +326,11 @@ fn above_message(mut v: ui.View<Msg>, s: State, k: Ink) {
 fn gathering(mut v: ui.View<Msg>, s: State, k: Ink) {
     let edge = s.cut().gutter
     let w = s.talk() - 2.0 * edge
-    let size = fitting(mut v, k.say("Who sits at the table?"), if k.loud { 118.0 } else { 74.0 }, w - 50.0)
+    let size = fitting(mut v, k.say("Who sits at the table?"), if k.loud { 118.0 } else { 74.0 }, w - 50.0, k)
     v.stack("gathering", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v =>
         v.col("words", ui.Box { h: .Fill, pad: side(edge, std.num.clamp(s.high() * 0.07, 18.0, 58.0), edge, 0.0) }) { mut v =>
-            headline(mut v, "title", k.say("Who sits at the table?"), size, .Fill, if k.loud { k.red } else { k.bone })
-            v.text_box("about", k.say("They talk with you and with each other. Whoever is named with an @ answers alone."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 9.0, 0.0, 26.0), ..words(18.4, FELL, k.muted) }))
+            headline(mut v, "title", k.say("Who sits at the table?"), size, .Fill, if k.loud { k.red } else { k.bone }, k)
+            v.text_box("about", k.say("They talk with you and with each other. Whoever is named with an @ answers alone."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 9.0, 0.0, 26.0), ..k.told(18.4, k.muted) }))
             chairs(mut v, s, w, s.seated_here(), k, CHAIR_W) { a => .Seat { agent: a.clone() } }
         }
         v.row("buttons", ui.Box { justify: .End, pad: side(0.0, 24.0, 14.0, 0.0) }) { mut v => plain_button(mut v, "beside", .Beside, 16.0, if s.bench.open { k.glow } else { k.muted }, .Beside, k) }
@@ -358,11 +359,11 @@ fn chairs(mut v: ui.View<Msg>, s: State, w: f32, chosen: Vec<str>, k: Ink, most:
             v.stack("tile", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(if k.loud { ui.Color.mix_srgb(k.tile, k.red, t) } else { k.tile }), clip_children: true }) }) { mut v =>
                 let layers: Vec<(str, ui.Color)> = if k.loud { [("body", ui.Color.mix_srgb(paint_of(.Resting, k.paper).body, k.red, t)), ("ink", k.press)] } else { [("lit", ui.Color.mix_srgb(light_of(.Resting, k.paper).0, light_of(.Asking, k.paper).0, t))] }
                 for (name, ink) in layers { if s.print("${s.print_of(i, "chair")}/$name") is .Some(p) { v.image_inked(name, ui.Size { w: cw, h: ch }, p.id, ui.Inked { mirrors: true, ink }) } }
-                v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(k.red.with_alpha(if k.loud { 0.0 } else { t })), hover_border: .Some(k.bone), inherit_hover: true, border_w: 3.0 }) })
+                v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(k.red.with_alpha(if k.loud { 0.0 } else { t })), hover_border: .Some(k.bone), inherit_hover: true, border_w: 3.0 }) })
                 if on { v.row("mark", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if k.loud { k.black } else { k.red }) }), ..square(20.0) }) { mut v => icon(mut v, "done", .Done, 13.0, if k.loud { k.bone } else { k.black }) } } }
             }
             let name = hermes.short_name(a.title)
-            headline(mut v, "name", name, fitting(mut v, name, 30.0, cw), .Fill, ui.Color.mix_srgb(k.faint, k.bone, t))
+            headline(mut v, "name", name, fitting(mut v, name, 30.0, cw, k), .Fill, ui.Color.mix_srgb(k.faint, k.bone, t), k)
         }
     } }
 }
@@ -395,12 +396,12 @@ fn table_page(mut v: ui.View<Msg>, s: State, k: Ink) {
                 flowing(mut v, "all", widths, wide, 30.0) { mut v, i =>
                     let (text, how, lead) = all[i].clone()
                     let on = c.answers == how && (!(how is .Lead) || c.lead == lead)
-                    v.row("a$i", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if on { k.bone } else { k.bg }), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.rule }), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
+                    v.row("a$i", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(if on { k.bone } else { k.bg }), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.rule }), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
                         v.on_click(.LetAnswer { how, lead: lead.clone() })
                         v.text("text", text, v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
                     }
                 }
-                v.text_box("about", k.say(match c.answers { .Everyone => "One after the other. Whoever has nothing to add stays silent.", .Fitting => "Hermes asks a model whom a message is for. That costs a short question each time.", .Lead => "Whoever leads it answers, or gives it to others." }), .Fill, .Hug, v.style(words(16.4, FELL, k.faint)))
+                v.text_box("about", k.say(match c.answers { .Everyone => "One after the other. Whoever has nothing to add stays silent.", .Fitting => "Hermes asks a model whom a message is for. That costs a short question each time.", .Lead => "Whoever leads it answers, or gives it to others." }), .Fill, .Hug, v.style(k.told(16.4, k.faint)))
             }
             v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, align: .End, gap: 8.0 }) { mut v =>
                 act(mut v, "keep", "Keep it like that", true, .KeepTable, k)
@@ -421,7 +422,7 @@ fn table_page(mut v: ui.View<Msg>, s: State, k: Ink) {
 priv fn table_field(mut v: ui.View<Msg>, hint: str, value: str, k: Ink, send: |move str| -> Msg) {
     v.field("field", hint, value, ui.FieldSpec {
         h: .Fixed { pt: 40.0 }
-        style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY - 0.4, PLAIN, if value.len() > 0 { k.bright } else { k.faint.with_alpha(0.7) }) })
+        style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(13.0, 10.0, 12.0, 9.0), caret_ink: .Some(k.glow), ..words(BODY - 0.4, PLAIN, if value.len() > 0 { k.bright } else { k.faint.with_alpha(0.7) }) })
     }) { move t => send(move t) }
     v.on_key(.Escape, ui.Mods {}, .Table)
     v.on_key(.Enter, ui.Mods {}, .KeepTable)
@@ -444,7 +445,7 @@ fn page_over(mut v: ui.View<Msg>, s: State, key: str, title: str, wide: f32, shu
             v.col("box", ui.Box { h: .Fill }) { mut v =>
                 v.on_click(.Nothing)
                 v.row("head", ui.Box { h: .Fixed { pt: head_high(if k.loud { 104.0 } else { 66.0 }) }, align: .Center }) { mut v =>
-                    headline(mut v, "title", title, fitting(mut v, title, if k.loud { 104.0 } else { 66.0 }, wide - 50.0), .Fill, k.bone)
+                    headline(mut v, "title", title, fitting(mut v, title, if k.loud { 104.0 } else { 66.0 }, wide - 50.0, k), .Fill, k.bone, k)
                     plain_button(mut v, "shut", .Close, 16.0, k.muted, shut.clone(), k)
                 }
                 v.spacer("gap", .Fill, .Fixed { pt: 26.0 })

@@ -73,7 +73,7 @@ priv fn vow(mut v: ui.View<Msg>, s: State, t: hermes.Thread, x: hermes.Vow, k: I
                 .Done => plain_button(mut v, "drop", .Close, 11.0, k.faint, .Steer { what: "goal.clear" }, k)
             }
         }
-        if more.len() > 0 { v.row("more", ui.Box { pad: side(24.0, 0.0, 0.0, 5.0) }) { mut v => v.text_box("text", within_lines(mut v, more, font(16.4, FELL), s.column() - 28.0, 2), .Fill, .Hug, v.style(words(16.4, FELL, if needs { k.bone } else { k.muted }))) } }
+        if more.len() > 0 { v.row("more", ui.Box { pad: side(24.0, 0.0, 0.0, 5.0) }) { mut v => v.text_box("text", within_lines(mut v, more, k.told_font(16.4), s.column() - 28.0, 2), .Fill, .Hug, v.style(k.told(16.4, if needs { k.bone } else { k.muted }))) } }
         for i in 0..std.num.min(x.parts.len(), 6) { v.row("p$i", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 9.0, pad: side(24.0, 0.0, 0.0, 0.0) }) { mut v =>
             v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.rule) }), ..square(4.0) })
             label(mut v, "text", hermes.first_line(x.parts[i], 200), words(SMALL + 0.4, PLAIN, k.muted))
@@ -87,9 +87,9 @@ priv fn refrain(mut v: ui.View<Msg>, s: State, t: hermes.Thread, x: hermes.Refra
     let times = if x.most > 0 { "${x.times} of ${x.most} times" } else if x.times == 0 { "" } else if x.times == 1 { "once so far" } else { "${x.times} times so far" }
     v.row("refrain", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, gap: 10.0 }) { mut v =>
         icon(mut v, "mark", .Again, 14.0, if x.pace is .On { k.red } else { k.faint })
-        slanted_words(mut v, "every", k.say(if x.every > 0 { "every ${hermes.span_in_words(x.every)}" } else { "again and again" }), 17.0, k.muted)
+        slanted_words(mut v, "every", k.say(if x.every > 0 { "every ${hermes.span_in_words(x.every)}" } else { "again and again" }), 17.0, k.muted, k)
         label(mut v, "what", hermes.first_line(hermes.bare(x.what), 300), words(PLAINLY, STRONG, k.bright))
-        if x.pace is .Paused { slanted_words(mut v, "rests", k.say("it rests"), 16.4, k.muted) }
+        if x.pace is .Paused { slanted_words(mut v, "rests", k.say("it rests"), 16.4, k.muted, k) }
         if when.len() > 0 { v.text("when", when, v.style(words(TINY, MONO, k.glow))) }
         if times.len() > 0 { v.text("times", k.say(times), v.style(words(TINY, MONO, k.faint))) }
         match x.pace {
@@ -130,9 +130,9 @@ priv fn to_do(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
     let first = if all.len() <= MOST_TODOS { 0 } else { std.num.min(if (at ?? all.len()) > 3 { (at ?? all.len()) - 3 } else { 0 }, all.len() - MOST_TODOS) }
     let end = std.num.min(first + MOST_TODOS, all.len())
     v.col("todos", ui.Box { pad: side(0.0, 0.0, 0.0, 4.0) }) { mut v =>
-        if first > 0 { label(mut v, "before", k.say("$first before that"), words(16.0, FELL, k.faint)) }
+        if first > 0 { label(mut v, "before", k.say("$first before that"), k.told(16.0, k.faint)) }
         for i in first..end { todo_line(mut v, all, i, t.running, k) }
-        if end < all.len() { label(mut v, "after", k.say("and ${all.len() - end} more"), words(16.0, FELL, k.faint)) }
+        if end < all.len() { label(mut v, "after", k.say("and ${all.len() - end} more"), k.told(16.0, k.faint)) }
     }
 }
 
@@ -143,11 +143,11 @@ priv fn todo_line(mut v: ui.View<Msg>, all: Vec<hermes.Todo>, i: u64, running: b
         v.row("mark", ui.Box { align: .Center, justify: .Center, ..square(14.0) }) { mut v => match x.state {
             .Done => icon(mut v, "icon", .Done, 12.0, k.red)
             .Now => if running { pulse(mut v, "pulse", 7.0, k.red) } else { v.rect("box", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(7.0) }) }
-            .Open => v.rect("box", ui.Box { style: v.style(ui.Style { border: .Some(k.rule), border_w: 1.0 }), ..square(9.0) })
+            .Open => v.rect("box", ui.Box { style: v.style(ui.Style { radius: k.round, border: .Some(k.rule), border_w: 1.0 }), ..square(9.0) })
             .Dropped => icon(mut v, "icon", .Less, 12.0, k.faint)
         } }
         label(mut v, "text", hermes.first_line(hermes.bare(x.text), 300), words(PLAINLY, if x.state is .Now { STRONG } else { PLAIN }, color))
-        if x.state is .Dropped { slanted_words(mut v, "dropped", k.say("not needed"), 15.6, k.faint) }
+        if x.state is .Dropped { slanted_words(mut v, "dropped", k.say("not needed"), 15.6, k.faint, k) }
     }
 }
 
@@ -206,15 +206,15 @@ fn several(mut v: ui.View<Msg>, s: State, q: hermes.Question, width: f32, k: Ink
         for i in 0..q.choices.len() {
             let on = picks.contains(q.choices[i])
             let (text, advised) = hermes.unadvised(q.choices[i])
-            v.row("s$i", ui.Box { align: .Center, gap: 12.0, style: v.style(ui.Style { bg: .Some(if on { ui.Color.mix_srgb(k.bg, k.red, 0.16) } else { k.well }), hover_bg: .Some(ui.Color.mix_srgb(k.bg, k.red, 0.1)), pad: side(13.0, 9.0, 13.0, 9.0) }) }) { mut v =>
+            v.row("s$i", ui.Box { align: .Center, gap: 12.0, style: v.style(ui.Style { radius: k.round, bg: .Some(if on { ui.Color.mix_srgb(k.bg, k.red, 0.16) } else { k.well }), hover_bg: .Some(ui.Color.mix_srgb(k.bg, k.red, 0.1)), pad: side(13.0, 9.0, 13.0, 9.0) }) }) { mut v =>
                 v.on_click(.Tick_ { question: q.id.clone(), choice: q.choices[i].clone() })
-                v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { k.red } else { ui.Color.clear() }), border: .Some(if on { k.red } else { k.muted }), border_w: 1.5 }), ..square(16.0) }) { mut v => if on { icon(mut v, "icon", .Done, 11.0, if k.paper { rgb(0xfaf4e8) } else { k.bright }) } }
+                v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(if on { k.red } else { ui.Color.clear() }), border: .Some(if on { k.red } else { k.muted }), border_w: 1.5 }), ..square(16.0) }) { mut v => if on { icon(mut v, "icon", .Done, 11.0, if k.paper { rgb(0xfaf4e8) } else { k.bright }) } }
                 v.text_box("text", text, .Fill, .Hug, v.style(words(BODY - 0.4, if on { STRONG } else { PLAIN }, k.text)))
-                if advised { slanted_words(mut v, "advised", k.say("it would take this one"), 16.0, k.faint) }
+                if advised { slanted_words(mut v, "advised", k.say("it would take this one"), 16.0, k.faint, k) }
             }
         }
         v.row("end", ui.Box { h: .Fixed { pt: 44.0 }, align: .End, gap: 14.0 }) { mut v =>
-            if picks.len() == 0 { label(mut v, "none", k.say("Pick all that fit"), words(17.0, FELL, k.faint)) } else {
+            if picks.len() == 0 { label(mut v, "none", k.say("Pick all that fit"), k.told(17.0, k.faint)) } else {
                 act(mut v, "that", if picks.len() == 1 { "That is it" } else { "These ${picks.len()}" }, true, .Choose { question: q.id.clone(), choice: answer_of(q, picks) }, k)
             }
         }

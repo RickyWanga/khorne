@@ -178,7 +178,7 @@ priv fn State.blocks_of(s: State, n: u64, i: u64, measure: (str, ui.Font) -> f32
         .Agent { text } => (hermes.with_formulas(hermes.with_media(text)), row.child("agent").child("text"), width)
         .User { text, .. } => {
             let said = hermes.typed(text)
-            let w = said_width(said, width - 32.0, measure)
+            let w = said_width(said, s.bubble_most(), measure)
             (said, row.child("user").child("bubble").child("in").child("text"), w)
         }
         .Answer { text, .. } => (hermes.typed(text), row.child("answer").child("text"), width - 32.0)

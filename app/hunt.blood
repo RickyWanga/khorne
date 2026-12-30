@@ -281,7 +281,7 @@ priv fn light(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, here: bool, o
 fn hunt_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(h) = s.hunt else { return }
     let some = h.query.trim().len() > 0
-    v.col("hunt", ui.Box { pad: side(s.column_at(), 0.0, 0.0, 8.0) }) { mut v => v.col("box", ui.Box { w: .Fixed { pt: s.column() }, style: v.style(ui.Style { bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0 }) }) { mut v =>
+    v.col("hunt", ui.Box { pad: side(s.column_at(), 0.0, 0.0, 8.0) }) { mut v => v.col("box", ui.Box { w: .Fixed { pt: s.column() }, style: v.style(ui.Style { radius: k.round, bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0 }) }) { mut v =>
         v.row("line", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 4.0, pad: side(13.0, 0.0, 6.0, 0.0) }) { mut v =>
             icon(mut v, "icon", .Search, 14.0, k.faint)
             v.field("field", k.say("Find in this chat"), h.query, ui.FieldSpec {

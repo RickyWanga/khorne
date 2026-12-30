@@ -318,7 +318,7 @@ fn script_head(mut v: ui.View<Msg>, s: State, k: Ink) {
     } }
     if e.words is .Some(w) { v.row("script-find", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 6.0, pad: side(PAGE_EDGE, 0.0, 24.0, 4.0) }) { mut v =>
         v.field("field", k.say("Find in this file"), w, ui.FieldSpec {
-            h: .Fixed { pt: 32.0 }, style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), border_w: 1.0, pad: side(11.0, 7.0, 10.0, 6.0), caret_ink: .Some(k.glow), ..words(PLAINLY, PLAIN, k.bright) })
+            h: .Fixed { pt: 32.0 }, style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), border: .Some(k.line), border_w: 1.0, pad: side(11.0, 7.0, 10.0, 6.0), caret_ink: .Some(k.glow), ..words(PLAINLY, PLAIN, k.bright) })
         }) { move t => .Scrawl { x: .Seek { words: .Some(t) } } }
         v.on_key(.Enter, ui.Mods {}, .Scrawl { x: .Next { back: false } })
         v.on_key(.Enter, ui.Mods { shift: true }, .Scrawl { x: .Next { back: true } })
@@ -332,7 +332,7 @@ fn script_head(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// Above another file: that there is one with changes that are not saved.
 fn unsaved_strip(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(e) = s.editor else { return }
-    v.row("unsaved", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0, pad: side(PAGE_EDGE, 0.0, 24.0, 0.0), style: v.style(ui.Style { bg: .Some(k.well) }) }) { mut v =>
+    v.row("unsaved", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0, pad: side(PAGE_EDGE, 0.0, 24.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(k.well) }) }) { mut v =>
         v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.glow) }), ..square(6.0) })
         label(mut v, "text", k.say("${hermes.leaf_name(e.script.path)} is not saved yet"), words(SMALL, MEDIUM, k.text))
         small_button(mut v, "to", .Pen, "Back to it", .Show { path: e.script.path.clone(), diff: "" }, k)

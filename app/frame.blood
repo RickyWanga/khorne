@@ -112,7 +112,7 @@ fn window_buttons(mut v: ui.View<Msg>, f: Frame, k: Ink) {
     if !f.own { return }
     v.row("window", ui.Box { w: .Hug, h: .Fill, pad: side(2.0, 0.0, 0.0, 0.0) }) { mut v =>
         for (key, i, m) in [("less", Icon.Less, Msg.Window { op: OP_MINIMIZE }), ("more", if f.maximized { Icon.Smaller } else { Icon.Larger }, Msg.Window { op: OP_MAXIMIZE }), ("close", Icon.Close, Msg.Shut)] {
-            v.row(key, ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if i is .Close { k.red } else { k.hover }) }) }) { mut v =>
+            v.row(key, ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(if i is .Close { k.red } else { k.hover }) }) }) { mut v =>
                 v.on_click(m.clone())
                 icon(mut v, "icon", i, 14.0, k.muted)
             }

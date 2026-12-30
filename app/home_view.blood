@@ -7,12 +7,15 @@ fn home_page(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.stack("home", ui.Box { h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
         // Posters say it all by themselves.
         if !k.loud {
-            ranks(mut v, s, k)
+            if k.plain { plain_ranks(mut v, s, k) } else { ranks(mut v, s, k) }
             briefing(mut v, s, k)
         }
-        v.col("say", ui.Box { h: .Fill, justify: .End, pad: side(s.ranks_w(), 0.0, 0.0, 0.0) }) { mut v => home_writer(mut v, s, k) }
+        v.col("say", ui.Box { h: .Fill, justify: .End, pad: if k.plain { side(s.ranks_w() + s.home_edge(), 0.0, s.home_edge(), 18.0) } else { side(s.ranks_w(), 0.0, 0.0, 0.0) } }) { mut v => home_writer(mut v, s, k) }
     }
 }
+
+/// How far the message is from the edges there, where it has a frame of its own.
+fn State.home_edge(s: State) -> f32 { if s.look.is_plain() { brief_edge(s.inner() - s.ranks_w()) - 8.0 } else { 0.0 } }
 
 /// The agents, one below the other. A press leads to where its chats are.
 priv fn ranks(mut v: ui.View<Msg>, s: State, k: Ink) {
@@ -21,7 +24,7 @@ priv fn ranks(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.stack("ranks", ui.Box { h: .Fill }) { mut v =>
         for i in 0..s.desk.book.agents() {
             placed(mut v, "cell$i", 0.0, top + i.to_f32() * h) { mut v =>
-                v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.bone.with_alpha(0.035)), clip_children: true }) }) { mut v =>
+                v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.bone.with_alpha(0.035)), clip_children: true }) }) { mut v =>
                     v.on_click(.Enter { shelf: i })
                     card(mut v, s, i, w, h, k)
                 }
@@ -46,13 +49,13 @@ priv fn card(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, k: Ink) {
     let size: f32 = if h > 190.0 { 62.0 } else if h > 128.0 { 46.0 } else if h > 88.0 { 34.0 } else { 27.0 }
     let edge: f32 = 24.0
     v.col("words", ui.Box { h: .Fill, justify: .End, pad: side(edge, 0.0, 14.0, if h > 128.0 { 16.0 } else if h > 88.0 { 10.0 } else { 6.0 }) }) { mut v =>
-        headline(mut v, "name", name, fitting(mut v, name, size, w - 2.0 * edge), .Fill, tone)
+        headline(mut v, "name", name, fitting(mut v, name, size, w - 2.0 * edge, k), .Fill, tone, k)
         v.row("how", ui.Box { h: .Fixed { pt: if h > 128.0 { 27.0 } else { 20.0 } }, align: if h > 128.0 { .End } else { .Center }, gap: 7.0 }) { mut v =>
             v.text("word", k.say(x.word), v.style(words(PLAINLY, STRONG, tone)))
             if x.time.len() > 0 { v.text("time", x.time, v.style(words(PLAINLY, MEDIUM, tone.scale_alpha(0.8)))) }
             if x.mood is .Away { spinner(mut v, "wait", 12.0, tone) }
         }
-        if h > 88.0 { label(mut v, "line", line_of(x, k), words(if h > 128.0 { 17.0 } else { 15.6 }, FELL, if x.mood is .Resting | .Away { k.faint } else { k.muted })) }
+        if h > 88.0 { label(mut v, "line", line_of(x, k), k.told(if h > 128.0 { 17.0 } else { 15.6 }, if x.mood is .Resting | .Away { k.faint } else { k.muted })) }
         if s.rescue(i).len() > 0 && h > 128.0 { v.row("answers", ui.Box { h: .Fixed { pt: 44.0 }, align: .End }) { mut v => act(mut v, "start", s.rescue(i), true, .Reach { shelf: i }, k) } }
     }
     v.row("quick", ui.Box { h: .Fixed { pt: std.num.min(40.0, h) }, justify: .End, align: .Center, gap: 2.0, pad: side(0.0, 4.0, 10.0, 0.0), style: v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v =>
@@ -66,7 +69,7 @@ fn line_of(x: hermes.Scene, k: Ink) -> str { if x.mood is .Resting | .Away || x.
 
 /// A small button that is only there while the pointer is near.
 fn quick(mut v: ui.View<Msg>, key: str, what: Icon, move m: Msg, k: Ink) {
-    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.bg.with_alpha(0.7)), hover_bg: .Some(k.red) }), ..square(28.0) }) { mut v =>
+    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(k.bg.with_alpha(0.7)), hover_bg: .Some(k.red) }), ..square(28.0) }) { mut v =>
         v.on_click(move m)
         icon(mut v, "icon", what, 14.0, k.bone)
     }
@@ -106,8 +109,8 @@ fn State.rescue(s: State, i: u64) -> str {
 }
 
 /// How large `text` can be in capitals to fit into `w`, but not larger than `most`.
-fn fitting(mut v: ui.View<Msg>, text: str, most: f32, w: f32) -> f32 {
-    let need = v.measure_text(hermes.without_emoji(text).upper(), font(most, HEAD)) + 2.0
+fn fitting(mut v: ui.View<Msg>, text: str, most: f32, w: f32, k: Ink) -> f32 {
+    let need = head_wide(mut v, hermes.without_emoji(text), most, k)
     if need <= w { most } else { std.num.max(most * w / need, 14.0) }
 }
 
@@ -125,7 +128,7 @@ fn answers(mut v: ui.View<Msg>, key: str, who: hermes.Who, q: hermes.Question, k
 /// A button that decides something.
 fn act(mut v: ui.View<Msg>, key: str, text: str, first: bool, move m: Msg, k: Ink) {
     let color = if first { k.black } else { k.bone }
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(if first { k.bone } else { ui.Color.clear() }), hover_bg: .Some(k.red), border: .Some(if first { k.bone } else { k.bone.with_alpha(0.42) }), hover_border: .Some(k.red), border_w: 1.0, pad: side(15.0, 0.0, 15.0, 0.0) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(if first { k.bone } else { ui.Color.clear() }), hover_bg: .Some(k.red), border: .Some(if first { k.bone } else { k.bone.with_alpha(0.42) }), hover_border: .Some(k.red), border_w: 1.0, pad: side(15.0, 0.0, 15.0, 0.0) }) }) { mut v =>
         v.on_click(move m)
         v.text("text", k.say(text), v.style(ui.Style { hover_color: .Some(k.black), inherit_hover: true, ..words(14.0, STRONG, color) }))
     }

@@ -76,7 +76,7 @@ fn stage(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.on_click(.BreakIn)
         v.col("in", ui.Box { w: .Fixed { pt: width }, gap: 12.0 }) { mut v =>
             v.row("top", ui.Box { h: .Fixed { pt: head_high(40.0) }, align: .Center, gap: 14.0 }) { mut v =>
-                headline(mut v, "word", k.say(word), 40.0, .Hug, ink)
+                headline(mut v, "word", k.say(word), 40.0, .Hug, ink, k)
                 if since.len() > 0 { v.text("since", since, v.style(words(PLAINLY, MONO, k.glow))) }
                 v.space()
                 small_button(mut v, "end", .Close, "End", .Talk, k)
@@ -87,7 +87,7 @@ fn stage(mut v: ui.View<Msg>, s: State, k: Ink) {
             // What was understood so far, or what can be done.
             let said = s.composing.text.trim()
             let hint = match s.voice.now { .Listening => if s.voice.deaf { "Nothing comes from the microphone. Is it muted?" } else { "Just speak. “Stop” ends it." }, .Reading => "Space: let me say something", _ => "" }
-            label(mut v, "said", if said.len() > 0 { said } else { k.say(hint) }, words(19.0, FELL, if said.len() > 0 { k.bright } else { k.faint }))
+            label(mut v, "said", if said.len() > 0 { said } else { k.say(hint) }, k.told(19.0, if said.len() > 0 { k.bright } else { k.faint }))
         }
         // Who writes all the same begins to write again.
         v.on_input { move e => match e.kind { .Key { key: .Space | .Enter, .. } => .Send(.BreakIn), .Key { key: .Escape, .. } => .Send(.Talk), _ => .Pass } }

@@ -138,7 +138,7 @@ fn State.deed_strips(mut s: State) -> Vec<Strip> {
 fn turn_strip(mut v: ui.View<Msg>, s: State, n: u64, d: hermes.Deeds, copy: str, k: Ink) {
     v.row_at("strip", n, ui.Box { h: .Fixed { pt: strip_height(.Turn { n: 0, copy: "" }) }, align: .End, gap: 12.0, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 6.0) }) { mut v =>
         v.col("words", ui.Box {}) { mut v =>
-            label(mut v, "text", if d.text.len() > 0 { hermes.first_line(hermes.bare(d.text), 120) } else { k.say("By itself") }, words(17.4, FELL, k.muted))
+            label(mut v, "text", if d.text.len() > 0 { hermes.first_line(hermes.bare(d.text), 120) } else { k.say("By itself") }, k.told(17.4, k.muted))
             label(mut v, "when", "${if d.at > 0 { "${hermes.clock(d.at + s.desk.book.now - s.desk.time)}, " } else { "" }}${k.say(if d.files.len() == 1 { "1 file" } else { "${d.files.len()} files" })}", words(TINY, PLAIN, k.faint))
         }
         if copy.len() == 0 || s.desk.thread is .Some(t) && t.running { return }
@@ -149,7 +149,7 @@ fn turn_strip(mut v: ui.View<Msg>, s: State, n: u64, d: hermes.Deeds, copy: str,
 /// Hermes keeps no copies, so nothing can be taken back.
 fn no_copies_strip(mut v: ui.View<Msg>, n: u64, k: Ink) {
     v.row_at("strip", n, ui.Box { h: .Fixed { pt: strip_height(.NoCopies) }, align: .Center, gap: 14.0, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v =>
-        v.text_box("text", k.say("Hermes keeps no copy before it changes a file, so nothing of this can be taken back."), .Fill, .Hug, v.style(words(16.4, FELL, k.faint)))
+        v.text_box("text", k.say("Hermes keeps no copy before it changes a file, so nothing of this can be taken back."), .Fill, .Hug, v.style(k.told(16.4, k.faint)))
         act(mut v, "keep", "Keep copies", false, .KeepCopies, k)
     }
 }
@@ -157,7 +157,7 @@ fn no_copies_strip(mut v: ui.View<Msg>, n: u64, k: Ink) {
 /// Something was taken back, and that can be taken back as well.
 fn undone_strip(mut v: ui.View<Msg>, s: State, n: u64, copy: str, k: Ink) {
     v.row_at("strip", n, ui.Box { h: .Fixed { pt: strip_height(.Undone { copy: "" }) }, align: .Center, gap: 14.0, pad: side(PAGE_EDGE, 0.0, PAGE_EDGE, 0.0) }) { mut v =>
-        v.text_box("text", k.say("You have taken something back."), .Fill, .Hug, v.style(words(16.4, FELL, k.muted)))
+        v.text_box("text", k.say("You have taken something back."), .Fill, .Hug, v.style(k.told(16.4, k.muted)))
         if s.is_going_back() { v.text("wait", k.say("One moment"), v.style(words(SMALL, STRONG, k.faint))) } else { word_button(mut v, "again", "As it was before that", .TakeBack { copy: copy.clone(), files: if s.took is .Some(x) { x.files.clone() } else { Vec.new() }, said: false }, k) }
     }
 }

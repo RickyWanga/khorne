@@ -29,15 +29,21 @@ divided among all that use it, so both need less when more is open: when khorne 
 
 Hermes Desktop also does more. What khorne lacks is [further down](#what-it-does-not-do-yet).
 
-## Quiet or loud, by night or by day
+## Quiet, loud or plain, by night or by day
 
-These are two looks for the same thing. The quiet one is the default, the loud one is in the settings (`Ctrl ,`):
+These are three looks for the same thing. The quiet one is the default, the others are in the settings (`Ctrl ,`). This is the
+loud one:
 
 ![The first page in the loud look: a poster for each agent](assets/loud.webp)
 
+The plain one has no engravings to speak of and nothing that shouts. The agents are behind one name, and the chat has all the
+room. It began with a mockup by [Christian Lutz](https://x.com/chrislutzxy):
+
+![A chat in the plain look: a list at the left, and the words in the middle](assets/plain.webp)
+
 Each can be dark or light, or as the computer is:
 
-![The same two looks in the light: a chat on paper, and the posters in print](assets/light.webp)
+![The quiet and the loud look in the light: a chat on paper, and the posters in print](assets/light.webp)
 
 Whose champion is whose can be set there as well. An agent with a picture of its own can be engraved after that.
 
@@ -246,7 +252,7 @@ tools/sandbox.py start         # a Hermes with made-up agents and a made-up mode
 tools/sandbox.py stop
 ```
 
-The robot clicks, types, speaks and scrolls through a hundred and fifty scenes, in both looks and in Arabic as well, and compares
+The robot clicks, types, speaks and scrolls through a hundred and fifty scenes, in all looks and in Arabic as well, and compares
 what is on the window with what should be, in about four minutes. It has such a Hermes of its own, and touches neither yours nor
 your microphone or loudspeaker: a sandbox has its own `hermes` command, an update of it is made up, and what the two say to each
 other are tones, one for each letter.

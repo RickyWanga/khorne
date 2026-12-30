@@ -298,7 +298,7 @@ priv fn answers_beside(mut v: ui.View<Msg>, x: hermes.Scene, q: Board, k: Ink) -
     if q.w <= 494.0 { return false }
     if a.command.len() == 0 { return true }
     let buttons = v.measure_text(k.say("Allow").upper(), font(27.0, HEAD)) + v.measure_text(k.say("Refuse").upper(), font(27.0, HEAD)) + 80.0
-    let line = v.measure_text(k.say("wants to run"), font(19.0, FELL)) + 8.0 + std.num.min(v.measure_text(hermes.first_line(a.command, 90), font(13.0, MONO)), 260.0)
+    let line = v.measure_text(k.say("wants to run"), k.told_font(19.0)) + 8.0 + std.num.min(v.measure_text(hermes.first_line(a.command, 90), font(13.0, MONO)), 260.0)
     line + 20.0 + buttons <= q.right(q.h) - q.left(q.h) - 64.0
 }
 /// How high what is said at the foot of a poster is.
@@ -317,10 +317,10 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
         _ => what_with(e, i)
     } }
     let word = k.say(x.word)
-    let size = fitting(mut v, word, state_size(q), w - if x.time.len() > 0 && w > 230.0 { w * 0.34 } else { 0.0 })
+    let size = fitting(mut v, word, state_size(q), w - if x.time.len() > 0 && w > 230.0 { w * 0.34 } else { 0.0 }, k)
     // What brings it back stands beside the words, or below them where there is no room for both.
     let rescue = k.say(s.rescue(i))
-    let said = std.num.max(v.measure_text(word.upper(), font(size, HEAD)), v.measure_text(line_of(x, k), font(19.0, FELL)))
+    let said = std.num.max(v.measure_text(word.upper(), font(size, HEAD)), v.measure_text(line_of(x, k), k.told_font(19.0)))
     let rescue_below = rescue.len() > 0 && said + 20.0 + v.measure_text(rescue.upper(), font(27.0, HEAD)) + 34.0 > w
     let beside = answers_beside(mut v, x, q, k)
     let tall: f32 = 210.0
@@ -349,9 +349,9 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
                     }
                     v.row("about", ui.Box { h: .Fixed { pt: 28.0 }, align: .End, gap: 8.0 }) { mut v =>
                         if x.asks is .Some(q) && q.command.len() > 0 {
-                            v.text("wants", k.say("wants to run"), v.style(words(19.0, FELL, p.soft)))
+                            v.text("wants", k.say("wants to run"), v.style(k.told(19.0, p.soft)))
                             label(mut v, "command", hermes.first_line(q.command, 90), words(13.0, MONO, p.text))
-                        } else { label(mut v, "line", line_of(x, k), words(19.0, FELL, p.soft)) }
+                        } else { label(mut v, "line", line_of(x, k), k.told(19.0, p.soft)) }
                     }
                     if x.asks is .Some(q) && !beside && x.who is .Some(who) { v.row("answers", ui.Box { pad: side(0.0, 12.0, 0.0, 0.0) }) { mut v => slabs(mut v, who, q, k) } }
                     if rescue_below { v.row("answers", ui.Box { pad: side(0.0, 12.0, 0.0, 0.0) }) { mut v => slab(mut v, "start", rescue, true, .Reach { shelf: i }, k.bone, k.black) } }
@@ -405,7 +405,7 @@ priv fn plate(mut v: ui.View<Msg>, s: State, i: u64, on: bool, k: Ink) {
             v.rect("fade", ui.Box { h: .Fixed { pt: std.num.min(44.0, t.h * 0.3) }, style: v.style(ui.Style { gradient: fade(ground.with_alpha(0.0), ground, true) }) })
             v.col("words", ui.Box { style: v.style(ui.Style { bg: .Some(ground) }), pad: side(11.0, 0.0, 6.0, 9.0) }) { mut v =>
                 let name = hermes.short_name(s.desk.book.shelves[i].agent.title)
-                headline(mut v, "name", name, fitting(mut v, name, 35.0, t.w - 20.0), .Fill, text)
+                headline(mut v, "name", name, fitting(mut v, name, 35.0, t.w - 20.0, k), .Fill, text, k)
                 label(mut v, "how", if x.time.len() > 0 { x.time } else { k.say(shortly(x)) }, words(TINY, STRONG, text))
             }
         }

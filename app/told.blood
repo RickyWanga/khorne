@@ -194,12 +194,12 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let bench = bench_id()
     let (look, app) = (own_id(s, .Look), own_id(s, .App))
     let b = s.desk.book
-    let loud = s.look.is_loud()
+    let (loud, plain) = (s.look.is_loud(), s.look.is_plain())
     let all: Vec<(str, ui.Id)> = [
         ("writer", s.writer_id()), ("search", s.search_id())
         ("send", if s.at_home() { strip.child("end").child("send") } else if loud { box.child("slab").child("send") } else { box.child("column").child("line").child("send") })
         ("stop", box.child("column").child("line").child("stop")), ("to", strip.child("words").child("row").child("who"))
-        ("home", bar.child("logo")), ("find", bar.child("find")), ("close", bar.child("window").child("close")), ("bar", bar)
+        ("home", bar.child("logo")), ("find", if plain { bar.child("side").child("line").child("find") } else { bar.child("find") }), ("close", bar.child("window").child("close")), ("bar", bar)
         ("more", main.child("header").child("line").child("more")), ("beside", main.child("header").child("line").child("beside"))
         ("latest", main.child("body").child("latest").child("button"))
         ("sure", doubt_box().child("answers").child("r0").child("yes"))
@@ -223,10 +223,19 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     }
     for t in ["text", "code"] { for which in ["own", "other"] { all.push(("letters:$t:$which", look.child("letters-$t").child("row").child(which))) } }
     all.push(("term:more", bench.child("terms").child("more")))
-    for t in ["quiet", "loud"] { all.push(("look:$t", look.child("cards").child(t))) }
+    for t in ["quiet", "loud", "plain"] { for r in 0..3u64 { all.push(("look:$t", look.child("cards").child("r$r").child(t))) } }
     if s.small {
         for x in s.desk.book.shelves { all.push(("small:${x.agent.name}", bar.child("a-${x.agent.name}"))) }
         for t in ["big", "close", "name"] { all.push(("small:$t", bar.child(t))) }
+    }
+    if plain {
+        // What stands elsewhere there.
+        let rest = bar.child("rest")
+        for (name, key) in [("more", "title"), ("beside", "beside"), ("panel", "panel"), ("reads", "reads"), ("fact:memory", "memory"), ("fact:changes", "changes"), ("fact:out", "out")] { all.push((name.clone(), rest.child(key))) }
+        for from in [bar.child("side").child("line"), s.shelf_at().child("top").child("side").child("line")] { for (name, key) in [("switch", "who"), ("find", "find"), ("new", "new")] { all.push((name.clone(), from.child(key))) } }
+        all.push(("settings", s.shelf_at().child("ways").child("settings")))
+        for t in ["skills", "library"] { all.push((t.clone(), s.shelf_at().child("top").child("in").child(t))) }
+        all.push(("home", s.shelf_at().child("top").child("in").child("all")))
     }
     let away = own_id(s, .Elsewhere)
     for t in ["needs", "done", "alone", "words", "sound", "stay", "begins", "ask", "heeds"] { all.push(("wish:$t", away.child(t).child("switch"))) }
@@ -254,6 +263,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         let foot = words.child("words$i").child("in").child("words").child("foot")
         for key in ["answer", "start"] {
             all.push(("$key:$name", window.child("home").child("ranks").child("cell$i").child("in").child("words").child("answers").child(key)))
+            if plain { all.push(("$key:$name", window.child("home").child("ranks").child("cell$i").child("in").child("words").child("about").child("answers").child(key))) }
             for at in [foot, foot.child("how")] { all.push(("$key:$name", at.child("answers").child("slabs").child(key))) }
         }
         for key in ["begin", "arm"] { all.push(("$key:$name", window.child("home").child("ranks").child("cell$i").child("in").child("quick").child(key))) }
@@ -407,7 +417,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         let at = s.list.shown()
         for n in at.first..std.num.min(at.end, rows.len()) {
             let said = list_id().child("row").index(n).child("said")
-            all.push(("steps:$n", said.child("aside").child("steps")))
+            all.push(("steps:$n", if s.has_aside() { said.child("aside").child("steps") } else { said.child("column").child("did") }))
             all.push(("hush:$n", said.child("aside").child("top").child("reads")))
             for key in ["edit", "copy", "listen"] { for from in [said.child("aside"), said.child("aside").child("top")] { all.push(("$key:$n", from.child("do").child(key))) } }
             if rows[n].says() is .Some(i) && t.entries[i].item is .Agent { text } {

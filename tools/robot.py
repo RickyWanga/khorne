@@ -5,7 +5,7 @@
     tools/sandbox.py start          first, for some of them: the disposable Hermes they are tried on
     tools/robot.py SCENARIO...      only these; pictures go to build/robot/
 
-A scenario with ":loud" behind its name is played in the loud look, and with ":ar" or another language in a khorne that speaks it; "all:ar"
+A scenario with ":loud" or ":plain" behind its name is played in that look, and with ":ar" or another language in a khorne that speaks it; "all:ar"
 are all of them. Some look for what khorne says in English, and only these may fail there. "talks#1 talks#2" plays the same one twice at once, to find
 out what happens only now and then.
 
@@ -285,6 +285,16 @@ center-new-windows=true
     def press(self, name, times=1, button=0x110):
         if name.startswith(("work:", "still:", "came:", "seen:", "next:")) or name.startswith("pick:") and "/" in name:
             return self.press_there(name)
+        # In the plain look the agents are behind the name above the list, with the groups and the projects.
+        if self.look_of_it == "plain" and name not in self.told().get("at", {}):
+            what = name if name in ("projects", "groups") else None
+            if name.startswith("agent:"):
+                what = "hermes" if name == "agent:default" else name[6:]
+            if what:
+                if "switch" not in self.told().get("at", {}):
+                    self.press("panel")
+                self.press("switch")
+                return self.press(f"choice:{what}")
         at, before = self.place(name), self.told().get("deeds")
         self.click(*at, times, button)
         # A dozen windows at once can keep the graphics card so busy that a click is lost before khorne gets it. A person would
@@ -425,9 +435,9 @@ center-new-windows=true
         env.update({"KHORNE_PULSE": str(OUT / "libpulse.so"), "KHORNE_ROBOT_MIC": str(self.mic), "KHORNE_ROBOT_SPEAKER": str(self.speaker)})
         app = subprocess.Popen([program(), "--tell", str(self.tell_file), *args], env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT)
         try:
-            # The bar is as good as black, or by day as paper, and nothing else on this screen is.
+            # The bar is as good as black, dark grey in the plain look, or by day as paper, and nothing else on this screen is.
             began = time.time()
-            while not (sum(self.pixel(740, 97)) > 640 if by_day else sum(self.pixel(740, 97)) <= 40):
+            while not (sum(self.pixel(740, 97)) > 640 if by_day else sum(self.pixel(740, 97)) <= (60 if self.look_of_it == "plain" else 40)):
                 if time.time() - began > 15 or app.poll() is not None:
                     raise SystemExit(f"  NO  no window: {log.read_text()[-2000:]}")
             print(f"  ok  the window is there after {time.time() - began:.2f} s")
@@ -490,7 +500,7 @@ center-new-windows=true
         while True:
             w, h, data = self.look()
             # Nothing else here is as good as black. Every fourth line is enough for the sides, and every fourth column for the top.
-            dark = lambda x, y: max(data[(y * w + x) * 4:(y * w + x) * 4 + 3]) <= 14
+            dark = lambda x, y: max(data[(y * w + x) * 4:(y * w + x) * 4 + 3]) <= (22 if self.look_of_it == "plain" else 14)
             # The pointer is black as well, but not as wide as the edge of a window.
             lines = [next((x for x in range(0, w - 20, 2) if dark(x, y) and all(dark(x + i, y) for i in (6, 12, 18))), None) for y in range(40, h - 40, 16)]
             left = min((x for x in lines if x is not None), default=None)
@@ -652,7 +662,7 @@ def play(name):
     """One scenario, on a screen of its own."""
     import robot_scenarios
     scenario, *how = name.partition("#")[0].split(":")
-    screen = Screen(name, "loud" if "loud" in how else "quiet", scenario in robot_scenarios.SHELL, next((x for x in how if x != "loud"), ""))
+    screen = Screen(name, next((x for x in how if x in ("loud", "plain")), "quiet"), scenario in robot_scenarios.SHELL, next((x for x in how if x not in ("loud", "plain")), ""))
     os.environ["KHORNE_SCREEN"] = DISPLAY
     try:
         getattr(robot_scenarios, scenario)(screen)

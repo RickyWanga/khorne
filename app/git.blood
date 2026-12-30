@@ -360,10 +360,10 @@ fn commit_box(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// A line to write in, and somebody who writes it.
 priv fn written_line(mut v: ui.View<Msg>, key: str, hint: str, value: str, waits: bool, k: Ink, send: |move str| -> Msg) {
     v.field(key, k.say(hint), value, ui.FieldSpec {
-        h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(12.0, 8.0, 10.0, 8.0), caret_ink: .Some(k.glow), ..words(PLAINLY + 0.4, PLAIN, k.bright) })
+        h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0, pad: side(12.0, 8.0, 10.0, 8.0), caret_ink: .Some(k.glow), ..words(PLAINLY + 0.4, PLAIN, k.bright) })
     }) { move t => send(move t) }
     if waits { v.row("waits", ui.Box { align: .Center, justify: .Center, ..square(36.0) }) { mut v => spinner(mut v, "spinner", 13.0, k.glow) } } else {
-        v.row("write", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, gap: 6.0, pad: side(10.0, 0.0, 11.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(k.line), hover_border: .Some(k.bone), border_w: 1.0 }) }) { mut v =>
+        v.row("write", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, gap: 6.0, pad: side(10.0, 0.0, 11.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(k.line), hover_border: .Some(k.bone), border_w: 1.0 }) }) { mut v =>
             v.on_click(.WordIt)
             icon(mut v, "icon", .Pen, 12.0, k.muted)
             v.text("text", k.say(if value.len() > 0 { "Another way" } else { "Write it for me" }), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, MEDIUM, k.muted) }))
