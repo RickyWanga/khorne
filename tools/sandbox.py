@@ -537,6 +537,11 @@ if (HERE / "fails").exists():
 say("\u2713 Code updated!")
 with open(HOME / "logs" / "update.log", "a") as log:
     log.write(f"=== hermes-update completed {ACTION} ===\\n")
+if (HERE / "leaves").exists():
+    # As where nobody looks after it: it stops for the new one, and that is all.
+    import json
+    os.kill(json.loads((HOME / "gateway.pid").read_text())["pid"], signal.SIGTERM)
+    sys.exit()
 # Then the gateway is started anew.
 os.kill(int((HERE.parent / "pid").read_text()), signal.SIGHUP)
 """

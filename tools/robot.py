@@ -326,6 +326,16 @@ center-new-windows=true
                     raise SystemExit(f"  NO  {name} was pressed, and nothing happened; {self.told().get('hasty')} answers came too soon")
                 self.press(name, times, button)
 
+    def bring_up(self, name):
+        """Scrolls a page down until something on it is in sight."""
+        for _ in range(12):
+            at = self.told().get("at", {}).get(name)
+            if at and self.corner[1] + at[1] < 850:
+                return
+            self.move(SIZE[0] / 2 + 100, 600)
+            self.wheel(2)
+        raise SystemExit(f"  NO  {name} does not come into sight")
+
     def over(self, name):
         self.move(*self.place(name))
 

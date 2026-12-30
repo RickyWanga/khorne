@@ -192,16 +192,34 @@ fn back_up(q: Quest, from: str, out: std.sync.Sink<Brought>, place: Place) -> Ou
 /// How long an update may take, and how long it may be unknown what became of it once Hermes answers again.
 const MOST_UPDATE_NS: u64 = 3600 * SECOND
 const MOST_UNKNOWN_NS: u64 = 60 * SECOND
+/// How long nobody may be there, and the update may say nothing, until nobody will start Hermes again but khorne.
+const ALONE_NS: u64 = 20 * SECOND
 
-/// Follows an update until it is over. Hermes is not there for some of it; how far it is stands in a file meanwhile.
-fn until_updated(q: Quest, action: str, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+/// Whether an update is still at it: Hermes has a file for as long, and writes down what it does.
+fn is_updating(root: str, now: i64) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.exists("$root/.hermes-update-in-progress")).ok() ?? false { return true }
+    let said = changed_at("$root/logs/hermes-update.log")
+    said > 0 && now - said < ALONE_NS.to_i64()
+}
+
+/// Follows an update until it is over. Hermes is not there for some of it; how far it is stands in a file meanwhile. Where nothing looks after
+/// Hermes, as when khorne has started it, it stops for the new one and nobody starts that: then this does.
+fn until_updated(q: Quest, action: str, mut slot: std.sync.IoSlot, out: std.sync.Sink<Brought>, place: Place) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
     let path = "/api/actions/hermes-update/status?lines=40${if action.len() > 0 { "&action_id=${in_address(action)}" } else { "" }}"
     let begun = std.sync.wait_clock_ns()
     let told: Course = .Still
     let unknown: u64 = 0
+    let (alone, tries): (u64, u64) = (0, 0)
     while std.sync.wait_clock_ns() - begun < MOST_UPDATE_NS {
         rest(LOOK_AGAIN_NS * 2)
         let answer = (try plead(Plea { path: path.clone() }, q.home, place.root, mut slot)).ok()
+        if answer.is_some() || is_updating(place.root, std.sys.Clock.wall().ns) { alone = 0 } else if alone == 0 { alone = std.sync.wait_clock_ns() }
+        if alone > 0 && tries < 3 && std.sync.wait_clock_ns() - alone > ALONE_NS {
+            tries += 1
+            alone = 0
+            let _ = start_gateway("default", true, place)
+            continue
+        }
         let known: Option<Course> = if answer is .Some(r) && r.status == 200 { course_of(r.text) } else { .None }
         let now: Course = match known {
             .Some(.Done) | .Some(.Stopped) | .Some(.Broken { .. }) => return .Course(known.unwrap_or(.Still))

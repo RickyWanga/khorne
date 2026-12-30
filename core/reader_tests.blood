@@ -42,6 +42,10 @@ test "the empty end of a page is cut off, but not all of it" {
 test "a page of the web in words" {
     let page = "<!DOCTYPE html><html><head><title>Disk &amp; memory</title><style>p { color: red }</style><script>if (a < b) go()</script></head>\n<body><h1>What <em>grew</em></h1><p>The log,\n  and <b>nothing</b> else.</p><!-- <p>not this</p> --><ul><li>one<li>two</ul></body>"
     assert std.text.join(first_lines(without_tags(page), 9), "|") == "# Disk & memory||# What grew||The log, and nothing else.||one|two"
+    // Nine bytes behind the sign may be in the middle of a letter. That ended khorne in the library.
+    for sign in ["📊", "è", "日", "—", "👩‍🚀"] { for tag in ["<p>", "<h1>", "<li>", "<td>", "<b>", "<br>", "<div>", "<i a>", "<span>", "<h1 id>", "<", "</p>", "</div>"] {
+        for more in ["", "a", "ab", "abc", "abcd", "abcde"] { let t = without_tags("$tag$more$sign$sign end</p>"); assert tag == "<" || t.contains("end") }
+    } }
     assert without_tags("no tags").len() == 0 && without_tags("a < b").len() > 0
 }
 

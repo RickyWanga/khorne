@@ -174,7 +174,7 @@ priv fn work(move j: Duty, out: std.sync.Sink<Heard>, place: Place)
 }
 
 /// Has the `hermes` command start the agent's gateway, and says what went wrong.
-priv fn start_gateway(agent: str, main: bool, place: Place) -> Option<str> needs { std.sys.Process } {
+fn start_gateway(agent: str, main: bool, place: Place) -> Option<str> needs { std.sys.Process } {
     let c = std.sys.command(place.command)
     c.args = if main { ["gateway", "ensure", "--json", "--timeout", "60"] } else { ["-p", agent.clone(), "gateway", "ensure", "--json", "--timeout", "60"] }
     c.timeout_ns = 75 * SECOND

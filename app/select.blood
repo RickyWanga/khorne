@@ -28,6 +28,9 @@ fn State.ends(s: State, beside: bool) -> Option<(Place, Place)> {
     if m.to.is_before(m.from) { .Some((m.to, m.from)) } else { .Some((m.from, m.to)) }
 }
 
+/// Where a text can be cut at byte `n` or right before it. What was marked may have changed since: it is written on, or set in other lines.
+fn cut_in(text: str, n: u64) -> u64 { text.floor_char_boundary(std.num.min(n, text.len())) }
+
 /// Which bytes of a line of `len` bytes are selected.
 fn State.marked(s: State, beside: bool, block: u64, para: u64, line: u64, len: u64) -> Option<(u64, u64)> {
     let .Some((a, z)) = s.ends(beside) else { return .None }
@@ -55,7 +58,7 @@ fn line_text(l: Vec<hermes.Piece>) -> str { std.text.join([q.text.clone() for q 
 
 /// How far into `q` its first `part` bytes go, from where it begins in the line.
 priv fn inside_piece(q: hermes.Piece, part: u64, measure: (str, hermes.Look) -> f32) -> f32 {
-    let w = if part == 0 { 0.0 } else if part >= q.text.len() { q.w } else { measure(q.text[0..part].clone(), q.look) }
+    let w = if part == 0 { 0.0 } else if part >= q.text.len() { q.w } else { measure(q.text[0..cut_in(q.text, part)].clone(), q.look) }
     if q.against { q.w - w } else { w }
 }
 
@@ -293,7 +296,7 @@ fn State.marked_text(s: State, measure: (str, ui.Font) -> f32) -> str {
             touched = true
             // What stands before an item of a list goes with it.
             if n == 0 && from == 0 && b.mark.len() > 0 { part.push("${b.mark} ") } else if part.len() > 0 { part.push(if b.look is .Code { .. } { "\n" } else { " " }) }
-            part.push(text[std.num.min(from, text.len())..std.num.min(to, text.len())])
+            part.push(text[cut_in(text, from)..cut_in(text, to)])
         }
         // An empty line of code counts when it lies within, and not because there is code somewhere else in the message.
         if part.len() == 0 && !(touched && b.look is .Code { .. }) { continue }

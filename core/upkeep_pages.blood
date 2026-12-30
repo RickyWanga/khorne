@@ -184,13 +184,17 @@ fn Armory.update_rows(a: Armory, now: i64) -> Vec<Slat> {
         let more = r.behind - r.commits.len().to_i64()
         if more > 0 { out.push(text_("more", "And ${counted(more.to_u64(), "other")} before that.")) }
     }
-    if r.picks || a.is_known(.Rules) { out.push(head("How it is updated")) }
+    if r.picks || a.is_known(.Rules) { out.push(head("How Hermes is updated")) }
     if r.picks {
         out.push(a.dressed(Slat { kind: .Chips, key: "channel", title: "Which versions it gets", note: r.channel.clone(), about: said_of(CHANNELS, r.channel), buttons: [button(name, .Do { chore: .Channel { name: id.clone() } }) for (id, name, _) in CHANNELS] }))
     }
     if a.is_known(.Rules) {
         out.push(a.dressed(Slat { kind: .Chips, key: "rule:updates.pre_update_backup", title: "What is put away before", note: "\"${a.rules.saves}\"", about: said_of(SAVES, a.rules.saves), buttons: [button(name, .Do { chore: .RuleSet { path: "updates.pre_update_backup", value: "\"$id\"" } }) for (id, name, _) in SAVES] }))
     }
+    // Both can be updated, and whoever looks for the one may have come to the other.
+    if !known { return out }
+    out.push(head("And khorne"))
+    out.push(a.dressed(Slat { key: "own", title: "khorne has a page of its own for that", about: "All of this is about Hermes, in which your agents run. khorne is only the window to them.", buttons: [button("Updates of khorne", .Turn { part: .App })] }))
     out
 }
 
@@ -212,13 +216,13 @@ priv fn Armory.release_row(a: Armory) -> Slat {
             s.trouble = why.clone()
         }
         _ => if r.is_new || r.behind > 0 {
-            s.title = if r.behind > 0 { "${counted(r.behind.to_u64(), "change")} to get" } else { "There is something new" }
-            s.about = if a.course is .Stopped { "It was stopped, and nothing was changed." } else { "It takes a few minutes, and waits until nobody is at work." }
+            s.title = "There is a newer Hermes"
+            s.about = if a.course is .Stopped { "It was stopped, and nothing was changed." } else { in_a_row([if r.behind > 0 { "${counted(r.behind.to_u64(), "change")} to get." } else { "" }, "It takes a few minutes, and waits until nobody is at work."]) }
         } else if r.behind == 0 { return a.dressed(Slat { title: "Hermes is up to date", about: "There is nothing newer.", buttons: [again], ..s }) } else {
             return a.dressed(Slat { title: "Nobody knows", about: if r.note.len() > 0 { first_line(printable(r.note), 240) } else { "Hermes could not find out whether there is something new." }, buttons: [again], ..s })
         }
     }
-    if r.can { s.buttons = [first(if a.course is .Broken { .. } { "Try again" } else { "Update now" }, .Ask { title: "Update Hermes?", text: "It waits until nobody is at work, and is not there for a minute or two then. Chats and settings stay as they are.", yes: "Update", chore: .Update }), again] } else {
+    if r.can { s.buttons = [first(if a.course is .Broken { .. } { "Try again" } else { "Update Hermes" }, .Ask { title: "Update Hermes?", text: "It waits until nobody is at work, and is not there for a minute or two then. Chats and settings stay as they are.", yes: "Update", chore: .Update }), again] } else {
         // It came to this computer in another way, and has to be renewed in the same.
         if r.note.len() > 0 { s.about = first_line(printable(r.note), 240) }
         s.buttons = if r.command.len() > 0 { [first("Copy the command", .Copy { key: "command:update", text: r.command.clone() }), again] } else { [again] }

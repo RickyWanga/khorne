@@ -204,13 +204,18 @@ fn glance_made(mut s: State, mut sh: ui.Window, path: str, high: u64) needs { ui
 fn glance_all(mut s: State, mut sh: ui.Window) needs { ui.WindowHost } { for e in s.bench.take_errands() { if e is .Glance { path, high, .. } { glance_made(mut s, mut sh, path, high) } } }
 
 /// A khorne that knows of the next one: `out`, `coming`, `ready`, or `bar` with what the first page says of it. `seat` is one
-/// that nobody has given a place yet.
+/// that nobody has given a place yet, `none` knows of nothing newer, and `built` was built here.
 priv fn State.demo_heir(mut s: State, what: str) {
     s.file = "/home/you/Downloads/khorne-x86_64.AppImage"
     s.heir_from = "-"
     s.seated = .Some(what != "seat")
     if what == "seat" { return }
     if what != "bar" { s.demo_setup("setup-app") }
+    if what is "none" | "built" {
+        s.succession = hermes.Succession { heir: .Some(hermes.Heir { version: hermes.VERSION.clone() }) }
+        if what == "built" { s.file = "" }
+        return
+    }
     let news: Vec<str> = ["It is a little faster everywhere.", "What was found to be wrong has been put right, and a line that is as long as this one is broken where it does not fit.", "There are new things to find."]
     s.succession = hermes.Succession { heir: .Some(hermes.Heir { version: "9.0", news, page: "https://example.org", file: "-", bytes: 9_100_000, sum: "-" }), step: match what { "coming" => .Coming, "ready" => .Ready, _ => .Still }, got: 5_600_000 }
 }

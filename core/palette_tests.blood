@@ -45,7 +45,7 @@ test "what was said is found after the best names, each chat once" {
     // There is a page of that name as well, which is something to do and no chat.
     // So is one on which that can be set, which stands there with what is meant.
     assert std.text.join([f.title.clone() for f in all], " | ") == "Backup | Backup two | Backups | Backup before an update | Disks | Other"
-    assert all[2].act == Act.Setup { shelf: 0, part: .Backups } && all[3].act == Act.Setup { shelf: 0, part: .Updates } && all[3].about == "Settings, Health and updates"
+    assert all[2].act == Act.Setup { shelf: 0, part: .Backups } && all[3].act == Act.Setup { shelf: 0, part: .Updates } && all[3].about == "Settings, Health and updates of Hermes"
     assert all[4].act == Act.Read { who: Who { agent: "default", chat: "disks" }, row: 7 } && all[4].sort is .Said && all[5].act is .Read { row: 9, .. }
     assert d.homes() == [("default", "/h")]
 }

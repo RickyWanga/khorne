@@ -129,7 +129,7 @@ priv fn choices_of(mut v: ui.View<Msg>, s: State, i: u64, all: Vec<str>, room: f
 priv fn app_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     v.spacer("above", .Fill, .Fixed { pt: 8.0 })
     if s.succession.next().is_some() { heir(mut v, s, w, k) }
-    itself(mut v, s, k)
+    itself(mut v, s, w, k)
     // Where nobody counts there is nothing to turn off.
     if s.ping_to.len() > 0 || hermes.PING_URL.len() > 0 {
         part(mut v, "count", "Counting installations", "", k)
@@ -197,35 +197,43 @@ priv fn heir(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
                 v.text("much", k.say(if x.got == 0 { "Asking for it…" } else if x.got >= h.bytes { "Trying whether it runs here…" } else { "${hermes.weight(x.got)} of ${hermes.weight(h.bytes)}" }), v.style(words(PLAINLY, MEDIUM, k.text)))
             } }
             if x.step is .Ready { act(mut v, "reopen", "Open it now", true, .Reopen, k) }
-            if x.step is .Still | .Asking && s.file.len() > 0 && h.file.len() > 0 { act(mut v, "crown", if x.why.len() > 0 { "Try again" } else { "Update" }, true, .Crown, k) }
+            if x.step is .Still | .Asking && s.file.len() > 0 && h.file.len() > 0 { act(mut v, "crown", if x.why.len() > 0 { "Try again" } else { "Update khorne" }, true, .Crown, k) }
             if x.step is .Still | .Asking && (s.file.len() == 0 || h.file.len() == 0 || x.why.len() > 0) { act(mut v, "how", "How to get it", s.file.len() == 0, .Follow { link: hermes.HOW_URL.clone() }, k) }
             if h.page.starts_with("https://") { act(mut v, "page", "All that is new", false, .Follow { link: h.page.clone() }, k) }
+            if x.step is .Still | .Asking { act(mut v, "seek", if x.step is .Asking { "Asking…" } else { "Look again" }, false, .SeekHeir { by_hand: true }, k) }
         }
     }
 }
 
-/// How new it is, and whether it is among somebody's programs.
-priv fn itself(mut v: ui.View<Msg>, s: State, k: Ink) {
+/// How new it is, how it gets newer, and whether it is among somebody's programs.
+priv fn itself(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     let x = s.succession
-    if s.heir_from.len() == 0 && s.file.len() == 0 {
+    let built = s.file.len() == 0
+    if s.heir_from.len() == 0 && built {
         // Nobody can say whether there is a newer one of what was built from its source.
         part(mut v, "itself", "This one was built here", "", k)
         v.text_box("built", k.say("Fetch what is new with git, and build it again."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 12.0, 0.0, 26.0), ..words(PLAINLY, PLAIN, k.muted) }))
         return
     }
-    part(mut v, "itself", "How new it is", "", k)
-    if s.heir_from.len() > 0 { v.row("ahead", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 12.0, 0.0, 14.0) }) { mut v =>
-        let now = match (x.step, x.heir) { (.Asking, _) => "Asking…", (_, .Some(h)) => if x.next().is_some() { "${h.version} is out." } else { "There is no newer one." }, _ => "" }
-        v.text_box("text", hermes.in_a_row([k.say("This is ${hermes.VERSION}."), k.say(now), k.say("It asks GitHub for a newer one when it is opened, and once a day after that. Nothing about you is told there.")]), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
-        act(mut v, "seek", "Look now", false, .SeekHeir { by_hand: true }, k)
-        switch_(mut v, "switch", "ahead", s.ahead, .Ahead { on: !s.ahead }, k)
+    if x.next().is_none() && s.heir_from.len() > 0 { v.col("state", ui.Box { gap: 9.0, pad: side(0.0, 0.0, 0.0, 34.0) }) { mut v =>
+        let title = k.say(if x.step is .Asking { "Looking for a newer khorne…" } else if x.heir.is_some() { "khorne is up to date" } else { "This is khorne ${hermes.VERSION}" })
+        headline(mut v, "title", title, fitting(mut v, title, if k.loud { 56.0 } else { 42.0 }, w, k), .Fill, k.bone, k)
+        v.text_box("about", k.say(if x.heir.is_some() { "You have ${hermes.VERSION}, and there is nothing newer." } else { "Whether there is a newer one was not asked yet." }), .Fill, .Hug, v.style(k.told(17.6, k.muted)))
+        v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, align: .End, gap: 8.0 }) { mut v => act(mut v, "seek", if x.heir.is_some() { "Look again" } else { "Look now" }, true, .SeekHeir { by_hand: true }, k) }
     } }
     if x.next().is_none() { trouble(mut v, x.why, k) }
-    if s.file.len() > 0 && s.seated == .Some(false) { v.row("seat", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 4.0, 0.0, 14.0) }) { mut v =>
+    part(mut v, "itself", "How khorne is updated", "", k)
+    if s.heir_from.len() > 0 { wish_line(mut v, "ahead", "It looks for a newer one by itself", "When it is opened, and once a day after that. It asks GitHub, and nothing about you is told there", s.ahead, .Ahead { on: !s.ahead }, k) }
+    // What takes the place of the old one is a single file, and this one is none.
+    if built { v.row("built", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 12.0, 0.0, 14.0) }) { mut v =>
+        v.text_box("text", k.say("This one was built on this computer, so it can only say that there is a newer one. The one that is published puts it in its place as well."), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
+        act(mut v, "get", "Get that one", false, .Follow { link: hermes.HOW_URL.clone() }, k)
+    } }
+    if s.file.len() > 0 && s.seated == .Some(false) { v.row("seat", ui.Box { align: .Center, gap: 20.0, pad: side(0.0, 12.0, 0.0, 14.0) }) { mut v =>
         v.text_box("text", k.say("It is not among your programs. It can move to ~/.local/bin, with its icon and an entry in the list of them."), .Fill, .Hug, v.style(words(PLAINLY, PLAIN, k.muted)))
         act(mut v, "yes", "Put it there", false, .Settled { on: true }, k)
     } }
-    v.spacer("below", .Fill, .Fixed { pt: 14.0 })
+    v.spacer("below", .Fill, .Fixed { pt: 26.0 })
 }
 
 fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {

@@ -19,7 +19,7 @@ test "what can be set is found by what people call it" {
     assert pages_for("ZOOM") == "Look: Size of the text, zoom"
     assert pages_for("cron") == "Routines: Schedule, cron, reminders"
     // A page that is called that comes by its name, and those that have to do with it after it.
-    assert pages_for("backup") == "Backups | Health and updates: Backup before an update"
+    assert pages_for("backup") == "Backups | Health and updates of Hermes: Backup before an update"
     // Only what begins with it: nobody who looks for a key wants to go to the monkeys.
-    assert pages_for("up") == "Health and updates | This app: Updates of khorne"
+    assert pages_for("up") == "Updates of khorne | Health and updates of Hermes"
 }

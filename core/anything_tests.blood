@@ -2,10 +2,11 @@
 /// are put together at random, out of what has been in the way of somebody.
 namespace hermes
 
-const BITS: [str; 75] = [
+const BITS: [str; 87] = [
     "…", "é", "à", "日本", "Привет", "👍🏽", "👨‍👩‍👧", "🇮🇹", "—", "“", "\u{a0}", "\u{200b}", "\n", "\n", "\n\n", "\t", "+", "-", " ", " ", ".", ",", ": ", "@@ -1 +1 @@", "```", "`", "**"
     "$$", "](", "![", " · Dec 29 03:46", "[SILENT]", "[CRON_FAILURE]", "waiting on you: ", "/a/ü.md", "MEDIA:", "error: ", "§", "{\"output\": \"…\"}", "@"
     "\x1b", "\x1b[", "\x1b[31", "\x1b]0;", "\x07", "\x1b\\", "\\", "\\(", "\\)", "\\[", "\\]", "\\frac", "\\hat", "\\text", "{", "}", "^", "_", "$$$$", "--- ", " ---", " TASK ", "  (", "[IMPORTANT:", "Output:\n", "<img src=", "> ", "| ", "|--|\n", "1. ", "# ", "🧑‍🚀", "،", "٣", "\u{202e}"
+    "<h1>", "<p", "</", "<", ">", "<!--", "-->", "<script", "</style>", "<li>", "&nbsp;", "İ"
 ]
 
 priv fn anything(mut random: std.Tape, most: u64) -> str { std.text.join([BITS[random.pick(BITS.len())].clone() for _ in 0..random.pick(most)], "") }
@@ -67,4 +68,6 @@ test "words of any kind can be shown" (seed: u64, mut random: std.Tape) {
     assert !clean.contains("\x1b") && printable(clean) == clean
     let _ = (with_formulas(said), told_back(said), gist(said, 20), curtailed(said, 3, 40), first_line(said, 12), as_message(said), blame_of(said), without_emoji(said))
     for p in paragraphs(said) { let _ = p.words.len() }
+    // What stands in files that somebody or an agent has written.
+    let _ = (first_lines(without_tags(said), 9), first_lines(said, 9), sought_words(said), folded(said), as_agent_name(said), commit_of(said), job_of(said))
 }

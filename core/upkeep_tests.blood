@@ -27,7 +27,7 @@ priv fn hear(mut a: Armory, c: Chore, o: Outcome, over: bool = true) -> Vec<Chor
 priv fn page_of(a: Armory, w: View_, now: i64 = NOON) -> str {
     let said = std.text.join(["${"${s.kind}".replace("Kind_.", "")}: ${s.title}${if s.note.len() > 0 { " (${s.note})" } else { "" }}${if s.trouble.len() > 0 { " !${s.trouble}" } else { "" }}${if s.buttons.len() > 0 { " [${std.text.join([b.text.clone() for b in s.buttons], ", ")}]" } else { "" }}" for s in a.page(w, now)], "\n")
     // How Hermes is has tests of its own.
-    said.replace("\nHead: How it is\nWait: ", "")
+    said.replace("\nHead: How it is\nWait: ", "").replace("\nHead: And khorne\nRow: khorne has a page of its own for that [Updates of khorne]", "")
 }
 
 test "how much something is, in words" {
@@ -220,16 +220,19 @@ test "what is new, taken apart" {
         let c: Chore = .Release { again: false }
         let _ = hear(mut a, c, c.understood("default", 200, noted("release")))
         let page = page_of(a, w)
-        assert page.starts_with("Banner: 7 changes to get [Update now, Look again]\nHead: New\nRow: Chats that were begun on the phone show who began them\nRow: A table is read as one, however wide it is\nHead: Repaired\nRow: A routine that ran over midnight is not run twice\nRow: The attic is spelled right\nHead: Other changes\nRow: How to keep a garden\nText: And 2 others before that.")
-        assert page.contains("\nHead: How it is updated\nChips: Which versions it gets (main) [Finished ones, Every night, Every change]")
+        assert page.starts_with("Banner: There is a newer Hermes [Update Hermes, Look again]\nHead: New\nRow: Chats that were begun on the phone show who began them\nRow: A table is read as one, however wide it is\nHead: Repaired\nRow: A routine that ran over midnight is not run twice\nRow: The attic is spelled right\nHead: Other changes\nRow: How to keep a garden\nText: And 2 others before that.")
+        assert page.contains("\nHead: How Hermes is updated\nChips: Which versions it gets (main) [Finished ones, Every night, Every change]")
         assert a.line(w, NOON) == "Hermes 1.1.1, and 419 changes"
         // One is asked before anything happens.
         assert a.page(w, NOON)[0].buttons[0].deed is .Ask { chore: .Update, .. }
         a.release = Release { version: "1.2.0", behind: 0 }
         assert page_of(a, w) == "Banner: Hermes is up to date [Look again]"
+        // Whoever wants a newer khorne and has come here is led there.
+        let all = a.page(w, NOON)
+        assert all[all.len() - 1].buttons.any(|b| b.deed == .Turn { part: .App }) && Part.App.title() == "Updates of khorne"
         // Where it came to the computer in another way it says how it is renewed there.
         a.release = Release { version: "1.2.0", behind: -1, is_new: true, command: "docker pull hermes", note: "Pull the new image." }
-        assert page_of(a, w) == "Banner: There is something new [Copy the command, Look again]" && a.page(w, NOON)[0].about == "Pull the new image."
+        assert page_of(a, w).starts_with("Banner: There is a newer Hermes [Copy the command, Look again]") && a.page(w, NOON)[0].about == "Pull the new image."
         a.release = Release { version: "1.2.0", note: "The remote could not be reached" }
         assert page_of(a, w) == "Banner: Nobody knows [Look again]" && a.page(w, NOON)[0].about == "The remote could not be reached"
     }
@@ -264,17 +267,17 @@ test "how an update goes, and how it ends" {
         assert hear(mut a, .Update, .Course(.Done)) == [Chore.Release { again: true }] && page_of(a, w).starts_with("Banner: Hermes is new [Look again]")
         // Whoever looks again wants to know how things are, not how they went. That does not end one that is under way.
         a.move_on()
-        assert page_of(a, w).starts_with("Banner: 7 changes to get [")
+        assert page_of(a, w).starts_with("Banner: There is a newer Hermes [")
         a.course = .Going(p.clone())
         a.move_on()
         assert a.course is .Going(_)
         // Without one under way nothing changes, and nobody is asked anything.
-        assert hear(mut a, .Watch, .Course(.Still)).len() == 0 && page_of(a, w).starts_with("Banner: 7 changes to get [")
+        assert hear(mut a, .Watch, .Course(.Still)).len() == 0 && page_of(a, w).starts_with("Banner: There is a newer Hermes [")
         // Hermes says in its own words why it does not.
         let no = Chore.Update.understood("default", 200, "{\"ok\":false,\"message\":\"Update the image instead\"}")
         assert no == .Failed { why: "Update the image instead" }
         let _ = hear(mut a, .Update, no)
-        assert page_of(a, w).starts_with("Banner: 7 changes to get !Update the image instead [Update now, Look again]\n")
+        assert page_of(a, w).starts_with("Banner: There is a newer Hermes !Update the image instead [Update Hermes, Look again]\n")
     }
 }
 
@@ -363,6 +366,6 @@ test "what is saved before an update is Hermes' own setting" {
 test "what is about Hermes itself is there once, however many agents there are" {
     let d = demo("chat")
     let all = [f.title.clone() for f in d.find("updates", false)]
-    assert all.count(|t| t == "Health and updates") == 1 && d.find("usage for", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.agents()
+    assert all.count(|t| t == "Health and updates of Hermes") == 1 && d.find("usage for", false).count(|f| f.act is .Setup { part: .Usage, .. }) == d.book.agents()
     assert Part.Updates.is_common() && Part.Backups.is_common() && !Part.Usage.is_common() && !Part.Logs.is_common()
 }

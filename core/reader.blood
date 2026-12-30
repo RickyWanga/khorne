@@ -530,7 +530,7 @@ fn without_tags(page: str) -> str {
         let from = (try rest.find("<")).ok() ?? break
         out.push(std.text.join([w.clone() for w in rest[0..from].clone().replace("\n", " ").split(" ") if w.len() > 0], " "))
         rest = rest[from..rest.len()].clone()
-        let low = rest[0..std.num.min(rest.len(), 9)].clone().lower()
+        let low = rest[0..rest.floor_char_boundary(std.num.min(rest.len(), 9))].clone().lower()
         // What is in these is for nobody to read.
         let shut: str = if low.starts_with("<script") { "</script" } else if low.starts_with("<style") { "</style" } else if low.starts_with("<!--") { "-->" } else { ">" }
         let to = (try rest.find(shut)).ok() ?? break

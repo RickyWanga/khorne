@@ -319,7 +319,8 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         for from in [row.child("inside"), row.child("inside").child("line")] { all.push(("pin:$who", from.child("end").child("pin").child("button"))) }
     } }
     for x in ["crown", "reopen", "how", "page"] { all.push((x.clone(), app.child("heir").child("buttons").child(x))) }
-    for (name, key) in [("look", "seek"), ("ahead", "switch")] { all.push((name.clone(), app.child("ahead").child(key))) }
+    for at in ["state", "heir"] { all.push(("look", app.child(at).child("buttons").child("seek"))) }
+    all.push(("ahead", app.child("ahead").child("switch")))
     all.push(("seat", app.child("seat").child("yes")))
     all.push(("heir", bar.child("heir")))
     let shelf = s.shelf_at()

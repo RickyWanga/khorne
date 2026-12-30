@@ -126,8 +126,8 @@ fn code_top(name: str) -> f32 { if name.len() > 0 { 2.0 } else { 11.0 } }
 
 /// Marks bytes `m` to `z` of a line of code.
 fn mark_code(mut v: ui.View<Msg>, text: str, m: u64, z: u64, left: f32, y: f32, advance: f32, k: Ink) {
-    let x = std.text.str_width(text[0..std.num.min(m, text.len())]).to_f32() * advance
-    let to = std.text.str_width(text[0..std.num.min(z, text.len())]).to_f32() * advance + if z > text.len() { 5.0 } else { 0.0 }
+    let x = std.text.str_width(text[0..cut_in(text, m)]).to_f32() * advance
+    let to = std.text.str_width(text[0..cut_in(text, z)]).to_f32() * advance + if z > text.len() { 5.0 } else { 0.0 }
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + x, y, to - x, CODE_LINE), fill: k.select })
 }
 

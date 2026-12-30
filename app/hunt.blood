@@ -259,8 +259,8 @@ fn light_code(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines:
         let (from, at) = lines[i]
         for (a, b, here) in lit {
             if b <= from || a >= at { continue }
-            let x = std.text.str_width(text[from..std.num.max(a, from)]).to_f32() * advance
-            let to = std.text.str_width(text[from..std.num.min(b, at)]).to_f32() * advance
+            let x = std.text.str_width(text[from..cut_in(text, std.num.max(a, from))]).to_f32() * advance
+            let to = std.text.str_width(text[from..cut_in(text, std.num.min(b, at))]).to_f32() * advance
             light(mut v, left + x, y + i.to_f32() * CODE_LINE, to - x, CODE_LINE, here, false, k)
             if here && out.is_none() { out = .Some((left + x, y + i.to_f32() * CODE_LINE)) }
         }

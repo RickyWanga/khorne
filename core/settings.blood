@@ -14,8 +14,8 @@ pub enum Whose { Agent, All, App }
 /// All of them in their order: what each is called in a word, and as a title. What goes for everything comes first, then what
 /// goes for one agent: what it can do, what it may and who it is, and what it has done.
 pub const PARTS: [(Part, str, str); 20] = [
-    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Shortcuts"), (Part.Elsewhere, "elsewhere", "Notifications and tray"), (Part.App, "app", "This app")
-    (Part.Updates, "updates", "Health and updates"), (Part.Backups, "backups", "Backups")
+    (Part.Look, "look", "Look"), (Part.Keys, "keys", "Shortcuts"), (Part.Elsewhere, "elsewhere", "Notifications and tray"), (Part.App, "app", "Updates of khorne")
+    (Part.Updates, "updates", "Health and updates of Hermes"), (Part.Backups, "backups", "Backups")
     (Part.Skills, "skills", "Skills"), (Part.Plugins, "plugins", "Plugins"), (Part.Tools, "tools", "Tools"), (Part.Servers, "connections", "Connections"), (Part.Routines, "routines", "Routines")
     (Part.Minds, "models", "Models and keys"), (Part.Voice, "voice", "Voice"), (Part.Chats, "chats", "Chats"), (Part.Rules, "safety", "Safety"), (Part.Vault, "passwords", "Passwords"), (Part.Memory, "memory", "Memory"), (Part.Person, "self", "Name and character")
     (Part.Usage, "usage", "Usage"), (Part.Logs, "log", "Log")
@@ -40,7 +40,7 @@ const HINTS: [(Part, str); 95] = [
     (Part.Elsewhere, "Keep the computer awake, sleep"), (Part.Elsewhere, "Key from anywhere, small window, always on top")
     (Part.Look, "Language, English, Italiano, Deutsch"), (Part.Look, "Language, Español, Français, Português")
     (Part.Look, "Quiet, moderate or loud"), (Part.Look, "Size of the text, zoom"), (Part.Look, "Which champion stands for whom"), (Part.Look, "Theme, colors"), (Part.Look, "Branches as a tree, forks, nested chats")
-    (Part.App, "Updates of khorne"), (Part.App, "Put khorne among your programs"), (Part.App, "Version, license, source"), (Part.Keys, "Shortcuts, keyboard")
+    (Part.App, "This app, about khorne"), (Part.App, "Put khorne among your programs"), (Part.App, "Version, license, source"), (Part.Keys, "Shortcuts, keyboard")
     (Part.Skills, "Add a skill, or switch one off"), (Part.Plugins, "Add a plugin, or switch one off"), (Part.Tools, "Browser, search, files, terminal"), (Part.Tools, "Who draws pictures, who searches the web")
     (Part.Servers, "MCP servers"), (Part.Servers, "Sign in to a service"), (Part.Routines, "Schedule, cron, reminders"), (Part.Routines, "What it does by itself")
     (Part.Minds, "Model, what it thinks with"), (Part.Minds, "API keys"), (Part.Minds, "Subscription, account, sign in"), (Part.Minds, "Models on this computer, Ollama"), (Part.Minds, "Provider, address of a model")

@@ -2,6 +2,15 @@
 
 <!-- khorne shows these items before it updates. Each has to be on one line: 0.3 leaves out what comes after the first. -->
 
+## 0.6.1
+
+The library no longer ends khorne, and it is plain what is updated: khorne or Hermes.
+
+- Scrolling through the library could end khorne. It did when there was a page of the web in it with an emoji or a letter with an accent in the wrong place.
+- Hermes and khorne each have a page for their updates, and its name says whose it is. Whoever looked for a newer khorne could end up at the button that updates Hermes.
+- The page *Updates of khorne* says at its top whether there is a newer one, and that is where it is put in place.
+- After an update of Hermes khorne starts it again when nobody else does. It could stay away, and khorne only said that it was being updated.
+
 ## 0.6
 
 Commit what was done, change it yourself, and hand it on, all of it where your agents are. Ask one from wherever you are, and

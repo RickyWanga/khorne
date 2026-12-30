@@ -1011,11 +1011,7 @@ def branches(screen):
         screen.key("Enter")
         screen.sees("and lead there", setup="look")
         # It is below the languages, as those are of more use to whoever cannot read any of this.
-        for _ in range(8):
-            if "nests" in screen.told()["at"] and screen.corner[1] + screen.told()["at"]["nests"][1] < 850:
-                break
-            screen.move(SIZE[0] / 2 + 100, 600)
-            screen.wheel(1)
+        screen.bring_up("nests")
         screen.press("nests")
         screen.sees("no chat is below another one", tree="")
         screen.shot("5-turned-off", 0.6)
@@ -2810,7 +2806,7 @@ def renews(screen):
     guard = HOME.parent / "guard"
 
     def will(*what):
-        for name in ("waits", "fails", "updated"):
+        for name in ("waits", "fails", "updated", "leaves"):
             (guard / name).touch() if name in what else (guard / name).unlink(missing_ok=True)
     screen.after = will
     will("waits")
@@ -2818,7 +2814,7 @@ def renews(screen):
     assert asks("/api/hermes/update/check?force=true")["branch"] == "made-up"
     with screen.khorne():
         at_setup(screen, "scribe", "updates")
-        screen.sees("it says what is new", says=says("banner: 7 changes to get", "head: New", "row: A table is read as one"))
+        screen.sees("it says what is new", says=says("banner: There is a newer Hermes (7 changes to get.", "head: New", "row: A table is read as one"))
         screen.shot("1-new")
         screen.press("do:release/0")
         screen.sees("it asks first", doubt=True)
@@ -2826,7 +2822,7 @@ def renews(screen):
         screen.sees("it waits for its turn", says=says("going: It waits for its turn"), seconds=10)
         screen.shot("2-waits")
         screen.press("do:progress/1")
-        screen.sees("and can be stopped", says=says("banner: 7 changes to get (It was stopped"), renewal="", seconds=15)
+        screen.sees("and can be stopped", says=says("banner: There is a newer Hermes (It was stopped"), renewal="", seconds=15)
         will("fails")
         screen.press("do:release/0")
         screen.press("sure")
@@ -2842,6 +2838,19 @@ def renews(screen):
         screen.shot("5-new")
         screen.press("do:release/0")
         screen.sees("and there is nothing newer", says=says("banner: Hermes is up to date"), asked=0, seconds=15)
+        # Nothing looks after a Hermes that khorne has started. It stopped for the new one, and nobody started that.
+        will("leaves")
+        screen.press("do:release/0")
+        screen.sees("there is another one", says=says("banner: There is a newer Hermes"), asked=0, seconds=15)
+        screen.press("do:release/0")
+        screen.press("sure")
+        screen.sees("it is gone", up=0, renewal="Being updated", seconds=30)
+        screen.sees("and khorne starts it", up=3, renewal="", seconds=90)
+        # A page that is meant for the other one is not far.
+        screen.bring_up("do:own/0")
+        screen.press("do:own/0")
+        screen.sees("from here one comes to the updates of khorne", setup="app", settings=True)
+        screen.shot("6-khorne", 0.5)
 
 
 def heals(screen):
@@ -3761,14 +3770,11 @@ def inherits(screen):
     here = {"KHORNE_NO_UPDATE": "", "KHORNE_HEIR_URL": f"http://127.0.0.1:{server.server_port}/latest", "HOME": str(box), "XDG_DATA_HOME": str(box / "data")}
 
     def look():
-        """That is at the end of the page, and what comes of it at its top."""
+        """That is beside the button that takes it."""
         asked = heir["asked"]
-        screen.move(SIZE[0] * 0.6, SIZE[1] / 2)
-        screen.wheel(40)
         screen.press("look")
         until("it asks again", lambda: heir["asked"] == asked + 1)
         time.sleep(0.4)
-        screen.wheel(-40)
     kept = lambda: sorted(p.name for p in (OUT / f"{screen.name}.state" / "khorne").glob("heir.*"))
     with screen.khorne("--file", str(file), **here):
         screen.sees("it could be among the programs", seat=True)
