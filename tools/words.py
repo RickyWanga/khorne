@@ -60,7 +60,7 @@ KINDS = {
 BESIDE_A_NUMBER = {"champions", "new", "at work", "need you"}
 # These are said by their form and not looked for in a text, as others say much that looks like them.
 BY_FORM = {"{} for {}", "read {}", "write {}", "edit {}", "find {}", "search {}"}
-COUNTED = r" (skills|MCP servers|things|tools|changes|errors|warnings|backups|others|seconds|minutes|tokens|chats|calls|helpers|commands|messages|files|steps|pictures|documents|pages of the web|archives|recordings|days|hours|times|more|new answers|of them|ms|min|switched off|added|%|new files|have “)"
+COUNTED = r" (skills|models|MCP servers|things|tools|changes|errors|warnings|backups|others|seconds|minutes|tokens|chats|calls|helpers|commands|messages|files|steps|pictures|documents|pages of the web|archives|recordings|days|hours|times|more|new answers|of them|ms|min|switched off|added|%|new files|have “)"
 # Said by the code in a way this cannot see.
 BESIDES = {
     "core/brief.blood": ["{} needs you", "{} need you", "{} is at work", "{} are at work", "{} is not connected", "{} are not connected", "{} of them", "{} uses {}"],
@@ -223,7 +223,7 @@ PAGES = """home one away away-list many chat forge scribe question secret secret
 narrow group group/new group/table help birth heir/out heir/coming heir/ready heir/bar heir/seat speaking reading talk talk/speaks
 library library/text library/picture library/find library/none library/chat carried composing peek palette projects places plan project project/list
 jump beside undo undo/ask helpers overhear waits waits/changing held out save menu/chat menu/group menu/memory menu/effort menu/agents
-menu/agent menu/thing menu/answers menu/switch doubt/rename doubt/delete doubt/end pursuit rests picks git git/ask write hunt small small/answer menu/boughs menu/doc
+menu/agent menu/thing menu/answers menu/switch menu/works menu/works/find menu/works/best menu/works/many models doubt/rename doubt/delete doubt/end pursuit rests picks git git/ask write hunt small small/answer menu/boughs menu/doc
 doubt/bough doubt/restore doubt/fell doubt/unsaved doubt/save""".split() + [f"setup-{x}" for x in """elsewhere chats chats/strays memory/map
 memory/annexes memory/annex=honcho models/local models/local=somebody/larkspur-9b routines/plans routines/plan=brief routines/form=bell
 routines/form=routine skills/form=skill safety/form=ssh models/form=purse skills skills+ plugins

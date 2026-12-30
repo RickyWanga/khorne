@@ -19,7 +19,7 @@ in four more languages.
 - A click on the steps beside a chat no longer ends khorne. It did when Hermes had left out part of a long change. Nor do some formulas and odd bytes in an answer.
 - `Ctrl F` finds words in the open chat. For the list of chats it is `Ctrl Shift F` now.
 - Each agent has a chat that never ends, the first in its list. The other agents can write to it there.
-- Chats can be marked as new, those nobody goes on with are put away by themselves, and the models you like best come first.
+- Chats can be marked as new, those nobody goes on with are put away by themselves, and the models you like best come first. The others stand below whoever offers them, with what is left of your plan there.
 - Models on this computer: khorne says which ones fit, fetches them and runs them. They cost nothing, and nobody else hears what you say.
 - How much is left of your plans, several accounts of the same kind that take over from each other, and a model of their own for helpers.
 - What an agent runs can happen in a box of its own, with Docker, or on another computer, over SSH.

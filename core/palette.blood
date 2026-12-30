@@ -212,6 +212,8 @@ pub fn Desk.find_models(d: Desk, query: str, of: Option<u64> = .None) -> Vec<Fin
             let star = d.stars.contains((s.slug.clone(), m.clone()))
             if star { score += if words.len() == 0 { 1000 } else { 1 } }
             let now = m == model && (provider.len() == 0 || provider == s.slug)
+            // Below them all of one stand together, and first those of whom the one in use is from.
+            if words.len() == 0 && !star && s.models.contains(model) && (provider.len() == 0 || provider == s.slug) { score += 1 }
             out.push((score * 2 + if now { 1 } else { 0 }, Find { act: .Fit { fit: Fit { model: m.clone(), provider: s.slug.clone() } }, sort: if star { .Star } else { .Chat }, note: if left is .Some(n) { "$n % left" } else { "" }, scarce: left is .Some(n) && n < SCARCE, title: m.clone(), about: s.name.clone(), keys: if now { "In use" } else { "" } }))
         }
     }

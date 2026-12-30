@@ -57,10 +57,18 @@ The third look is for whoever wants none of that. It began with a mockup for a c
 
 - Two columns: the list and the chat. There is no rail. Whom one is with stands above the list, and a click on that leads to
   the others, each with how it is. The line below it says whether another one needs somebody.
-  Below that are the skills of the agent and the library, and at the foot a gear for the settings. The groups and the projects
-  are behind the name as well.
+  Below that are the groups, the skills of the agent and the library, and at the foot a gear for the settings. The projects are
+  behind the name as well. Nothing above the chats comes and goes: what is wrong with an agent stands beside the gear.
 - One bar. Its left part belongs to the list, its right part to the chat: what it is called, what it has changed, and how
-  full it is. The model and the effort belong to the message and stand below it, in the same frame, from the first one on.
+  full it is. The model and the effort belong to the message.
+- The message has a frame of its own. At its left are signs for what is added to it, at its right one button for what works on
+  it, and the one that sends it. The button says which model that is, whose it is, and how long it thinks, as bars that
+  get higher.
+- Behind that button models are looked at by who offers them. They stand at the left, each with what is left of the plan or how
+  many models there are, and before them those that are liked best; at the right are the models of one of them. Whatever is typed
+  is looked for among all of them, and what is found stands below whose it is. Above that is how long it thinks, as a scale, the
+  redder the longer. In the other looks the page with all models has a heading for each who offers some.
+- A sign without a word says what it is, and its key, once the pointer rests on it. From one to the next it does so at once.
 - Greys with a little warmth. Red is the only color, and only where something happens, is new, or can be done. What needs
   somebody is bright, as in the other looks, and orange is what broke.
 - One family of letters, few sizes. Nothing is in capitals, slanted for the looks of it, or engraved larger than a face.

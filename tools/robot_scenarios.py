@@ -279,16 +279,29 @@ def plains(screen):
         time.sleep(0.6)
         screen.press("ask:0")
         until("and may", lambda: busy(chat, "forge") == "idle")
-        # What it works with is said below the message.
-        screen.press("effort")
-        screen.sees("how long it thinks can be set there", menu=True)
-        screen.shot("6-effort", 0.4)
+        # What works on the message is behind one button beside it.
+        screen.press("works")
+        screen.sees("a panel opens", menu=True)
+        screen.press("effort:high")
+        screen.sees("a press on the scale sets how long it thinks, and the panel stays", menu=True, effort="high")
+        screen.shot("6-works", 0.4)
+        screen.key("Right")
+        screen.sees("and so do the arrows", menu=True, effort="xhigh")
         screen.key("Escape")
+        screen.sees("Escape closes it", menu=False)
+        screen.key("Ctrl", "m")
+        screen.sees("the key opens it as well", menu=True, palette=False)
+        screen.key("Escape")
+        screen.sees("and Escape closes it", menu=False)
+        screen.over("attach")
+        screen.sees("a sign says what it is", tip="Attach")
+        screen.shot("6-tip", 0.2)
+        screen.over("speak")
+        screen.sees("and the next one as well", tip="Speak", seconds=1)
+        screen.over("writer")
+        screen.sees("until it is left", tip="")
         screen.press("more")
         screen.sees("the title has what can be done with the chat", menu=True)
-        screen.key("Escape")
-        screen.press("model")
-        screen.sees("and so can the model", palette=True)
         screen.key("Escape")
         screen.press("beside")
         screen.sees("something can stand beside it", beside=lambda b: bool(b))
@@ -299,6 +312,9 @@ def plains(screen):
         screen.sees("without the list there is only the chat", narrow=True)
         screen.shot("8-narrow", 0.4)
         screen.press("panel")
+        screen.press("groups")
+        screen.sees("the groups are in the sidebar", spot="@groups")
+        screen.press("agent:forge")
         screen.press("skills")
         screen.sees("what the agent can do is a click away", settings=True, setup="skills")
         screen.shot("9-skills", 0.4)
@@ -316,6 +332,52 @@ def plains(screen):
         screen.sees("and the line above the list leads back to all of them", home=True)
     with screen.khorne(remember=True):
         screen.sees("it is as plain the next time", look="Look.Plain")
+
+
+def trades(screen):
+    """In the plain look: chooses a model by who offers it, and by typing, and likes one best."""
+    with screen.khorne():
+        screen.press("agent:default")
+        chat = begun(screen, f"hello {unique()}")
+        until("it is over", lambda: busy(chat) == "idle")
+        works = lambda: gateway("", ("session.resume", {"session_id": chat, "omit_messages": True}))[0]["info"]["model"]
+        screen.press("works")
+        screen.sees("a panel opens", menu=True, market=lambda m: m != "")
+        sellers = list(dict.fromkeys(x[7:] for x in screen.those("seller:")))
+        assert len(sellers) >= 2, sellers
+        first = screen.told()["market"].split(" ")[0]
+        assert first in sellers, "it does not begin with whom the model in use is from"
+        screen.shot("1-open", 0.4)
+        other = next(x for x in sellers if x != first)
+        screen.press(f"seller:{other}")
+        screen.sees("a click shows what somebody else has", market=lambda m: m.startswith(f"{other} "), menu=True)
+        goods = [x for x in screen.told()["at"] if x.startswith("good:")]
+        screen.shot("2-other", 0.3)
+        screen.press(goods[-1])
+        screen.sees("a click takes a model, and the panel is gone", menu=False)
+        until("Hermes works with it", lambda: works() == goods[-1][5:])
+        screen.key("Ctrl", "m")
+        screen.sees("the key opens the panel where that one is from", menu=True, palette=False, market=lambda m: m.startswith(f"{other} "))
+        screen.key("Tab")
+        screen.sees("Tab goes to who comes next", market=lambda m: not m.startswith(f"{other} "))
+        screen.write("made-up")
+        screen.sees("what is typed is looked for among all of them", market=lambda m: " made-up " in m and not m.endswith(" 0"))
+        screen.shot("3-found", 0.3)
+        found = next(x[5:] for x in screen.told()["at"] if x.startswith("good:"))
+        screen.over(f"good:{found}")
+        screen.press(f"star:{found}")
+        screen.sees("it is liked best, and the panel stays", stars=found, menu=True)
+        screen.key("Enter")
+        screen.sees("Enter takes the first", menu=False)
+        until("Hermes works with it", lambda: works() == found)
+        screen.press("works")
+        screen.press("seller:favorites")
+        screen.sees("those that are liked best are together", market="*  1")
+        screen.shot("4-best", 0.3)
+        # The wheel stays in the panel.
+        screen.wheel(3)
+        screen.key("Escape")
+        screen.sees("Escape closes it", menu=False)
 
 
 def drafts(screen):
@@ -378,7 +440,7 @@ def scrolls(screen):
             screen.key("PageUp", pause=0.03)
         screen.sees("pages go further", scroll=lambda y: y < end - 5000)
         screen.shot("4-pages", 0.5)
-        for place, what in (("writer", "over the message"), ("effort", "over a button")):
+        for place, what in (("writer", "over the message"), ("works" if screen.look_of_it == "plain" else "effort", "over a button")):
             was = screen.told()["scroll"]
             screen.over(place)
             screen.wheel(3)
@@ -4706,7 +4768,7 @@ ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers"
        # Seen in a mirror: what is read from right to left. Whatever is pointed at, pulled or let go has to be where it looks.
        "mirrors:ar", "points:ar", "frames:ar", "narrows:ar", "scrolls:ar", "drops:ar", "kinds:ar", "scribes:ar", "fills:ar", "homes:ar", "thinks:ar:loud", "gathers:ar", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud", "waits:loud", "hunts:loud", "pursues:loud", "picks:loud", "sorts:loud", "shines:loud",
        # The plain one has another way to the agents, another bar, and another frame for the message.
-       "homes:plain", "switches:plain", "talks:plain", "approves:plain", "settles:plain", "selects:plain", "drafts:plain", "searches:plain", "narrows:plain", "stops:plain", "speaks:plain", "converses:plain", "gathers:plain", "points:plain:ar", "scrolls:plain", "drops:plain", "hunts:plain"]
+       "trades:plain", "homes:plain", "switches:plain", "talks:plain", "approves:plain", "settles:plain", "selects:plain", "drafts:plain", "searches:plain", "narrows:plain", "stops:plain", "speaks:plain", "converses:plain", "gathers:plain", "points:plain:ar", "scrolls:plain", "drops:plain", "hunts:plain", "returns:plain"]
 # These need GNOME Shell rather than its bare compositor.
 SHELL = ["composes", "raises"]
 # While these run, nothing else can. "raises" presses whatever GNOME has told last, which had best be its own.

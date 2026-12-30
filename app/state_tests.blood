@@ -240,6 +240,119 @@ test "in the plain look the agents are behind the name above the list" {
     let high = s.plain_top()
     s.on(.Groups)
     assert s.desk.book.at_groups() && s.plain_top() == high - 32.0
+    // An agent that is lost moves nothing above its chats.
+    s.on(.Enter { shelf: 0 })
+    s.desk.book.shelves[0].reach = .Down { absent: true }
+    assert s.desk.book.shelves[0].is_away() && s.plain_top() == high
+}
+
+/// A chat in the plain look with the panel open, in which models are chosen.
+priv fn at_the_market() -> State {
+    let s = State { desk: hermes.demo("chat") }
+    s.w = 1240.0
+    s.h = 820.0
+    s.on(.Dress { look: .Plain })
+    s.on(.Menu { menu: .Some(Menu { about: .Works, x: 0.0, y: 0.0 }) })
+    s
+}
+
+test "models are looked at by who offers them" {
+    let s = at_the_market()
+    // Those that are liked best come first, and it begins with whom the one in use is from.
+    let all = s.sellers()
+    assert [x.slug.clone() for x in all] == ["*", "attic", "open-route", "cellar"] && all[0].n == 2 && all[1].used && !all[3].used && all[3].left == .Some(7)
+    assert s.market.at == "attic" && [g.model.clone() for g in s.goods()] == ["made-up-1", "made-up-1-mini", "made-up-2"] && s.goods()[0].used && s.goods()[2].star
+    // Two can have the same one. Only that of one of them is in use.
+    s.desk.book.shelves[0].supplies[1].models.push("made-up-1")
+    s.on(.Shop { market: s.market_beside(true) })
+    assert s.market.at == "open-route" && s.goods().len() == 3 && !s.goods().any(|g| g.used)
+    s.on(.Shop { market: s.market_beside(true) })
+    assert s.market.at == "cellar"
+    // After the last one it is the first again.
+    s.on(.Shop { market: s.market_beside(true) })
+    assert s.market.at == FAVORITES && [g.seller.clone() for g in s.goods()] == ["Attic", "Cellar"]
+    s.on(.Shop { market: s.market_beside(false) })
+    s.on(.Chosen { msg: 1 })
+    assert s.menu.is_none() && s.desk.thread is .Some(t) && t.model == "quick-draw" && t.provider == "cellar"
+}
+
+test "what is typed looks for a model among all who offer some" {
+    let s = at_the_market()
+    s.desk.book.shelves[0].supplies[1].models.push("made-up-1")
+    s.on(.Shop { market: Market { at: "attic", query: "made-up-1" } })
+    // It says of whom each is, and Enter takes the first.
+    let lines = s.wares(s.goods())
+    assert s.goods().len() == 3 && lines.len() == 5 && lines[0] is .Of { name: "Attic", .. } && lines[3] is .Of { name: "Open Route", .. } && s.menu is .Some(m) && m.pick == 0
+    s.on(.Chosen { msg: 2 })
+    assert s.desk.thread is .Some(t) && t.model == "made-up-1" && t.provider == "open-route"
+    // Whoever offers them can be typed as well. The next time nothing is looked for anymore.
+    s.on(.Menu { menu: .Some(Menu { about: .Works, x: 0.0, y: 0.0 }) })
+    assert s.market.query == "" && s.market.at == "open-route"
+    s.on(.Shop { market: Market { query: "cellar" } })
+    assert [g.model.clone() for g in s.goods()] == ["quiet-thinker", "quick-draw"]
+    s.on(.Shop { market: Market { query: "nothing like it" } })
+    assert s.goods().len() == 0 && s.menu is .Some(m) && m.pick == NONE
+}
+
+test "however many models there are, the one that is picked is in sight" {
+    let s = at_the_market()
+    for i in 0..60u64 { s.desk.book.shelves[0].supplies[0].models.push("maker/one-$i") }
+    let fit = s.goods_fit()
+    assert fit >= 5 && fit < 20
+    for pick in [0u64, fit - 1, fit, 40, 62, 3] {
+        s.on(.Menu { menu: .Some(Menu { about: .Works, x: 0.0, y: 0.0, pick }) })
+        assert pick >= s.market.first && pick < s.market.first + fit
+    }
+    // The wheel stops at both ends.
+    assert rolled_to(0, -3.0, 63, fit) == 0 && rolled_to(4, 3.0, 63, fit) == 5 && rolled_to(63 - fit, 3.0, 63, fit) == 63 - fit && rolled_to(0, 3.0, 2, fit) == 0
+}
+
+test "what works on a message is behind one button" {
+    let s = at_the_market()
+    // From nothing it goes on from the middle. The panel stays, as one may want another model as well.
+    assert s.effort() == "" && step_of("") == .None
+    s.on(s.effort_beside(true))
+    assert s.effort() == "high" && s.menu.is_some()
+    for _ in 0..5u64 { s.on(s.effort_beside(true)) }
+    assert s.effort() == "max"
+    for _ in 0..9u64 { s.on(s.effort_beside(false)) }
+    assert s.effort() == "none" && step_of("none") == .Some(0)
+    s.on(.Menu { menu: .None })
+    // The key opens it where the button is, and closes it again. Without the button there is the page with all of them.
+    s.works_at = .Some((900.0, 780.0))
+    s.on(.Models)
+    assert s.menu is .Some(m) && m.about is .Works && s.palette.is_none()
+    s.on(.Models)
+    assert s.menu.is_none() && s.palette.is_none()
+    s.works_at = .None
+    s.on(.Models)
+    assert s.menu.is_none() && s.palette.is_some()
+}
+
+/// A sign the pointer can be on.
+priv fn sign(text: str) -> Option<Tip> { .Some(Tip { text: text.clone(), x: 10.0, y: 10.0, top: 0.0 }) }
+
+test "a sign says what it is once the pointer rests on it, and the next one at once" {
+    let s = set_up()
+    s.point_at(sign("Attach"), 1_000_000_000)
+    assert s.tip.is_some() && !s.tip_seen
+    // Whoever has left it meanwhile is told nothing.
+    let turn = s.tip_turn
+    s.point_at(.None, 1_100_000_000)
+    s.on(.TipDue { turn })
+    assert !s.tip_seen
+    s.point_at(sign("Speak"), 2_000_000_000)
+    s.on(.TipDue { turn: s.tip_turn })
+    assert s.tip_seen
+    s.point_at(.None, 3_000_000_000)
+    s.point_at(sign("Talk"), 3_100_000_000)
+    assert s.tip_seen && s.tip is .Some(t) && t.text == "Talk"
+    // After a while it is a new look at them, and whoever presses it knows what it is.
+    s.point_at(.None, 4_000_000_000)
+    s.point_at(sign("Talk"), 6_000_000_000)
+    assert !s.tip_seen
+    s.on(.Home)
+    assert s.tip.is_none()
 }
 
 test "in the plain look the words stand in the middle, and what was said leaves room beside it" {

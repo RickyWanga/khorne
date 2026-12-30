@@ -1,0 +1,506 @@
+/// What a message goes with in the plain look: signs for what is added to it at the left, and at the right one button for what works
+/// on it. Behind that is how long it may think, as a scale, and which models there are. And what a sign means, once the pointer
+/// rests on it.
+namespace khorne
+
+// What a sign means
+
+/// Said beside a sign that has no word of its own. `x` and `y` are the middle of its lower edge, and `top` is where it begins.
+@derive(std.Eq)
+pub struct Tip { pub text: str, pub keys: str = "", pub x: f32, pub y: f32, pub top: f32 }
+
+/// How long the pointer rests before that is said, in milliseconds. From one sign to the next it is said at once.
+const TIP_AFTER: i64 = 420
+/// For how long after one was gone the next comes at once, in nanoseconds.
+const TIP_WARM: u64 = 350_000_000
+
+/// Has whatever was closed last say what it is. It can be pressed all the same.
+fn tipped(mut v: ui.View<Msg>, s: State, text: str, keys: str = "") {
+    v.on_input { move e => match e.kind {
+        .Move => if s.tip is .Some(t) && t.text == text { .Pass } else { .Send(.Tip { tip: .Some(Tip { text: text.clone(), keys: keys.clone(), x: e.rect.x + e.rect.w / 2.0, y: e.rect.y + e.rect.h, top: e.rect.y }) }) }
+        .Leave => if s.tip.is_some() { .Send(.Tip { tip: .None }) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+/// The pointer has come to a sign, or has left it, `now`.
+fn State.point_at(mut s: State, tip: Option<Tip>, now: u64) {
+    if tip.is_none() && s.tip_seen { s.tip_gone = now }
+    s.tip_turn += 1
+    s.tip_seen = tip.is_some() && s.tip_gone > 0 && now < s.tip_gone + TIP_WARM
+    s.tip = tip.clone()
+    if s.tip.is_some() && !s.tip_seen { s.later.push((TIP_AFTER, .TipDue { turn: s.tip_turn })) }
+}
+
+/// Above everything else, below the sign or, where there is no room, above it.
+fn tip(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let .Some(t) = s.tip else { return }
+    if !s.tip_seen || s.menu.is_some() || s.palette.is_some() || s.doubt.is_some() { return }
+    let m = s.frame.margin()
+    let (said, keys) = (k.say(t.text), k.say(t.keys))
+    let wide = v.measure_text(said, font(SMALL, MEDIUM)) + (if keys.len() > 0 { v.measure_text(keys, font(TINY, PLAIN)) + 10.0 } else { 0.0 }) + 20.0
+    let x = std.num.clamp(t.x - m - wide / 2.0, 6.0, std.num.max(s.inner() - wide - 6.0, 6.0))
+    let y = if t.y - m + 36.0 > s.h - 2.0 * m { t.top - m - 34.0 } else { t.y - m + 6.0 }
+    v.stack("tip", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => placed(mut v, "at", x, y) { mut v =>
+        v.row("box", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, gap: 10.0, style: v.style(ui.Style { radius: k.round, bg: .Some(k.picked), border: .Some(k.rule), border_w: 1.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.4 }) }) { mut v =>
+            v.text("text", said, v.style(words(SMALL, MEDIUM, k.bright)))
+            if keys.len() > 0 { v.text("keys", keys, v.style(words(TINY, PLAIN, k.muted))) }
+        }
+    } }
+}
+
+// What works on it
+
+/// How wide the panel is, and in it the place of those who offer models.
+const WORKS: f32 = 560.0
+const SELLERS: f32 = 184.0
+/// How high what stands above the models is: how long it may think, and what is looked for.
+const WORKS_TOP: f32 = 121.0
+/// How high a line is with somebody who offers models, one with a model, and what stands above these.
+const SELLER: f32 = 44.0
+const GOOD: f32 = 31.0
+const GOODS_HEAD: f32 = 40.0
+/// Where those are that are liked best, whoever offers them.
+const FAVORITES: str = "*"
+
+/// Where one looks around among the models: with whom, for what, and from which line on.
+@derive(std.Eq)
+pub struct Market { pub at: str = "", pub query: str = "", pub first: u64 = 0, pub top: u64 = 0 }
+
+/// Somebody who offers models: how many, what is left of the plan one has there, and whether the one in use is from there.
+struct Seller { slug: str, name: str, n: u64, left: Option<u64> = .None, used: bool = false }
+
+/// A model, and who offers it.
+struct Good { model: str, slug: str, seller: str, left: Option<u64>, used: bool, star: bool }
+
+/// A line at the right: a model, or who offers those below it.
+enum Ware { Of { name: str, left: Option<u64> }, One { n: u64 } }
+
+priv fn is_scarce(left: Option<u64>) -> bool { left is .Some(n) && n < hermes.SCARCE }
+
+/// Who offers models to whoever is written to.
+priv fn State.supplies(s: State) -> Vec<hermes.Supply> {
+    let i = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
+    if i >= s.desk.book.shelves.len() { return Vec.new() }
+    [x.clone() for x in s.desk.book.shelves[i].supplies if x.models.len() > 0]
+}
+
+/// The model in use, and who it is from. Where that was not said it is the first who has it.
+priv fn State.used_now(s: State) -> (str, str) {
+    let i = if s.desk.thread is .Some(t) { s.desk.book.shelf(t.agent) ?? 0 } else { s.desk.host() }
+    if i >= s.desk.book.shelves.len() { return ("", "") }
+    let (model, slug) = s.desk.in_use(i)
+    if slug.len() > 0 { return (model, slug) }
+    for x in s.supplies() { if x.models.contains(model) { return (model, x.slug.clone()) } }
+    (model, "")
+}
+
+/// All who offer some, in the order Hermes has them, and before them those that are liked best.
+fn State.sellers(s: State) -> Vec<Seller> {
+    let (_, now) = s.used_now()
+    let out: Vec<Seller> = Vec.new()
+    let stars: u64 = 0
+    for x in s.supplies() {
+        stars += x.models.count(|m| s.desk.stars.contains((x.slug.clone(), m.clone())))
+        out.push(Seller { slug: x.slug.clone(), name: x.name.clone(), n: x.models.len(), left: if x.tightest() is .Some(r) { .Some(r.left()) } else { .None }, used: x.slug == now })
+    }
+    if stars == 0 { return out }
+    let all = [Seller { slug: FAVORITES.clone(), name: "Favorites", n: stars }]
+    all.append_move(move out)
+    all
+}
+
+/// The models that are there now: those of one, those that are liked best, or whatever fits what was typed, whoever offers it.
+fn State.goods(s: State) -> Vec<Good> {
+    let (model, now) = s.used_now()
+    let query = s.market.query.trim()
+    let fits: Vec<(str, str)> = if query.len() == 0 { Vec.new() } else { [(fit.provider.clone(), fit.model.clone()) for f in s.desk.find_models(query, .None) if f.act is .Fit { fit }] }
+    let out: Vec<Good> = Vec.new()
+    for x in s.supplies() {
+        let left: Option<u64> = if x.tightest() is .Some(r) { .Some(r.left()) } else { .None }
+        for m in x.models {
+            let key = (x.slug.clone(), m.clone())
+            let star = s.desk.stars.contains(key)
+            if if query.len() > 0 { !fits.contains(key) } else if s.market.at == FAVORITES { !star } else { x.slug != s.market.at } { continue }
+            out.push(Good { model: m.clone(), slug: x.slug.clone(), seller: x.name.clone(), left, used: m == model && x.slug == now, star })
+        }
+    }
+    out
+}
+
+/// The same line by line. What was looked for says of whom it is above it.
+fn State.wares(s: State, goods: Vec<Good>) -> Vec<Ware> {
+    let out: Vec<Ware> = Vec.new()
+    for n in 0..goods.len() {
+        if s.market.query.trim().len() > 0 && (n == 0 || goods[n - 1].slug != goods[n].slug) { out.push(.Of { name: goods[n].seller.clone(), left: goods[n].left }) }
+        out.push(.One { n })
+    }
+    out
+}
+
+/// Where one begins to look around: with whom the model in use is from.
+fn State.fresh_market(s: State) -> Market {
+    let (_, now) = s.used_now()
+    let all = s.sellers()
+    let at = if all.any(|x| x.slug == now) { now } else if all.len() > 0 { all[0].slug.clone() } else { "" }
+    let top = all.find_index(|x| x.slug == at) ?? 0
+    Market { at, top: if top >= s.sellers_fit() { top + 1 - s.sellers_fit() } else { 0 } }
+}
+
+/// How high the place of the models is: as high as whoever has most of them needs it, so that it stays the same whoever is looked at.
+fn State.market_high(s: State) -> f32 {
+    let most: u64 = 0
+    let all = s.sellers()
+    for x in all { most = std.num.max(most, x.n) }
+    // Of a single one nothing stands at the left. While they are being read there is room for a few of them.
+    let want = std.num.max(if all.len() > 1 { all.len().to_f32() * SELLER + 12.0 } else { 0.0 }, GOODS_HEAD + std.num.max(most, 2).to_f32() * GOOD + 8.0)
+    std.num.clamp(want, 110.0, std.num.max(std.num.min(326.0, s.h - 2.0 * s.frame.margin() - WORKS_TOP - 72.0), 170.0))
+}
+priv fn State.sellers_fit(s: State) -> u64 { std.num.max(((s.market_high() - 12.0) / SELLER).to_u64(), 1) }
+fn State.goods_fit(s: State) -> u64 { std.num.max(((s.market_high() - GOODS_HEAD - 6.0) / GOOD).to_u64(), 1) }
+
+/// Looks around somewhere else, or for something else.
+fn State.browse(mut s: State, to: Market) {
+    let other = to.at != s.market.at || to.query != s.market.query
+    s.market = to.clone()
+    // Whoever has typed something means the first that fits.
+    if other && s.menu is .Some(m) && m.about is .Works { s.menu = .Some(Menu { about: .Works, x: m.x, y: m.y, pick: if s.market.query.trim().len() > 0 && s.goods().len() > 0 { 0 } else { NONE } }) }
+}
+
+/// Has the line that is picked in sight.
+fn State.keep_pick(mut s: State) {
+    let .Some(m) = s.menu else { return }
+    if m.pick == NONE { return }
+    let lines = s.wares(s.goods())
+    let at = lines.find_index(|x| x is .One { n } && n == m.pick) ?? return
+    let fit = s.goods_fit()
+    // Whose it is comes along.
+    let from = if at > 0 && lines[at - 1] is .Of { .. } { at - 1 } else { at }
+    if from < s.market.first { s.market.first = from } else if at >= s.market.first + fit { s.market.first = at + 1 - fit }
+}
+
+/// Opens the panel at its button, or closes it. False where there is no such button.
+fn State.open_works(mut s: State) -> bool {
+    if s.picks_for.len() > 0 || s.small { return false }
+    let .Some((x, y)) = s.works_at else { return false }
+    let open = s.menu is .Some(m) && m.about is .Works
+    s.on(.Menu { menu: if open { .None } else { .Some(Menu { about: .Works, x: x - WORKS, y: y + 6.0 }) } })
+    true
+}
+
+/// Where that button is.
+fn State.works_id(s: State) -> ui.Id { if s.at_home() { ui.key("root").child("frame").child("window").child("home").child("say").child("strip").child("words").child("tools").child("works") } else { inside().child("main").child("foot").child("box").child("column").child("tools").child("works") } }
+
+/// Which step of [[EFFORTS]] that is; none when nothing was said about it.
+fn step_of(effort: str) -> Option<u64> {
+    for i in 0..EFFORTS.len { if EFFORTS[i].0 == effort { return .Some(i) } }
+    .None
+}
+
+/// The color of a step: the longer it thinks, the redder.
+priv fn heat(i: u64, k: Ink) -> ui.Color { ui.Color.mix_srgb(k.rule, k.red, 0.4 + 0.6 * i.to_f32() / (EFFORTS.len - 1).to_f32()) }
+
+/// One step more or less. From nothing it goes on from the middle.
+fn State.effort_beside(s: State, more: bool) -> Msg {
+    let now = step_of(s.effort()) ?? 3
+    let to = if more { std.num.min(now + 1, EFFORTS.len - 1) } else if now > 0 { now - 1 } else { 0 }
+    .Fit { fit: hermes.Fit { effort: EFFORTS[to].0.clone() } }
+}
+
+// The panel
+
+/// A key while it is open. The arrows go through the models and along the scale, `Tab` goes to who comes next, and letters look for
+/// something.
+priv fn works_key(e: ui.InputEvent, s: State, m: Menu, n: u64) -> ui.Reply<Msg> {
+    let q = s.market.query
+    if e.kind is .Text { text } { return .Send(.Shop { market: Market { at: s.market.at.clone(), query: "$q$text", top: s.market.top } }) }
+    let .Key { key, .. } = e.kind else { return .Pass }
+    match key {
+        .Up if n > 0 => .Send(.Menu { menu: .Some(Menu { about: .Works, x: m.x, y: m.y, pick: if m.pick == NONE { n - 1 } else { (m.pick + n - 1) % n } }) })
+        .Down if n > 0 => .Send(.Menu { menu: .Some(Menu { about: .Works, x: m.x, y: m.y, pick: if m.pick == NONE { 0 } else { (m.pick + 1) % n } }) })
+        .Left | .Right => .Send(s.effort_beside((key is .Right) != s.is_leftward()))
+        .Tab => .Send(.Shop { market: s.market_beside(!e.mods.shift) })
+        .Space => if q.len() > 0 { .Send(.Shop { market: Market { at: s.market.at.clone(), query: "$q ", top: s.market.top } }) } else { .Take }
+        .Backspace => if q.len() > 0 { .Send(.Shop { market: Market { at: s.market.at.clone(), query: if e.mods.cmd { "" } else { without_last(q) }, top: s.market.top } }) } else { .Take }
+        .Enter => if m.pick == NONE { .Take } else { .Send(.Chosen { msg: m.pick }) }
+        .Escape => if q.len() > 0 { .Send(.Shop { market: Market { at: s.market.at.clone(), top: s.market.top } }) } else { .Send(.Menu { menu: .None }) }
+        _ => .Pass
+    }
+}
+
+priv fn without_last(text: str) -> str {
+    if text.len() == 0 { return "" }
+    let i = text.len() - 1
+    while i > 0 && !text.is_char_boundary(i) { i -= 1 }
+    text[0..i].clone()
+}
+
+/// The next one who offers models, or the one before.
+fn State.market_beside(s: State, further: bool) -> Market {
+    let all = s.sellers()
+    let n = all.len()
+    if n == 0 { return Market {} }
+    let now = all.find_index(|x| x.slug == s.market.at) ?? 0
+    let to = if s.market.query.len() > 0 { now } else if further { (now + 1) % n } else { (now + n - 1) % n }
+    let fit = s.sellers_fit()
+    Market { at: all[to].slug.clone(), top: if to < s.market.top { to } else if to >= s.market.top + fit { to + 1 - fit } else { s.market.top } }
+}
+
+/// How long it may think, and which model of whom.
+fn works_panel(mut v: ui.View<Msg>, s: State, m: Menu, k: Ink) {
+    let margin = s.frame.margin()
+    let tall = s.h - 2.0 * margin
+    let wide = std.num.min(WORKS, s.inner() - 16.0)
+    let body = s.market_high()
+    let high = WORKS_TOP + body + 2.0
+    let x = std.num.clamp(m.x - margin, 8.0, std.num.max(s.inner() - wide - 8.0, 8.0))
+    let y = if m.y - margin + high > tall - 8.0 { std.num.max(m.y - margin - high - 46.0, 8.0) } else { m.y - margin }
+    let (sellers, goods) = (s.sellers(), s.goods())
+    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.on_click(.Menu { menu: .None })
+        placed(mut v, "at", x, y) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
+                // Between two lines of it is still in it.
+                v.on_click(.Nothing)
+                effort_scale(mut v, s, wide, k)
+                hair(mut v, "over", k.line)
+                sought(mut v, s, k)
+                hair(mut v, "under", k.line)
+                v.row("body", ui.Box { h: .Fixed { pt: body } }) { mut v =>
+                    // With only one there is nothing to choose there.
+                    if sellers.len() > 1 { v.stack("left", ui.Box { w: .Fixed { pt: SELLERS }, h: .Fill }) { mut v =>
+                        sellers_list(mut v, s, sellers, k)
+                        how_far(mut v, s.market.top, s.sellers_fit(), sellers.len(), 6.0, body - 12.0, k)
+                    } }
+                    v.stack("right", ui.Box { h: .Fill }) { mut v =>
+                        goods_list(mut v, s, m, sellers, goods, k)
+                        let lines = s.wares(goods).len()
+                        how_far(mut v, std.num.min(s.market.first, if lines > s.goods_fit() { lines - s.goods_fit() } else { 0 }), s.goods_fit(), lines, GOODS_HEAD, body - GOODS_HEAD - 6.0, k)
+                    }
+                }
+            }
+            v.on_input { move e => works_key(e, s, m, goods.len()) }
+        }
+    }
+}
+
+/// A press on the scale sets how long it thinks, and so do the arrows.
+priv fn effort_scale(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
+    let now = step_of(s.effort())
+    let each = (wide - 24.0) / EFFORTS.len.to_f32()
+    // All of them as small as the longest one needs it.
+    let size = TINY
+    for i in 0..EFFORTS.len { size = std.num.min(size, TINY * (each - 7.0) / std.num.max(v.measure_text(k.say(EFFORTS[i].1), font(TINY, STRONG)), 1.0)) }
+    v.col("scale", ui.Box { h: .Fixed { pt: 79.0 }, pad: side(12.0, 9.0, 12.0, 0.0) }) { mut v =>
+        v.row("says", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0, pad: side(4.0, 0.0, 4.0, 0.0) }) { mut v =>
+            v.text("word", k.say("Effort"), v.style(words(SMALL, STRONG, k.faint)))
+            v.space()
+            let about = if now is .Some(i) { EFFORTS[i].2 } else { ITS_OWN }
+            if about.len() > 0 { v.text("about", k.say(about), v.style(words(SMALL, PLAIN, k.faint))) }
+        }
+        v.row("row", ui.Box { h: .Fixed { pt: 42.0 } }) { mut v => for i in 0..EFFORTS.len {
+            let lit = now is .Some(n) && i <= n
+            let on = now == .Some(i)
+            // Not to think at all is no warmth.
+            let ink = if !lit { k.rule } else if now == .Some(0) { k.muted } else { heat(i, k) }
+            // All of its height can be pressed, not only the line.
+            v.col("e-${EFFORTS[i].0}", ui.Box { w: .Fixed { pt: each }, h: .Fill, pad: side(3.0, 0.0, 3.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.on_click(.Fit { fit: hermes.Fit { effort: EFFORTS[i].0.clone() } })
+                v.row("line", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.rect("part", ui.Box { h: .Fixed { pt: if on { 12.0 } else { 6.0 } }, style: v.style(ui.Style { radius: if on { 6.0 } else { 3.0 }, bg: .Some(ink), hover_bg: .Some(if lit { ink } else { k.faint }), inherit_hover: true, animate: true }) }) }
+                label(mut v, "name", k.say(EFFORTS[i].1), ui.Style { text_align: .Some(.Center), hover_color: .Some(k.bright), inherit_hover: true, ..words(std.num.max(size, 9.4), if on { STRONG } else { PLAIN }, if on { k.bright } else { k.faint }) })
+            }
+        } }
+    }
+}
+
+/// What is looked for. Letters come here without a click, as nothing else in the panel takes any.
+priv fn sought(mut v: ui.View<Msg>, s: State, k: Ink) {
+    let q = s.market.query
+    v.row("seek", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 10.0, pad: side(16.0, 0.0, 10.0, 0.0) }) { mut v =>
+        icon(mut v, "icon", .Search, 13.0, k.faint)
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            if q.len() > 0 { v.text("query", q, v.style(words(PLAINLY, PLAIN, k.bright))) }
+            v.rect("caret", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 17.0 }, style: v.style(ui.Style { bg: .Some(k.glow) }) })
+            if q.len() == 0 { label(mut v, "hint", " ${k.say("Type to find a model")}", words(PLAINLY, PLAIN, k.faint)) }
+        }
+        if q.len() > 0 { plain_button(mut v, "clear", .Close, 11.0, k.faint, .Shop { market: Market { at: s.market.at.clone(), top: s.market.top } }, k) } else if s.keymap.now("Ctrl M").len() > 0 { keycap(mut v, "keys", s.keymap.now("Ctrl M"), k) }
+    }
+}
+
+/// How much is left there or, without a plan, how much there is.
+priv fn worth_of(x: Seller, k: Ink) -> str { k.say(if x.left is .Some(n) { "$n % left" } else if x.n == 1 { "1 model" } else { "${x.n} models" }) }
+
+/// Everybody who offers models, one below the other.
+priv fn sellers_list(mut v: ui.View<Msg>, s: State, all: Vec<Seller>, k: Ink) {
+    let fit = s.sellers_fit()
+    let looking = s.market.query.trim().len() > 0
+    v.col("sellers", ui.Box { h: .Fill, pad: side(6.0, 6.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(k.side.with_alpha(if k.paper { 0.6 } else { 0.45 })) }) }) { mut v =>
+        for i in s.market.top..std.num.min(all.len(), s.market.top + fit) {
+            let x = all[i]
+            // While something is looked for it is about all of them.
+            let on = !looking && x.slug == s.market.at
+            v.row("s-${x.slug}", ui.Box { h: .Fixed { pt: SELLER }, align: .Center, gap: 8.0, pad: side(10.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(if on { k.picked } else { ui.Color.clear() }), hover_bg: .Some(if on { k.picked } else { k.hover }) }) }) { mut v =>
+                v.on_click(.Shop { market: Market { at: x.slug.clone(), top: s.market.top } })
+                v.col("words", ui.Box {}) { mut v =>
+                    label(mut v, "name", if x.slug == FAVORITES { k.say(x.name) } else { x.name }, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, if on { STRONG } else { MEDIUM }, if on { k.bright } else if looking { k.faint } else { k.text }) })
+                    label(mut v, "worth", worth_of(x, k), words(TINY, if is_scarce(x.left) { STRONG } else { PLAIN }, if is_scarce(x.left) { k.trouble } else { k.faint }))
+                }
+                if x.slug == FAVORITES { icon(mut v, "star", .Starred, 12.0, k.glow) } else if x.used { icon(mut v, "used", .Done, 13.0, k.glow) }
+            }
+        }
+        v.on_input { move e => if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(.Shop { market: Market { top: rolled_to(s.market.top, dy, all.len(), fit), ..s.market.clone() } }) } else { .Pass } }
+    }
+}
+
+/// Says at the edge of a list that there is more of it, and where one is.
+priv fn how_far(mut v: ui.View<Msg>, first: u64, fit: u64, n: u64, above: f32, high: f32, k: Ink) {
+    if n <= fit { return }
+    let long = std.num.max(high * fit.to_f32() / n.to_f32(), 24.0)
+    let y = above + (high - long) * first.to_f32() / (n - fit).to_f32()
+    v.row("far", ui.Box { h: .Fill, justify: .End, pad: side(0.0, y, 2.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v => v.rect("thumb", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: long }, style: v.style(ui.Style { radius: 1.5, bg: .Some(k.faint.with_alpha(0.45)) }) }) }
+}
+
+/// From which line on `n` of them are seen after a turn of the wheel, when `fit` have room.
+priv fn rolled_to(now: u64, dy: f32, n: u64, fit: u64) -> u64 {
+    let last = if n > fit { n - fit } else { 0 }
+    if dy > 0.0 { std.num.min(now + 1, last) } else if now > 0 { now - 1 } else { 0 }
+}
+
+/// The models of one of them, or of all who have something that fits.
+priv fn goods_list(mut v: ui.View<Msg>, s: State, m: Menu, sellers: Vec<Seller>, goods: Vec<Good>, k: Ink) {
+    let lines = s.wares(goods)
+    let fit = s.goods_fit()
+    let looking = s.market.query.trim().len() > 0
+    let first = std.num.min(s.market.first, if lines.len() > fit { lines.len() - fit } else { 0 })
+    v.col("goods", ui.Box { h: .Fill, pad: side(6.0, 0.0, 6.0, 0.0) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GOODS_HEAD }, align: .Center, gap: 8.0, pad: side(10.0, 4.0, 10.0, 0.0) }) { mut v =>
+            if looking { v.text("found", k.say(if goods.len() == 1 { "1 model" } else { "${goods.len()} models" }), v.style(words(SMALL, STRONG, k.faint))) } else if sellers.find_index(|x| x.slug == s.market.at) is .Some(i) {
+                let x = sellers[i]
+                label(mut v, "name", if x.slug == FAVORITES { k.say(x.name) } else { x.name }, words(SMALL, STRONG, k.faint))
+                // Of the time that has the least.
+                if s.supplies().find_index(|y| y.slug == x.slug) is .Some(n) && s.supplies()[n].tightest() is .Some(r) {
+                    v.text("time", k.say(r.name()), v.style(words(SMALL, PLAIN, k.faint)))
+                    v.text("left", k.say("${r.left()} % left"), v.style(words(SMALL, STRONG, if is_scarce(x.left) { k.trouble } else { k.muted })))
+                }
+            }
+        }
+        if goods.len() == 0 { v.text("none", k.say(if looking { "Nothing was found" } else { "Reading…" }), v.style(ui.Style { pad: side(10.0, 4.0, 0.0, 0.0), ..words(PLAINLY, PLAIN, k.faint) })) }
+        for i in first..std.num.min(lines.len(), first + fit) { match lines[i] {
+            .Of { name, left } => v.row("of$i", ui.Box { h: .Fixed { pt: GOOD }, align: .End, gap: 8.0, pad: side(10.0, 0.0, 10.0, 6.0) }) { mut v =>
+                v.text("name", name, v.style(words(SMALL, STRONG, k.muted)))
+                if left is .Some(n) { v.text("left", k.say("$n % left"), v.style(words(TINY, if is_scarce(left) { STRONG } else { PLAIN }, if is_scarce(left) { k.trouble } else { k.faint }))) }
+                hair(mut v, "line", k.line)
+            }
+            .One { n } => good(mut v, s, goods[n], n, n == m.pick, k)
+        } }
+        v.on_input { move e => if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(.Shop { market: Market { first: rolled_to(first, dy, lines.len(), fit), ..s.market.clone() } }) } else { .Pass } }
+    }
+}
+
+/// A model. Who made it stands before its name where that is part of it, and is paler.
+priv fn good(mut v: ui.View<Msg>, s: State, x: Good, n: u64, lit: bool, k: Ink) {
+    let name = hermes.leaf_name(x.model)
+    let maker = x.model[0..x.model.len() - name.len()].clone()
+    let ink = if x.used || lit { k.bright } else { k.text }
+    v.row("c$n", ui.Box { h: .Fixed { pt: GOOD }, align: .Center, gap: 8.0, pad: side(10.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(if lit { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked) }) }) { mut v =>
+        v.on_click(.Chosen { msg: n })
+        v.row("name", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            // It is read from left to right in every language.
+            v.row("in", ui.Box { w: .Hug, h: .Fill, align: .Center, style: v.style(ui.Style { direction: facing(v, false) }) }) { mut v =>
+                if maker.len() > 0 { v.text("maker", maker, v.style(words(PLAINLY, PLAIN, k.faint))) }
+                v.text("model", name, v.style(words(PLAINLY, if x.used { STRONG } else { PLAIN }, ink)))
+            }
+        }
+        // Among those of several it says whose it is.
+        if s.market.at == FAVORITES && s.market.query.trim().len() == 0 {
+            v.text("seller", x.seller, v.style(words(SMALL, PLAIN, k.faint)))
+            if is_scarce(x.left) && x.left is .Some(p) { v.text("left", k.say("$p % left"), v.style(words(TINY, STRONG, k.trouble))) }
+        }
+        if x.used { icon(mut v, "used", .Done, 14.0, k.glow) }
+        v.row("star", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), opacity: if x.star { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true }), ..square(26.0) }) { mut v =>
+            v.on_click(.Star { fit: hermes.Fit { model: x.model.clone(), provider: x.slug.clone() } })
+            icon(mut v, "icon", if x.star { .Starred } else { .Star }, 13.0, if x.star { k.glow } else { k.faint })
+        }
+    }
+}
+
+// Its button
+
+/// How long it thinks, as small as a letter: bars that get higher.
+priv fn meter(mut v: ui.View<Msg>, key: str, now: u64, k: Ink) {
+    let n = EFFORTS.len - 1
+    v.canvas_static(key, ui.Size { w: n.to_f32() * 4.0 - 1.5, h: 12.0 }) { mut c =>
+        for i in 1..n + 1 {
+            let x = (i - 1).to_f32() * 4.0 + 1.25
+            let high = 3.0 + 9.0 * (i - 1).to_f32() / (n - 1).to_f32()
+            c.line(pt(x, 12.0), pt(x, 12.0 - high), ui.canvas.StrokeStyle { width: 2.5, ink: if i <= now { heat(i, k) } else { k.rule } })
+        }
+    }
+}
+
+/// The model, how long it thinks, and the way to both.
+priv fn works(mut v: ui.View<Msg>, s: State, model: str, seller: str, now: Option<u64>, k: Ink) {
+    let open = s.menu is .Some(m) && m.about is .Works
+    v.row("works", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, align: .Center, gap: 8.0, pad: side(11.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(if open { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked) }) }) { mut v =>
+        v.text("model", model, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, MEDIUM, k.text) }))
+        if seller.len() > 0 { v.text("seller", seller, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, PLAIN, k.faint) })) }
+        // Its bars are there without a light as well, so that one sees that this can be set.
+        meter(mut v, "meter", now ?? 0, k)
+        if now is .Some(i) {
+            v.text("effort", k.say(EFFORTS[i].1), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, PLAIN, k.muted) }))
+        }
+        icon(mut v, "open", .Open, 11.0, k.faint)
+    }
+    v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Models) } else { rolled(e) } }
+}
+
+/// How wide that is.
+priv fn works_wide(mut v: ui.View<Msg>, model: str, seller: str, now: Option<u64>, k: Ink) -> f32 {
+    (if seller.len() > 0 { v.measure_text(seller, font(SMALL + 0.4, PLAIN)) + 8.0 } else { 0.0 }) + v.measure_text(model, font(SMALL + 0.4, MEDIUM)) + 48.0 + (EFFORTS.len - 1).to_f32() * 4.0 + if now is .Some(i) { v.measure_text(k.say(EFFORTS[i].1), font(SMALL + 0.4, PLAIN)) + 8.0 } else { 0.0 }
+}
+
+/// Whether what is set there is a name.
+priv fn Lever.is_named(x: Lever) -> bool { x.key is "model" | "place" | "with" }
+
+/// All of it in one row, `room` wide. What has no room says less, and then nothing.
+fn plain_tools(mut v: ui.View<Msg>, s: State, host: u64, room_: f32, k: Ink) {
+    // Which model it is and where it works are names, and stay as they are.
+    let all = [Lever { word: k.say(x.word), value: if x.is_named() { x.value } else { k.say(x.value) }, ..x.clone() } for x in s.levers(host)]
+    let signs = [x.clone() for x in all if x.key is "attach" | "speak" | "talk"]
+    // Whom it is with stands above the list, and is changed there.
+    let rest = [x.clone() for x in all if !(x.key is "attach" | "speak" | "talk" | "model" | "effort" | "left" | "with")]
+    let left = [x.clone() for x in all if x.key == "left"]
+    // In a group everybody works with something of their own.
+    let there = all.any(|x| x.key == "model")
+    let name = if there { s.desk.in_use(host).0 } else { "" }
+    let model = if name.len() > 0 { hermes.first_line(hermes.leaf_name(name), 30) } else { k.say("Model") }
+    let now = step_of(s.effort())
+    let room = room_ - signs.len().to_f32() * 32.0 - 24.0
+    // With several who offer models it says whose it is, as two of them can have the same.
+    let (_, slug) = s.used_now()
+    let from = s.supplies()
+    let seller = if there && from.len() > 1 && from.find_index(|x| x.slug == slug) is .Some(i) { hermes.first_line(from[i].name, 22) } else { "" }
+    if there && works_wide(mut v, model, seller, now, k) > room { seller = "" }
+    if there { room -= works_wide(mut v, model, seller, now, k) }
+    for x in left { room -= v.measure_text(x.value, font(SMALL + 0.2, STRONG)) + 16.0 }
+    while rest.len() > 0 && levers_wide(rest, .Less, |t: str, bold: bool| v.measure_text(t, font(SMALL + 0.2, if bold { STRONG } else { PLAIN }))) > room { rest.truncate(rest.len() - 1) }
+    let how = how_wordy(rest, room, |t: str, bold: bool| v.measure_text(t, font(SMALL + 0.2, if bold { STRONG } else { PLAIN })))
+    for x in signs {
+        v.row(x.key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: 16.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.picked) }), ..square(32.0) }) { mut v =>
+            if x.does is .Some(m) { v.on_click(m.clone()) }
+            if x.icon is .Some(i) { icon(mut v, "icon", i, 15.0, k.muted) }
+        }
+        tipped(mut v, s, match x.key { "attach" => "Attach", "speak" => "Speak", _ => "Talk" }, match x.key { "speak" => s.keymap.now("Ctrl T"), "talk" => s.keymap.now("Ctrl Shift T"), _ => "" })
+    }
+    if rest.len() > 0 { v.spacer("apart", .Fixed { pt: 10.0 }, .Fixed { pt: 1.0 }) }
+    for i in 0..rest.len() {
+        if i > 0 { v.spacer("g$i", .Fixed { pt: LEVER_GAP }, .Fixed { pt: 1.0 }) }
+        lever(mut v, rest[i], how, k)
+    }
+    v.space()
+    for x in left {
+        lever(mut v, x, .All, k)
+        v.spacer("after-left", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
+    }
+    if there { works(mut v, s, model, seller, now, k) }
+}

@@ -287,6 +287,9 @@ center-new-windows=true
             return self.press_there(name)
         # In the plain look the agents are behind the name above the list, with the groups and the projects.
         if self.look_of_it == "plain" and name not in self.told().get("at", {}):
+            # What works on a message is behind one button.
+            if name in ("model", "effort"):
+                return self.press("works")
             what = name if name in ("projects", "groups") else None
             if name.startswith("agent:"):
                 what = "hermes" if name == "agent:default" else name[6:]
@@ -320,7 +323,7 @@ center-new-windows=true
             time.sleep(0.8)
             if name in self.told().get("at", {}):
                 if self.place(name) == at:
-                    raise SystemExit(f"  NO  {name} was pressed, and nothing happened")
+                    raise SystemExit(f"  NO  {name} was pressed, and nothing happened; {self.told().get('hasty')} answers came too soon")
                 self.press(name, times, button)
 
     def over(self, name):

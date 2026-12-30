@@ -61,6 +61,17 @@ fn demo(scene: str) -> State {
     s
 }
 
+/// More of those who offer models, for whoever has many of them.
+priv fn many_supplies() -> Vec<hermes.Supply> {
+    let out: Vec<hermes.Supply> = Vec.new()
+    for (slug, name) in [("open-road", "Open Road"), ("harbor", "Harbor"), ("lighthouse", "Lighthouse Cloud"), ("orchard", "Orchard"), ("workshop", "This computer")] {
+        let models: Vec<str> = Vec.new()
+        for maker in ["attic", "cellar", "garden", "granary"] { for (i, one) in [(1u64, "made-up-1"), (2, "quiet-thinker"), (3, "quick-draw-2"), (4, "long-reader")] { if slug == "open-road" || i == 1 { models.push(if slug == "open-road" { "$maker/$one" } else { "$maker-$one" }) } } }
+        out.push(hermes.Supply { slug: slug.clone(), name: name.clone(), models })
+    }
+    out
+}
+
 /// Something is to be chosen, answered or said in secret beside the conversation: `menu/effort`, `doubt/delete` or `secret/code`.
 priv fn State.demo_choice(mut s: State, scene: str) {
     let who = hermes.Who { agent: "default", chat: "chat-1" }
@@ -68,10 +79,20 @@ priv fn State.demo_choice(mut s: State, scene: str) {
     let about: Option<About> = match scene {
         "menu/chat" => .Some(.Chat { who: who.clone() }), "menu/group" => .Some(.Chat { who: group.clone() }), "menu/memory" => .Some(.Memory { who: who.clone() }), "menu/effort" => .Some(.Effort), "menu/agents" => .Some(.Agents)
         "menu/boughs" => .Some(.Boughs), "menu/doc" => .Some(.Doc { path: "/home/me/work/why-so-long.md" })
-        "menu/switch" => .Some(.Switch), "menu/agent" => .Some(.Agent { shelf: 0 }), "menu/thing" => .Some(.Thing { agent: "default", path: "/home/me/work/why-so-long.md" }), "menu/answers" => .Some(.Answers), _ => .None
+        "menu/switch" => .Some(.Switch), "menu/works" => .Some(.Works), "menu/agent" => .Some(.Agent { shelf: 0 }), "menu/thing" => .Some(.Thing { agent: "default", path: "/home/me/work/why-so-long.md" }), "menu/answers" => .Some(.Answers), _ => .None
     }
     if scene == "menu/thing" { s.demo_library() }
     if scene is "menu/boughs" | "doubt/bough" | "doubt/restore" | "doubt/restore/moved" | "doubt/fell" { s.demo_git(false) }
+    if scene.starts_with("menu/works") {
+        if scene == "menu/works/many" { for i in 0..s.desk.book.shelves.len() { s.desk.book.shelves[i].supplies.append_move(many_supplies()) } }
+        // It opens above its button, and somebody has said how long it is to think.
+        s.desk.with { mut t => t.effort = "high" }
+        s.on(.Menu { menu: .Some(Menu { about: .Works, x: 494.0, y: 836.0 }) })
+        if scene == "menu/works/find" { s.on(.Shop { market: Market { at: s.market.at.clone(), query: "s" } }) }
+        if scene == "menu/works/best" { s.on(.Shop { market: Market { at: FAVORITES } }) }
+        if scene == "menu/works/many" { s.on(.Shop { market: Market { at: "open-road" } }) }
+        return
+    }
     if about is .Some(a) { s.on(.Menu { menu: .Some(Menu { about: a, x: 560.0, y: 260.0 }) }) }
     match scene {
         "doubt/rename" => s.on(.Doubt { what: .Some(.Rename { who: who.clone(), title: "Why did the backup take four hours" }) })

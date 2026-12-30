@@ -76,9 +76,9 @@ fn home_writer(mut v: ui.View<Msg>, s: State, k: Ink) {
                 v.spacer("gap", .Fixed { pt: 18.0 }, .Fill)
                 paper(mut v, s, hint, false, Pen { pt: 20.0, line: 28.0, pad: 8.0, width }, k)
             }
-            v.row("tools", ui.Box { h: .Fixed { pt: if k.plain { 32.0 } else { s.cut().say - above - std.num.max(head_high(size), 44.0) - if k.loud { 0.0 } else { 1.0 } } }, align: .Start, gap: 20.0, pad: side(edge, if k.loud { 1.0 } else { 6.0 }, 0.0, 0.0) }) { mut v => if s.is_dictated() { dictating(mut v, s, width + lead + to, k) } else { tools(mut v, s, host, width + lead + to, k) } }
+            v.row("tools", ui.Box { h: .Fixed { pt: if k.plain { 42.0 } else { s.cut().say - above - std.num.max(head_high(size), 44.0) - if k.loud { 0.0 } else { 1.0 } } }, align: if k.plain { .Center } else { .Start }, gap: if k.plain { 0.0 } else { 20.0 }, pad: side(if k.plain && !s.is_dictated() { edge - 9.0 } else { edge }, if k.plain { 0.0 } else if k.loud { 1.0 } else { 6.0 }, 0.0, if k.plain { 5.0 } else { 0.0 }) }) { mut v => if s.is_dictated() { dictating(mut v, s, width + lead + to, k) } else if k.plain { plain_tools(mut v, s, host, width + lead + to + 28.0, k) } else { tools(mut v, s, host, width + lead + to, k) } }
         }
-        v.col("end", ui.Box { w: .Fixed { pt: send + if k.loud { 0.0 } else { edge } }, h: .Fill, justify: .Center }) { mut v => send_button(mut v, s, if k.loud { 0.0 } else { send }, if k.loud { 66.0 } else { 20.0 }, k) }
+        v.col("end", ui.Box { w: .Fixed { pt: send + if k.loud { 0.0 } else if k.plain { 12.0 } else { edge } }, h: .Fill, justify: if k.plain { .End } else { .Center }, pad: side(if k.plain { 5.0 } else { 0.0 }, 0.0, 0.0, if k.plain { 7.0 } else { 0.0 }) }) { mut v => send_button(mut v, s, if k.loud { 0.0 } else { send }, if k.loud { 66.0 } else { 20.0 }, k) }
     }
 }
 
@@ -210,14 +210,19 @@ fn tools(mut v: ui.View<Msg>, s: State, host: u64, room: f32, k: Ink) {
     let all = [Lever { word: k.say(x.word), value: if x.value == ITS_OWN || x.key is "effort" | "answers" | "left" { k.say(x.value) } else { x.value }, ..x.clone() } for x in s.levers(host)]
     let how = how_wordy(all, room, |t: str, bold: bool| v.measure_text(t, font(SMALL + 0.2, if bold { STRONG } else { PLAIN })))
     for x in all {
-        let (word, value) = x.says(how)
-        v.row(x.key, ui.Box { w: if word.len() + value.len() > 0 { .Hug } else { .Fixed { pt: BARE } }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-            if x.icon is .Some(i) { icon(mut v, "icon", i, 13.0, k.faint) }
-            if word.len() > 0 { v.text("word", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, PLAIN, k.faint) })) }
-            if value.len() > 0 { v.text("value", value, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, STRONG, if x.scarce { k.trouble } else { k.muted }) })) }
-        }
-        if x.does is .Some(m) { v.on_click(m.clone()) } else if x.opens is .Some(about) { v.on_input { move e => opens(e, about) } }
+        lever(mut v, x, how, k)
     }
+}
+
+/// One of them. A press does something, or opens a menu.
+fn lever(mut v: ui.View<Msg>, x: Lever, how: Wordy, k: Ink) {
+    let (word, value) = x.says(how)
+    v.row(x.key, ui.Box { w: if word.len() + value.len() > 0 { .Hug } else { .Fixed { pt: BARE } }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        if x.icon is .Some(i) { icon(mut v, "icon", i, 13.0, k.faint) }
+        if word.len() > 0 { v.text("word", word, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, PLAIN, k.faint) })) }
+        if value.len() > 0 { v.text("value", value, v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.2, STRONG, if x.scarce { k.trouble } else { k.muted }) })) }
+    }
+    if x.does is .Some(m) { v.on_click(m.clone()) } else if x.opens is .Some(about) { v.on_input { move e => opens(e, about) } }
 }
 
 /// Opens a menu above or below whatever was pressed.

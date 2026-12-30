@@ -52,6 +52,9 @@ fn State.told(s: State) -> str {
         "lit ${s.lit.is_some()}"
         "hunt ${quoted(if s.hunt is .Some(h) { "${h.query}: ${if h.at is .Some(x) { (h.all.find_index(|y| y == x) ?? 0) + 1 } else { 0 }} of ${h.all.len()}${if h.reads { ", reads" } else { "" }}" } else { "" })}"
         "menu ${s.menu.is_some()}"
+        "effort ${quoted(s.effort())}"
+        "market ${quoted(if s.menu is .Some(m) && m.about is .Works { "${s.market.at} ${s.market.query} ${s.goods().len()}" } else { "" })}"
+        "tip ${quoted(if s.tip_seen && s.tip is .Some(t) { t.text } else { "" })}"
         "doubt ${s.doubt.is_some()}"
         "palette ${s.palette.is_some()}"
         "peek ${if s.peek is .Some(w) { w.chat } else { "" }}"
@@ -60,6 +63,7 @@ fn State.told(s: State) -> str {
         "drawer ${s.drawer}"
         "keys ${s.was}"
         "deeds ${s.deeds}"
+        "hasty ${s.hasty}"
         "zoom ${s.zoom}"
         "settings ${s.in_settings()}"
         "whose ${if s.in_settings() && s.setup is .Some(x) { x.agent } else { "" }}"
@@ -234,7 +238,20 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         for (name, key) in [("more", "title"), ("beside", "beside"), ("panel", "panel"), ("reads", "reads"), ("fact:memory", "memory"), ("fact:changes", "changes"), ("fact:out", "out")] { all.push((name.clone(), rest.child(key))) }
         for from in [bar.child("side").child("line"), s.shelf_at().child("top").child("side").child("line")] { for (name, key) in [("switch", "who"), ("find", "find"), ("new", "new")] { all.push((name.clone(), from.child(key))) } }
         all.push(("settings", s.shelf_at().child("ways").child("settings")))
-        for t in ["skills", "library"] { all.push((t.clone(), s.shelf_at().child("top").child("in").child(t))) }
+        all.push(("start", s.shelf_at().child("ways").child("start")))
+        let row = if s.at_home() { strip.child("words").child("tools") } else { box.child("column").child("tools") }
+        all.push(("works", row.child("works")))
+        if !s.at_home() { for t in ["send", "stop"] { all.push((t.clone(), row.child(t))) } }
+        if s.menu is .Some(m) && m.about is .Works {
+            for x in s.sellers() { all.push(("seller:${if x.slug == FAVORITES { "favorites" } else { x.slug }}", menu_id().child("body").child("left").child("sellers").child("s-${x.slug}"))) }
+            let goods = s.goods()
+            for n in 0..goods.len() {
+                all.push(("good:${goods[n].model}", menu_id().child("body").child("right").child("goods").child("c$n")))
+                all.push(("star:${goods[n].model}", menu_id().child("body").child("right").child("goods").child("c$n").child("star")))
+            }
+        }
+        for (word, _, _) in EFFORTS { all.push(("effort:$word", menu_id().child("scale").child("row").child("e-$word"))) }
+        for t in ["groups", "skills", "library"] { all.push((t.clone(), s.shelf_at().child("top").child("in").child(t))) }
         all.push(("home", s.shelf_at().child("top").child("in").child("all")))
     }
     let away = own_id(s, .Elsewhere)

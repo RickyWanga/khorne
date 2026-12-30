@@ -3,7 +3,7 @@ namespace khorne
 
 /// What a menu is about. What is in it is found when it is drawn.
 @derive(std.Eq)
-pub enum About { Boughs, Doc { path: str }, Chat { who: hermes.Who }, Memory { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 }, Switch, Thing { agent: str, path: str }, Answers }
+pub enum About { Boughs, Doc { path: str }, Chat { who: hermes.Who }, Memory { who: hermes.Who }, Effort, Agents, Agent { shelf: u64 }, Switch, Works, Thing { agent: str, path: str }, Answers }
 
 @derive(std.Eq)
 pub struct Menu { pub about: About, pub x: f32, pub y: f32, pub pick: u64 = NONE }
@@ -101,6 +101,7 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
             all
         }
         .Switch => s.whom_else()
+        .Works => [Choice { text: x.model.clone(), msg: .Fit { fit: hermes.Fit { model: x.model.clone(), provider: x.slug.clone() } } } for x in s.goods()]
         .Effort => {
             let now = s.effort()
             [Choice { text: name.clone(), about: about.clone(), on: word == now, msg: .Fit { fit: hermes.Fit { effort: word.clone() } } } for (word, name, about) in EFFORTS]
@@ -134,6 +135,7 @@ const MENU_MOST: f32 = 380.0
 
 fn menu(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(m) = s.menu else { return }
+    if m.about is .Works { return works_panel(mut v, s, m, k) }
     let all = [Choice { text: if m.about is .Agents | .Switch { k.say_maybe(c.text) } else { k.say(c.text) }, about: k.say(c.about), ..c.clone() } for c in s.choices(m.about)]
     let high = all.len().to_f32() * CHOICE + 12.0
     let wide = MENU
