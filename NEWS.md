@@ -10,6 +10,7 @@ The library no longer ends khorne, and it is plain what is updated: khorne or He
 - Hermes and khorne each have a page for their updates, and its name says whose it is. Whoever looked for a newer khorne could end up at the button that updates Hermes.
 - The page *Updates of khorne* says at its top whether there is a newer one, and that is where it is put in place.
 - After an update of Hermes khorne starts it again when nobody else does. It could stay away, and khorne only said that it was being updated.
+- AppImageLauncher leaves khorne where it is. It asked each time whether to move it, and then the entry among your programs led nowhere.
 
 ## 0.6
 

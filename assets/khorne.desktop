@@ -27,6 +27,8 @@ Exec=khorne
 Icon=khorne
 StartupWMClass=khorne
 StartupNotify=true
+# AppImageLauncher would move it away from where it has put itself, and ask about that each time.
+X-AppImage-Integrate=false
 Categories=Utility;
 Keywords=agent;assistant;chat;ai;
 Actions=ask;

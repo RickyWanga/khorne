@@ -3827,7 +3827,9 @@ def inherits(screen):
     assert alone("--remove").returncode == 0 and not (box / ".local/bin/khorne").exists() and not [*(box / "data").rglob("khorne.*")]
     file.write_text("a khorne")
     assert alone("--file", str(file), "--install").returncode == 0 and (box / ".local/bin/khorne").read_text() == "a khorne"
-    assert alone("--install").returncode == 1
+    # One that was built has nothing with it to be put among the programs; the one that is published has.
+    packed = (box / "usr/bin/khorne").read_bytes()[8:11] == b"AI\x02"
+    assert (alone("--install").returncode == 0) == packed
 
 
 def rules(screen):
