@@ -153,7 +153,8 @@ fn Ink.say_note(k: Ink, text: str) -> str { k.language.say_note(text) }
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
 /// The two halves of the loud look, and the plain one, which is the same everywhere: `loud` are the agents, the list and the first
-/// page. Everything else is read or written, and calm.
+/// page. Everything else is read or written, and calm. `side` lies apart from `bg` so far that one sees without a line where the list ends
+/// and the chat begins, in each of them: by about four or five steps of a hundred from black to white.
 priv fn Look.inks(l: Look) -> (Ink, Ink) {
     let night = Ink {
         loud: false, paper: false
@@ -176,18 +177,18 @@ priv fn Look.inks(l: Look) -> (Ink, Ink) {
     // Greys with a little warmth, each step with one thing it is for.
     let plain = Ink {
         loud: false, paper: false, plain: true, round: 7.0
-        bg: rgb(0x141211), side: rgb(0x0d0c0b), raised: rgb(0x1d1b1a), hover: rgb(0x232120), picked: rgb(0x2b2928), on_picked: rgb(0xedebe8), well: rgb(0x211f1e)
-        line: rgb(0x2f2d2c), rule: rgb(0x3e3c3b)
+        bg: rgb(0x181615), side: rgb(0x0c0b0a), raised: rgb(0x211f1d), hover: rgb(0x252322), picked: rgb(0x2d2b29), on_picked: rgb(0xedebe8), well: rgb(0x252322)
+        line: rgb(0x32302e), rule: rgb(0x413f3d)
         text: rgb(0xe3e0dc), bright: rgb(0xf6f4f1), muted: rgb(0xaba8a5), faint: rgb(0x8b8886)
         red: rgb(0xe0263e), glow: rgb(0xf4566a), bone: rgb(0xf0ede9), black: rgb(0x0e0d0c)
         trouble: rgb(0xff9466), good: rgb(0x9ccf8f), select: ui.Color.from_rgb(0xe0263e, 0.32)
-        tile: rgb(0x232120), card: rgb(0x181615), calm: rgb(0xc4c1bd), seam: ui.Color.clear(), press: rgb(0x0e0d0c)
+        tile: rgb(0x252322), card: rgb(0x1c1a18), calm: rgb(0xc4c1bd), seam: ui.Color.clear(), press: rgb(0x0e0d0c)
     }
     let chalk = Ink {
         loud: false, paper: true, plain: true, round: 7.0
-        bg: rgb(0xfefdfb), side: rgb(0xf7f5f3), raised: rgb(0xffffff), hover: rgb(0xeeecea), picked: rgb(0xe6e3e0), on_picked: rgb(0x171615), well: rgb(0xf3f1ef)
-        line: rgb(0xe2dfdc), rule: rgb(0xcfccc9)
-        text: rgb(0x292726), bright: rgb(0x121110), muted: rgb(0x5a5755), faint: rgb(0x6f6c6a)
+        bg: rgb(0xfefdfb), side: rgb(0xf1eeeb), raised: rgb(0xffffff), hover: rgb(0xe9e6e3), picked: rgb(0xe0ddd9), on_picked: rgb(0x171615), well: rgb(0xf3f1ef)
+        line: rgb(0xdedbd7), rule: rgb(0xcbc8c4)
+        text: rgb(0x292726), bright: rgb(0x121110), muted: rgb(0x585553), faint: rgb(0x6a6765)
         red: rgb(0xcf1b33), glow: rgb(0xb8142b), bone: rgb(0x171615), black: rgb(0xfefdfb)
         trouble: rgb(0xa8430f), good: rgb(0x2f6b2a), select: ui.Color.from_rgb(0xcf1b33, 0.18)
         tile: rgb(0xe9e6e3), card: rgb(0xffffff), calm: rgb(0x454240), seam: ui.Color.clear(), press: rgb(0x0e0d0c)
@@ -197,15 +198,16 @@ priv fn Look.inks(l: Look) -> (Ink, Ink) {
         .Chalk => (Ink { ..chalk }, chalk)
         .Loud => (Ink {
             loud: true
-            bg: rgb(0x070304), side: rgb(0x0d0608), raised: rgb(0x16090c), hover: rgb(0x1a0c0f), picked: rgb(0xda1530), on_picked: rgb(0x070304), well: rgb(0x14080b)
-            line: rgb(0x2b1317), rule: rgb(0xda1530)
-            faint: rgb(0x8c7871), seam: rgb(0x3a1319)
+            bg: rgb(0x070304), side: rgb(0x190c10), raised: rgb(0x201015), hover: rgb(0x28141a), picked: rgb(0xda1530), on_picked: rgb(0x070304), well: rgb(0x14080b)
+            line: rgb(0x35191f), rule: rgb(0xda1530)
+            faint: rgb(0x937f78), seam: rgb(0x451a22)
             ..night
         }, night)
         .Sun => (Ink {
             loud: true
-            bg: rgb(0xefe4d2), side: rgb(0xe9dcc7), raised: rgb(0xf8f1e4), hover: rgb(0xe0d1b8), picked: rgb(0xda1530), on_picked: rgb(0xfaf4e8), well: rgb(0xe2d4bd)
-            line: rgb(0xcfbd9f), rule: rgb(0xda1530), red: rgb(0xda1530), seam: rgb(0xc8b494)
+            bg: rgb(0xefe4d2), side: rgb(0xe4d6be), raised: rgb(0xf8f1e4), hover: rgb(0xd9c9ae), picked: rgb(0xda1530), on_picked: rgb(0xfaf4e8), well: rgb(0xe2d4bd)
+            line: rgb(0xc8b595), rule: rgb(0xda1530), red: rgb(0xda1530), seam: rgb(0xc0ab8a)
+            faint: rgb(0x6c5a50)
             ..day
         }, day)
     }

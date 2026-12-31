@@ -12,7 +12,7 @@ fn State.search_id(s: State) -> ui.Id { s.shelf_at().child("search").child("fiel
 fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.desk.book
     let c = s.cut()
-    v.stack("rail", ui.Box { w: .Fixed { pt: c.rail }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
+    v.stack("rail", ui.Box { w: .Fixed { pt: c.rail }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.side), clip_children: true }) }) { mut v =>
         for i in 0..b.agents() {
             let x = b.shelves[i]
             let at = s.at_plate(i)
@@ -63,7 +63,7 @@ priv fn way(mut v: ui.View<Msg>, s: State, x: Way, k: Ink) {
     let (on, light) = (x.on, x.light)
     // What only changes the window is not a place, and stands back.
     let color = if on { k.black } else if x.to is .Panel { k.faint } else { k.bone }
-    v.row(x.key, ui.Box { h: .Fixed { pt: WAY_HIGH }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { k.red } else { k.raised }), hover_bg: .Some(k.bone) }) }) { mut v =>
+    v.row(x.key, ui.Box { h: .Fixed { pt: WAY_HIGH }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { k.red } else { k.side }), hover_bg: .Some(k.bone) }) }) { mut v =>
         v.on_click(x.to.clone())
         v.stack("sign", square(WAY_SIGN)) { mut v =>
             // Once the pointer is there it lies on bone.

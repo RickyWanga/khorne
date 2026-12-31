@@ -40,6 +40,8 @@ What both of them keep:
   line to it, all of them where the newest is. A fork that works, asks or is pinned stands with such chats and has the sign of a
   branch. What is folded away is counted beside the title, in red when something in there is new.
   Whoever wants the list as flat as it was turns the tree off, on the page that says how khorne looks.
+- The list lies on another ground than the chat, in both looks and by day as well: a step one sees without looking for it, about four or
+  five of a hundred from black to white. What is read on either of them keeps its contrast.
 - A button that decides something never moves while the pointer is on its way to it.
 - There is one place for settings, where the list of chats is otherwise: those of an agent, those of all agents, and those of
   khorne, with one field to find any of them.

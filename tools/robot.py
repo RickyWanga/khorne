@@ -454,7 +454,7 @@ center-new-windows=true
             # The bar is as good as black, dark grey in the plain look, or by day as paper, and nothing else on this screen is.
             began = time.time()
             # It is further up when the window fills the screen.
-            there = lambda y: sum(self.pixel(740, y)) > 640 if by_day else sum(self.pixel(740, y)) <= (60 if self.look_of_it == "plain" else 40)
+            there = lambda y: sum(self.pixel(740, y)) > 640 if by_day else sum(self.pixel(740, y)) <= (72 if self.look_of_it == "plain" else 40)
             while not (there(97) or there(12)):
                 if time.time() - began > 15 or app.poll() is not None:
                     raise SystemExit(f"  NO  no window: {log.read_text()[-2000:]}")
@@ -518,7 +518,7 @@ center-new-windows=true
         while True:
             w, h, data = self.look()
             # Nothing else here is as good as black. Every fourth line is enough for the sides, and every fourth column for the top.
-            dark = lambda x, y: max(data[(y * w + x) * 4:(y * w + x) * 4 + 3]) <= (22 if self.look_of_it == "plain" else 14)
+            dark = lambda x, y: max(data[(y * w + x) * 4:(y * w + x) * 4 + 3]) <= (26 if self.look_of_it == "plain" else 14)
             # The pointer is black as well, but not as wide as the edge of a window.
             lines = [next((x for x in range(0, w - 20, 2) if dark(x, y) and all(dark(x + i, y) for i in (6, 12, 18))), None) for y in range(40, h - 40, 16)]
             left = min((x for x in lines if x is not None), default=None)

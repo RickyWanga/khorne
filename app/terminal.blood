@@ -316,7 +316,7 @@ fn State.dye_terms(mut s: State) { for i in 0..s.terms.len() { s.terms[i].pane.s
 fn term_is_bright(l: Look) -> bool { l.is_bright() }
 
 /// What it is written on.
-fn term_ground(l: Look) -> u32 { match l { .Sun => 0xf8f2e6, .Chalk => 0xfefdfb, .Plain => 0x141211, .Loud => 0x0a0607 } }
+fn term_ground(l: Look) -> u32 { match l { .Sun => 0xf8f2e6, .Chalk => 0xfefdfb, .Plain => 0x181615, .Loud => 0x0a0607 } }
 
 /// That, and the sixteen colors of a terminal so that they go with it.
 priv fn term_theme(l: Look) -> ui.terminal.Theme {

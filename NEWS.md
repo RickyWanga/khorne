@@ -9,6 +9,7 @@ There are two looks instead of three. The models have names, and it says how muc
 - *Moderate* and *Loud* are one look now, called *Loud*: posters for all agents and the sidebar of the loud one, and beside them the chat, the files and the settings as calm as they were in the moderate one. Whoever had either of the two has this one. *Quiet* stays as it is, and is one click away in the settings, under *Look*.
 - What there is to do at once, with new answers and what comes next, is told on the first page of the quiet look. In the loud one the posters say who needs you, and the numbers in the bar lead to what is new.
 - Groups, projects, the library and the settings are signs in the sidebar, on one line below the agents. Their names come out beside them, with their keys, as soon as the pointer is there. The last sign hides the list of chats.
+- The sidebar has another ground than the chat, in both looks, by night and by day, so that one sees where the one ends and the other begins.
 - A model is called what people call it: *Claude Opus 5.6*, and no longer `claude-opus-5-6[1m]`. What Hermes calls it is there while the pointer rests on it, and typing finds either.
 - Beside each stands its context, which is how much of a chat it can keep in mind. It is as much as your plan gives you, and that can be less than what the model is known for.
 - One that comes in two sizes, as many do with ChatGPT, is one line, and you choose the size on it.
