@@ -78,6 +78,9 @@ This one is for whoever wants none of that. It began with a mockup for a calmer 
   many models there are, and before them those that are liked best; at the right are the models of one of them. Whatever is typed
   is looked for among all of them, and what is found stands below whose it is. Above that is how long it thinks, as a scale, the
   redder the longer. In the other looks the page with all models has a heading for each who offers some.
+- A model is called what people call it, everywhere: `Claude Opus 5.6`. What Hermes calls it is for whoever rests the pointer
+  on it. How much it can keep in mind is a number in a column of its own with one heading, never a part of the name, and only
+  where it is known. One that comes in several sizes is one line, on which the size is chosen; that in use is red.
 - A sign without a word says what it is, and its key, once the pointer rests on it. From one to the next it does so at once.
 - Greys with a little warmth. Red is the only color, and only where something happens, is new, or can be done. What needs
   somebody is bright, as in the other looks, and orange is what broke.

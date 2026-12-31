@@ -98,7 +98,7 @@ fn Armory.usage_rows(a: Armory, w: View_, now: i64) -> Vec<Slat> {
         out.push(Slat { kind: .Bars, key: "chart", title: if there.is_some() { c.said.clone() } else { "Reading…" }, note: if there.is_none() { "" } else if u.before is .Some(b) { change_in_words(s.much(what), b.much(what)) } else { "" }, chart: .Some(c) })
     }
     if a.peers.len() > 1 { shared(mut out, "All agents", "", [Lot { key: "agent/${p.agent}", title: p.title.clone(), much: if p.sum is .Some(x) { x.much(what) } else { 0.0 }, deed: .Some(.Visit { agent: p.agent.clone() }), on: p.agent == a.agent, known: p.sum.is_some() } for p in a.peers], .Some(what)) }
-    shared(mut out, "Models", "", [Lot { key: "model/${x.name}", title: if x.name.len() > 0 { x.name.clone() } else { "Not known" }, much: x.sum.much(what) } for x in u.models], .Some(what))
+    shared(mut out, "Models", "", [Lot { key: "model/${x.name}", title: if x.name.len() > 0 { a.told_apart(x.name, u.models) } else { "Not known" }, much: x.sum.much(what) } for x in u.models], .Some(what))
     shared(mut out, "On the side", "What it uses a model for besides answering", [Lot { key: "aside/${x.name}", title: aside_name(x.name), much: x.sum.much(what) } for x in u.aside], .Some(what))
     shared(mut out, "Tools", "How often it has used them", [Lot { key: "tool/${x.0}", title: tool_name(x.0), much: x.1.to_f64() } for x in u.tools])
     shared(mut out, "Skills", "", [Lot { key: "skill/${x.0}", title: x.0.clone(), much: x.1.to_f64() } for x in u.skills])

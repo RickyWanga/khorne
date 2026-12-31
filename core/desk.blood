@@ -52,6 +52,15 @@ pub struct Desk {
     pub marked: Vec<Who> = Vec.new()
     /// There are chats of which nobody knows yet whether they were branched off another one.
     pub untraced: bool = false
+    /// What people call the models, by who offers them and what Hermes calls them: `openrouter/z-ai/glm-5.3`; see `core/labels.blood`.
+    /// Beside that is all that have a name, how much some can keep in mind as it was measured, and which were looked up already.
+    pub labels: Map<str, Label> = Map.new()
+    priv named: Vec<str> = Vec.new()
+    priv measured: Map<str, u64> = Map.new()
+    priv looked_up: Map<str, i64> = Map.new()
+    priv unlabeled: bool = false
+    /// When they are looked up once more, as Hermes gets its catalog only after a while, and a new one each day.
+    priv label_again: i64 = 0
     /// This Hermes knows nothing of groups.
     priv no_groups: bool = false
     /// Words that could not be sent and go back to whoever has written them, and the chat they are for.
@@ -831,6 +840,7 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
             }
             for c in had { if (c.archived || c.fresh > d.time || d.book.shelves[shelf].adopted.contains(c.id)) && !all.any(|x| x.id == c.id) { d.book.shelves[shelf].chats.push(c.clone()) } }
             if d.book.shelves[shelf].is_untraced() { d.untraced = true }
+            d.meet_models()
             d.book.shelves[shelf].read = true
             let called = short_name(d.book.shelves[shelf].agent.title)
             let back: Vec<str> = Vec.new()
@@ -926,6 +936,8 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
             }
         }
         .Models { all, own } => {
+            for s in all { for (m, n) in s.rooms { d.measured.insert("${s.slug}/$m", n) } }
+            d.meet_models()
             d.book.shelves[shelf].supplies = all.clone()
             d.book.shelves[shelf].own = own.clone()
         }

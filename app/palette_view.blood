@@ -82,6 +82,8 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                 v.row("h$i", ui.Box { h: .Fixed { pt: 36.0 }, align: .End, gap: 10.0, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v =>
                     v.text("text", if k.loud { said_head.upper() } else { said_head }, v.style(words(if k.loud { TINY } else { SMALL }, STRONG, if k.loud { k.red } else if named { k.muted } else { k.faint })))
                     if named && f.note.len() > 0 { v.text("left", k.say(f.note), v.style(words(if k.loud { TINY } else { SMALL }, if f.scarce { STRONG } else { PLAIN }, if f.scarce { k.trouble } else { k.faint }))) }
+                    // What the numbers below are is said once.
+                    if p.what is .Models && i == first { v.space(); v.text("room", k.say("Context"), v.style(words(if k.loud { TINY } else { SMALL }, PLAIN, k.faint))); v.spacer("room-end", .Fixed { pt: 75.0 }, .Fixed { pt: 1.0 }) }
                 }
             }
             let (ink, soft) = if on && k.loud { (k.black, k.black) } else { (if on { k.bright } else { k.text }, k.faint) }
@@ -110,10 +112,13 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                     // In which chat it was made.
                     if f.sort is .Made && f.about.len() > 0 && width > 620.0 { v.text_box("where", k.say("in “${hermes.first_line(f.about, 60)}”"), .Fixed { pt: width * 0.42 }, .Fixed { pt: 22.0 }, v.style(k.told(16.4, soft))) }
                     if f.note.len() > 0 && !(by_seller && !(f.sort is .Star)) { v.text("note", k.say(f.note), v.style(words(SMALL, if f.scarce { STRONG } else { PLAIN }, if on && k.loud { k.black } else if f.scarce { k.trouble } else { k.faint }))) }
+                    if f.room.len() > 0 { v.text_box("room", f.room, .Fixed { pt: 52.0 }, .Fixed { pt: 18.0 }, v.style(ui.Style { text_align: .Some(.Right), ..words(PLAINLY, PLAIN, if on && k.loud { k.black } else if f.keys.len() > 0 { k.text } else { k.muted }) })) }
                     if p.what is .Models && f.act is .Fit { fit } { v.row("star", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), opacity: if f.sort is .Star || on { 1.0 } else { 0.35 }, hover_opacity: .Some(1.0) }), ..square(26.0) }) { mut v =>
                         v.on_click(.Star { fit: fit.clone() })
                         icon(mut v, "icon", if f.sort is .Star { .Starred } else { .Star }, 14.0, if on && k.loud { k.black } else if f.sort is .Star { k.glow } else { k.faint })
                     } }
+                    // So that what stands before it is below each other.
+                    if p.what is .Models && f.keys.len() == 0 { v.spacer("unused", .Fixed { pt: 15.0 }, .Fixed { pt: 1.0 }) }
                     if f.keys == "In use" { icon(mut v, "used", .Done, 15.0, if on && k.loud { k.black } else { k.glow }) } else if f.keys.len() > 0 && !(on && k.loud) { keycap(mut v, "keys", f.keys, k) }
                 }
             }

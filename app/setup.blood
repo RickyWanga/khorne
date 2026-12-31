@@ -538,6 +538,7 @@ fn State.arrange_setup(mut s: State) {
     if s.desk.book.shelf(s.armories[i].agent) is .Some(n) {
         s.armories[i].supplies = s.desk.book.shelves[n].supplies.clone()
         s.armories[i].alone = s.desk.book.agents() < 2
+        if s.armories[i].names.len() == 0 { s.armories[i].names = s.desk.names() }
         if s.desk.book.shelves.any(|x| x.agent.managed) { s.armories[i].managed = true }
         s.armories[i].east = s.desk.book.now - s.desk.time
     }

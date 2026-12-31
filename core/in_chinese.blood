@@ -576,6 +576,7 @@ fn in_chinese(said: str) -> str {
         "In what was said" => "对话内容里"
         "In the library" => "作品库里"
         "On this computer" => "在这台电脑上"
+        "Context" => "上下文"
         "In use" => "使用中"
         // app/plain.blood
         "{}. Hush" => "{}。别念了"

@@ -374,6 +374,9 @@ def trades(screen):
         other = next(x for x in sellers if x != first)
         screen.press(f"seller:{other}")
         screen.sees("a click shows what somebody else has", market=lambda m: m.startswith(f"{other} "), menu=True)
+        # Hermes gets its catalog while this goes on, and khorne asks until it is there.
+        known = lambda g: [x for x in g.split(" | ") if x.split(": ")[0].split("/")[-1] != x.split(": ")[1].rsplit(", ", 1)[0] and x[-1] in "KM"]
+        screen.sees("they have the names people call them by, and it says how much each can keep in mind", goods=lambda g: len(known(g)) > 1, seconds=90)
         goods = [x for x in screen.told()["at"] if x.startswith("good:")]
         screen.shot("2-other", 0.3)
         screen.press(goods[-1])
@@ -3612,6 +3615,8 @@ def connects(screen):
         screen.press("flip:offer:set_time")
         until("one is kept from the agent", lambda: (servers()["clock"]["tools"] or {}).get("exclude") == ["set_time"])
         screen.press("do:back/0")
+        # It can be removed on both pages, but not at the same place.
+        until("all of them are listed again", lambda: "slat:back" not in screen.told()["at"])
         screen.press("do:server:clock/0")
         screen.press("sure")
         until("it is gone", lambda: "clock" not in servers())

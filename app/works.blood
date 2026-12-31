@@ -60,6 +60,8 @@ const WORKS_TOP: f32 = 121.0
 const SELLER: f32 = 44.0
 const GOOD: f32 = 31.0
 const GOODS_HEAD: f32 = 40.0
+/// How wide one of several sizes is.
+const SIZE: f32 = 47.0
 /// Where those are that are liked best, whoever offers them.
 const FAVORITES: str = "*"
 
@@ -70,8 +72,12 @@ pub struct Market { pub at: str = "", pub query: str = "", pub first: u64 = 0, p
 /// Somebody who offers models: how many, what is left of the plan one has there, and whether the one in use is from there.
 struct Seller { slug: str, name: str, n: u64, left: Option<u64> = .None, used: bool = false }
 
-/// A model, and who offers it.
-struct Good { model: str, slug: str, seller: str, left: Option<u64>, used: bool, star: bool }
+/// A model, and who offers it. One that comes in several sizes is one, and `model` is the one of them that a click takes: that in
+/// use, or one that is liked best, or the first. `same` is what Hermes calls it, where another one has its name as well.
+struct Good { model: str, name: str, same: str = "", sizes: Vec<Size>, slug: str, seller: str, left: Option<u64>, used: bool, star: bool }
+
+/// One size of a model: how much of a chat it can keep in mind, `272K`.
+struct Size { model: str, room: str, used: bool, star: bool }
 
 /// A line at the right: a model, or who offers those below it.
 enum Ware { Of { name: str, left: Option<u64> }, One { n: u64 } }
@@ -102,7 +108,7 @@ fn State.sellers(s: State) -> Vec<Seller> {
     let stars: u64 = 0
     for x in s.supplies() {
         stars += x.models.count(|m| s.desk.stars.contains((x.slug.clone(), m.clone())))
-        out.push(Seller { slug: x.slug.clone(), name: x.name.clone(), n: x.models.len(), left: if x.tightest() is .Some(r) { .Some(r.left()) } else { .None }, used: x.slug == now })
+        out.push(Seller { slug: x.slug.clone(), name: x.name.clone(), n: hermes.how_many_models(x.models), left: if x.tightest() is .Some(r) { .Some(r.left()) } else { .None }, used: x.slug == now })
     }
     if stars == 0 { return out }
     let all = [Seller { slug: FAVORITES.clone(), name: "Favorites", n: stars }]
@@ -118,12 +124,25 @@ fn State.goods(s: State) -> Vec<Good> {
     let out: Vec<Good> = Vec.new()
     for x in s.supplies() {
         let left: Option<u64> = if x.tightest() is .Some(r) { .Some(r.left()) } else { .None }
+        let from = out.len()
         for m in x.models {
             let key = (x.slug.clone(), m.clone())
             let star = s.desk.stars.contains(key)
             if if query.len() > 0 { !fits.contains(key) } else if s.market.at == FAVORITES { !star } else { x.slug != s.market.at } { continue }
-            out.push(Good { model: m.clone(), slug: x.slug.clone(), seller: x.name.clone(), left, used: m == model && x.slug == now, star })
+            let l = s.desk.label(x.slug, m)
+            let one = Size { model: m.clone(), room: hermes.room_said(l.room), used: m == model && x.slug == now, star }
+            let (base, room) = hermes.base_and_room(m)
+            let at: Option<u64> = .None
+            for i in from..out.len() { if out[i].sizes.any(|z| { let y = hermes.base_and_room(z.model); y.0 == base && (y.1 > 0 || room > 0) }) { at = .Some(i) } }
+            if at is .Some(i) { out[i].sizes.push(one) } else { out.push(Good { model: "", name: l.name, sizes: [one], slug: x.slug.clone(), seller: x.name.clone(), left, used: false, star: false }) }
         }
+        for i in from..out.len() {
+            let z = out[i].sizes[out[i].sizes.find_index(|z| z.used) ?? (out[i].sizes.find_index(|z| z.star) ?? 0)].clone()
+            out[i].model = z.model.clone()
+            out[i].used = z.used
+            out[i].star = z.star
+        }
+        for i in from..out.len() { for n in from..out.len() { if n != i && out[n].name == out[i].name { out[i].same = hermes.leaf_name(out[i].model) } } }
     }
     out
 }
@@ -372,9 +391,12 @@ priv fn goods_list(mut v: ui.View<Msg>, s: State, m: Menu, sellers: Vec<Seller>,
     let fit = s.goods_fit()
     let looking = s.market.query.trim().len() > 0
     let first = std.num.min(s.market.first, if lines.len() > fit { lines.len() - fit } else { 0 })
+    // As wide in each line, so that what stands before it is below each other.
+    let wide: f32 = 40.0
+    for g in goods { if g.sizes.len() > 1 { wide = std.num.max(wide, SIZE * g.sizes.len().to_f32()) } }
     v.col("goods", ui.Box { h: .Fill, pad: side(6.0, 0.0, 6.0, 0.0) }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: GOODS_HEAD }, align: .Center, gap: 8.0, pad: side(10.0, 4.0, 10.0, 0.0) }) { mut v =>
-            if looking { v.text("found", k.say(if goods.len() == 1 { "1 model" } else { "${goods.len()} models" }), v.style(words(SMALL, STRONG, k.faint))) } else if sellers.find_index(|x| x.slug == s.market.at) is .Some(i) {
+            if looking { v.row("found-room", ui.Box { h: .Hug }) { mut v => v.text("found", k.say(if goods.len() == 1 { "1 model" } else { "${goods.len()} models" }), v.style(words(SMALL, STRONG, k.faint))) } } else if sellers.find_index(|x| x.slug == s.market.at) is .Some(i) {
                 let x = sellers[i]
                 label(mut v, "name", if x.slug == FAVORITES { k.say(x.name) } else { x.name }, words(SMALL, STRONG, k.faint))
                 // Of the time that has the least.
@@ -383,6 +405,8 @@ priv fn goods_list(mut v: ui.View<Msg>, s: State, m: Menu, sellers: Vec<Seller>,
                     v.text("left", k.say("${r.left()} % left"), v.style(words(SMALL, STRONG, if is_scarce(x.left) { k.trouble } else { k.muted })))
                 }
             }
+            // What the numbers below are.
+            if goods.any(|g| g.sizes.any(|z| z.room.len() > 0)) { v.row("room", ui.Box { w: .Hug, h: .Hug, pad: side(12.0, 0.0, 0.0, 0.0) }) { mut v => v.text("word", k.say("Context"), v.style(words(SMALL, PLAIN, k.faint))) } }
         }
         if goods.len() == 0 { v.text("none", k.say(if looking { "Nothing was found" } else { "Reading…" }), v.style(ui.Style { pad: side(10.0, 4.0, 0.0, 0.0), ..words(PLAINLY, PLAIN, k.faint) })) }
         for i in first..std.num.min(lines.len(), first + fit) { match lines[i] {
@@ -391,37 +415,70 @@ priv fn goods_list(mut v: ui.View<Msg>, s: State, m: Menu, sellers: Vec<Seller>,
                 if left is .Some(n) { v.text("left", k.say("$n % left"), v.style(words(TINY, if is_scarce(left) { STRONG } else { PLAIN }, if is_scarce(left) { k.trouble } else { k.faint }))) }
                 hair(mut v, "line", k.line)
             }
-            .One { n } => good(mut v, s, goods[n], n, n == m.pick, k)
+            .One { n } => good(mut v, s, goods[n], n, n == m.pick, goods.len() + sizes_before(goods, n), wide, k)
         } }
         v.on_input { move e => if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(.Shop { market: Market { first: rolled_to(first, dy, lines.len(), fit), ..s.market.clone() } }) } else { .Pass } }
     }
 }
 
-/// A model. Who made it stands before its name where that is part of it, and is paler.
-priv fn good(mut v: ui.View<Msg>, s: State, x: Good, n: u64, lit: bool, k: Ink) {
-    let name = hermes.leaf_name(x.model)
-    let maker = x.model[0..x.model.len() - name.len()].clone()
+/// How many sizes those before the `n`th have. Behind the models all sizes can be chosen as well, one after the other.
+priv fn sizes_before(goods: Vec<Good>, n: u64) -> u64 {
+    let all: u64 = 0
+    for i in 0..n { all += goods[i].sizes.len() }
+    all
+}
+
+/// What a click in the panel does: takes a model, or one size of it.
+fn State.deals(s: State) -> Vec<Msg> {
+    let goods = s.goods()
+    let out: Vec<Msg> = [.Fit { fit: hermes.Fit { model: x.model.clone(), provider: x.slug.clone() } } for x in goods]
+    for x in goods { for z in x.sizes { out.push(.Fit { fit: hermes.Fit { model: z.model.clone(), provider: x.slug.clone() } }) } }
+    out
+}
+
+/// A model, and how much of a chat it can keep in mind. What Hermes calls it is there as long as the pointer rests on it.
+priv fn good(mut v: ui.View<Msg>, s: State, x: Good, n: u64, lit: bool, first: u64, wide: f32, k: Ink) {
     let ink = if x.used || lit { k.bright } else { k.text }
-    v.row("c$n", ui.Box { h: .Fixed { pt: GOOD }, align: .Center, gap: 8.0, pad: side(10.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(if lit { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked) }) }) { mut v =>
+    v.row("c$n", ui.Box { h: .Fixed { pt: GOOD }, align: .Center, gap: 8.0, pad: side(10.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(if lit { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked) }) }) { mut v =>
         v.on_click(.Chosen { msg: n })
         v.row("name", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             // It is read from left to right in every language.
-            v.row("in", ui.Box { w: .Hug, h: .Fill, align: .Center, style: v.style(ui.Style { direction: facing(v, false) }) }) { mut v =>
-                if maker.len() > 0 { v.text("maker", maker, v.style(words(PLAINLY, PLAIN, k.faint))) }
-                v.text("model", name, v.style(words(PLAINLY, if x.used { STRONG } else { PLAIN }, ink)))
+            v.row("in", ui.Box { h: .Fill, align: .Center, gap: 8.0, style: v.style(ui.Style { direction: facing(v, false) }) }) { mut v =>
+                // It keeps its width, and what Hermes calls it has what is left.
+                let st = words(PLAINLY, if x.used { STRONG } else { PLAIN }, ink)
+                v.text_box("model", x.name, .Fixed { pt: v.measure_text(x.name, st.font) + 1.0 }, .Fixed { pt: 20.0 }, v.style(st))
+                if x.used { icon(mut v, "used", .Done, 13.0, k.glow) }
+                let whole = if x.same.len() > 0 { x.same.clone() } else if hermes.leaf_name(x.model) != x.name { hermes.leaf_name(x.model) } else { "" }
+                v.row("whole", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { opacity: if x.same.len() > 0 { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v => label(mut v, "text", whole, words(TINY, MONO, k.faint)) }
             }
         }
         // Among those of several it says whose it is.
         if s.market.at == FAVORITES && s.market.query.trim().len() == 0 {
-            v.text("seller", x.seller, v.style(words(SMALL, PLAIN, k.faint)))
+            v.text("seller", hermes.first_line(x.seller, 22), v.style(words(SMALL, PLAIN, k.faint)))
             if is_scarce(x.left) && x.left is .Some(p) { v.text("left", k.say("$p % left"), v.style(words(TINY, STRONG, k.trouble))) }
         }
-        if x.used { icon(mut v, "used", .Done, 14.0, k.glow) }
-        v.row("star", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), opacity: if x.star { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true }), ..square(26.0) }) { mut v =>
+        v.row("star", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), opacity: if x.star { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true }), ..square(24.0) }) { mut v =>
             v.on_click(.Star { fit: hermes.Fit { model: x.model.clone(), provider: x.slug.clone() } })
             icon(mut v, "icon", if x.star { .Starred } else { .Star }, 13.0, if x.star { k.glow } else { k.faint })
         }
+        v.row("sizes", ui.Box { w: .Fixed { pt: wide }, h: .Fill, align: .Center, justify: .End }) { mut v =>
+            if x.sizes.len() == 1 { v.text("room", x.sizes[0].room, v.style(words(PLAINLY, PLAIN, if x.used { k.bright } else { k.muted }))) } else { sizes(mut v, x, first, k) }
+        }
     }
+}
+
+/// The sizes of one that comes in several, next to each other. That in use is lit, and otherwise the one a click on its line takes a little.
+priv fn sizes(mut v: ui.View<Msg>, x: Good, first: u64, k: Ink) {
+    v.row("of", ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, pad: side(2.0, 0.0, 2.0, 0.0), style: v.style(ui.Style { radius: 11.5, bg: .Some(k.text.with_alpha(if k.paper { 0.07 } else { 0.022 })) }) }) { mut v => for i in 0..x.sizes.len() {
+        let z = x.sizes[i]
+        let on = z.model == x.model
+        // What stands on red is light, on paper as well.
+        let above = if k.paper { k.black } else { k.bright }
+        v.row("z$i", ui.Box { w: .Fixed { pt: SIZE - 3.0 }, h: .Fixed { pt: 19.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.5, bg: .Some(if on && x.used { k.red } else { ui.Color.clear() }), hover_bg: .Some(if on && x.used { k.red } else { k.rule }) }) }) { mut v =>
+            v.on_click(.Chosen { msg: first + i })
+            v.text("room", z.room, v.style(ui.Style { hover_color: .Some(if on && x.used { above } else { k.bright }), inherit_hover: true, ..words(SMALL, if on && x.used { STRONG } else { PLAIN }, if on && x.used { above } else if on { k.text } else { k.muted }) }))
+        }
+    } }
 }
 
 // Its button
@@ -473,7 +530,7 @@ fn plain_tools(mut v: ui.View<Msg>, s: State, host: u64, room_: f32, k: Ink) {
     // In a group everybody works with something of their own.
     let there = all.any(|x| x.key == "model")
     let name = if there { s.desk.in_use(host).0 } else { "" }
-    let model = if name.len() > 0 { hermes.first_line(hermes.leaf_name(name), 30) } else { k.say("Model") }
+    let model = if name.len() > 0 { hermes.first_line(s.desk.called(name, s.used_now().1), 30) } else { k.say("Model") }
     let now = step_of(s.effort())
     let room = room_ - signs.len().to_f32() * 32.0 - 24.0
     // With several who offer models it says whose it is, as two of them can have the same.
@@ -503,4 +560,11 @@ fn plain_tools(mut v: ui.View<Msg>, s: State, host: u64, room_: f32, k: Ink) {
         v.spacer("after-left", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
     }
     if there { works(mut v, s, model, seller, now, k) }
+}
+
+/// Takes in what people call the models.
+fn State.hear_labels(mut s: State, all: Vec<(str, str, hermes.Label)>) {
+    s.desk.hear_labels(all)
+    // The pages about the agents have them of their own.
+    for a in mut s.armories { a.names = Vec.new() }
 }

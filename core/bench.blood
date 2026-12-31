@@ -119,6 +119,8 @@ pub enum Errand {
     Sift { query: str, homes: Vec<(str, str)> }
     /// Finds out which of their chats were branched off which.
     Trace { homes: Vec<(str, str)> }
+    /// Finds out what people call these models, by who offers them. `homes` are the folders of the agents.
+    Label { homes: Vec<str>, wanted: Vec<(str, Vec<str>)> }
     /// Opens khorne once more with these words behind it. A window may only come to the front with a `token`.
     Another { file: str, args: Vec<str>, token: str }
     /// Has a question taken in the small window, which may be there already. Whoever was called by an agent's words finds that one there,
@@ -172,6 +174,7 @@ pub enum Fetched {
     Sought { folder: str, query: str, paths: Vec<str> }
     Sifted { query: str, hits: Vec<Hit> }
     Traced { kin: Vec<(str, Kin)> }
+    Labeled { all: Vec<(str, str, Label)> }
     Enclosed(Enclosed)
     /// Files that were chosen to go with a message.
     Chosen { paths: Vec<str>, what: Purpose = .Message }
@@ -427,7 +430,7 @@ pub fn Bench.hear(mut b: Bench, f: Fetched) {
             if d.path == path { d.pages = pages }
             b.doc = .Some(move d)
         }
-        .Traced { .. } | .NotDrawn { .. } | .ChosenFolder { .. } | .ChosenPath { .. } | .Wrote_ { .. } | .Whole { .. } | .Kept { .. } | .ThrownAway { .. } | .Daylight { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Begins { .. } | .Fonts { .. } | .Repo { .. } | .Merge { .. } | .InRepo { .. } | .Differences { .. } | .Settled { .. } | .Gathered { .. } | .Glanced(_) => {}
+        .Traced { .. } | .Labeled { .. } | .NotDrawn { .. } | .ChosenFolder { .. } | .ChosenPath { .. } | .Wrote_ { .. } | .Whole { .. } | .Kept { .. } | .ThrownAway { .. } | .Daylight { .. } | .Failed { .. } | .Enclosed(_) | .Chosen { .. } | .Sifted { .. } | .Engraved { .. } | .Pinged | .Heir { .. } | .Crowning { .. } | .Crowned { .. } | .Reopened { .. } | .Seated { .. } | .Begins { .. } | .Fonts { .. } | .Repo { .. } | .Merge { .. } | .InRepo { .. } | .Differences { .. } | .Settled { .. } | .Gathered { .. } | .Glanced(_) => {}
     }
 }
 

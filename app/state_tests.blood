@@ -286,7 +286,7 @@ test "models are looked at by who offers them" {
     // Those that are liked best come first, and it begins with whom the one in use is from.
     let all = s.sellers()
     assert [x.slug.clone() for x in all] == ["*", "attic", "open-route", "cellar"] && all[0].n == 2 && all[1].used && !all[3].used && all[3].left == .Some(7)
-    assert s.market.at == "attic" && [g.model.clone() for g in s.goods()] == ["made-up-1", "made-up-1-mini", "made-up-2"] && s.goods()[0].used && s.goods()[2].star
+    assert s.market.at == "attic" && [g.model.clone() for g in s.goods()] == ["made-up-1", "made-up-1-mini", "made-up-2"] && s.goods()[0].used && s.goods()[2].star && s.sellers()[1].n == 3
     // Two can have the same one. Only that of one of them is in use.
     s.desk.book.shelves[0].supplies[1].models.push("made-up-1")
     s.on(.Shop { market: s.market_beside(true) })
@@ -299,6 +299,48 @@ test "models are looked at by who offers them" {
     s.on(.Shop { market: s.market_beside(false) })
     s.on(.Chosen { msg: 1 })
     assert s.menu.is_none() && s.desk.thread is .Some(t) && t.model == "quick-draw" && t.provider == "cellar"
+}
+
+test "a model in two sizes is one line, and a press on a size takes that one" {
+    let s = at_the_market()
+    let two = s.goods()[2]
+    assert two.name == "made-up-2" && two.model == "made-up-2" && [z.room.clone() for z in two.sizes] == ["272K", "1M"] && s.goods()[0].sizes.len() == 1 && s.goods()[0].sizes[0].room == "400K"
+    // Behind the three lines come the sizes of all of them.
+    s.on(.Chosen { msg: 3 + 3 })
+    assert s.desk.thread is .Some(t) && t.model == "made-up-2[1m]" && t.provider == "attic"
+    // From now on its line means that one, and what is below the message tells it from the other.
+    assert [g.model.clone() for g in s.goods() if g.used] == ["made-up-2[1m]"] && s.goods().len() == 3 && !s.goods()[2].star
+    assert s.levers(0).find_index(|x| x.key == "model") is .Some(i) && s.levers(0)[i].value == "made-up-2 1M"
+    s.on(.Menu { menu: .Some(Menu { about: .Works, x: 0.0, y: 0.0 }) })
+    s.on(.Chosen { msg: 2 })
+    assert s.desk.thread is .Some(t) && t.model == "made-up-2[1m]"
+    // What was typed can mean one of them only.
+    s.on(.Shop { market: Market { query: "1m" } })
+    assert [g.model.clone() for g in s.goods() if g.slug == "attic"] == ["made-up-2[1m]"] && s.goods().all(|g| g.sizes.len() == 1)
+}
+
+test "two models by the same name are told apart by what Hermes calls them" {
+    let s = at_the_market()
+    s.hear_labels([("cellar", "quiet-thinker", hermes.Label { name: "Thinker" }), ("cellar", "quick-draw", hermes.Label { name: "Thinker", room: 200_000 })])
+    s.on(.Shop { market: Market { at: "cellar" } })
+    assert [g.name.clone() for g in s.goods()] == ["Thinker", "Thinker"] && [g.same.clone() for g in s.goods()] == ["quiet-thinker", "quick-draw"]
+    s.on(.Shop { market: Market { at: "attic" } })
+    assert s.goods().all(|g| g.same.len() == 0)
+}
+
+test "what the models are called is asked for once, and stands on the pages about an agent as well" {
+    let s = set_up()
+    s.on(.Setup { part: .Some(.Minds) })
+    let _ = std.mem.take(mut s.bench.errands)
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Models { all: [hermes.Supply { slug: "attic", name: "Attic", models: ["never-seen"] }], own: hermes.Fit { model: "never-seen", provider: "attic" } }] })
+    s.arrange()
+    s.arrange()
+    let asked = [wanted.clone() for e in s.bench.errands if e is .Label { wanted, .. }]
+    assert asked.len() == 1 && asked[0].any(|x| x.0 == "attic" && x.1.contains("never-seen"))
+    s.hear_labels([("attic", "never-seen", hermes.Label { name: "Never Seen 3", room: 8192 })])
+    s.arrange()
+    let i = s.armory("default") ?? 0
+    assert s.armories[i].names.contains(("never-seen", "Never Seen 3")) && s.levers(0).any(|x| x.value == "Never Seen 3")
 }
 
 test "what is typed looks for a model among all who offer some" {

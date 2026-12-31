@@ -159,7 +159,7 @@ priv fn top(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.row("about", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 7.0, pad: side(20.0, 0.0, 16.0, 7.0) }) { mut v =>
         if away { spinner(mut v, "away", 10.0, if renewal.len() > 0 { k.glow } else { k.trouble }) }
         let groups = x.is_groups()
-        label(mut v, "text", k.say(if away { if renewal.len() > 0 { renewal } else { "Not connected, trying again" } } else if groups { "where agents talk with each other" } else if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.count()} chats · ${x.agent.model}" } else { "${x.count()} chats" } } else { "" }), words(SMALL, PLAIN, if away && renewal.len() == 0 { k.trouble } else { k.faint }))
+        label(mut v, "text", k.say(if away { if renewal.len() > 0 { renewal } else { "Not connected, trying again" } } else if groups { "where agents talk with each other" } else if x.reach is .Up || x.read { if x.agent.model.len() > 0 { "${x.count()} chats · ${s.desk.called(x.agent.model)}" } else { "${x.count()} chats" } } else { "" }), words(SMALL, PLAIN, if away && renewal.len() == 0 { k.trouble } else { k.faint }))
     }
     begin(mut v, s, host, k)
 }
@@ -493,7 +493,7 @@ fn peek(mut v: ui.View<Msg>, s: State, k: Ink) {
             if reply.len() > 0 { said(mut v, "reply", who, hermes.bare(reply), k.text, k) }
             let facts: Vec<str> = Vec.new()
             if c.count > 0 { facts.push(k.say("${c.count} messages")) }
-            if c.model.len() > 0 { facts.push(c.model.clone()) }
+            if c.model.len() > 0 { facts.push(s.desk.called(c.model)) }
             if c.folder.len() > 0 { facts.push(short_folder(c.folder)) }
             if c.branch.len() > 0 { facts.push(c.branch.clone()) }
             if s.desk.book.origin(at) is .Some(from) { v.row("from", ui.Box { align: .Center, gap: 7.0 }) { mut v =>

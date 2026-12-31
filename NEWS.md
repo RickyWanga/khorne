@@ -2,6 +2,14 @@
 
 <!-- khorne shows these items before it updates. Each has to be on one line: 0.3 leaves out what comes after the first. -->
 
+## 0.6.3
+
+The models have names, and it says how much each of them can keep in mind.
+
+- A model is called what people call it: *Claude Opus 5.6*, and no longer `claude-opus-5-6[1m]`. What Hermes calls it is there while the pointer rests on it, and typing finds either.
+- Beside each stands its context, which is how much of a chat it can keep in mind. It is as much as your plan gives you, and that can be less than what the model is known for.
+- One that comes in two sizes, as many do with ChatGPT, is one line, and you choose the size on it.
+
 ## 0.6.2
 
 In the quiet look nothing takes the place of what you are looking at anymore.

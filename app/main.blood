@@ -379,6 +379,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
             if f is .Sought { query, paths, .. } { s.hear_files(query, paths) }
             if f is .Sifted { query, hits } { s.hear_hits(query, hits) }
             if f is .Traced { kin } { s.desk.book.hear_kin(kin) }
+            if f is .Labeled { all } { s.hear_labels(all) }
             if f is .Gathered { haul, whole } { s.hear_haul(haul, whole) }
             if f is .Glanced(g) {
                 let _ = r.with_window(.Main) { mut sh =>

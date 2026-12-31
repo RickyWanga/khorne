@@ -1212,7 +1212,7 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
                 while names.next_elem()? is .Some(m) { models.push(m.as_str()?) }
                 let slug = x.str_or("slug", "")?
                 if x.bool_or("usage_pending", false)? { l.models_at = now + 6 * SECOND }
-                if models.len() > 0 { all.push(Supply { name: x.str_or("name", slug)?, slug, models, rations: rations_of(x)? }) }
+                if models.len() > 0 { all.push(Supply { name: x.str_or("name", slug)?, slug, rations: rations_of(x)?, rooms: rooms_of(x, models)?, models }) }
             }
             said.push(.Models { all, own: Fit { model: r.str_or("model", "")?, provider: r.str_or("provider", "")? } })
         }
@@ -1447,6 +1447,15 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
         .Heard_ => if !(r.bool_or("fed", true)?) && r.str_or("reason", "")? == "not_owner" { said.push(.Heeding { on: false, words: "", why: "lost", feeds: 0 }) }
         .Say { .. } | .Do { .. } | .Requeue { .. } | .Whatever => {}
     }
+}
+
+/// How much some of these models can keep in mind on the plan one has there. Hermes only says so of those it has asked about.
+priv fn rooms_of(x: std.json.Cursor, models: Vec<str>) -> Vec<(str, u64)> fails { std.json.Bad } {
+    let out: Vec<(str, u64)> = Vec.new()
+    let .Some(all) = x.opt_field("capabilities")? else { return out }
+    if !(all.kind()? is .Object) { return out }
+    for m in models { if all.opt_field(m)? is .Some(c) && c.kind()? is .Object && c.opt_u64("context_window")? is .Some(n) && n > 0 { out.push((m.clone(), n)) } }
+    out
 }
 
 /// What is left of a plan with somebody who offers models. There are two ways in which that is said, and accounts of which there may

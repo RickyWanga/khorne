@@ -160,7 +160,7 @@ fn State.levers(s: State, host: u64) -> Vec<Lever> {
     // Whom a new chat is with can be changed as long as nothing was said.
     if !s.at_home() && s.desk.book.shelves.len() > 1 && there && !(s.desk.thread is .Some(t) && (t.chat.len() > 0 || t.running)) { out.push(Lever { key: "with", word: "With", value: hermes.short_name(s.desk.book.shelves[host].agent.title), opens: .Some(.Agents) }) }
     let (model, effort) = (if there { s.desk.in_use(host).0 } else { "" }, s.effort())
-    out.push(Lever { key: "model", word: "Model", own: model.len() == 0, value: if model.len() > 0 { model } else { ITS_OWN }, does: .Some(.Models) })
+    out.push(Lever { key: "model", word: "Model", own: model.len() == 0, value: if model.len() > 0 { s.desk.called(model, s.desk.in_use(host).1) } else { ITS_OWN }, does: .Some(.Models) })
     out.push(Lever { key: "effort", word: "Effort", own: effort.len() == 0, value: if effort.len() > 0 { effort_name(effort) } else { ITS_OWN }, opens: .Some(.Effort) })
     // Whom it is for stands above it there.
     if s.small { out.retain(|x| !(x.key is "with" | "talk" | "place" | "effort")) }

@@ -48,7 +48,7 @@ fn Armory.helper_rows(a: Armory) -> Vec<Slat> {
     if !own { buttons.push(button("As before", .Do { chore: helper_is(Fit {}) })) }
     [
         head("Helpers", "Whoever it sends to do something while it goes on. Something cheaper is often good enough for them")
-        a.dressed(Slat { key: "rule:delegation", title: if own { "They think with the same" } else { "They think with" }, note: if own { "" } else if r.helper.model.len() > 0 { r.helper.model.clone() } else { r.helper.provider.clone() }, buttons })
+        a.dressed(Slat { key: "rule:delegation", title: if own { "They think with the same" } else { "They think with" }, note: if own { "" } else if r.helper.model.len() > 0 { a.called(r.helper.model) } else { a.seller(r.helper.provider) }, buttons })
         a.numbers("delegation.max_concurrent_children", "How many at once", r.helpers_most, [(2, "2"), (3, "3"), (5, "5"), (10, "10"), (20, "20")])
         a.numbers("delegation.max_iterations", "How many steps each", r.helpers_turns, [(0, "As many as it takes"), (25, "25"), (50, "50"), (100, "100")])
         a.dressed(Slat { key: "rule:delegation.max_spawn_depth", title: "They may send helpers of their own", about: "More gets done at once, and all of that costs.", on: .Some(r.helpers_deep > 1), flip: .Some(.Do { chore: .RuleSet { path: "delegation.max_spawn_depth", value: if r.helpers_deep > 1 { "1" } else { "2" } } }) })

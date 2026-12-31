@@ -169,7 +169,14 @@ pub struct Enclosed { pub path: str, pub data: str }
 
 /// Somebody who offers models, and what is left of the plan one has with them.
 @derive(std.Eq)
-pub struct Supply { pub slug: str, pub name: str, pub models: Vec<str>, pub rations: Vec<Ration> = Vec.new() }
+pub struct Supply {
+    pub slug: str
+    pub name: str
+    pub models: Vec<str>
+    pub rations: Vec<Ration> = Vec.new()
+    /// How many tokens some of them can keep in mind on the plan one has there, as far as Hermes has measured that.
+    pub rooms: Vec<(str, u64)> = Vec.new()
+}
 
 /// How much of a plan may be used within a time, and how much of that was.
 @derive(std.Eq, std.Show)

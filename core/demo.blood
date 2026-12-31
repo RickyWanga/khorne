@@ -64,12 +64,14 @@ pub fn demo(scene: str) -> Desk {
         d.book.shelves[i].agent.managed = true
         d.book.shelves[i].own = Fit { model: "made-up-1", provider: "attic" }
         d.book.shelves[i].supplies = [
-            Supply { slug: "attic", name: "Attic", models: ["made-up-1", "made-up-1-mini", "made-up-2"], rations: [Ration { time: "Session", used: 0.62, until: DEMO_NOW + 2 * 3600 }, Ration { time: "Weekly", used: 0.31, until: DEMO_NOW + 4 * DAY }] }
+            Supply { slug: "attic", name: "Attic", models: ["made-up-1", "made-up-1-mini", "made-up-2", "made-up-2[1m]"], rations: [Ration { time: "Session", used: 0.62, until: DEMO_NOW + 2 * 3600 }, Ration { time: "Weekly", used: 0.31, until: DEMO_NOW + 4 * DAY }] }
             Supply { slug: "open-route", name: "Open Route", models: ["somebody-elses-large", "somebody-elses-small"] }
             Supply { slug: "cellar", name: "Cellar", models: ["quiet-thinker", "quick-draw"], rations: [Ration { time: "Weekly", used: 0.93, until: DEMO_NOW + 3 * DAY }] }
         ]
     }
     d.stars = [("attic", "made-up-2"), ("cellar", "quiet-thinker")]
+    // One comes in two sizes. What they can keep in mind is made up like they are.
+    d.hear_labels([(slug.clone(), model.clone(), Label { name: model.clone(), room }) for (slug, model, room) in [("attic", "made-up-1", 400_000u64), ("attic", "made-up-1-mini", 128_000), ("attic", "made-up-2", 272_000), ("open-route", "somebody-elses-large", 1_048_576), ("open-route", "somebody-elses-small", 262_144), ("cellar", "quiet-thinker", 1_000_000), ("cellar", "quick-draw", 200_000)]])
     // Hermes was written to by another one.
     d.book.shelves[0].chats.push(Chat { standing: true, reply: "I have told Scribe that chapter two can go to the printer.", ..made_up(90, "Hermes", 3) })
     if scene.starts_with("many") {

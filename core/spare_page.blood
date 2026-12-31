@@ -18,7 +18,7 @@ fn Armory.spare_rows(a: Armory, w: View_) -> Vec<Slat> {
             buttons.push(button("Before the one above", .Do { chore: spares_are(up) }))
         }
         buttons.push(Button { bad: true, ..button("Remove", .Do { chore: spares_are([all[n].clone() for n in 0..all.len() if n != i]) }) })
-        out.push(Slat { key: "spare:$i", title: x.model.clone(), note: x.provider.clone(), buttons })
+        out.push(Slat { key: "spare:$i", title: a.called(x.model), note: a.seller(x.provider), buttons })
     }
     out.push(a.dressed(Slat { kind: .Buttons, key: row, buttons: [button(if all.len() == 0 { "Choose one" } else { "Add another" }, .Choose { what: "spare" })] }))
     if all.len() > 0 { out.push(a.switch_("fallback.on_usage_window", "Also when your plan is used up", "It then goes on with these until your plan counts anew.", a.rules.spares_for_plan)) }
@@ -32,7 +32,7 @@ fn Armory.spare_rows(a: Armory, w: View_) -> Vec<Slat> {
         let buttons = [button(if own { "Choose somebody else" } else { "Another" }, .Choose { what: "job:${j.id}" })]
         let all: Vec<Button> = [b.clone() for b in buttons]
         if !own { all.push(button("As before", .Do { chore: .SmallJobSet { job: j.id.clone(), provider: "", model: "" } })) }
-        out.push(a.dressed(Slat { key: "job:${j.id}", title: j.name.clone(), about: j.about.clone(), note: if own { "whoever it thinks with" } else if j.model.len() > 0 { j.model.clone() } else { j.provider.clone() }, buttons: all }))
+        out.push(a.dressed(Slat { key: "job:${j.id}", title: j.name.clone(), about: j.about.clone(), note: if own { "whoever it thinks with" } else if j.model.len() > 0 { a.called(j.model) } else { a.seller(j.provider) }, buttons: all }))
     }
     if shown < a.jobs.len() { out.push(Slat { kind: .Buttons, key: "jobs", buttons: [button("Show all ${a.jobs.len()}", .All)] }) }
     out

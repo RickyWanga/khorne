@@ -576,6 +576,7 @@ fn in_japanese(said: str) -> str {
         "In what was said" => "会話の中"
         "In the library" => "ライブラリの中"
         "On this computer" => "このコンピュータ"
+        "Context" => "コンテキスト"
         "In use" => "使用中"
         // app/plain.blood
         "{}. Hush" => "{}。止める"

@@ -576,6 +576,7 @@ fn in_german(said: str) -> str {
         "In what was said" => "In dem, was gesagt wurde"
         "In the library" => "In der Bibliothek"
         "On this computer" => "Auf diesem Computer"
+        "Context" => "Kontext"
         "In use" => "In Gebrauch"
         // app/plain.blood
         "{}. Hush" => "{}. Still"

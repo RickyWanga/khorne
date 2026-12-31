@@ -259,6 +259,8 @@ pub struct Armory {
     /// Who offers it models, and what is left of its plans; whether there are other agents, and whether they were ever allowed to
     /// write to each other; and how far the clock on the wall is ahead of the one everybody has. These are put here for the page.
     pub supplies: Vec<Supply> = Vec.new()
+    /// What people call the models, by what Hermes calls them.
+    pub names: Vec<(str, str)> = Vec.new()
     pub alone: bool = false
     pub managed: bool = false
     pub east: i64 = 0
@@ -562,7 +564,7 @@ pub fn Armory.line(a: Armory, w: View_, now: i64) -> str {
             for r in a.routines { if r.on && r.next > 0 && (next == 0 || r.next < next) { next = r.next } }
             if a.routines.len() == 0 { "What it does by itself, at a time of its own" } else if next > 0 { "The next one is due ${day_of(next, now, true)}" } else { "None is due" }
         }
-        .Minds => if a.mind.model.len() > 0 { "It thinks with ${a.mind.model}" } else { "What it thinks with, and what it may use" }
+        .Minds => if a.mind.model.len() > 0 { "It thinks with ${a.called(a.mind.model)}" } else { "What it thinks with, and what it may use" }
         .Rules => "What it may do without asking"
         .Voice => a.voice_line()
         .Chats => a.chats_line()
@@ -994,7 +996,7 @@ priv fn Armory.mind_rows(a: Armory, w: View_) -> Vec<Slat> {
     let q = w.query.trim()
     if q.len() == 0 {
         out.push(head("It thinks with"))
-        out.push(a.dressed(Slat { key: "mind", title: if a.mind.model.len() > 0 { a.mind.model.clone() } else { "Nothing yet" }, about: "Unless something else is chosen for a chat", note: a.mind.provider.clone(), buttons: [button("Choose another", .Choose {})], deed: .Some(.Choose {}) }))
+        out.push(a.dressed(Slat { key: "mind", title: if a.mind.model.len() > 0 { a.called(a.mind.model) } else { "Nothing yet" }, about: "Unless something else is chosen for a chat", note: a.seller(a.mind.provider), buttons: [button("Choose another", .Choose {})], deed: .Some(.Choose {}) }))
         for s in a.spare_rows(w) { out.push(s.clone()) }
         for s in a.helper_rows() { out.push(s.clone()) }
         out.push(head("Without anybody else"))

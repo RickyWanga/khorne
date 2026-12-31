@@ -2277,6 +2277,8 @@ pub fn State.arrange(mut s: State) {
         if host < s.desk.book.agents() { for c in [hermes.Chore.Away, .Adopted, .Places] { s.quests.push(hermes.Quest { agent: agent.name.clone(), home: agent.home.clone(), chore: c.clone() }) } }
     }
     if std.mem.replace(mut s.desk.untraced, false) { s.bench.errands.push(.Trace { homes: s.desk.homes() }) }
+    let strange = s.desk.take_unlabeled()
+    if strange.len() > 0 { s.bench.errands.push(.Label { homes: [x.1.clone() for x in s.desk.homes()], wanted: strange }) }
     let lines = s.desk.book.lines()
     // What the open chat asks is asked in it.
     let open = s.desk.current()

@@ -1,0 +1,251 @@
+/// What people call a model, and how much of a chat it can keep in mind. Hermes only says `gpt-6.3-astra-900k` or `claude-opus-5-6[1m]`
+/// where it lists them, but it keeps a catalog of all models there are, and in that they have a name and a size. It is read here like
+/// the database of the chats: with Python, only for reading, and without asking anybody outside.
+namespace hermes
+
+/// A model for people: `Claude Opus 5.6`, and how many tokens it can keep in mind; 0 when nobody says.
+@derive(std.Eq, std.Show)
+pub struct Label { pub name: str, pub room: u64 = 0 }
+
+/// Takes the folders of the agents, and as JSON the models of whoever offers some. Says what those are called and how much they can
+/// keep in mind, as JSON as well, as far as that is known.
+const LABELS: str = r#"import collections, json, os, re, sys
+homes, wanted = sys.argv[1:-1], json.loads(sys.argv[-1])
+# By what name the catalog has those that Hermes calls something else.
+SAME = {"openai-codex": "openai", "openai-api": "openai", "gemini": "google", "xai-oauth": "xai", "kimi": "kimi-for-coding", "kimi-coding": "kimi-for-coding", "minimax-oauth": "minimax", "qwen-oauth": "alibaba", "opencode-zen": "opencode", "ai-gateway": "vercel", "kilocode": "kilo", "fireworks": "fireworks-ai", "novita": "novita-ai", "meta-ai": "meta"}
+MARK = re.compile(r"(?<=.)(\[\d+[km]\]|-\d+k)$", re.I)
+DATE = re.compile(r"-\d{8}$")
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, ValueError):
+        return ""
+
+def newest():
+    there = []
+    for h in homes:
+        try:
+            there.append((os.stat(h + "/models_dev_cache.json").st_mtime, h))
+        except OSError:
+            pass
+    for _, h in sorted(there, reverse=True):
+        try:
+            d = json.loads(read(h + "/models_dev_cache.json"))
+            if isinstance(d, dict):
+                return d
+        except ValueError:
+            pass
+    return {}
+
+def models(p):
+    m = p.get("models") if isinstance(p, dict) else None
+    return {k: x for k, x in m.items() if isinstance(x, dict)} if isinstance(m, dict) else {}
+
+def room(x):
+    n = x["limit"].get("context") if isinstance(x.get("limit"), dict) else None
+    return n if type(n) is int and n > 0 else 0
+
+def name(x):
+    n = x.get("name")
+    return n.split(": ")[-1].strip() if isinstance(n, str) else ""
+
+def leaf(m):
+    return m.rsplit("/", 1)[-1].lower()
+
+world = {k: models(p) for k, p in newest().items()}
+bare = {leaf(MARK.sub("", m)) for ms in wanted.values() for m in ms}
+need = bare | {DATE.sub("", m) for m in bare}
+others = collections.defaultdict(list)
+for ms in world.values():
+    for k, x in ms.items():
+        if leaf(k) in need:
+            others[leaf(k)].append(x)
+
+# With a plan of ChatGPT a model has less than elsewhere. Nothing but Hermes itself knows how much.
+plan = {}
+for h in homes:
+    table = re.search(r"_CODEX_OAUTH_CONTEXT_FALLBACK[^{\n]*\{([^}]*)\}", read(h + "/hermes-agent/agent/model_metadata.py"))
+    if table:
+        plan = {k: int(n.replace("_", "")) for k, n in re.findall(r'"([^"]+)": *(\d[\d_]*)', table[1])}
+        break
+
+def called(m, rest):
+    # Some only repeat what it is called by machines.
+    all = collections.Counter(n for n in map(name, rest) if n)
+    return max(all, key=lambda n: (n.lower() != m, " " in n, all[n], -len(n), n), default="")
+
+def given(rest):
+    # One alone may have set a limit of its own.
+    all = collections.Counter(n for n in map(room, rest) if n)
+    n, times = all.most_common(1)[0] if all else (0, 0)
+    return n if times > 1 else 0
+
+out = []
+for slug, ms in wanted.items():
+    own = world.get(SAME.get(slug, slug), {})
+    boxed = any(m.endswith("]") and MARK.search(m) for m in ms)
+    for m in ms:
+        base = MARK.sub("", m)
+        low = leaf(base)
+        one, same = own.get(base), others.get(low, [])
+        n = 0
+        # What stands behind its name is not looked up.
+        if slug == "openai-codex" and base == m:
+            fits = [k for k in plan if low.startswith(k)]
+            n = plan[max(fits, key=len)] if fits else 0
+        elif slug and base == m:
+            n = (room(one) if one else 0) or given(same)
+            # Where it stands behind some of them, one without it is not one of those with much.
+            n = min(n, 200000) if boxed else n
+        said = (name(one) if one else "") or called(low, same) or called(DATE.sub("", low), others.get(DATE.sub("", low), []))
+        if said or n:
+            out.append({"slug": slug, "model": m, "name": said, "room": n})
+print(json.dumps(out))
+"#
+
+/// What `python3` is to be called with.
+fn label_args(homes: Vec<str>, wanted: Vec<(str, Vec<str>)>) -> Vec<str> {
+    let args: Vec<str> = ["-I", "-c", LABELS.clone()]
+    for h in homes { args.push(h.clone()) }
+    args.push("{${std.text.join(["${std.json.encode(slug.clone())}:${std.json.encode(models.clone())}" for (slug, models) in wanted], ",")}}")
+    args
+}
+
+/// Who offers it, what Hermes calls it, and what people do.
+fn labels_of(said: str) -> Vec<(str, str, Label)> {
+    let out: Vec<(str, str, Label)> = Vec.new()
+    let _ = try {
+        let rows = std.json.Cursor.new(said)
+        while rows.next_elem()? is .Some(x) { out.push((x.str_or("slug", "")?, x.str_or("model", "")?, Label { name: first_line(printable(x.str_or("name", "")?), 60), room: x.u64_or("room", 0)? })) }
+    } catch { std.json.Bad { .. } => () }
+    out
+}
+
+// What stands behind a name
+
+/// The name without the size some write behind it, and that size: `claude-opus-5-6[1m]` is `claude-opus-5-6` with 1 000 000, and
+/// `gpt-6.3-astra-900k` is `gpt-6.3-astra` with 900 000. Nearly always there is none.
+pub fn base_and_room(model: str) -> (str, u64) {
+    let end = model.len()
+    let boxed = model.ends_with("]")
+    if boxed { end -= 1 }
+    // `-270m` is how big a model is, so without brackets only thousands are meant.
+    if end == 0 || !(model.byte(end - 1) is 'k' | 'K' || boxed && model.byte(end - 1) is 'm' | 'M') { return (model.clone(), 0) }
+    let from = end - 1
+    while from > 0 && model.byte(from - 1) >= '0' && model.byte(from - 1) <= '9' { from -= 1 }
+    if from == end - 1 || end - from > 7 || from < 2 || model.byte(from - 1) != (if boxed { '[' } else { '-' }) { return (model.clone(), 0) }
+    let n: u64 = 0
+    for i in from..end - 1 { n = n * 10 + (model.byte(i) - '0').to_u64() }
+    (model[0..from - 1].clone(), n * if model.byte(end - 1) is 'm' | 'M' { 1_000_000 } else { 1000 })
+}
+
+/// How much that is, as people say it: `1M`, `272K`. Some count in thousands and others in 1024.
+pub fn room_said(n: u64) -> str {
+    if n < 1000 { return if n == 0 { "" } else { "$n" } }
+    // 128 000 is also 125 times 1024, but nobody says so.
+    let thousand: u64 = if n % 1000 != 0 && n % 1024 == 0 { 1024 } else { 1000 }
+    let k = (n + thousand / 2) / thousand
+    if k < 1000 { return "${k}K" }
+    // Whoever has a little more than a million has a million.
+    let tenths = k * 10 / thousand
+    if tenths < 10 { "1M" } else if tenths % 10 == 0 { "${tenths / 10}M" } else { "${tenths / 10}.${tenths % 10}M" }
+}
+
+/// How many models that are when one that comes in several sizes is one.
+pub fn how_many_models(all: Vec<str>) -> u64 {
+    let n: u64 = 0
+    let seen: Vec<str> = Vec.new()
+    for m in all {
+        let (base, room) = base_and_room(m)
+        if room > 0 && (all.contains(base) || seen.contains(base)) { continue }
+        if room > 0 { seen.push(base) }
+        n += 1
+    }
+    n
+}
+
+// What is known of them
+
+/// How long it takes until all are looked up once more when nothing was found, in seconds. Otherwise it is a day.
+const LABEL_SOON: i64 = 30
+
+/// Notes that there may be models nobody has looked up yet.
+fn Desk.meet_models(mut d: Desk) { d.unlabeled = true }
+
+/// The models nobody has looked up yet, by who offers them. Each is looked up only once. Of whoever has a new one it is all of them,
+/// as what is written behind one tells something about the others.
+pub fn Desk.take_unlabeled(mut d: Desk) -> Vec<(str, Vec<str>)> {
+    if d.label_again > 0 && d.time >= d.label_again {
+        d.label_again = 0
+        d.looked_up = Map.new()
+        d.unlabeled = true
+    }
+    if !std.mem.replace(mut d.unlabeled, false) { return Vec.new() }
+    let all: Vec<(str, Vec<str>)> = Vec.new()
+    let loose: Vec<str> = Vec.new()
+    for s in d.book.shelves {
+        for x in s.supplies {
+            if all.find_index(|a| a.0 == x.slug) is .Some(i) { for m in x.models { if !all[i].1.contains(m) { all[i].1.push(m.clone()) } } } else { all.push((x.slug.clone(), x.models.clone())) }
+        }
+        for m in [s.agent.model.clone(), s.own.model.clone()] { if m.len() > 0 && !loose.contains(m) { loose.push(m.clone()) } }
+        for c in s.chats { if c.model.len() > 0 && !loose.contains(c.model) { loose.push(c.model.clone()) } }
+    }
+    if d.thread is .Some(t) && t.model.len() > 0 && !loose.contains(t.model) { loose.push(t.model.clone()) }
+    // Whose these are is not known, so they only get a name.
+    if loose.len() > 0 { all.push(("", loose)) }
+    all.retain(|x| x.1.any(|m| !d.looked_up.contains("${x.0}/$m")))
+    for (slug, models) in all { for m in models { d.looked_up.insert("$slug/$m", d.time) } }
+    if all.len() > 0 && d.label_again == 0 { d.label_again = d.time + DAY }
+    all
+}
+
+pub fn Desk.hear_labels(mut d: Desk, all: Vec<(str, str, Label)>) {
+    // A Hermes that was only just put here has no catalog yet.
+    if all.len() == 0 && d.named.len() == 0 { d.label_again = d.time + LABEL_SOON }
+    for (slug, model, label) in all {
+        if model.len() == 0 { continue }
+        d.labels.insert("$slug/$model", label.clone())
+        // Where only the model is named, and not who offers it, it is called the same.
+        if slug.len() > 0 && label.name.len() > 0 && !d.labels.contains("/$model") { d.labels.insert("/$model", Label { name: label.name.clone() }) }
+        if !d.named.contains(model) { d.named.push(model.clone()) }
+    }
+}
+
+/// What people call all that were looked up, by what Hermes calls them.
+pub fn Desk.names(d: Desk) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new()
+    for m in d.named { out.push((m.clone(), d.called(m))) }
+    out
+}
+
+/// What `model` of `slug` is called, and how much it can keep in mind. Who offers it may be unknown.
+pub fn Desk.label(d: Desk, slug: str, model: str) -> Label {
+    let (base, marked) = base_and_room(model)
+    let here = d.labels.get_cloned("$slug/$model") ?? Label { name: "" }
+    let name = if here.name.len() > 0 { here.name.clone() } else if d.labels.get_cloned("/$model") is .Some(x) && x.name.len() > 0 { x.name } else { leaf_name(base) }
+    // What Hermes has measured counts more than what stands behind the name.
+    Label { name, room: d.measured.get_cloned("$slug/$model") ?? if marked > 0 { marked } else { here.room } }
+}
+
+/// The same in one line. How much it can keep in mind is only said when there is one by the same name with another size.
+pub fn Desk.called(d: Desk, model: str, slug: str = "") -> str {
+    let l = d.label(slug, model)
+    let (base, marked) = base_and_room(model)
+    if marked == 0 { return l.name }
+    for s in d.book.shelves { for x in s.supplies { if (slug.len() == 0 || x.slug == slug) && x.models.contains(model) && x.models.any(|m| m != model && base_and_room(m).0 == base) { return "${l.name} ${room_said(l.room)}" } } }
+    l.name
+}
+
+/// What people call a model on the pages about an agent.
+fn Armory.called(a: Armory, model: str) -> str { if a.names.find_index(|x| x.0 == model) is .Some(i) { a.names[i].1.clone() } else { leaf_name(base_and_room(model).0) } }
+
+/// The same in a list in which another one may have that name too, as from somebody else or with another size.
+fn Armory.told_apart(a: Armory, model: str, all: Vec<Spent>) -> str {
+    let name = a.called(model)
+    if name != model && all.any(|x| x.name != model && a.called(x.name) == name) { "$name, $model" } else { name }
+}
+
+/// And what whoever offers it is called.
+fn Armory.seller(a: Armory, slug: str) -> str { if a.supplies.find_index(|x| x.slug == slug) is .Some(i) { a.supplies[i].name.clone() } else { slug.clone() } }

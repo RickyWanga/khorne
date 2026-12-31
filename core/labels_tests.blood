@@ -1,0 +1,111 @@
+/// What people call the models, and how much those can keep in mind.
+namespace hermes
+
+test "the size some write behind a name is told from the name" {
+    assert base_and_room("claude-opus-5-6[1m]") == ("claude-opus-5-6", 1_000_000) && base_and_room("claude-sonnet-4[200k]") == ("claude-sonnet-4", 200_000)
+    assert base_and_room("gpt-6.3-astra-900k") == ("gpt-6.3-astra", 900_000) && base_and_room("maker/one-128K") == ("maker/one", 128_000)
+    // How big a model is, when it is from, and whatever else stands there belongs to the name.
+    for x in ["", "k", "-8k", "[1m]", "8k", "made-up-1", "gemma-3-270m", "claude-haiku-4-5-20251001", "one-k", "one[]", "one[m]", "one[big]", "one(1m]", "one-1m]", "one[1m", "one[1m]:free", "kimi-k3", "größer-ñk", "模型[模]", "one-99999999999999999999k"] { assert base_and_room(x) == (x.clone(), 0) }
+}
+
+test "how much that is is said the way people say it" {
+    assert [room_said(n) for n in [0u64, 512, 8192, 128_000, 131_072, 200_000, 202_752, 256_000, 262_144, 272_000, 400_000, 524_288, 983_616]] == ["", "512", "8K", "128K", "128K", "200K", "198K", "256K", "256K", "272K", "400K", "512K", "984K"]
+    assert [room_said(n) for n in [999_600u64, 1_000_000, 1_024_000, 1_048_576, 1_050_000, 1_500_000, 2_000_000, 4_194_304, 10_000_000]] == ["1M", "1M", "1M", "1M", "1M", "1.5M", "2M", "4M", "10M"]
+}
+
+/// Models one can have, and what is known of them.
+priv fn with_models() -> Desk {
+    let d = Desk.new()
+    d.start("/h")
+    d.hear(Heard { agent: "default", events: [.Up, .Agents([Agent { name: "default", title: "Hermes", home: "/h", is_default: true, model: "one[1m]" }]), .Models {
+        all: [Supply { slug: "a", name: "A", models: ["one", "one[1m]", "x/two"], rooms: [("one[1m]", 872_000)] }, Supply { slug: "b", name: "B", models: ["two[1m]"] }]
+        own: Fit { model: "one[1m]", provider: "a" }
+    }] })
+    d
+}
+
+test "each model is looked up once, and all of somebody who has a new one" {
+    let d = with_models()
+    assert d.take_unlabeled() == [("a", ["one", "one[1m]", "x/two"]), ("b", ["two[1m]"]), ("", ["one[1m]"])]
+    assert d.take_unlabeled().len() == 0
+    d.hear(Heard { agent: "default", events: [.Models { all: [Supply { slug: "a", name: "A", models: ["one", "one[1m]", "x/two"] }, Supply { slug: "b", name: "B", models: ["two[1m]", "three"] }], own: Fit {} }] })
+    assert d.take_unlabeled() == [("b", ["two[1m]", "three"])]
+}
+
+test "they are looked up again where there was no catalog yet, and once a day" {
+    let d = with_models()
+    d.time = 1000
+    assert d.take_unlabeled().len() == 3
+    d.hear_labels(Vec.new())
+    d.time += LABEL_SOON - 1
+    assert d.take_unlabeled().len() == 0
+    d.time += 1
+    assert d.take_unlabeled().len() == 3
+    d.hear_labels([("a", "one", Label { name: "The One" })])
+    // One that is not in it is no reason to ask all the time.
+    d.hear_labels(Vec.new())
+    d.time += LABEL_SOON
+    assert d.take_unlabeled().len() == 0
+    d.time += DAY
+    assert d.take_unlabeled().len() == 3 && d.take_unlabeled().len() == 0
+}
+
+test "a model has the name people call it by, and one with another size says so" {
+    let d = with_models()
+    // As long as nothing is known it is what Hermes calls it, without what stands around it.
+    assert d.label("a", "x/two") == Label { name: "two" } && d.label("b", "two[1m]") == Label { name: "two", room: 1_000_000 }
+    d.hear_labels([("a", "one", Label { name: "The One", room: 272_000 }), ("a", "one[1m]", Label { name: "The One" }), ("b", "two[1m]", Label { name: "Number Two" })])
+    assert d.label("a", "one") == Label { name: "The One", room: 272_000 }
+    // What was measured counts more than what stands behind the name.
+    assert d.label("a", "one[1m]") == Label { name: "The One", room: 872_000 } && d.label("b", "two[1m]").room == 1_000_000
+    assert d.called("one", "a") == "The One" && d.called("one[1m]", "a") == "The One 872K" && d.called("two[1m]", "b") == "Number Two" && d.called("two[1m]") == "Number Two"
+    assert d.called("") == "" && d.called("never-heard-of") == "never-heard-of"
+    assert how_many_models(["one", "one[1m]", "x/two"]) == 2 && how_many_models(["two[1m]", "two[200k]", "three"]) == 2 && how_many_models(Vec.new()) == 0
+}
+
+test "a model is found by what people call it, by what Hermes does, and by its size" {
+    let d = with_models()
+    d.hear_labels([("a", "one", Label { name: "Great One 5.6", room: 272_000 }), ("a", "one[1m]", Label { name: "Great One 5.6" })])
+    for q in ["great 5.6", "one"] { assert [f.room.clone() for f in d.find_models(q)] == ["872K", "272K"] }
+    let found = d.find_models("272k")
+    assert found.len() == 1 && found[0].title == "Great One 5.6" && found[0].act == Act.Fit { fit: Fit { model: "one", provider: "a" } }
+    // Hermes is told the whole of what it calls it.
+    assert d.find_models("872k")[0].act == Act.Fit { fit: Fit { model: "one[1m]", provider: "a" } } && d.find_models("872k")[0].keys == "In use"
+}
+
+const MADE_UP_CATALOG: str = r#"import json, os, sys
+home = sys.argv[1]
+model = lambda name, room: {"name": name, "limit": {"context": room}}
+json.dump({
+    "openai": {"models": {"gpt-9-star": model("GPT-9 Star", 1050000), "gpt-9-star-mini": model("GPT-9 Star mini", 400000)}},
+    "maker": {"models": {"claude-x-9": model("Claude X 9", 1000000), "claude-x-4-5-20250101": model("claude-x-4-5-20250101", 200000), "lonely": model("Lonely", 64000), "old-7": model("Old 7", 32000)}},
+    "shop": {"models": {"maker/claude-x-9": model("Maker: Claude X 9", 1000000), "maker/claude-x-4-5-20250101": model("Claude X 4.5", 200000), "Broken": {"name": 7, "limit": "much"}, "worse": None}},
+    "corner": {"models": {"a/claude-x-9": model("Claude X 9", 128000), "b/thing:free": model("Thing (free)", 262144)}},
+    "void": None,
+}, open(home + "/models_dev_cache.json", "w"))
+os.makedirs(home + "/hermes-agent/agent")
+open(home + "/hermes-agent/agent/model_metadata.py", "w").write('_CODEX_OAUTH_CONTEXT_FALLBACK: dict[str, int] = {\n    "gpt-9": 272_000, "gpt-9-star-mini": 128_000,\n}\n')
+"#
+
+priv fn look(home: str, wanted: Vec<(str, Vec<str>)>) -> Vec<str> needs { std.sys.Process } { ["${x.0}/${x.1} ${x.2.name} ${x.2.room}" for x in labels_of(ran("python3", label_args(["/nowhere", home.clone()], wanted), 20) ?? "")] }
+
+test "what a model is called and how much it can keep in mind is found in what Hermes keeps" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let home = "$folder/khorne-labels-test-${std.sys.Clock.wall().ns}"
+        std.sys.Fs.create_dir_mode(home, 448)?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        assert ran("python3", ["-I", "-c", MADE_UP_CATALOG.clone(), home.clone()], 20).is_some()
+        // A plan has less than what is paid by the word, and what stands behind a name is left to whoever shows it.
+        assert look(home, [("openai-codex", ["gpt-9-star", "gpt-9-star-900k", "gpt-9-star-mini"])]) == ["openai-codex/gpt-9-star GPT-9 Star 272000", "openai-codex/gpt-9-star-900k GPT-9 Star 0", "openai-codex/gpt-9-star-mini GPT-9 Star mini 128000"]
+        assert look(home, [("maker", ["claude-x-9"]), ("corner", ["a/claude-x-9", "b/thing:free"])]) == ["maker/claude-x-9 Claude X 9 1000000", "corner/a/claude-x-9 Claude X 9 128000", "corner/b/thing:free Thing (free) 262144"]
+        // Somebody the catalog does not know has what most have. Where it stands behind some, one without it has little.
+        assert look(home, [("own", ["claude-x-9"])]) == ["own/claude-x-9 Claude X 9 1000000"] && look(home, [("own", ["claude-x-9", "other[1m]"])]) == ["own/claude-x-9 Claude X 9 200000"]
+        // Of two names that one is taken which is for people, one alone is not believed how much it is, and the day is no part of a name.
+        assert look(home, [("own", ["claude-x-4-5-20250101", "lonely", "old-7-20240101"])]) == ["own/claude-x-4-5-20250101 Claude X 4.5 200000", "own/lonely Lonely 0", "own/old-7-20240101 Old 7 0"]
+        assert look(home, [("shop", ["Broken", "worse", "never"]), ("void", ["x"]), ("", ["claude-x-9[1m]"])]) == ["/claude-x-9[1m] Claude X 9 0"]
+        // Without a catalog nothing is known, and nothing breaks.
+        assert labels_of(ran("python3", label_args(["/nowhere"], [("a", ["b\"'$ {}"])]), 20) ?? "x").len() == 0 && label_args(["/h"], [("a", ["b"])])[4] == "{\"a\":[\"b\"]}"
+    }
+    assert labels_of("nonsense").len() == 0
+}

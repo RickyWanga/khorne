@@ -101,7 +101,7 @@ fn State.choices(s: State, about: About) -> Vec<Choice> {
             all
         }
         .Switch => s.whom_else()
-        .Works => [Choice { text: x.model.clone(), msg: .Fit { fit: hermes.Fit { model: x.model.clone(), provider: x.slug.clone() } } } for x in s.goods()]
+        .Works => [Choice { text: "", msg: m.clone() } for m in s.deals()]
         .Effort => {
             let now = s.effort()
             [Choice { text: name.clone(), about: about.clone(), on: word == now, msg: .Fit { fit: hermes.Fit { effort: word.clone() } } } for (word, name, about) in EFFORTS]

@@ -576,6 +576,7 @@ fn in_russian(said: str) -> str {
         "In what was said" => "В сказанном"
         "In the library" => "В библиотеке"
         "On this computer" => "На этом компьютере"
+        "Context" => "Контекст"
         "In use" => "Используется"
         // app/plain.blood
         "{}. Hush" => "{}. Хватит"

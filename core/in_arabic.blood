@@ -576,6 +576,7 @@ fn in_arabic(said: str) -> str {
         "In what was said" => "فيما قيل"
         "In the library" => "في المكتبة"
         "On this computer" => "على هذا الحاسوب"
+        "Context" => "السياق"
         "In use" => "قيد الاستخدام"
         // app/plain.blood
         "{}. Hush" => "{}. إسكات"
