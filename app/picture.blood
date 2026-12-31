@@ -1,10 +1,10 @@
 /// The made-up desks of `hermes.demo` as pictures of the window, drawn without opening one.
 namespace khorne
 
-/// `scene`, and how it looks and speaks: `chat`, `chat:loud`, `chat:plain`, `chat:light`, `chat:it`, or all of them, `chat:loud:light:it`.
+/// `scene`, and how it looks and speaks: `chat`, `chat:plain`, `chat:light`, `chat:it`, or all of them, `chat:plain:light:it`.
 fn demo(scene: str) -> State {
     let worn = scene.split(":")
-    let (name, manner, bright) = (worn[0].clone(), if worn.contains("loud") { Manner.Loud } else if worn.contains("plain") { Manner.Plain } else { Manner.Quiet }, worn.contains("light"))
+    let (name, manner, bright) = (worn[0].clone(), if worn.contains("plain") { Manner.Plain } else { Manner.Loud }, worn.contains("light"))
     let s = State { desk: hermes.demo(name), focused: name != "search", look: look_of(manner, bright), bright, home: "/home/me" }
     for x in worn { if x != name && hermes.language_of(x).is_some() { s.speak_in(x) } }
     match name {

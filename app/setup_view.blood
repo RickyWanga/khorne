@@ -63,8 +63,7 @@ const FACE: f32 = 262.0
 /// Where the agent stands beside the title of the page.
 fn State.at_banner(s: State, i: u64, w: f32) -> Stand {
     let (fx, fy) = face_at(s.figure(i))
-    let y = if s.look.is_loud() { 66.0 } else { 88.0 }
-    Stand { x: w - FACE - BUST_W / 2.0, y: 0.0, w: BUST_W, h: HEAD_HIGH, scale: BUST_SCALE, left: BUST_W / 2.0 - fx * BUST_SCALE, top: y - fy * BUST_SCALE }
+    Stand { x: w - FACE - BUST_W / 2.0, y: 0.0, w: BUST_W, h: HEAD_HIGH, scale: BUST_SCALE, left: BUST_W / 2.0 - fx * BUST_SCALE, top: 88.0 - fy * BUST_SCALE }
 }
 
 /// Whether there is room for it, and the page is about it.
@@ -80,65 +79,46 @@ fn State.want_banner(mut s: State) {
     // Only the part of it that is seen.
     let (left, top) = (std.num.max(0.0 - t.left / t.scale, 0.0), std.num.max(0.0 - t.top / t.scale, 0.0))
     let (wide, tall) = (std.num.min(t.w / t.scale, 1000.0 - left), std.num.min(t.h / t.scale, 1064.0 - top))
-    let layers: Vec<(hermes.Layer, str)> = if s.look.is_loud() { [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] } else { [(s.look.layer(), "lit")] }
-    for (layer, name) in layers {
-        s.want_print(Want {
-            name: "${s.print_of(i, "banner")}/$name", figure: f.clone(), layer, reach: 1.1, left: left.to_u64(), top: top.to_u64(), wide: wide.to_u64(), tall: tall.to_u64()
-            w: (wide * t.scale * s.dots).round().to_u64(), h: (tall * t.scale * s.dots).round().to_u64()
-        })
-    }
+    s.want_print(Want {
+        name: s.print_of(i, "banner"), figure: f, layer: s.look.layer(), reach: 1.1, left: left.to_u64(), top: top.to_u64(), wide: wide.to_u64(), tall: tall.to_u64()
+        w: (wide * t.scale * s.dots).round().to_u64(), h: (tall * t.scale * s.dots).round().to_u64()
+    })
 }
-
-/// The colors of the head of a page in the loud look: those of its agent, or blood when it is about none.
-priv fn State.paint(s: State, x: Setup) -> Paint { let i = s.whose(); paint_of(if x.w.part.whose() is .Agent && i < s.desk.book.shelves.len() { s.desk.book.scene(i).mood } else { .Working }, s.look.is_bright()) }
 
 priv fn banner(mut v: ui.View<Msg>, s: State, x: Setup, w: f32, k: Ink) {
     let i = s.whose()
-    if i >= s.desk.book.shelves.len() { return }
+    if i >= s.desk.book.shelves.len() || !s.has_banner() { return }
     let mood = s.desk.book.scene(i).mood
-    let p = s.paint(x)
-    let band = band_high(k)
-    if k.loud { sized(mut v, "band", 0.0, 0.0, w, band) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p.ground) }) }) } }
-    if !s.has_banner() { return }
     let t = s.at_banner(i, w)
     let (x, y) = (t.x + std.num.max(t.left, 0.0), std.num.max(t.top, 0.0))
-    let all: Vec<(str, ui.Color)> = if k.loud { [("body", p.body), ("ink", k.press)] } else { [("lit", light_of(mood, k.paper).0.scale_alpha(if mood is .Resting | .Away { 1.0 } else { 0.8 }))] }
-    v.stack("bust", ui.Box { h: .Fixed { pt: if k.loud { band } else { HEAD_HIGH } }, style: v.style(ui.Style { clip_children: true, fade_enter: true }) }) { mut v =>
-        for (name, ink) in all {
-            let .Some(print) = s.print("${s.print_of(i, "banner")}/$name") else { continue }
-            placed(mut v, name, x, y) { mut v => v.image_inked("figure", ui.Size { w: print.w.to_f32() / s.dots, h: print.h.to_f32() / s.dots }, print.id, ui.Inked { mirrors: true, ink }) }
+    let ink = light_of(mood, k.paper).0.scale_alpha(if mood is .Resting | .Away { 1.0 } else { 0.8 })
+    v.stack("bust", ui.Box { h: .Fixed { pt: HEAD_HIGH }, style: v.style(ui.Style { clip_children: true, fade_enter: true }) }) { mut v =>
+        if s.print(s.print_of(i, "banner")) is .Some(print) {
+            placed(mut v, "lit", x, y) { mut v => v.image_inked("figure", ui.Size { w: print.w.to_f32() / s.dots, h: print.h.to_f32() / s.dots }, print.id, ui.Inked { mirrors: true, ink }) }
         }
-        // It comes out of the dark, or out of the color of the band.
-        let ground = if k.loud { p.ground } else { k.bg }
-        let none = ground.with_alpha(0.0)
-        sized(mut v, "left", t.x - 1.0, 0.0, if k.loud { 70.0 } else { 150.0 }, HEAD_HIGH) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(ground, none, false) }) }) }
-        if !k.loud {
-            sized(mut v, "below", t.x, HEAD_HIGH - 84.0, t.w, 84.0) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(none, ground, true) }) }) }
-            sized(mut v, "right", t.x + t.w - 110.0, 0.0, 111.0, HEAD_HIGH) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(none, ground, false) }) }) }
-        }
+        // It comes out of the dark.
+        let (ground, none) = (k.bg, k.bg.with_alpha(0.0))
+        sized(mut v, "left", t.x - 1.0, 0.0, 150.0, HEAD_HIGH) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(ground, none, false) }) }) }
+        sized(mut v, "below", t.x, HEAD_HIGH - 84.0, t.w, 84.0) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(none, ground, true) }) }) }
+        sized(mut v, "right", t.x + t.w - 110.0, 0.0, 111.0, HEAD_HIGH) { mut v => v.rect("fade", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: fade(none, ground, false) }) }) }
     }
-    if k.loud { sized(mut v, "grain", 0.0, 0.0, w, band) { mut v => grain(mut v, s, w, band, 0.5) } }
 }
-
-/// How high the colored band behind the title is in the loud look.
-fn band_high(k: Ink) -> f32 { if k.loud { 124.0 } else { 0.0 } }
 
 /// What the page is about, how much of it there is, and what can be done with all of it.
 priv fn setup_head(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
     let i = s.whose()
     if i >= s.desk.book.shelves.len() { return }
     let .Some(a) = s.armory(s.keeper(x)) else { return }
-    let p = s.paint(x)
-    let (ink, soft) = if k.loud { (p.text, p.soft) } else { (k.bone, k.muted) }
+    let (ink, soft) = (k.bone, k.muted)
     let title = k.say(x.w.part.title())
-    let size: f32 = if k.loud { 92.0 } else if k.plain { 50.0 } else { 66.0 }
+    let size: f32 = if k.plain { 50.0 } else { 66.0 }
     let room = s.setup_talk() - 2.0 * SETUP_EDGE - if s.has_banner() { FACE + 20.0 } else { 0.0 }
     let seeks = k.say(x.w.seeks())
     let add = x.w.addable()
     let many = x.w.picks().len() > 0
     // The place for what can be done with the page is only there with something in it, or where its agent stands behind it.
-    let bare = seeks.len() == 0 && add.len() == 0 && !many && (k.loud || !s.has_banner())
-    v.col("head", ui.Box { h: .Fixed { pt: if bare { if k.loud { band_high(k) + 6.0 } else if s.floats() { 92.0 } else if k.plain { 84.0 } else { 122.0 } } else if s.floats() { 142.0 } else if k.plain { 134.0 } else { HEAD_HIGH } }, pad: side(SETUP_EDGE, if k.loud { 15.0 } else if s.floats() { 16.0 } else if k.plain { 8.0 } else { 25.0 }, SETUP_EDGE, 0.0) }) { mut v =>
+    let bare = seeks.len() == 0 && add.len() == 0 && !many && !s.has_banner()
+    v.col("head", ui.Box { h: .Fixed { pt: if bare { if s.floats() { 92.0 } else if k.plain { 84.0 } else { 122.0 } } else if s.floats() { 142.0 } else if k.plain { 134.0 } else { HEAD_HIGH } }, pad: side(SETUP_EDGE, if s.floats() { 16.0 } else if k.plain { 8.0 } else { 25.0 }, SETUP_EDGE, 0.0) }) { mut v =>
         v.row("title", ui.Box { h: .Fixed { pt: head_high(size) }, align: .End }) { mut v =>
             if !s.is_slim() || s.floats() { return headline(mut v, "text", title, fitting(mut v, title, size, room, k), .Fixed { pt: room }, ink, k) }
             // The other pages are not beside this one then, so its title leads to them.
@@ -195,7 +175,7 @@ fn slats(mut v: ui.View<Msg>, s: State, x: Setup, width: f32, k: Ink) {
 priv fn slat(mut v: ui.View<Msg>, s: State, x: Setup, y: hermes.Slat, top: bool, width: f32, k: Ink) {
     match y.kind {
         .Head => v.row("head", ui.Box { h: .Fixed { pt: if top { 40.0 } else { 54.0 } }, align: .End, gap: 12.0, pad: side(0.0, 0.0, 0.0, 9.0) }) { mut v =>
-            v.text("text", if k.loud { y.title.upper() } else { y.title }, v.style(words(if k.loud { TINY + 0.6 } else { SMALL + 0.6 }, STRONG, if k.loud { k.red } else { k.muted })))
+            v.text("text", y.title, v.style(words(SMALL + 0.6, STRONG, k.muted)))
             if y.about.len() > 0 { v.text("about", y.about, v.style(k.told(15.0, k.faint))) }
             hair(mut v, "line", k.seam)
         }
@@ -416,7 +396,7 @@ priv fn State.amount(s: State, part: hermes.Part) -> str {
 }
 
 /// How high the title of the settings is, with the room above it.
-priv fn nav_top(s: State, k: Ink) -> f32 { if s.floats() { 58.0 } else if k.plain { 46.0 } else if k.loud { 112.0 } else { 86.0 } }
+priv fn nav_top(s: State, k: Ink) -> f32 { if s.floats() { 58.0 } else if k.plain { 46.0 } else { 112.0 } }
 const NAV_HEAD: f32 = 34.0
 const NAV_GAP: f32 = 10.0
 
@@ -424,7 +404,7 @@ const NAV_GAP: f32 = 10.0
 fn settings_nav(mut v: ui.View<Msg>, s: State, x: Setup, k: Ink) {
     let wide = s.nav_wide() - if k.plain { 2.0 * INSET } else { 0.0 }
     v.row("title", ui.Box { h: .Fixed { pt: nav_top(s, k) }, align: .End, pad: side(if k.loud { 24.0 } else { 20.0 }, 0.0, 12.0, if k.loud { 8.0 } else { 14.0 }) }) { mut v =>
-        let size: f32 = if k.plain { 40.0 } else if k.loud { 84.0 } else { 58.0 }
+        let size: f32 = if k.plain { 40.0 } else { 84.0 }
         headline(mut v, "name", k.say("Settings"), fitting(mut v, k.say("Settings"), size, wide - 76.0, k), .Fill, k.bone, k)
         if !s.floats() { v.row("end", ui.Box { w: .Hug, h: .Fixed { pt: head_high(size) }, align: .Center }) { mut v => plain_button(mut v, "shut", .Close, 14.0, k.muted, .Settings, k) } }
     }
@@ -476,7 +456,6 @@ priv fn nav_row(mut v: ui.View<Msg>, key: str, title_: str, about_: str, n: str,
     let bg = if on { if k.loud { k.red } else { k.picked } } else { k.side }
     v.stack(key, ui.Box { h: .Fixed { pt: high }, style: v.style(ui.Style { radius: k.round, bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
         v.on_click(move m)
-        if on && !k.loud && !k.plain { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: side(k.lead(), 0.0, if on && k.loud { 28.0 } else { k.lead() }, 0.0) }) { mut v =>
             v.col("words", ui.Box { justify: .Center }) { mut v =>
                 label(mut v, "title", title, ui.Style { hover_color: .Some(if on && k.loud { k.black } else { k.bright }), inherit_hover: true, ..words(if high < 27.0 { 13.2 } else { 14.2 }, if on { STRONG } else { PLAIN }, if on { if k.loud { k.black } else { k.bright } } else { k.calm }) })
@@ -536,7 +515,7 @@ fn birth(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(x) = s.setup else { return }
     let wide = std.num.min(720.0, s.inner() - 80.0)
     let left = std.num.max((s.inner() - wide) / 2.0, 0.0)
-    let size: f32 = if k.loud { 104.0 } else { 66.0 }
+    let size: f32 = 66.0
     v.stack("birth", ui.Box { h: .Fill, pad: side(0.0, s.cut().bar, 0.0, 0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v => v.on_click(.Nothing) }
         v.col("card", ui.Box { w: .Fixed { pt: wide + left }, h: .Fill, pad: side(left, std.num.clamp(s.h * 0.06, 16.0, 60.0), 0.0, 0.0) }) { mut v =>

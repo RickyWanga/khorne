@@ -63,12 +63,12 @@ const STAGE: f32 = 178.0
 fn stage(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(t) = s.voice.talk else { return }
     let name = if s.desk.book.shelf(t.agent) is .Some(i) { hermes.short_name(s.desk.book.shelves[i].agent.title) } else { "Hermes" }
-    let (at, width) = (if k.loud { s.cut().gutter } else { s.column_at() }, if k.loud { s.talk() - 2.0 * s.cut().gutter } else { s.column() })
+    let (at, width) = (s.column_at(), s.column())
     let (word, ink) = match s.voice.now {
         .Listening => (if s.voice.deaf { "I hear nothing" } else { "I am listening" }, k.bone)
         .Writing => ("One moment", k.bone)
-        .Reading => ("$name speaks", if k.loud { k.red } else { k.glow })
-        .Idle => ("$name is at it", if k.loud { k.red } else { k.glow })
+        .Reading => ("$name speaks", k.glow)
+        .Idle => ("$name is at it", k.glow)
     }
     let busy = s.voice.now is .Idle | .Writing
     let since = if s.voice.now is .Idle && s.desk.thread is .Some(x) && x.since > 0 && s.desk.time - x.since >= 2 { hermes.ticking(s.desk.time - x.since) } else { "" }

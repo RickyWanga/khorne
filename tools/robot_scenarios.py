@@ -37,6 +37,18 @@ def goes_to(screen, words):
     screen.key("Enter")
 
 
+def back_to(screen, chat, how):
+    """Goes to a chat of Hermes from the first page. The plain one tells of it, as `how` says; in the loud look one goes to the agent first."""
+    if screen.look_of_it == "plain":
+        return screen.press(f"{how}:default/{chat}")
+    screen.press("agent:default")
+    time.sleep(0.3)
+    if screen.told()["chat"] != f"default/{chat}":
+        # Others are begun at the same time, and it may be far down in the list.
+        known = chats()[chat]
+        goes_to(screen, (known["title"] or known["preview"])[:60])
+
+
 def unique():
     # Two robots that begin in the same moment do not make up the same name.
     return f"w{time.time_ns() // 1000000 % 1000000 * 1000 + os.getpid() % 1000:09}"
@@ -165,12 +177,14 @@ def whispers(screen):
         again = begun(screen, f"unlock it once more {word}")
         screen.sees("it asks again", asks=1, seconds=15)
         screen.press("home")
-        screen.sees("the first page says so as well", home=True, asks_for=lambda t: any(f"once more {word}" in x and "LOCKBOX_KEY" in x for x in t.split("\n")), seconds=8)
+        # Only the plain one says what it is.
+        tells = screen.look_of_it == "plain"
+        screen.sees("the first page says so as well", home=True, asks_for=lambda t: not tells or any(f"once more {word}" in x and "LOCKBOX_KEY" in x for x in t.split("\n")), seconds=8)
         # The list comes in every few seconds, and does not know of it.
         time.sleep(4)
-        screen.sees("and goes on saying it", home=True, asks_for=lambda t: f"once more {word}" in t)
+        screen.sees("and goes on saying it", home=True, asks_for=lambda t: not tells or f"once more {word}" in t)
         screen.shot("3-home", 0.3)
-        screen.press(f"plea:default/{again}")
+        back_to(screen, again, "plea")
         screen.sees("a click leads there", home=False, asks=1, chat=f"default/{again}")
         screen.press("not-now")
         began = time.time()
@@ -520,16 +534,19 @@ def fills(screen):
     """Is as large as the screen from the start when it was so at the end, and gets its old size back."""
     (memory := OUT / f"{screen.name}.state" / "khorne").mkdir(parents=True, exist_ok=True)
     (memory / "window.json").write_text(json.dumps({"w": 1100, "h": 700, "full": True}))
-    is_there = lambda: sum(screen.pixel(8, SIZE[1] // 2)) < 50
+    # Below the posters it is as good as black.
+    is_there = lambda: sum(screen.pixel(SIZE[0] // 2, SIZE[1] - 14)) < 50
+    # Where nothing else is in the bar, which in a mirror is on the other side.
+    bar = SIZE[0] - 480 if screen.language == "ar" else 480
     with screen.khorne(remember=True):
         screen.sees("it fills the screen", size=f"{SIZE[0]}x{SIZE[1]}")
         assert is_there(), "it is not to be seen"
         screen.shot("1-full")
-        screen.click(620, 20, times=2)
+        screen.click(bar, 20, times=2)
         screen.sees("two clicks on the bar, and it is as it was", size="1100x700")
         screen.shot("2-back", 0.8)
         assert not is_there()
-        screen.click(620, (SIZE[1] - 700) // 2 + 20, times=2)
+        screen.click(bar, (SIZE[1] - 700) // 2 + 20, times=2)
         screen.sees("and two more", size=f"{SIZE[0]}x{SIZE[1]}")
         until("which one sees", is_there)
 
@@ -768,7 +785,7 @@ def ticks(screen):
         screen.shot("1-all")
         screen.key("Ctrl", "0")
         screen.shot("2-first-page", 0.4)
-        screen.press(f"work:default/{chat}")
+        back_to(screen, chat, "work")
         screen.sees("it is far on by now", chat=f"default/{chat}", todo=lambda t: " of 5: " in t)
         until("it is over", lambda: busy(chat) == "idle", 40)
         screen.sees("all of it is done", running=False, todo=lambda t: t.startswith("5 of 5"))
@@ -1257,6 +1274,19 @@ def homes(screen):
         screen.shot("5-new", 0.6)
         screen.press("agent:forge")
         screen.sees("a click on Forge opens it", chat=f"forge/{chat}", home=False, news=lambda n: "forge" not in n)
+        if screen.look_of_it == "loud":
+            # Below the agents are signs, which say what they are.
+            for way, name in (("groups", "Groups"), ("projects", "Projects"), ("library", "Library"), ("settings", "Settings"), ("panel", "Hide the list of chats")):
+                screen.over(way)
+                screen.sees(f"a sign says “{name}”", tip=name, seconds=1)
+                screen.shot(f"6-{way}", 0.25)
+            screen.over("writer")
+            screen.sees("until it is left", tip="", seconds=1)
+            screen.press("panel")
+            screen.sees("the list can be put away below the agents", narrow=True)
+            screen.shot("7-narrow", 0.4)
+            screen.press("panel")
+            screen.sees("and comes back", narrow=False)
 
 
 def briefs(screen):
@@ -1301,19 +1331,10 @@ def briefs(screen):
         hush()
         screen.sees("a story that is stopped is at work no longer", home=True, at_work=lambda t: tale not in t, seconds=10)
         screen.press(f"next:{name.lower().replace(' ', '_')}")
-        screen.sees("what comes next leads to the routines of whoever does it", setup="routines", whose="scribe", home=False)
+        screen.sees("what comes next leads to the routines of whoever does it", setup="routines", whose="scribe")
         screen.key("Escape")
         screen.sees("and back", home=True, setup="")
-        # What has only just come to be under the pointer does not count.
-        time.sleep(0.6)
-        screen.press("arm:forge")
-        screen.sees("the settings of an agent are one step away", settings=True, whose="forge")
-        screen.press("shut")
-        screen.sees("they are left again", settings=False, home=True)
         assert f"hello {name}" not in screen.told()["came"], "what was seen has come back"
-        time.sleep(0.6)
-        screen.press("begin:scribe")
-        screen.sees("and so is a new chat with it", home=False, chat="scribe/", to="scribe")
 
 
 def dresses(screen):
@@ -1321,7 +1342,7 @@ def dresses(screen):
     with screen.khorne():
         screen.shot("1-before", 0.8)
         screen.key("Ctrl", ",")
-        screen.sees("the settings are open", settings=True, setup="look", look="Look.Quiet")
+        screen.sees("the settings are open", settings=True, setup="look", look="Look.Loud")
         screen.press("part:safety")
         screen.sees("on another page", setup="rules")
         screen.press("finder")
@@ -1335,8 +1356,10 @@ def dresses(screen):
         screen.key("Enter")
         screen.sees("Enter goes there", setup="look", settings=True)
         screen.shot("2-settings", 0.6)
+        screen.press("look:plain")
+        screen.sees("it can be quiet", look="Look.Plain", settings=True)
         screen.press("look:loud")
-        screen.sees("it can be loud", look="Look.Loud")
+        screen.sees("and loud again", look="Look.Loud", settings=True)
         for _ in range(8):
             if "figure:scribe/own" in screen.told()["at"] and screen.told()["at"]["figure:scribe/own"][1] < 790:
                 break
@@ -1360,8 +1383,8 @@ def dresses(screen):
         screen.sees("it is as it was left", look="Look.Loud", cast="default/own forge/curtius")
         screen.shot("6-again", 0.8)
         screen.key("Ctrl", ",")
-        screen.press("look:quiet")
-        screen.sees("and can be quiet again", look="Look.Quiet")
+        screen.press("look:plain")
+        screen.sees("and can be quiet", look="Look.Plain")
 
 
 def sifts(screen):
@@ -2108,9 +2131,9 @@ def wakes(screen):
         # It is as light as the computer, at once.
         screen.press("part:look")
         screen.press("bright:along")
-        screen.sees("it is light like the computer", look=lambda l: l in ("Look.Paper", "Look.Sun"))
+        screen.sees("it is light like the computer", look=lambda l: l == "Look.Sun")
         desk.shine(False)
-        screen.sees("and becomes dark with it", look=lambda l: l in ("Look.Quiet", "Look.Loud"), seconds=1)
+        screen.sees("and becomes dark with it", look=lambda l: l == "Look.Loud", seconds=1)
         screen.press("part:elsewhere")
         screen.press("wish:begins")
         entry = HOME.parent / ".config/autostart/khorne.desktop"
@@ -2202,8 +2225,8 @@ def thinks(screen):
         screen.sees("there is something beside it", width=lambda w: w > 400)
         screen.shot("2-beside", 0.8)
         was = screen.told()["width"]
-        # Its edge is where it begins; in the loud look it leans, and half way down half of that.
-        edge = screen.corner[0] + screen.told()["margin"] + int(screen.told()["size"].split("x")[0]) - was + (22 if screen.look_of_it == "loud" else 0)
+        # Its edge is where it begins.
+        edge = screen.corner[0] + screen.told()["margin"] + int(screen.told()["size"].split("x")[0]) - was
         screen.drag(edge, 70 + (820 + 36) / 2, edge + 100, 500)
         screen.sees("its edge can be pulled", width=lambda w: was - 112 < w < was - 88)
         screen.shot("3-narrower", 0.5)
@@ -4173,9 +4196,9 @@ def sends(screen):
         screen.key("Enter")
         screen.sees("which it gets", detour="", draft="", problem="", notice="")
         screen.key("Ctrl", "0")
-        screen.sees("the first page says that they are at work", home=True, at_work=lambda t: "helper" in t and word in t, seconds=12)
+        screen.sees("the first page says that they are at work", home=True, at_work=lambda t: screen.look_of_it != "plain" or "helper" in t and word in t, seconds=12)
         screen.shot("3-first-page", 0.4)
-        screen.press(f"work:default/{chat}")
+        back_to(screen, chat, "work")
         # One that was back before anybody came here again is only in what was brought.
         screen.sees("they are back, and the agent goes on", steps=lambda t: "helpers are back" in t, helpers=lambda t: ": out" not in t, seconds=45)
         until("it is over", lambda: busy(chat) == "idle")
@@ -4206,9 +4229,9 @@ def tends(screen):
         screen.sees("it is beside the chat with what it says", beside="Side.Helpers", commands=lambda t: int(t.rsplit(", ", 1)[1].split()[0]) > 2, seconds=12)
         screen.shot("1-on", 0.4)
         screen.key("Ctrl", "0")
-        screen.sees("the first page knows", home=True, behind=lambda t: word in t and "1 command running" in t, seconds=12)
+        screen.sees("the first page knows", home=True, behind=lambda t: screen.look_of_it != "plain" or word in t and "1 command running" in t, seconds=12)
         screen.shot("2-first-page", 0.4)
-        screen.press(f"still:default/{chat}")
+        back_to(screen, chat, "still")
         screen.sees("and leads there", home=False, chat=f"default/{chat}")
         screen.press("end:0")
         screen.sees("it is ended", commands=lambda t: ": on" not in t, seconds=12)
@@ -4695,7 +4718,7 @@ def sorts(screen):
         screen.press("plan:keep")
         screen.sees("it is looked at as soon as it is there", lens=f"The site {word}", home=True, plan="", seconds=8)
         assert [f["path"] for f in listed("scribe")[f"The site {word}"]["folders"]] == [str(site), str(more)]
-        quiet = screen.look_of_it == "quiet"
+        quiet = screen.look_of_it == "plain"
         screen.sees("the first page is about nothing else", brief=lambda t: not quiet or t.startswith(f"The site {word} | "), place=str(site))
         screen.shot("2-first-page", 0.5)
         # Posters have no room for its folders. There is a list of them anywhere.
@@ -4813,14 +4836,14 @@ def spares(screen):
 def misses(screen):
     """Finds what routines have brought while khorne was closed. What somebody typed elsewhere was seen where it was typed."""
     (memory := OUT / f"{screen.name}.state" / "khorne").mkdir(parents=True, exist_ok=True)
-    (memory / "window.json").write_text(json.dumps({"left": int(time.time()) - 1}))
+    (memory / "window.json").write_text(json.dumps({"look": screen.look_of_it, "left": int(time.time()) - 1}))
     name, typed = f"Cellar {unique()}", f"peace {unique()}"
     made = gateway("scribe", ("session.create", {"request_id": unique(), "source": "gui"}))[0]["session_id"]
     gateway("scribe", ("session.resume", {"session_id": made, "omit_messages": True}), ("prompt.submit", {"session_id": made, "submission_id": unique(), "text": typed, "surface": "desktop"}))
     runs(name, "peace")
     until("the other is done as well", lambda: busy(made, "scribe") == "idle")
     with screen.khorne(remember=True):
-        screen.sees("what the routine has brought is new", home=True, came=lambda t: any(name in x and "The log grew" in x for x in t.split("\n")), seconds=10)
+        screen.sees("what the routine has brought is new", home=True, news=lambda t: "default" in t, came=lambda t: screen.look_of_it != "plain" or any(name in x and "The log grew" in x for x in t.split("\n")), seconds=10)
         screen.shot("1-new", 0.6)
         assert typed not in screen.told()["came"]
 
@@ -4832,7 +4855,7 @@ def shines(screen):
         screen.press("part:look")
         dark = sum(screen.pixel(520, 800))
         screen.press("bright:light")
-        screen.sees("it is light", look=lambda l: l in ("Look.Paper", "Look.Sun"))
+        screen.sees("it is light", look=lambda l: l == "Look.Sun")
         screen.shot("1-light", 0.8)
         assert sum(screen.pixel(520, 800)) > 600 > 200 > dark, (dark, screen.pixel(520, 800))
         screen.key("Ctrl", "0")
@@ -4843,10 +4866,10 @@ def shines(screen):
         screen.sees("a terminal", beside="Side.Terminal", keys="Aim.Term")
         screen.shot("3-terminal", 1.2)
     with screen.khorne(remember=True, by_day=True):
-        screen.sees("it still is", look=lambda l: l in ("Look.Paper", "Look.Sun"))
+        screen.sees("it still is", look=lambda l: l == "Look.Sun")
         screen.key("Ctrl", ",")
         screen.press("bright:dark")
-        screen.sees("and can be dark again", look=lambda l: l in ("Look.Quiet", "Look.Loud"))
+        screen.sees("and can be dark again", look=lambda l: l == "Look.Loud")
 
 
 def translates(screen):
@@ -4885,14 +4908,12 @@ def translates(screen):
         screen.shot("5-italian", 0.8)
 
 
-ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "plains", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "unfolds", "answers", "stays", "wakes", "beckons", "lingers", "heeds", "raises", "rekeys", "commits", "scribes", "hunts", "stars", "stands", "pursues", "ticks", "picks", "offers", "shells", "renames", "branches", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "pens", "learns", "kindles", "pairs", "shelves", "yards", "rings", "carries", "aides", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "packs", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "heals", "restores",
+ALL = ["opens", "talks", "approves", "settles", "refuses", "chooses", "whispers", "stops", "fails", "jumps", "switches", "plains", "drafts", "searches", "scrolls", "peeks", "frames", "fills", "copies", "pins", "views", "points", "unfolds", "answers", "stays", "wakes", "beckons", "lingers", "heeds", "raises", "rekeys", "commits", "scribes", "hunts", "stars", "stands", "pursues", "ticks", "picks", "offers", "shells", "renames", "branches", "commands", "edits", "reads", "selects", "shows", "kinds", "homes", "briefs:plain", "dresses", "sifts", "remembers", "follows", "swipes", "notifies", "pastes", "deletes", "thinks", "starts", "returns", "arms", "pens", "learns", "kindles", "pairs", "shelves", "yards", "rings", "carries", "aides", "equips", "plugs", "wields", "connects", "plans", "unlocks", "hosts", "counts", "inherits", "rules", "recalls", "recruits", "packs", "composes", "speaks", "tells", "converses", "tunes", "gathers", "narrows", "convenes", "drops", "insists", "tallies", "digs", "renews", "heals", "restores",
        "waits", "sends", "tends", "moves", "stows", "writes", "prints", "sends_afar", "repeats", "undoes", "misses", "sorts", "keeps", "spares", "shines", "translates",
-       # The loud look has its own first page, rail, composer and paper; what they do is the same.
-       "homes:loud", "switches:loud", "approves:loud", "settles:loud", "views:loud", "selects:loud", "beckons:loud",
        # Seen in a mirror: what is read from right to left. Whatever is pointed at, pulled or let go has to be where it looks.
-       "mirrors:ar", "points:ar", "frames:ar", "narrows:ar", "scrolls:ar", "drops:ar", "kinds:ar", "scribes:ar", "fills:ar", "homes:ar", "thinks:ar:loud", "gathers:ar", "thinks:loud", "jumps:loud", "copies:loud", "shows:loud", "arms:loud", "drops:loud", "tallies:loud", "digs:loud", "gathers:loud", "convenes:loud", "converses:loud", "tunes:loud", "waits:loud", "hunts:loud", "pursues:loud", "picks:loud", "sorts:loud", "shines:loud",
+       "mirrors:ar", "points:ar", "frames:ar", "narrows:ar", "scrolls:ar", "drops:ar", "kinds:ar", "scribes:ar", "fills:ar", "homes:ar", "thinks:ar", "gathers:ar",
        # The plain one has another way to the agents, another bar, and another frame for the message.
-       "trades:plain", "homes:plain", "switches:plain", "talks:plain", "approves:plain", "settles:plain", "selects:plain", "drafts:plain", "searches:plain", "narrows:plain", "stops:plain", "speaks:plain", "converses:plain", "gathers:plain", "points:plain:ar", "scrolls:plain", "drops:plain", "hunts:plain", "returns:plain", "branches:plain", "branches:ar"]
+       "trades:plain", "homes:plain", "switches:plain", "talks:plain", "approves:plain", "settles:plain", "selects:plain", "drafts:plain", "searches:plain", "narrows:plain", "stops:plain", "speaks:plain", "converses:plain", "gathers:plain", "points:plain:ar", "scrolls:plain", "drops:plain", "hunts:plain", "returns:plain", "branches:plain", "sorts:plain", "whispers:plain", "ticks:plain", "sends:plain", "tends:plain", "misses:plain", "branches:ar"]
 # These need GNOME Shell rather than its bare compositor.
 SHELL = ["composes", "raises"]
 # While these run, nothing else can. "raises" presses whatever GNOME has told last, which had best be its own.

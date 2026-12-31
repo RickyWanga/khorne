@@ -147,7 +147,7 @@ priv fn beside_star(x: f32, y: f32, size: f32, wide: f32, right: bool) -> ui.Rec
 priv fn meets(a: ui.Rect, b: ui.Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
 
 /// Red is what it has learned by itself.
-priv fn star_ink(t: hermes.Star, k: Ink) -> ui.Color { if t.mind { if k.loud && !k.paper { k.bone } else { k.glow } } else if t.own { k.red } else { ui.Color.mix_srgb(k.bg, k.bright, if t.uses == 0 { 0.45 } else { 0.8 }) } }
+priv fn star_ink(t: hermes.Star, k: Ink) -> ui.Color { if t.mind { k.glow } else if t.own { k.red } else { ui.Color.mix_srgb(k.bg, k.bright, if t.uses == 0 { 0.45 } else { 0.8 }) } }
 
 /// What the parts of the circle are called, around it.
 priv fn names_around(mut v: ui.View<Msg>, l: hermes.Lore, at: Option<u64>, cx: f32, cy: f32, r: f32, k: Ink) {

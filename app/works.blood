@@ -5,9 +5,10 @@ namespace khorne
 
 // What a sign means
 
-/// Said beside a sign that has no word of its own. `x` and `y` are the middle of its lower edge, and `top` is where it begins.
+/// Said beside a sign that has no word of its own. `x` and `y` are the middle of its lower edge, and `top` is where it begins. A sign of the
+/// rail has its name at its `right` edge, as others stand below it.
 @derive(std.Eq)
-pub struct Tip { pub text: str, pub keys: str = "", pub x: f32, pub y: f32, pub top: f32 }
+pub struct Tip { pub text: str, pub keys: str = "", pub x: f32, pub y: f32, pub top: f32, pub right: Option<f32> = .None }
 
 /// How long the pointer rests before that is said, in milliseconds. From one sign to the next it is said at once.
 const TIP_AFTER: i64 = 420
@@ -15,9 +16,9 @@ const TIP_AFTER: i64 = 420
 const TIP_WARM: u64 = 350_000_000
 
 /// Has whatever was closed last say what it is. It can be pressed all the same.
-fn tipped(mut v: ui.View<Msg>, s: State, text: str, keys: str = "") {
+fn tipped(mut v: ui.View<Msg>, s: State, text: str, keys: str = "", beside: bool = false) {
     v.on_input { move e => match e.kind {
-        .Move => if s.tip is .Some(t) && t.text == text { .Pass } else { .Send(.Tip { tip: .Some(Tip { text: text.clone(), keys: keys.clone(), x: e.rect.x + e.rect.w / 2.0, y: e.rect.y + e.rect.h, top: e.rect.y }) }) }
+        .Move => if s.tip is .Some(t) && t.text == text { .Pass } else { .Send(.Tip { tip: .Some(Tip { text: text.clone(), keys: keys.clone(), x: e.rect.x + e.rect.w / 2.0, y: e.rect.y + e.rect.h, top: e.rect.y, right: if beside { .Some(e.rect.x + e.rect.w) } else { .None } }) }) }
         .Leave => if s.tip.is_some() { .Send(.Tip { tip: .None }) } else { .Pass }
         _ => .Pass
     } }
@@ -27,7 +28,9 @@ fn tipped(mut v: ui.View<Msg>, s: State, text: str, keys: str = "") {
 fn State.point_at(mut s: State, tip: Option<Tip>, now: u64) {
     if tip.is_none() && s.tip_seen { s.tip_gone = now }
     s.tip_turn += 1
-    s.tip_seen = tip.is_some() && s.tip_gone > 0 && now < s.tip_gone + TIP_WARM
+    // One of the rail is nothing but a sign, and says its name at once.
+    let at_once = tip is .Some(t) && t.right.is_some()
+    s.tip_seen = at_once || tip.is_some() && s.tip_gone > 0 && now < s.tip_gone + TIP_WARM
     s.tip = tip.clone()
     if s.tip.is_some() && !s.tip_seen { s.later.push((TIP_AFTER, .TipDue { turn: s.tip_turn })) }
 }
@@ -38,6 +41,7 @@ fn tip(mut v: ui.View<Msg>, s: State, k: Ink) {
     if !s.tip_seen || s.menu.is_some() || s.palette.is_some() || s.doubt.is_some() { return }
     let m = s.frame.margin()
     let (said, keys) = (k.say(t.text), k.say(t.keys))
+    if t.right is .Some(x) { return slid_out(mut v, said, keys, x - m, t.top - m, t.y - t.top, k) }
     let wide = v.measure_text(said, font(SMALL, MEDIUM)) + (if keys.len() > 0 { v.measure_text(keys, font(TINY, PLAIN)) + 10.0 } else { 0.0 }) + 20.0
     let x = std.num.clamp(t.x - m - wide / 2.0, 6.0, std.num.max(s.inner() - wide - 6.0, 6.0))
     let y = if t.y - m + 36.0 > s.h - 2.0 * m { t.top - m - 34.0 } else { t.y - m + 6.0 }
@@ -45,6 +49,22 @@ fn tip(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.row("box", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, gap: 10.0, style: v.style(ui.Style { radius: k.round, bg: .Some(k.picked), border: .Some(k.rule), border_w: 1.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.4 }) }) { mut v =>
             v.text("text", said, v.style(words(SMALL, MEDIUM, k.bright)))
             if keys.len() > 0 { v.text("keys", keys, v.style(words(TINY, PLAIN, k.muted))) }
+        }
+    } }
+}
+
+/// The name of a sign of the rail: the bone it lies on while the pointer is there goes on to the right, over the list, with a slanted end.
+priv fn slid_out(mut v: ui.View<Msg>, said: str, keys: str, x: f32, y: f32, high: f32, k: Ink) {
+    let (name, size, slant): (str, f32, f32) = (said.upper(), 27.0, 15.0)
+    let (word, much) = (head_wide(mut v, said, size, k), if keys.len() > 0 { v.measure_text(keys, font(SMALL, MEDIUM)) + 14.0 } else { 0.0 })
+    let wide = 4.0 + word + much + 14.0 + slant
+    v.stack("tip", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => placed(mut v, "at", x, y) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+            v.canvas("ground", ui.Size { w: wide, h: high }) { mut c, _t => shape(mut c, [pt(-0.5, 0.0), pt(wide, 0.0), pt(wide - slant, high), pt(-0.5, high)], k.bone) }
+            v.row("words", ui.Box { h: .Fill, align: .Center, gap: 14.0, pad: side(4.0, 0.0, 0.0, 0.0) }) { mut v =>
+                v.text("text", name, v.style(words(size, HEAD, k.black)))
+                if keys.len() > 0 { v.text("keys", keys, v.style(words(SMALL, MEDIUM, k.black.with_alpha(0.84)))) }
+            }
         }
     } }
 }

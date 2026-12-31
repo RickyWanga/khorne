@@ -130,9 +130,9 @@ fn State.want_posters(mut s: State) {
             }
         } else if s.desk.host() == i && s.is_fresh() {
             let w = std.num.clamp((s.at_fresh(i).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
-            s.want_print(Want { name: "$key/fresh/body", figure: f.clone(), layer: .Body, w, h: w * 1064 / 1000 })
-            s.want_print(Want { name: "$key/fresh/ink", figure: f.clone(), layer: .Ink, w, h: w * 1064 / 1000 })
+            s.want_print(Want { name: s.print_of(i, "fresh"), figure: f.clone(), layer: s.look.layer(), reach: 1.28, w, h: w * 1064 / 1000 })
         }
+        s.want_face(i)
         let t = s.at_plate(i)
         for (layer, name) in [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] {
             s.want_print(Want {

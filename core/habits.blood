@@ -17,8 +17,8 @@ pub struct Habits {
     /// When khorne was last open, in seconds since 1970, and what was being worked on then: `agent/chat`.
     pub left: i64 = 0
     pub undone: Vec<str> = Vec.new()
-    /// How it looks: `quiet`, `loud` or `plain`; and `dark`, `light`, or `along` with the computer.
-    pub look: str = "quiet"
+    /// How it looks: `loud` or `plain`; and `dark`, `light`, or `along` with the computer.
+    pub look: str = "loud"
     pub light: str = "dark"
     /// The language it speaks, as a computer calls it: `it`. `like` is that of the computer, and nothing the same, as long as nobody
     /// has been told so.
@@ -96,7 +96,8 @@ pub fn habits_of(text: str) -> Habits {
     let known = false
     for z in ZOOMS { if z == h.zoom { known = true } }
     if !known { h.zoom = 100 }
-    if !(h.look is "loud" | "plain") { h.look = "quiet" }
+    // Until 0.6.2 there was `quiet` as well, which the loud one has taken over.
+    if h.look != "plain" { h.look = "loud" }
     if !(h.light is "light" | "along") { h.light = "dark" }
     if !(h.awake is "always" | "never") { h.awake = "work" }
     h

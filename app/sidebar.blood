@@ -12,52 +12,40 @@ fn State.search_id(s: State) -> ui.Id { s.shelf_at().child("search").child("fiel
 fn rail(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.desk.book
     let c = s.cut()
-    let step = s.rail_step()
     v.stack("rail", ui.Box { w: .Fixed { pt: c.rail }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
         for i in 0..b.agents() {
             let x = b.shelves[i]
-            // On the first page it is about all of them.
-            let on = s.is_about(i) && !s.at_home()
-            let scene = b.scene(i)
-            let at = if k.loud { s.at_plate(i) } else { s.at_rail(i) }
-            let tone = light_of(scene.mood, k.paper).1
+            let at = s.at_plate(i)
             placed(mut v, x.agent.name, 0.0, at.y - c.bar) { mut v =>
-                v.stack("cell", ui.Box { h: .Fixed { pt: if k.loud { at.h } else { step } } }) { mut v =>
-                    v.on_click(.Enter { shelf: i })
-                    if on && !k.loud && !k.plain { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: at.h }, style: v.style(ui.Style { bg: .Some(k.bone), animate: true }) }) }
-                    if step > 76.0 && !k.loud {
-                        v.col("words", ui.Box { gap: 1.0, pad: side(2.0, at.h + 6.0, 2.0, 0.0) }) { mut v =>
-                            label(mut v, "name", hermes.short_name(x.agent.title), ui.Style { text_align: .Some(.Center), hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, if on { k.bone } else { k.muted }) })
-                            if step > 100.0 { label(mut v, "how", if scene.time.len() > 0 { scene.time } else { k.say(shortly(scene)) }, ui.Style { text_align: .Some(.Center), ..words(TINY, MEDIUM, tone) }) }
-                        }
-                    }
-                }
+                v.stack("cell", ui.Box { h: .Fixed { pt: at.h } }) { mut v => v.on_click(.Enter { shelf: i }) }
                 v.on_input { move e => what_with(e, i) }
             }
         }
-        v.col("end", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 0.0, if k.loud { 0.0 } else { 10.0 }), gap: if k.loud { 0.0 } else { 4.0 } }) { mut v =>
-            for x in s.ways(k) { way(mut v, x, k) }
-            if !k.loud && !s.at_home() && (!s.at_settings() || s.is_slim()) { plain_button(mut v, "panel", .Panel, 16.0, k.faint, .Panel, k) }
+        v.col("end", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            for x in s.ways(k) { way(mut v, s, x, k) }
+            // Beside the settings there is no list of chats that could be hidden.
+            if !s.at_settings() || s.is_slim() {
+                way(mut v, s, Way { key: "panel", word: if s.is_slim() { "Show the list of chats" } else { "Hide the list of chats" }, icon: .Panel, to: .Panel, keys: "Ctrl B" }, k)
+            } else { v.spacer("panel", .Fill, .Fixed { pt: WAY_HIGH }) }
         }
-        if !k.loud { v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.line) }) }) } }
     }
     handle(mut v, s)
 }
 
 /// A place that is about no agent in particular: how one gets there, whether one is there, and a light when there is something to see.
-struct Way { key: str, word: str, icon: Icon, to: Msg, on: bool = false, light: Option<ui.Color> = .None }
+struct Way { key: str, word: str, icon: Icon, to: Msg, on: bool = false, light: Option<ui.Color> = .None, keys: str = "" }
 
-/// All of them. They stand at the foot of the rail, below the agents on the first page and, where that is loud, in the bar.
+/// All of them. They stand at the foot of the rail, and on the first page in the bar; in the plain look below its list.
 fn State.ways(s: State, k: Ink) -> Vec<Way> {
     let all: Vec<Way> = Vec.new()
     let (groups, settings) = (s.desk.book.at_groups() && !s.library.open, s.in_settings())
-    if s.desk.book.groups().is_some() { all.push(Way { key: "groups", word: "Groups", icon: .Table, to: .Groups, on: groups, light: s.light_of_groups(groups, k) }) }
-    all.push(Way { key: "projects", word: "Projects", icon: .Folder, to: .Projects })
-    all.push(Way { key: "library", word: "Library", icon: .Books, to: .Library, on: s.library.open })
+    if s.desk.book.groups().is_some() { all.push(Way { key: "groups", word: "Groups", icon: .Table, to: .Groups, keys: "Ctrl G", on: groups, light: s.light_of_groups(groups, k) }) }
+    all.push(Way { key: "projects", word: "Projects", icon: .Folder, to: .Projects, keys: "Ctrl P" })
+    all.push(Way { key: "library", word: "Library", icon: .Books, to: .Library, on: s.library.open, keys: "Ctrl L" })
     // Elsewhere it is a page of the settings.
     if k.plain { all.push(Way { key: "usage", word: "Usage", icon: .Dial, to: .Setup { part: .Some(.Usage) } }) }
     // It says when there is a newer khorne.
-    all.push(Way { key: "settings", word: "Settings", icon: .Gear, to: .Settings, on: settings, light: if s.succession.next().is_some() { .Some(if k.loud && settings { k.black } else { k.red }) } else { .None } })
+    all.push(Way { key: "settings", word: "Settings", icon: .Gear, to: .Settings, keys: "Ctrl ,", on: settings, light: if s.succession.next().is_some() { .Some(if k.loud && settings { k.black } else { k.red }) } else { .None } })
     all
 }
 
@@ -67,26 +55,26 @@ fn State.light_of_groups(s: State, on: bool, k: Ink) -> Option<ui.Color> {
     if n.waiting > 0 { .Some(k.bone) } else if n.working > 0 || n.news > 0 { .Some(if k.loud && on { k.black } else { k.red }) } else { .None }
 }
 
-priv fn way(mut v: ui.View<Msg>, x: Way, k: Ink) {
+/// How high each of them is there.
+const WAY_HIGH: f32 = 42.0
+
+/// One of them in the rail: a sign, all of them on one line down its middle. Its name comes out beside it while the pointer is there.
+priv fn way(mut v: ui.View<Msg>, s: State, x: Way, k: Ink) {
     let (on, light) = (x.on, x.light)
-    if k.loud {
-        return v.row(x.key, ui.Box { h: .Fixed { pt: 45.0 }, align: .Center, justify: .Center, gap: 7.0, style: v.style(ui.Style { radius: k.round, bg: .Some(if on { k.red } else { k.raised }), hover_bg: .Some(k.bone) }) }) { mut v =>
-            v.on_click(x.to.clone())
-            if light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
-            let word = k.say(x.word)
-            v.text("word", word.upper(), v.style(ui.Style { hover_color: .Some(k.black), inherit_hover: true, ..words(fitting(mut v, word, 27.0, 92.0, k), HEAD, if on { k.black } else { k.bone }) }))
-        }
-    }
-    v.stack(x.key, ui.Box { h: .Fixed { pt: 50.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+    // What only changes the window is not a place, and stands back.
+    let color = if on { k.black } else if x.to is .Panel { k.faint } else { k.bone }
+    v.row(x.key, ui.Box { h: .Fixed { pt: WAY_HIGH }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { k.red } else { k.raised }), hover_bg: .Some(k.bone) }) }) { mut v =>
         v.on_click(x.to.clone())
-        if on { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bone) }) }) }
-        v.col("in", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
-            icon(mut v, "icon", x.icon, 18.0, if on { k.bone } else { k.muted })
-            v.text("word", k.say(x.word), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, if on { k.bone } else { k.muted }) }))
+        v.stack("sign", square(WAY_SIGN)) { mut v =>
+            // Once the pointer is there it lies on bone.
+            icon_styled(mut v, "icon", x.icon, WAY_SIGN, color, v.style(ui.Style { hover_opacity: .Some(0.0), inherit_hover: true }))
+            icon_styled(mut v, "lit", x.icon, WAY_SIGN, k.black, v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true }))
+            if light is .Some(c) { placed(mut v, "light", WAY_SIGN - 3.0, -4.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(7.0) }) } }
         }
-        if light is .Some(c) { placed(mut v, "light", 58.0, 7.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) } }
     }
+    tipped(mut v, s, x.word, s.keymap.now(x.keys), true)
 }
+const WAY_SIGN: f32 = 20.0
 
 /// The other button of the mouse on an agent: what can be done with it.
 fn what_with(e: ui.InputEvent, i: u64) -> ui.Reply<Msg> { if e.kind is .Down { button: .Right, .. } { .Send(.Menu { menu: .Some(Menu { about: .Agent { shelf: i }, x: e.rect.x + e.x, y: e.rect.y + e.y }) }) } else { .Pass } }
@@ -98,7 +86,7 @@ fn shortly(x: hermes.Scene) -> str { if x.word.ends_with("…") { "…" } else {
 fn numbers(mut v: ui.View<Msg>, s: State, k: Ink) {
     if !s.ctrl { return }
     for i in 0..std.num.min(s.desk.book.agents(), 9) {
-        let at = if k.loud { s.at_plate(i) } else { s.at_rail(i) }
+        let at = s.at_plate(i)
         sized(mut v, "number$i", at.x, at.y, at.w, at.h) { mut v =>
             v.row("n", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.bg.with_alpha(0.78)), fade_enter: true }) }) { mut v => v.text("n", "${i + 1}", v.style(words(34.0, HEAD, k.bone))) }
         }
@@ -283,7 +271,6 @@ priv fn standing(mut v: ui.View<Msg>, s: State, shelf: u64, at: Option<hermes.At
     let (ink, soft) = if on && k.loud { (k.black, k.black.with_alpha(0.7)) } else { (if on || news { k.bright } else { k.text }, k.muted) }
     v.stack("standing", ui.Box { h: .Fixed { pt: STANDS }, style: v.style(ui.Style { radius: k.round, bg: .Some(bg), hover_bg: .Some(if on { bg } else { k.hover }) }) }) { mut v =>
         v.on_click(.Stand { shelf })
-        if on && !k.loud && !k.plain { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
         if news && !on { placed(mut v, "news", if k.plain { 4.0 } else { 8.0 }, 14.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: side(k.lead(), 0.0, 16.0, 0.0) }) { mut v =>
             v.col("words", ui.Box { gap: 1.0 }) { mut v =>
@@ -325,7 +312,6 @@ priv fn row(mut v: ui.View<Msg>, s: State, at: hermes.At, note_: str, shape: her
         v.on_click(.Look { who: s.desk.book.who(at) })
         if stem.deep > 0 { stems(mut v, stem, shape, if on && k.loud { k.black.with_alpha(0.5) } else { k.bough() }, k) }
         if shape is .Card { return wish(mut v, s, at, c, note, on, k) }
-        if on && !k.loud && !k.plain { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(if waits { k.bone } else { k.red }) }) }) }
         if shape is .Party { return party(mut v, s, at, c, note, on, news, ink, soft, k) }
         if shape is .Letter { return came_in(mut v, s, at, c, a, note, stem, on, news, ink, soft, k) }
         if news && !on { placed(mut v, "news", if k.plain { 4.0 } else { 8.0 }, ROW / 2.0 - 2.5) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(k.red) }), ..square(5.0) }) } }

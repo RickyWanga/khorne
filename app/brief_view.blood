@@ -1,4 +1,4 @@
-/// What there is to do, beside the agents on the quiet first page: whoever needs somebody can be answered right there, what came in
+/// What there is to do, beside the agents on the plain first page: whoever needs somebody can be answered right there, what came in
 /// says how it begins, what is being worked on says how far it is, and below that is what comes next and what could be gone on
 /// with. What belongs there is decided in core/brief.blood.
 namespace khorne
@@ -15,7 +15,7 @@ fn brief_id() -> ui.Id { ui.key("root").child("frame").child("window").child("ho
 /// Brings what is told there in line with what is known. To be called before drawing. What is worked on is watched only while
 /// somebody can see it.
 fn State.arrange_brief(mut s: State) {
-    let on = s.at_home() && !s.look.is_loud()
+    let on = s.at_home() && s.look.is_plain()
     s.desk.watch(on)
     if on { s.brief = s.desk.book.brief() }
 }

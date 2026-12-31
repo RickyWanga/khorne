@@ -65,10 +65,10 @@ priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     part(mut v, "looks", "How it looks", "", k)
     v.spacer("before-cards", .Fill, .Fixed { pt: 14.0 })
     // Side by side, and below each other where they would have to be too narrow.
-    let across: u64 = if w > 700.0 { 3 } else if w > 460.0 { 2 } else { 1 }
+    let across: u64 = if w > 460.0 { 2 } else { 1 }
     let each = (w - 16.0 * (across - 1).to_f32()) / across.to_f32()
-    flowing_apart(mut v, "cards", [each, each, each], w + 1.0, 186.0, 16.0) { mut v, i =>
-        let (key, name, about, manner): (str, str, str, Manner) = match i { 0 => ("plain", "Quiet", "Only words, and all the room for the chat", .Plain), 1 => ("quiet", "Moderate", "What there is to do comes first", .Quiet), _ => ("loud", "Loud", "Posters. The state takes the whole plate", .Loud) }
+    flowing_apart(mut v, "cards", [each, each], w + 1.0, 186.0, 16.0) { mut v, i =>
+        let (key, name, about, manner): (str, str, str, Manner) = match i { 0 => ("plain", "Quiet", "Only words, and all the room for the chat", .Plain), _ => ("loud", "Loud", "Your agents as posters, and a calm chat", .Loud) }
         look_card(mut v, s, key, name, about, look_of(manner, s.look.is_bright()), each, k)
     }
     v.spacer("after-cards", .Fill, .Fixed { pt: 28.0 })
@@ -178,7 +178,7 @@ priv fn heir(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
     let title = k.say(match x.step { .Coming => "khorne ${h.version} is on its way", .Ready => "khorne ${h.version} is in its place", _ => "khorne ${h.version} is out" })
     let about = if x.step is .Ready { "It is what opens the next time. What you have written and not sent goes along." } else if s.file.len() > 0 { "You have ${hermes.VERSION}. Your agents and chats are with Hermes, so nothing happens to them." } else { "You have ${hermes.VERSION}, which was built here. Fetch what is new with git, and build it again." }
     v.col("heir", ui.Box { gap: 9.0, pad: side(0.0, 0.0, 0.0, 34.0) }) { mut v =>
-        headline(mut v, "title", title, fitting(mut v, title, if k.loud { 56.0 } else { 42.0 }, wide, k), .Fill, k.bone, k)
+        headline(mut v, "title", title, fitting(mut v, title, 42.0, wide, k), .Fill, k.bone, k)
         v.text_box("about", k.say(about), .Fill, .Hug, v.style(k.told(17.6, k.muted)))
         if h.news.len() > 0 {
             v.col("news", ui.Box { gap: 5.0, pad: side(0.0, 4.0, 0.0, 2.0) }) { mut v => for i in 0..h.news.len() {
@@ -217,7 +217,7 @@ priv fn itself(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     }
     if x.next().is_none() && s.heir_from.len() > 0 { v.col("state", ui.Box { gap: 9.0, pad: side(0.0, 0.0, 0.0, 34.0) }) { mut v =>
         let title = k.say(if x.step is .Asking { "Looking for a newer khorne…" } else if x.heir.is_some() { "khorne is up to date" } else { "This is khorne ${hermes.VERSION}" })
-        headline(mut v, "title", title, fitting(mut v, title, if k.loud { 56.0 } else { 42.0 }, w, k), .Fill, k.bone, k)
+        headline(mut v, "title", title, fitting(mut v, title, 42.0, w, k), .Fill, k.bone, k)
         v.text_box("about", k.say(if x.heir.is_some() { "You have ${hermes.VERSION}, and there is nothing newer." } else { "Whether there is a newer one was not asked yet." }), .Fill, .Hug, v.style(k.told(17.6, k.muted)))
         v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, align: .End, gap: 8.0 }) { mut v => act(mut v, "seek", if x.heir.is_some() { "Look again" } else { "Look now" }, true, .SeekHeir { by_hand: true }, k) }
     } }
@@ -238,7 +238,7 @@ priv fn itself(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
 
 fn part(mut v: ui.View<Msg>, key: str, name: str, hint: str, k: Ink) {
     v.row(key, ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 12.0 }) { mut v =>
-        if k.loud { headline(mut v, "name", k.say(name), 28.0, .Hug, k.bone, k) } else { v.text("name", k.say(name), v.style(words(15.0, STRONG, k.bright))) }
+        v.text("name", k.say(name), v.style(words(15.0, STRONG, k.bright)))
         if hint.len() > 0 { v.text("hint", k.say(hint), v.style(k.told(16.0, k.faint))) }
         hair(mut v, "line", k.line)
     }

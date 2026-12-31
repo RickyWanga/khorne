@@ -8,28 +8,32 @@ is in `app/`; where the two differ, the app is right. `banner.html` makes the ba
 Every agent is a champion from an engraving, and its **state is its color**: dark at rest, blood at work, bone
 when it needs you. You can tell from across the room who is waiting.
 
-It comes in three looks: quiet, moderate and loud. They share the rooms, the keys and the words; only the volume differs. The
-moderate one is what khorne begins with. The quiet one goes further than that and has a part of its own below. Each can be dark
-or light. In
-the light the ground is paper, the figures are printed in black and in blood, and nothing is grey that says what there is to
-do.
+It comes in two looks, loud and quiet. They share the rooms, the keys and the words; only the volume differs. The loud one is what
+khorne begins with. The quiet one goes further than turning it down and has a part of its own below. Each can be dark or light. In
+the light the ground is paper, the figures are printed in black and in blood, and nothing is grey that says what there is to do.
 
-| | Loud | Moderate |
-|---|---|---|
-| Idea | posters: the whole plate takes the state's color | portraits in the dark: the state is the light on the figure |
-| First page | slanted plates, the one who needs you gets the most room, the name stands behind the figure | the agents in a column at the left, and beside them what there is to do, in the order in which it matters: who needs you, what is new, who is at work and with what, what comes next |
-| Agents beside the chat | plates over the full height, 104 wide | small pictures, 64 × 76, in a rail of 88 |
-| List | 280 wide, or as wide as somebody makes it; chosen row and "New chat" are slabs of blood | 284 wide; chosen row is a shade lighter with a red edge |
-| Your messages | blood with black text | a shade lighter than the ground |
-| Asking for permission | a slab of bone | a bone outline |
-| Viewer | bone paper with a slanted edge | dark, on a hairline |
-| Settings | the champion they are about in a band of its color above the page | the champion in the dark, behind the title |
-| The library | things hang aslant, papers are bone | things hang straight, papers are dark |
-| A number that is looked at | a slab of blood | a shade lighter with a red edge |
-| Large type | names, titles, headings, buttons | names and titles only |
-| Print grain | yes | no |
+### Loud
 
-What all of them keep:
+It has two halves. Where one chooses it is loud: the first page and everything left of the chat. Where one reads or writes it is
+calm. In the code these are `Look.ink` and `Look.calm`, and whoever draws something is given one of the two. Until 0.6.2 the calm half
+was a look of its own, called moderate, with a first page and a rail of its own.
+
+| | |
+|---|---|
+| Idea | posters: the whole plate takes the state's color |
+| First page | slanted plates, the one who needs you gets the most room, the name stands behind the figure |
+| Agents beside the chat | plates over the full height, 104 wide; below them signs for the groups, the projects, the library and the settings, and one that hides the list, all on one line down the middle. The pointer lays bone under a sign, which goes on over the list with its name and its keys |
+| List | 280 wide, or as wide as somebody makes it; chosen row and "New chat" are slabs of blood |
+| Your messages | a shade lighter than the ground |
+| Asking for permission | black on bone on a poster, a bone outline in a chat |
+| Viewer | dark, on a hairline |
+| Settings | the champion they are about in the dark, behind the title |
+| The library | things hang straight, papers are dark |
+| A number that is looked at | a shade lighter with a red edge |
+| Large type | names, titles and headings; on posters and in the list buttons as well |
+| Print grain | on posters and plates |
+
+What both of them keep:
 
 - The list is flat with plain headings, as in the first Hermes Desktop. Agents are never nested in it.
   Only chats that were branched off each other are: they stand below the one they come from, moved in a little and with a thin
@@ -42,8 +46,8 @@ What all of them keep:
 - A project is not a level in the list. It is something one looks at, and then the first page and every list are about nothing
   else until one looks at everything again. Its name stands in the bar for as long.
 - What can be taken back has its way back beside it, where the change is seen, and says what will become of new files.
-- Everything has a word in every language, and the words decide how wide something is. Nothing is said by a picture alone,
-  and no sentence is put together from pieces.
+- Everything has a word in every language, and the words decide how wide something is. Nothing is said by a picture alone:
+  a sign without a word says its name when the pointer is there. And no sentence is put together from pieces.
 - What is secret is typed on the card that asks for it, as dots, and nowhere else.
 - Tool steps stand small in the margin, beside the text they led to. In a group everybody has their face there, and the steps
   are counted.
@@ -59,7 +63,7 @@ What all of them keep:
 
 This one is for whoever wants none of that. It began with a mockup for a calmer Hermes Desktop by Christian Lutz
 (<https://claude.ai/artifact/3xT5WqoDNn4uZLxrRE6v5z>), and takes over how it is built rather than each color of it. What it has of its own is in
-`app/plain.blood`: in the code it is called plain, and the moderate one quiet, as that is what they were called first.
+`app/plain.blood`: in the code it is called plain, as that is what it was called first.
 
 - Two columns: the list and the chat. There is no rail. Whom one is with stands above the list, and a click on that leads to
   the others, each with how it is. The line below it says whether another one needs somebody.

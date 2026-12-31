@@ -13,10 +13,10 @@ const FINDS: u64 = 10
 fn palette(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(p) = s.palette else { return }
     let bar = s.cut().bar
-    let large: f32 = if k.loud { 118.0 } else { 66.0 }
+    let large: f32 = 66.0
     v.stack("palette", ui.Box { h: .Fill, pad: side(0.0, bar, 0.0, 0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v => v.on_click(.Leave) }
-        let wide = std.num.min(if k.loud { 1140.0 } else { PALETTE }, s.inner() - 80.0)
+        let wide = std.num.min(PALETTE, s.inner() - 80.0)
         let x = (s.inner() - wide) / 2.0
         v.col("card", ui.Box { w: .Fixed { pt: wide + x }, pad: side(x, std.num.clamp(s.h * 0.1, 20.0, 92.0), 0.0, 0.0) }) { mut v =>
             v.col("box", ui.Box {}) { mut v =>
@@ -35,7 +35,7 @@ fn palette(mut v: ui.View<Msg>, s: State, k: Ink) {
                     v.on_key(.Down, ui.Mods {}, .Next { by: 1 })
                     v.on_key(.Up, ui.Mods {}, .Next { by: -1 })
                 }
-                v.rect("under", ui.Box { h: .Fixed { pt: if k.loud { 4.0 } else { 1.0 } }, style: v.style(ui.Style { bg: .Some(k.rule) }) })
+                v.rect("under", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.rule) }) })
                 finds(mut v, s, p, wide, k)
             }
             v.on_input { move e => if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(.Lean { by: dy * 1.1 }) } else { .Pass } }
@@ -80,17 +80,17 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                 let named = by_seller && !(f.sort is .Star)
                 let said_head = if named { head } else { k.say(head) }
                 v.row("h$i", ui.Box { h: .Fixed { pt: 36.0 }, align: .End, gap: 10.0, pad: side(0.0, 0.0, 0.0, 6.0) }) { mut v =>
-                    v.text("text", if k.loud { said_head.upper() } else { said_head }, v.style(words(if k.loud { TINY } else { SMALL }, STRONG, if k.loud { k.red } else if named { k.muted } else { k.faint })))
-                    if named && f.note.len() > 0 { v.text("left", k.say(f.note), v.style(words(if k.loud { TINY } else { SMALL }, if f.scarce { STRONG } else { PLAIN }, if f.scarce { k.trouble } else { k.faint }))) }
+                    v.text("text", said_head, v.style(words(SMALL, STRONG, if named { k.muted } else { k.faint })))
+                    if named && f.note.len() > 0 { v.text("left", k.say(f.note), v.style(words(SMALL, if f.scarce { STRONG } else { PLAIN }, if f.scarce { k.trouble } else { k.faint }))) }
                     // What the numbers below are is said once.
-                    if p.what is .Models && i == first { v.space(); v.text("room", k.say("Context"), v.style(words(if k.loud { TINY } else { SMALL }, PLAIN, k.faint))); v.spacer("room-end", .Fixed { pt: 75.0 }, .Fixed { pt: 1.0 }) }
+                    if p.what is .Models && i == first { v.space(); v.text("room", k.say("Context"), v.style(words(SMALL, PLAIN, k.faint))); v.spacer("room-end", .Fixed { pt: 75.0 }, .Fixed { pt: 1.0 }) }
                 }
             }
-            let (ink, soft) = if on && k.loud { (k.black, k.black) } else { (if on { k.bright } else { k.text }, k.faint) }
+            let (ink, soft) = (if on { k.bright } else { k.text }, k.faint)
             // It reaches a little beyond what stands in it, on both sides.
             v.stack("f$i", ui.Box { h: .Fixed { pt: if said { SAID } else { FIND } }, style: v.style(ui.Style { radius: k.round, bg: .Some(if on { k.picked } else { ui.Color.clear() }), hover_bg: .Some(if on { k.picked } else { k.hover }) }) }) { mut v =>
                 v.on_click(.Take { n: i })
-                if on && !k.loud && !k.plain { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
+                if on && !k.plain { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
                 v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 14.0, pad: side(16.0, 0.0, 16.0, 0.0) }) { mut v =>
                     // Folders and projects belong to nobody, so their names begin where the question does.
                     let who: str = match f.act {
@@ -104,22 +104,22 @@ priv fn finds(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, k: Ink) {
                     if said {
                         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
                             label(mut v, "title", f.title, words(15.0, STRONG, ink))
-                            said_line(mut v, f.about, width - 210.0, if on && k.loud { k.black } else { k.muted }, if on && k.loud { k.black } else { k.glow }, k)
+                            said_line(mut v, f.about, width - 210.0, k.muted, k.glow, k)
                         }
                     } else { label(mut v, "title", f.said(k.language), words(15.0, if on { STRONG } else { MEDIUM }, ink)) }
                     // Where that is, or what there is to know about it.
                     if p.what is .Places | .Projects && f.about.len() > 0 && width > 560.0 { v.text_box("about", f.about, .Fixed { pt: width * 0.5 }, .Fixed { pt: 20.0 }, v.style(ui.Style { text_align: .Some(.Right), ..words(TINY, MONO, soft) })) }
                     // In which chat it was made.
                     if f.sort is .Made && f.about.len() > 0 && width > 620.0 { v.text_box("where", k.say("in “${hermes.first_line(f.about, 60)}”"), .Fixed { pt: width * 0.42 }, .Fixed { pt: 22.0 }, v.style(k.told(16.4, soft))) }
-                    if f.note.len() > 0 && !(by_seller && !(f.sort is .Star)) { v.text("note", k.say(f.note), v.style(words(SMALL, if f.scarce { STRONG } else { PLAIN }, if on && k.loud { k.black } else if f.scarce { k.trouble } else { k.faint }))) }
-                    if f.room.len() > 0 { v.text_box("room", f.room, .Fixed { pt: 52.0 }, .Fixed { pt: 18.0 }, v.style(ui.Style { text_align: .Some(.Right), ..words(PLAINLY, PLAIN, if on && k.loud { k.black } else if f.keys.len() > 0 { k.text } else { k.muted }) })) }
+                    if f.note.len() > 0 && !(by_seller && !(f.sort is .Star)) { v.text("note", k.say(f.note), v.style(words(SMALL, if f.scarce { STRONG } else { PLAIN }, if f.scarce { k.trouble } else { k.faint }))) }
+                    if f.room.len() > 0 { v.text_box("room", f.room, .Fixed { pt: 52.0 }, .Fixed { pt: 18.0 }, v.style(ui.Style { text_align: .Some(.Right), ..words(PLAINLY, PLAIN, if f.keys.len() > 0 { k.text } else { k.muted }) })) }
                     if p.what is .Models && f.act is .Fit { fit } { v.row("star", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), opacity: if f.sort is .Star || on { 1.0 } else { 0.35 }, hover_opacity: .Some(1.0) }), ..square(26.0) }) { mut v =>
                         v.on_click(.Star { fit: fit.clone() })
-                        icon(mut v, "icon", if f.sort is .Star { .Starred } else { .Star }, 14.0, if on && k.loud { k.black } else if f.sort is .Star { k.glow } else { k.faint })
+                        icon(mut v, "icon", if f.sort is .Star { .Starred } else { .Star }, 14.0, if f.sort is .Star { k.glow } else { k.faint })
                     } }
                     // So that what stands before it is below each other.
                     if p.what is .Models && f.keys.len() == 0 { v.spacer("unused", .Fixed { pt: 15.0 }, .Fixed { pt: 1.0 }) }
-                    if f.keys == "In use" { icon(mut v, "used", .Done, 15.0, if on && k.loud { k.black } else { k.glow }) } else if f.keys.len() > 0 && !(on && k.loud) { keycap(mut v, "keys", f.keys, k) }
+                    if f.keys == "In use" { icon(mut v, "used", .Done, 15.0, k.glow) } else if f.keys.len() > 0 { keycap(mut v, "keys", f.keys, k) }
                 }
             }
         }

@@ -1,4 +1,4 @@
-/// The settings of the quiet look: a window of their own over whatever is looked at, which stays there with its list. In the other looks,
+/// The settings of the plain look: a window of their own over whatever is looked at, which stays there with its list. In the other look,
 /// and where there is no room for that, they stand in the place of a chat; see setup_view.blood.
 namespace khorne
 

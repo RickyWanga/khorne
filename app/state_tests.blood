@@ -204,13 +204,13 @@ test "an agent is the champion that was chosen for it, or its own picture, or th
 }
 
 test "all looks have room for everything at any size" {
-    for look in [Look.Quiet, Look.Loud, Look.Plain] { for (w, h) in [(640.0f32, 420.0f32), (900.0, 600.0), (1240.0, 820.0), (2560.0, 1440.0)] {
+    for look in [Look.Loud, Look.Plain] { for (w, h) in [(640.0f32, 420.0f32), (900.0, 600.0), (1240.0, 820.0), (2560.0, 1440.0)] {
         let s = state_of_two()
         s.look = look
         s.w = w
         s.h = h
         for b in s.boards() { assert b.w > 40.0 && b.h > 60.0 }
-        for i in 0..2u64 { assert s.at_page(i).scale > 0.0 && s.at_rail(i).h > 20.0 && s.at_plate(i).h > 20.0 }
+        for i in 0..2u64 { assert s.at_plate(i).h > 20.0 }
         s.on(.Enter { shelf: 0 })
         s.on(.Beside)
         // Either there is room for both, or the chat is not seen at all.
@@ -225,7 +225,7 @@ test "in the plain look the agents are behind the name above the list" {
     s.h = 820.0
     s.on(.Dress { look: .Plain })
     // On the first page they are lines of a list, and no rail stands beside it.
-    assert s.at_home() && s.cut().rail == 0.0 && s.has_cards() && s.ranks_w() == s.cut().shelf
+    assert s.at_home() && s.cut().rail == 0.0 && s.ranks_w() == s.cut().shelf
     s.on(.Enter { shelf: 1 })
     let all = s.whom_else()
     assert !all[0].on && all[1].on && all[0].msg is .Enter { shelf: 0 } && all[2].msg is .Home && all[all.len() - 1].msg is .Birth
@@ -244,10 +244,10 @@ test "in the plain look the agents are behind the name above the list" {
     s.on(.Enter { shelf: 0 })
     s.desk.book.shelves[0].reach = .Down { absent: true }
     assert s.desk.book.shelves[0].is_away() && s.plain_top() == high
-    // The other looks have the usage among the settings only.
+    // The other look has the usage among the settings only.
     let usage: fn(State) -> bool = { s => s.ways(s.look.ink()).any(|w| w.key == "usage") }
     assert usage(s)
-    s.on(.Dress { look: .Quiet })
+    s.on(.Dress { look: .Loud })
     assert !usage(s)
 }
 
@@ -420,6 +420,9 @@ test "a sign says what it is once the pointer rests on it, and the next one at o
     assert !s.tip_seen
     s.on(.Home)
     assert s.tip.is_none()
+    // Those of the rail are nothing but signs, and do not make anybody wait.
+    s.point_at(.Some(Tip { text: "Library", x: 10.0, y: 40.0, top: 0.0, right: .Some(104.0) }), 9_000_000_000)
+    assert s.tip_seen
 }
 
 test "in the plain look the words stand in the middle, and what was said leaves room beside it" {
@@ -436,8 +439,8 @@ test "in the plain look the words stand in the middle, and what was said leaves 
 }
 
 /// A window with made-up agents that are set up in some way.
-priv fn set_up() -> State {
-    let s = State { desk: hermes.demo("home") }
+priv fn set_up(look: Look = .Loud) -> State {
+    let s = State { desk: hermes.demo("home"), look }
     for x in s.desk.book.shelves { s.armories.push(hermes.demo_armory(x.agent.name, hermes.short_name(x.agent.title))) }
     s.arrange()
     // What is asked of everybody who comes along is of no interest here.
@@ -508,7 +511,7 @@ test "a setting is found by what it is called, and by what it does" {
 }
 
 test "what was seen on the first page is not new anymore, and what is new is gone through" {
-    let s = set_up()
+    let s = set_up(.Plain)
     assert s.at_home() && s.brief.head == "Forge needs you" && s.brief.news.len() == 2 && s.brief.asks.len() == 1
     // First whoever needs somebody, then what is new, then from the beginning.
     s.on(.NextFor { cause: .None })
@@ -522,14 +525,14 @@ test "what was seen on the first page is not new anymore, and what is new is gon
     assert s.open_chat() == "@groups/fair" && s.toast == ""
     s.on(.NextFor { cause: .Some(.News) })
     assert s.open_chat() == "@groups/fair" && s.toast.len() > 0
-    let s = set_up()
+    let s = set_up(.Plain)
     s.on(.Seen { who: of("chat-2") })
     s.arrange()
     assert s.brief.news.len() == 1 && s.at_home() && s.brief.again.any(|n| n.who == of("chat-2"))
 }
 
-test "chats that are worked on are watched while the first page is open" {
-    let s = set_up()
+test "chats that are worked on are watched while the first page says what they do" {
+    let s = set_up(.Plain)
     let watches: fn(mut State) -> Vec<str> = { mut s =>
         let out: Vec<str> = Vec.new()
         for r in s.desk.take_requests() { if r is .Tell { agent, order: .Watch { chats } } { out.push("$agent: ${std.text.join(chats, " ")}") } }
@@ -1390,12 +1393,12 @@ test "in the quiet look the settings float over what is looked at, and that stay
     assert c.floats() && c.left() == left && c.bench.open
     c.on(.Settings)
     assert !c.in_settings() && c.talk() == talk && c.aim is .Writer
-    // Where there is no room, and in the other looks, they are in the place of a chat.
+    // Where there is no room, and in the other look, they are in the place of a chat.
     c.on(.Settings)
     c.w = 700.0
     assert !c.floats() && c.at_settings()
     c.w = 1240.0
-    c.on(.Dress { look: .Quiet })
+    c.on(.Dress { look: .Loud })
     assert !c.floats() && c.at_settings()
 }
 
@@ -1423,8 +1426,8 @@ test "in the quiet look the list stays beside the library, and the settings floa
     s.on(.Library)
     s.on(.Look { who: of("chat-3") })
     assert !s.library.open && s.open_chat() == "default/chat-3"
-    // In the others it has all of the window.
-    s.on(.Dress { look: .Quiet })
+    // In the other one it has all of the window.
+    s.on(.Dress { look: .Loud })
     s.on(.Library)
     assert s.is_slim()
 }

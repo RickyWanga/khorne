@@ -1,6 +1,5 @@
-/// The agents as champions: on the first page, and small beside a chat. They are the same ones, and walk from one
-/// place to the other. What they look like is made in `hermes.printed`; the light that falls on them, their state,
-/// is given here.
+/// The agents as champions: which figure stands for whom, and which prints of it are needed now. What they look like is made in
+/// `hermes.printed`; the light that falls on them, their state, is given here. Their posters and plates are in poster.blood.
 namespace khorne
 
 /// A figure on the graphics card: which, for what, how many pixels wide it was made, and which part of the figure it shows.
@@ -64,47 +63,15 @@ fn Stand.towards(a: Stand, b: Stand, t: f32) -> Stand {
     Stand { x: between(a.x, b.x, t), y: between(a.y, b.y, t), w: between(a.w, b.w, t), h: between(a.h, b.h, t), scale: between(a.scale, b.scale, t), left: between(a.left, b.left, t), top: between(a.top, b.top, t) }
 }
 
-/// How wide the place of the agents is on the quiet first page. In a narrow window they stand there as they do beside a chat.
-fn State.ranks_w(s: State) -> f32 { if s.look.is_plain() { if s.inner() < 800.0 { 220.0 } else { s.cut().shelf } } else if s.look.is_loud() { 0.0 } else if s.inner() < 800.0 { s.cut().rail } else { std.num.clamp(s.inner() * 0.245, 232.0, 330.0) } }
+/// How wide the list of the agents is on the plain first page.
+fn State.ranks_w(s: State) -> f32 { if !s.look.is_plain() { 0.0 } else if s.inner() < 800.0 { 220.0 } else { s.cut().shelf } }
 
-/// Whether each of them has a card there.
-fn State.has_cards(s: State) -> bool { s.ranks_w() > s.cut().rail }
-
-/// How high the ways to the groups, the projects, the library and the settings are, below them.
-const WAYS: f32 = 62.0
-
-/// How high the card of an agent is. All of them share what room there is.
-fn State.card_high(s: State) -> f32 { std.num.clamp((s.high() - WAYS) / std.num.max(s.desk.book.agents(), 1).to_f32(), 62.0, 330.0) }
-
-/// Where agent `i` stands on the quiet first page: at the right of its card, so that what is said about it has the left.
-fn State.at_page(s: State, i: u64) -> Stand {
-    if !s.has_cards() { return s.at_rail(i) }
-    let (w, h) = (s.ranks_w(), s.card_high())
-    let (fx, fy) = face_at(s.figure(i))
-    let scale = std.num.clamp(h / 400.0, 0.24, 0.66)
-    Stand { x: 0.0, y: s.cut().bar + i.to_f32() * h, w, h, scale, left: w * 0.69 - fx * scale, top: h * 0.42 - fy * scale }
-}
-
+/// A small face: how large it is, and how large the figure is in it.
 const TILE_W: f32 = 64.0
 const TILE_H: f32 = 76.0
 const TILE_SCALE: f32 = 0.375
-const TILE_TOP: f32 = 14.0
-const TILE_STEP: f32 = 122.0
-/// How high the ways at the foot of the rail are, with the button that hides the list; and the same in the loud look.
-const RAIL_END: f32 = 268.0
-const PLATES_END: f32 = 180.0
-
-/// How far it is from one agent to the next in the rail; less when there are many.
-fn State.rail_step(s: State) -> f32 { std.num.clamp((s.high() - TILE_TOP - RAIL_END) / std.num.max(s.desk.book.agents(), 1).to_f32(), 58.0, TILE_STEP) }
-
-/// Where agent `i` stands beside a chat.
-fn State.at_rail(s: State, i: u64) -> Stand {
-    let (fx, fy) = face_at(s.figure(i))
-    let step = s.rail_step()
-    // What is said below it has to fit in as well.
-    let h = std.num.min(TILE_H, step - if step > 100.0 { 46.0 } else if step > 76.0 { 28.0 } else { 6.0 })
-    Stand { x: (s.cut().rail - TILE_W) / 2.0, y: s.cut().bar + TILE_TOP + i.to_f32() * step, w: TILE_W, h, scale: TILE_SCALE, left: TILE_W / 2.0 - fx * TILE_SCALE, top: h * 0.53 - fy * TILE_SCALE }
-}
+/// How high the ways at the foot of the rail are, with the button that hides the list.
+const PLATES_END: f32 = 5.0 * WAY_HIGH
 
 // Which prints that takes
 
@@ -119,18 +86,7 @@ fn State.want_print(mut s: State, move x: Want) {
     s.wanted.push(move x)
 }
 
-/// What of its figure is seen from where it stands. In steps, so that a window that is pulled larger does not ask for each size
-/// on the way.
-fn Stand.part(t: Stand) -> Part {
-    let step: f32 = 40.0
-    let from: fn(f32) -> f32 = { x => (std.num.max(x, 0.0) / 40.0).floor() * 40.0 }
-    let (left, top) = (from(0.0 - t.left / t.scale), from(0.0 - t.top / t.scale))
-    let to: fn(f32, f32) -> f32 = { x, most => std.num.min((x / 40.0).ceil() * 40.0, most) }
-    let (right, low) = (to((t.w - t.left) / t.scale, 1000.0), to((t.h - t.top) / t.scale, 1064.0))
-    Part { left: left.to_u64(), top: top.to_u64(), wide: std.num.max(right - left, step).to_u64(), tall: std.num.max(low - top, step).to_u64() }
-}
-
-/// Which layer of a figure the quiet look is made of: the light on it or, by day, its lines.
+/// Which layer of a figure is seen where it is calm: the light on it or, by day, its lines.
 fn Look.layer(l: Look) -> hermes.Layer { if l.is_bright() { .Ink } else { .Lit } }
 
 /// Asks for the figures as they are needed now.
@@ -138,29 +94,16 @@ fn State.want_figures(mut s: State) {
     if s.small { return s.want_small_faces() }
     s.want_thumbs()
     if s.look.is_loud() { return s.want_posters() }
-    let by = if s.look.is_bright() { BY_DAY.clone() } else { "" }
-    for i in 0..s.desk.book.agents() {
-        let f = s.figure(i)
-        let version = if s.faces.find_index(|x| "$OWN:${x.0}" == f) is .Some(a) { s.faces[a].2 } else { 0 }
-        let key = if version > 0 { "$f@$version" } else { f.clone() }
-        {
-            if s.look.is_plain() {} else if s.at_home() {
-                // Only what is seen of it, which is less than half.
-                let (t, p) = (s.at_page(i), s.at_page(i).part())
-                let w = std.num.clamp((t.scale * p.wide.to_f32() * s.dots / 40.0).ceil().to_u64() * 40, 80, 1200)
-                s.want_print(Want { name: "$key/page$by", figure: f.clone(), layer: s.look.layer(), left: p.left, top: p.top, wide: p.wide, tall: p.tall, w, h: w * p.tall / p.wide })
-            } else if s.desk.host() == i && s.is_fresh() {
-                let w = std.num.clamp((s.at_fresh(i).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
-                s.want_print(Want { name: "$key/fresh$by", figure: f.clone(), layer: s.look.layer(), reach: 1.28, w, h: w * 1064 / 1000 })
-            }
-            let t = s.at_rail(i)
-            let px = s.dots / TILE_SCALE
-            s.want_print(Want {
-                name: "$key/rail$by", figure: f, layer: s.look.layer(), left: std.num.max(0.0 - t.left / TILE_SCALE, 0.0).to_u64(), top: std.num.max(0.0 - t.top / TILE_SCALE, 0.0).to_u64()
-                wide: (t.w / TILE_SCALE).to_u64(), tall: (t.h / TILE_SCALE).to_u64(), w: (t.w * s.dots).round().to_u64(), h: (t.h * s.dots).round().to_u64()
-            })
-        }
-    }
+    for i in 0..s.desk.book.agents() { s.want_face(i) }
+}
+
+/// Asks for the small face of agent `i`, which stands wherever somebody has said or done something.
+fn State.want_face(mut s: State, i: u64) {
+    let (x, y) = face_at(s.figure(i))
+    s.want_print(Want {
+        name: s.print_of(i, "face"), figure: s.figure(i), layer: s.look.layer(), left: std.num.max(x - TILE_W / 2.0 / TILE_SCALE, 0.0).to_u64(), top: std.num.max(y - TILE_H * 0.53 / TILE_SCALE, 0.0).to_u64()
+        wide: (TILE_W / TILE_SCALE).to_u64(), tall: (TILE_H / TILE_SCALE).to_u64(), w: (TILE_W * s.dots).round().to_u64(), h: (TILE_H * s.dots).round().to_u64()
+    })
 }
 
 /// Takes a print that was made, and says which one it replaces.
@@ -179,7 +122,8 @@ const BY_DAY: str = "/day"
 
 /// What a print of agent `i` is called.
 fn State.print_of(s: State, i: u64, use: str) -> str {
-    let use_of = if s.look is .Paper | .Chalk { "$use$BY_DAY" } else { use.clone() }
+    // What is printed in two colors is the same by day.
+    let use_of = if s.look.is_bright() && use != "loud" { "$use$BY_DAY" } else { use.clone() }
     let f = s.figure(i)
     let version = if s.faces.find_index(|x| "$OWN:${x.0}" == f) is .Some(a) { s.faces[a].2 } else { 0 }
     if version > 0 { "$f@$version/$use_of" } else { "$f/$use_of" }
@@ -187,7 +131,7 @@ fn State.print_of(s: State, i: u64, use: str) -> str {
 
 // The light
 
-/// What an agent's state looks like in the quiet look: the light on it, and the color of its name. By day it is the ink it is drawn
+/// What an agent's state looks like where it is calm: the light on it, and the color of its name. By day it is the ink it is drawn
 /// with: sepia at rest, blood at work, black when it needs somebody.
 fn light_of(mood: hermes.Mood, bright: bool) -> (ui.Color, ui.Color) {
     if bright { return match mood {
@@ -221,46 +165,6 @@ fn seen_through(mut v: ui.View<Msg>, key: str, p: Printed, t: Stand, ink: ui.Col
     if x1 <= x0 || y1 <= y0 { return }
     placed(mut v, key, t.x + x0, t.y + y0) { mut v =>
         v.image_inked("figure", ui.Size { w: x1 - x0, h: y1 - y0 }, p.id, ui.Inked { mirrors: true, ink, u0: (x0 - left) / w, v0: (y0 - top) / h, u1: (x1 - left) / w, v1: (y1 - top) / h })
-    }
-}
-
-/// All agents in the quiet look, wherever they stand now.
-fn portraits(mut v: ui.View<Msg>, s: State, k: Ink) {
-    let home = s.at_home()
-    let far = v.spring("walk", if home { 1.0 } else { 0.0 }, WALK)
-    v.stack("portraits", ui.Box { h: .Fill }) { mut v =>
-        for i in 0..s.desk.book.agents() {
-            let name = s.desk.book.shelves[i].agent.name
-            let mood = s.desk.book.scene(i).mood
-            let ink = eased(mut v, name, light_of(mood, k.paper).0)
-            let (page, rail) = (s.at_page(i), s.at_rail(i))
-            let on = !home && s.is_about(i)
-            // Those further to the right set out a little later.
-            let t = std.num.clamp(far * (1.0 + 0.12 * i.to_f32()) - if home { 0.0 } else { 0.0 }, 0.0, 1.0)
-            let at = rail.towards(page, t)
-            v.stack("a$i", ui.Box { h: .Fill }) { mut v =>
-                if t < 0.99 { sized(mut v, "ground", at.x, at.y, at.w, at.h) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(k.tile.with_alpha(1.0 - t)) }) }) } }
-                let large = s.print(s.print_of(i, "page"))
-                let small = s.print(s.print_of(i, "rail"))
-                let shade = if home || on || mood is .Asking { ink } else { ink.scale_alpha(between(0.72, 1.0, t)) }
-                if t < 0.02 && small is .Some(p) {
-                    placed(mut v, "small", at.x, at.y) { mut v => v.image_inked("figure", ui.Size { w: at.w, h: at.h }, p.id, ui.Inked { mirrors: true, ink: shade }) }
-                } else if large is .Some(p) { seen_through(mut v, "large", p, at, shade) }
-                if t > 0.02 && s.has_cards() {
-                    // Where something is said about it, it melts into the dark.
-                    let none = k.bg.with_alpha(0.0)
-                    let dark = k.bg.with_alpha(std.num.clamp(t * 1.6 - 0.6, 0.0, 1.0))
-                    sized(mut v, "melt", at.x, at.y, at.w, at.h) { mut v =>
-                        v.row("sides", ui.Box { h: .Fill }) { mut v =>
-                            v.rect("left", ui.Box { w: .Fixed { pt: at.w * 0.74 }, h: .Fill, style: v.style(ui.Style { gradient: fade(dark, none, false) }) })
-                            v.space()
-                            v.rect("right", ui.Box { w: .Fixed { pt: at.w * 0.1 }, h: .Fill, style: v.style(ui.Style { gradient: fade(none, dark, false) }) })
-                        }
-                        v.col("below", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("fade", ui.Box { h: .Fixed { pt: at.h * 0.64 }, style: v.style(ui.Style { gradient: fade(none, dark, true) }) }) }
-                    }
-                }
-            }
-        }
     }
 }
 

@@ -17,7 +17,7 @@ const SMALL_FACE_SCALE: f32 = 0.24
 
 /// Draws it.
 fn small(mut v: ui.View<Msg>, s: State) {
-    let k = Ink { language: s.language, ..s.look.ink() }
+    let k = Ink { language: s.language, ..s.look.calm() }
     let f = s.frame
     let m = f.margin()
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { leftward: s.is_leftward() }) }) { mut v =>
@@ -43,27 +43,21 @@ fn small(mut v: ui.View<Msg>, s: State) {
     }
 }
 
-/// The layers of a figure that a face is made of there: which, and what its print is called.
-priv fn State.small_layers(s: State) -> Vec<(hermes.Layer, str)> { if s.look.is_loud() { [(.Body, "small/body"), (.Ink, "small/ink")] } else { [(s.look.layer(), "small")] } }
-
 /// Asks for the faces in the bar.
 fn State.want_small_faces(mut s: State) {
     for i in 0..s.desk.book.agents() {
         let f = s.figure(i)
         let (x, y) = face_at(f)
-        for (layer, name) in s.small_layers() { s.want_print(Want {
-            name: s.print_of(i, name), figure: f.clone(), layer, left: std.num.max(x - SMALL_FACE_W / 2.0 / SMALL_FACE_SCALE, 0.0).to_u64(), top: std.num.max(y - SMALL_FACE_H * 0.52 / SMALL_FACE_SCALE, 0.0).to_u64()
+        s.want_print(Want {
+            name: s.print_of(i, "small"), figure: f, layer: s.look.layer(), left: std.num.max(x - SMALL_FACE_W / 2.0 / SMALL_FACE_SCALE, 0.0).to_u64(), top: std.num.max(y - SMALL_FACE_H * 0.52 / SMALL_FACE_SCALE, 0.0).to_u64()
             wide: (SMALL_FACE_W / SMALL_FACE_SCALE).to_u64(), tall: (SMALL_FACE_H / SMALL_FACE_SCALE).to_u64(), w: (SMALL_FACE_W * s.dots).round().to_u64(), h: (SMALL_FACE_H * s.dots).round().to_u64()
-        }) }
+        })
     }
 }
 
 priv fn small_face(mut v: ui.View<Msg>, s: State, i: u64, mood: hermes.Mood, k: Ink) {
-    let p = paint_of(mood, k.paper)
-    v.stack("face", ui.Box { h: .Fixed { pt: SMALL_FACE_H }, style: v.style(ui.Style { bg: .Some(if k.loud { p.ground } else { k.tile }), clip_children: true }) }) { mut v =>
-        let inks = if k.loud { [p.body, k.press] } else { [light_of(mood, k.paper).0, k.press] }
-        let all = s.small_layers()
-        for n in 0..all.len() { if s.print(s.print_of(i, all[n].1)) is .Some(q) { v.image_inked("layer$n", ui.Size { w: SMALL_FACE_W, h: SMALL_FACE_H }, q.id, ui.Inked { mirrors: true, ink: inks[n] }) } }
+    v.stack("face", ui.Box { h: .Fixed { pt: SMALL_FACE_H }, style: v.style(ui.Style { bg: .Some(k.tile), clip_children: true }) }) { mut v =>
+        if s.print(s.print_of(i, "small")) is .Some(q) { v.image_inked("lit", ui.Size { w: SMALL_FACE_W, h: SMALL_FACE_H }, q.id, ui.Inked { mirrors: true, ink: light_of(mood, k.paper).0 }) }
     }
 }
 

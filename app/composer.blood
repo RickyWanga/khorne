@@ -48,20 +48,19 @@ fn home_writer(mut v: ui.View<Msg>, s: State, k: Ink) {
     let hint = k.say(hint_)
     if host >= s.desk.book.shelves.len() { return }
     let name = hermes.short_name(s.desk.book.shelves[host].agent.title)
-    let large: f32 = if k.loud { 74.0 } else if k.plain { 38.0 } else { 46.0 }
+    let large: f32 = if k.loud { 74.0 } else { 38.0 }
     let whole = s.inner() - s.ranks_w() - 2.0 * s.home_edge()
-    let edge: f32 = if k.plain { 18.0 } else if k.loud { 30.0 } else { brief_edge(whole) }
-    let send: f32 = if k.loud { s.cut().say } else if k.plain { 36.0 } else { 44.0 }
+    let edge: f32 = if k.plain { 18.0 } else { 30.0 }
+    let send: f32 = if k.loud { s.cut().say } else { 36.0 }
     let size = fitting(mut v, name, large, whole * 0.3, k)
     let to = head_wide(mut v, hermes.without_emoji(name), size, k)
     let lead = v.measure_text(k.say("to"), k.told_font(18.4)) + 11.0
     let width = whole - edge - lead - to - 18.0 - if k.loud { send + 26.0 } else { send + 2.0 * edge }
-    let above: f32 = if k.loud { 21.0 } else if k.plain { 8.0 } else { 17.0 }
+    let above: f32 = if k.loud { 21.0 } else { 8.0 }
     v.col("over", ui.Box { pad: side(edge, 0.0, edge, 12.0) }) { mut v =>
         if s.desk.notice.len() > 0 { notice(mut v, "notice", s.desk.notice, 0.0, std.num.min(whole - 2.0 * edge, COLUMN), k) }
         hints(mut v, s, k)
     }
-    if !k.loud && !k.plain { hair(mut v, "line", k.line) }
     v.row("strip", ui.Box { style: v.style(if k.plain { ui.Style { radius: 20.0, bg: .Some(k.raised), border: .Some(k.line), hover_border: .Some(k.rule), border_w: 1.0 } } else { ui.Style { bg: .Some(k.bg) } }) }) { mut v =>
         // A click on what lies around the message is no click on an agent.
         v.on_click(.Nothing)
@@ -76,27 +75,23 @@ fn home_writer(mut v: ui.View<Msg>, s: State, k: Ink) {
                 v.spacer("gap", .Fixed { pt: 18.0 }, .Fill)
                 paper(mut v, s, hint, false, Pen { pt: 20.0, line: 28.0, pad: 8.0, width }, k)
             }
-            v.row("tools", ui.Box { h: .Fixed { pt: if k.plain { 42.0 } else { s.cut().say - above - std.num.max(head_high(size), 44.0) - if k.loud { 0.0 } else { 1.0 } } }, align: if k.plain { .Center } else { .Start }, gap: if k.plain { 0.0 } else { 20.0 }, pad: side(if k.plain && !s.is_dictated() { edge - 9.0 } else { edge }, if k.plain { 0.0 } else if k.loud { 1.0 } else { 6.0 }, 0.0, if k.plain { 5.0 } else { 0.0 }) }) { mut v => if s.is_dictated() { dictating(mut v, s, width + lead + to, k) } else if k.plain { plain_tools(mut v, s, host, width + lead + to + 28.0, k) } else { tools(mut v, s, host, width + lead + to, k) } }
+            v.row("tools", ui.Box { h: .Fixed { pt: if k.plain { 42.0 } else { s.cut().say - above - std.num.max(head_high(size), 44.0) - if k.loud { 0.0 } else { 1.0 } } }, align: if k.plain { .Center } else { .Start }, gap: if k.plain { 0.0 } else { 20.0 }, pad: side(if k.plain && !s.is_dictated() { edge - 9.0 } else { edge }, if k.plain { 0.0 } else { 1.0 }, 0.0, if k.plain { 5.0 } else { 0.0 }) }) { mut v => if s.is_dictated() { dictating(mut v, s, width + lead + to, k) } else if k.plain { plain_tools(mut v, s, host, width + lead + to + 28.0, k) } else { tools(mut v, s, host, width + lead + to, k) } }
         }
-        v.col("end", ui.Box { w: .Fixed { pt: send + if k.loud { 0.0 } else if k.plain { 12.0 } else { edge } }, h: .Fill, justify: if k.plain { .End } else { .Center }, pad: side(if k.plain { 5.0 } else { 0.0 }, 0.0, 0.0, if k.plain { 7.0 } else { 0.0 }) }) { mut v => send_button(mut v, s, if k.loud { 0.0 } else { send }, if k.loud { 66.0 } else { 20.0 }, k) }
+        v.col("end", ui.Box { w: .Fixed { pt: send + if k.loud { 0.0 } else { 12.0 } }, h: .Fill, justify: if k.plain { .End } else { .Center }, pad: side(if k.plain { 5.0 } else { 0.0 }, 0.0, 0.0, if k.plain { 7.0 } else { 0.0 }) }) { mut v => send_button(mut v, s, if k.loud { 0.0 } else { send }, if k.loud { 66.0 } else { 20.0 }, k) }
     }
 }
 
-/// How wide the slab is that sends a message in the loud look.
-const SLAB: f32 = 86.0
-
-/// Below a chat it stands where the words above it stand; in the loud look it has the whole width, and the slab
-/// that sends it all of its height.
+/// Below a chat it stands where the words above it stand.
 fn writer(mut v: ui.View<Msg>, s: State, k: Ink) {
     if k.plain { return plain_writer(mut v, s, k) }
     let (host, hint_) = s.hint()
     let hint = k.say(hint_)
     let c = s.cut()
     let running = if s.desk.thread is .Some(t) { t.running } else { false }
-    let at = if k.loud { c.gutter } else { s.column_at() }
+    let at = s.column_at()
     let send: f32 = 36.0
-    let room = if k.loud { s.talk() - c.gutter - SLAB - 20.0 } else { s.column() }
-    let mark = !k.loud && s.has_aside() && running && s.desk.thread is .Some(t) && t.questions.len() == 0 && t.circle.is_none()
+    let room = s.column()
+    let mark = s.has_aside() && running && s.desk.thread is .Some(t) && t.questions.len() == 0 && t.circle.is_none()
     v.row("box", ui.Box {}) { mut v =>
         v.row("lead", ui.Box { w: .Fixed { pt: at }, h: .Fixed { pt: 50.0 }, justify: .End, align: .Center, pad: side(8.0, 10.0, c.gap, 0.0) }) { mut v =>
             if mark && s.desk.thread is .Some(t) { going_on(mut v, s, t, k) }
@@ -104,20 +99,16 @@ fn writer(mut v: ui.View<Msg>, s: State, k: Ink) {
         v.col("column", ui.Box { w: .Fixed { pt: room }, pad: side(0.0, 10.0, 0.0, 12.0) }) { mut v =>
             if s.enclosed.len() > 0 { v.col("pictures", ui.Box { pad: side(0.0, 4.0, 0.0, 4.0) }) { mut v => enclosures(mut v, s, k) } }
             v.row("line", ui.Box { align: .End, gap: 8.0 }) { mut v =>
-                paper(mut v, s, hint, running, Pen { pt: if k.loud { 16.5 } else { BODY }, line: LINE, pad: 8.0, width: room - (if k.loud { 0.0 } else { send + 8.0 }) - if running { send + 8.0 } else { 0.0 } }, k)
+                paper(mut v, s, hint, running, Pen { pt: BODY, line: LINE, pad: 8.0, width: room - (send + 8.0) - if running { send + 8.0 } else { 0.0 } }, k)
                 if running {
                     v.row("stop", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), border: .Some(k.rule), hover_border: .Some(k.glow), border_w: 1.0 }), ..square(send) }) { mut v =>
                         v.on_click(.Stop)
                         icon(mut v, "icon", .Stop, 14.0, k.glow)
                     }
                 }
-                if !k.loud { send_button(mut v, s, send, 17.0, k) }
+                send_button(mut v, s, send, 17.0, k)
             }
-            v.row("tools", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 20.0 }) { mut v => if s.is_dictated() { dictating(mut v, s, room - if k.loud { 20.0 } else { 0.0 }, k) } else { tools(mut v, s, host, room - if k.loud { 20.0 } else { 0.0 }, k) } }
-        }
-        if k.loud {
-            v.space()
-            v.col("slab", ui.Box { w: .Fixed { pt: SLAB }, h: .Fill }) { mut v => send_button(mut v, s, 0.0, 34.0, k) }
+            v.row("tools", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 20.0 }) { mut v => if s.is_dictated() { dictating(mut v, s, room - 0.0, k) } else { tools(mut v, s, host, room - 0.0, k) } }
         }
     }
 }
@@ -126,7 +117,7 @@ fn writer(mut v: ui.View<Msg>, s: State, k: Ink) {
 priv fn send_button(mut v: ui.View<Msg>, s: State, side_pt: f32, pt: f32, k: Ink) {
     let ready = s.draft.text.trim_view().len() > 0 || s.enclosed.len() > 0
     let b = if side_pt > 0.0 { square(side_pt) } else { ui.Box { h: .Fill } }
-    v.row("send", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: if k.plain { side_pt / 2.0 } else { 0.0 }, bg: .Some(if ready || k.loud || s.at_home() && !k.plain { k.red } else if k.plain { k.picked } else { ui.Color.mix_srgb(k.bg, k.red, 0.42) }), hover_bg: .Some(k.bone), animate: true }), ..b }) { mut v =>
+    v.row("send", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: if k.plain { side_pt / 2.0 } else { 0.0 }, bg: .Some(if ready || k.loud { k.red } else if k.plain { k.picked } else { ui.Color.mix_srgb(k.bg, k.red, 0.42) }), hover_bg: .Some(k.bone), animate: true }), ..b }) { mut v =>
         v.on_click(.Submit)
         icon(mut v, "icon", if k.plain { .Send } else { .Go }, pt, if k.plain && !ready { k.muted } else { k.black })
     }

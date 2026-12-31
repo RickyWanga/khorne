@@ -149,10 +149,10 @@ fn Block.count(b: Block) -> u64 { match b.look { .Words { lines, .. } => lines.l
 fn Block.text(b: Block, n: u64) -> str { match b.look { .Words { lines, .. } => line_text(lines[n]), .Code { lines, .. } => lines[n].clone() } }
 
 /// The text of one paragraph as [[Block]]; none for what has no text of its own.
-priv fn block_of(p: hermes.Para, id: ui.Id, place: Place, width: f32, loud: bool, measure: (str, ui.Font) -> f32) -> Option<Block> {
+priv fn block_of(p: hermes.Para, id: ui.Id, place: Place, width: f32, measure: (str, ui.Font) -> f32) -> Option<Block> {
     match p.kind {
         .Text | .Heading { .. } => {
-            let hand = hand_of(p, loud)
+            let hand = hand_of(p)
             let lines = hermes.broken_to(p.words, width, p.leftward, |x, look| hand.wide(x, look, |t, f| measure(t, f)))
             .Some(Block { id: id.child("text"), place, high: hand.high, look: .Words { lines, hand }, mark: if p.mark == "•" { "-" } else { p.mark.clone() }, tight: p.tight, leftward: p.leftward })
         }
@@ -190,7 +190,7 @@ priv fn State.blocks_of(s: State, n: u64, i: u64, measure: (str, ui.Font) -> f32
     let ps = hermes.paragraphs(text)
     for k in 0..ps.len() {
         let left = ps[k].depth.to_f32() * 20.0 + if ps[k].quoted { 14.0 } else { 0.0 }
-        if block_of(ps[k], id.index(k), Place { block: i, para: k }, wide - left, s.look.is_loud(), measure) is .Some(b) { out.push(b) }
+        if block_of(ps[k], id.index(k), Place { block: i, para: k }, wide - left, measure) is .Some(b) { out.push(b) }
     }
     out
 }
@@ -210,7 +210,7 @@ priv fn State.blocks_beside(s: State, from: u64, to: u64, measure: (str, ui.Font
         } else if n < x.paras.len() {
             let p = x.paras[n]
             let left = p.depth.to_f32() * 20.0 + if p.quoted { 14.0 } else { 0.0 }
-            if block_of(p, row, Place { block: n }, width - 2.0 * PAGE_EDGE - left, s.look.is_loud(), measure) is .Some(b) { out.push(b) }
+            if block_of(p, row, Place { block: n }, width - 2.0 * PAGE_EDGE - left, measure) is .Some(b) { out.push(b) }
         }
     }
     out

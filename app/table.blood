@@ -158,15 +158,12 @@ fn State.at_chair(s: State, i: u64) -> Stand {
 /// Asks for the figures as they are needed there.
 fn State.want_chairs(mut s: State) {
     if s.table.is_none() && s.plan.is_none() && !s.is_convening() { return }
-    let layers: Vec<(hermes.Layer, str)> = if s.look.is_loud() { [(hermes.Layer.Body, "body"), (hermes.Layer.Ink, "ink")] } else { [(s.look.layer(), "lit")] }
     for i in 0..s.desk.book.agents() {
         let t = s.at_chair(i)
-        for (layer, name) in layers {
-            s.want_print(Want {
-                name: "${s.print_of(i, "chair")}/$name", figure: s.figure(i), layer, reach: 1.15, left: std.num.max(0.0 - t.left / t.scale, 0.0).to_u64(), top: std.num.max(0.0 - t.top / t.scale, 0.0).to_u64()
-                wide: (t.w / t.scale).to_u64(), tall: (t.h / t.scale).to_u64(), w: (t.w * s.dots).round().to_u64(), h: (t.h * s.dots).round().to_u64()
-            })
-        }
+        s.want_print(Want {
+            name: s.print_of(i, "chair"), figure: s.figure(i), layer: s.look.layer(), reach: 1.15, left: std.num.max(0.0 - t.left / t.scale, 0.0).to_u64(), top: std.num.max(0.0 - t.top / t.scale, 0.0).to_u64()
+            wide: (t.w / t.scale).to_u64(), tall: (t.h / t.scale).to_u64(), w: (t.w * s.dots).round().to_u64(), h: (t.h * s.dots).round().to_u64()
+        })
     }
 }
 
@@ -175,31 +172,18 @@ priv fn mood_of(x: hermes.Stance) -> hermes.Mood { match x { .Working => .Workin
 
 /// Somebody's face, `w` by `h` points, in the light of what they are doing.
 fn face(mut v: ui.View<Msg>, key: str, s: State, x: hermes.Seat, w: f32, h: f32, mood: hermes.Mood, k: Ink) {
-    let p = paint_of(mood, k.paper)
-    let ground = if k.loud { p.ground } else { k.tile }
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { radius: 0.7 * k.round, bg: .Some(ground), clip_children: true }) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { radius: 0.7 * k.round, bg: .Some(k.tile), clip_children: true }) }) { mut v =>
         let .Some(i) = s.shelf_of(x) else {
             // Somebody from elsewhere has no figure here.
-            v.row("first", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("letter", hermes.first_line(x.title, 1).replace("…", "").upper(), v.style(words(h * 0.6, HEAD, if k.loud { p.text } else { light_of(mood, k.paper).1 }))) }
+            v.row("first", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("letter", hermes.first_line(x.title, 1).replace("…", "").upper(), v.style(words(h * 0.6, HEAD, light_of(mood, k.paper).1))) }
             return
         }
-        if !k.loud {
-            if s.print(s.print_of(i, "rail")) is .Some(q) {
-                // As much of it as has the shape of the place.
-                let (iw, ih) = (q.w.to_f32(), q.h.to_f32())
-                let by = std.num.max(w / iw, h / ih)
-                let (u, t) = (w / (iw * by), h / (ih * by))
-                v.image_inked("figure", ui.Size { w, h }, q.id, ui.Inked { mirrors: true, ink: light_of(mood, k.paper).0, u0: (1.0 - u) / 2.0, v0: (1.0 - t) * 0.4, u1: (1.0 + u) / 2.0, v1: (1.0 - t) * 0.4 + t })
-            }
-            return
-        }
-        // Beside a chat each has a plate, and this is cut out of it.
-        let t = s.at_plate(i)
-        let (fx, fy) = (t.w / 2.0, std.num.min(t.h * 0.4, 130.0))
-        let (cw, ch) = (76.0f32, 76.0 * h / w)
-        let (left, top) = (fx - cw / 2.0, std.num.clamp(fy - ch * 0.52, 0.0, std.num.max(t.h - ch, 0.0)))
-        for (name, ink) in [("body", p.body), ("ink", k.press)] {
-            if s.print(s.print_of(i, "loud/rail/$name")) is .Some(q) { v.image_inked(name, ui.Size { w, h }, q.id, ui.Inked { mirrors: true, ink, u0: left / t.w, v0: top / t.h, u1: (left + cw) / t.w, v1: std.num.min((top + ch) / t.h, 1.0) }) }
+        if s.print(s.print_of(i, "face")) is .Some(q) {
+            // As much of it as has the shape of the place.
+            let (iw, ih) = (q.w.to_f32(), q.h.to_f32())
+            let by = std.num.max(w / iw, h / ih)
+            let (u, t) = (w / (iw * by), h / (ih * by))
+            v.image_inked("figure", ui.Size { w, h }, q.id, ui.Inked { mirrors: true, ink: light_of(mood, k.paper).0, u0: (1.0 - u) / 2.0, v0: (1.0 - t) * 0.4, u1: (1.0 + u) / 2.0, v1: (1.0 - t) * 0.4 + t })
         }
     }
 }
@@ -232,7 +216,7 @@ priv fn faces_of(mut v: ui.View<Msg>, s: State, c: hermes.Circle, k: Ink) {
                 v.stack("tile", ui.Box { h: .Fixed { pt: FACE_H } }) { mut v =>
                     face(mut v, "face", s, y, FACE_W, FACE_H, mood_of(y.stance), k)
                     // Whoever is at it is underlined, and whoever needs somebody is framed.
-                    if y.stance is .Working { v.col("under", ui.Box { h: .Fill, justify: .End }) { mut v => running(mut v, "run", FACE_W, if k.loud { k.bone } else { k.glow }) } }
+                    if y.stance is .Working { v.col("under", ui.Box { h: .Fill, justify: .End }) { mut v => running(mut v, "run", FACE_W, k.glow) } }
                     v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(if y.stance is .Asking { k.bone } else if y.stance is .Failed | .Away { k.trouble.with_alpha(0.7) } else { ui.Color.clear() }), hover_border: .Some(k.bone), inherit_hover: true, border_w: 2.0 }) })
                 }
                 let word = k.say(s.in_a_word(y))
@@ -246,13 +230,13 @@ priv fn faces_of(mut v: ui.View<Msg>, s: State, c: hermes.Circle, k: Ink) {
 fn table_header(mut v: ui.View<Msg>, s: State, x: hermes.Thread, k: Ink) {
     let c = s.group() ?? hermes.Circle {}
     let edge = if k.plain { s.column_at() } else { s.cut().gutter }
-    let size: f32 = if k.loud { 62.0 } else { 46.0 }
+    let size: f32 = 46.0
     let step = FACE_STEP
     let whole = s.talk() - 2.0 * edge - 70.0
     // Where there is no room for all of them beside the name, they stand below it.
     let beside = whole - step * c.seats.len().to_f32() >= 230.0
     let room = if beside { whole - step * c.seats.len().to_f32() - 16.0 } else { whole }
-    v.col("header", ui.Box { pad: side(edge, if k.loud { 18.0 } else if k.plain { 6.0 } else { 20.0 }, if k.plain { edge } else { 14.0 }, 10.0), gap: 6.0 }) { mut v =>
+    v.col("header", ui.Box { pad: side(edge, if k.plain { 6.0 } else { 20.0 }, if k.plain { edge } else { 14.0 }, 10.0), gap: 6.0 }) { mut v =>
         v.row("line", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
             v.col("words", ui.Box { gap: 5.0 }) { mut v =>
                 headline(mut v, "title", x.title, std.num.max(fitting(mut v, x.title, size, room, k), size * 0.6), .Fill, k.bone, k)
@@ -326,10 +310,10 @@ fn above_message(mut v: ui.View<Msg>, s: State, k: Ink) {
 fn gathering(mut v: ui.View<Msg>, s: State, k: Ink) {
     let edge = s.cut().gutter
     let w = s.talk() - 2.0 * edge
-    let size = fitting(mut v, k.say("Who sits at the table?"), if k.loud { 118.0 } else { 74.0 }, w - 50.0, k)
+    let size = fitting(mut v, k.say("Who sits at the table?"), 74.0, w - 50.0, k)
     v.stack("gathering", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v =>
         v.col("words", ui.Box { h: .Fill, pad: side(edge, std.num.clamp(s.high() * 0.07, 18.0, 58.0), edge, 0.0) }) { mut v =>
-            headline(mut v, "title", k.say("Who sits at the table?"), size, .Fill, if k.loud { k.red } else { k.bone }, k)
+            headline(mut v, "title", k.say("Who sits at the table?"), size, .Fill, k.bone, k)
             v.text_box("about", k.say("They talk with you and with each other. Whoever is named with an @ answers alone."), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 9.0, 0.0, 26.0), ..k.told(18.4, k.muted) }))
             chairs(mut v, s, w, s.seated_here(), k, CHAIR_W) { a => .Seat { agent: a.clone() } }
         }
@@ -356,11 +340,11 @@ fn chairs(mut v: ui.View<Msg>, s: State, w: f32, chosen: Vec<str>, k: Ink, most:
         let t = std.num.clamp(v.spring("t-${a.name}", if on { 1.0 } else { 0.0 }, FLIP), 0.0, 1.0)
         v.col("c-${a.name}", ui.Box { w: .Fixed { pt: cw + if i + 1 < n { gap - 8.0 } else { 0.0 } }, gap: 6.0 }) { mut v =>
             v.on_click(pick(a.name))
-            v.stack("tile", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(if k.loud { ui.Color.mix_srgb(k.tile, k.red, t) } else { k.tile }), clip_children: true }) }) { mut v =>
-                let layers: Vec<(str, ui.Color)> = if k.loud { [("body", ui.Color.mix_srgb(paint_of(.Resting, k.paper).body, k.red, t)), ("ink", k.press)] } else { [("lit", ui.Color.mix_srgb(light_of(.Resting, k.paper).0, light_of(.Asking, k.paper).0, t))] }
-                for (name, ink) in layers { if s.print("${s.print_of(i, "chair")}/$name") is .Some(p) { v.image_inked(name, ui.Size { w: cw, h: ch }, p.id, ui.Inked { mirrors: true, ink }) } }
-                v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(k.red.with_alpha(if k.loud { 0.0 } else { t })), hover_border: .Some(k.bone), inherit_hover: true, border_w: 3.0 }) })
-                if on { v.row("mark", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if k.loud { k.black } else { k.red }) }), ..square(20.0) }) { mut v => icon(mut v, "done", .Done, 13.0, if k.loud { k.bone } else { k.black }) } } }
+            v.stack("tile", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(k.tile), clip_children: true }) }) { mut v =>
+                let ink = ui.Color.mix_srgb(light_of(.Resting, k.paper).0, light_of(.Asking, k.paper).0, t)
+                if s.print(s.print_of(i, "chair")) is .Some(p) { v.image_inked("lit", ui.Size { w: cw, h: ch }, p.id, ui.Inked { mirrors: true, ink }) }
+                v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(k.red.with_alpha(t)), hover_border: .Some(k.bone), inherit_hover: true, border_w: 3.0 }) })
+                if on { v.row("mark", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.red) }), ..square(20.0) }) { mut v => icon(mut v, "done", .Done, 13.0, k.black) } } }
             }
             let name = hermes.short_name(a.title)
             headline(mut v, "name", name, fitting(mut v, name, 30.0, cw, k), .Fill, ui.Color.mix_srgb(k.faint, k.bone, t), k)
@@ -444,8 +428,8 @@ fn page_over(mut v: ui.View<Msg>, s: State, key: str, title: str, wide: f32, shu
         v.col("card", ui.Box { w: .Fixed { pt: wide + x }, h: .Fill, pad: side(x, std.num.clamp(s.h * 0.075, 16.0, 70.0), 0.0, 0.0) }) { mut v =>
             v.col("box", ui.Box { h: .Fill }) { mut v =>
                 v.on_click(.Nothing)
-                v.row("head", ui.Box { h: .Fixed { pt: head_high(if k.loud { 104.0 } else { 66.0 }) }, align: .Center }) { mut v =>
-                    headline(mut v, "title", title, fitting(mut v, title, if k.loud { 104.0 } else { 66.0 }, wide - 50.0, k), .Fill, k.bone, k)
+                v.row("head", ui.Box { h: .Fixed { pt: head_high(66.0) }, align: .Center }) { mut v =>
+                    headline(mut v, "title", title, fitting(mut v, title, 66.0, wide - 50.0, k), .Fill, k.bone, k)
                     plain_button(mut v, "shut", .Close, 16.0, k.muted, shut.clone(), k)
                 }
                 v.spacer("gap", .Fill, .Fixed { pt: 26.0 })

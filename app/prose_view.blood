@@ -49,13 +49,11 @@ fn code_block(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str, lan
     v.col(key, ui.Box { style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), clip_children: true, direction: facing(v, false) }) }) { mut v =>
         if name.len() > 0 {
             v.row("head", ui.Box { h: .Fixed { pt: head }, align: .Center, pad: side(16.0, 4.0, 8.0, 0.0) }) { mut v =>
-                if k.loud { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 5.0, head), fill: k.red }) }
                 label(mut v, "lang", if lang.len() > 0 { lang } else { "text" }, words(TINY, MONO, k.faint))
                 copy_button(mut v, s, name, text, 7.0, k)
             }
         }
         v.stack("code", ui.Box { h: .Fixed { pt: n.to_f32() * CODE_LINE + if name.len() > 0 { 14.0 } else { 22.0 } } }) { mut v =>
-            if k.loud { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 5.0, n.to_f32() * CODE_LINE + 24.0), fill: k.red }) }
             let found = if lit.len() > 0 { lit.clone() } else if here is .Some((false, block, part)) { s.lit_in(block, part, [text.clone()], 0) } else { Vec.new() }
             let at = light_code(mut v, found, text, lines, n, CODE_LEFT, code_top(name), advance, k)
             let lexer = syntax.start(lang)
@@ -147,29 +145,22 @@ struct Where { beside: bool, block: u64 }
 /// How something is written: how large its letters are, how high its lines, and whether all of it is strong, in
 /// capitals, or in the font for headlines.
 @derive(std.Copy)
-struct Hand { pt: f32, high: f32, strong: bool = false, caps: bool = false, head: bool = false }
+struct Hand { pt: f32, high: f32, strong: bool = false }
 
 /// The hand of a paragraph.
-fn hand_of(p: hermes.Para, loud: bool) -> Hand {
+fn hand_of(p: hermes.Para) -> Hand {
     let .Heading { level } = p.kind else { return Hand { pt: BODY, high: LINE } }
-    if loud {
-        let pt: f32 = if level == 1 { 46.0 } else if level == 2 { 35.0 } else { 30.0 }
-        return Hand { pt, high: pt * 0.92, strong: true, caps: true, head: true }
-    }
     let pt: f32 = if level == 1 { 21.0 } else if level == 2 { 18.0 } else { 16.0 }
     Hand { pt, high: pt * 1.4, strong: true }
 }
 
 fn Hand.font(h: Hand, look: hermes.Look) -> ui.Font {
-    if h.head && !look.code { font(h.pt, HEAD) } else { font_of(if h.strong { hermes.Look { bold: true, ..look } } else { look }, h.pt) }
+    font_of(if h.strong { hermes.Look { bold: true, ..look } } else { look }, h.pt)
 }
-
-/// `text` as it is drawn. What is copied stays as it was written.
-fn Hand.shown(h: Hand, text: str, look: hermes.Look) -> str { if h.caps && !look.code { text.upper() } else { text.clone() } }
 
 /// How wide `text` is in this hand.
 fn Hand.wide(h: Hand, text: str, look: hermes.Look, measure: (str, ui.Font) -> f32) -> f32 {
-    if look.emoji { emoji_width(h.pt) } else { measure(h.shown(text, look), h.font(look)) }
+    if look.emoji { emoji_width(h.pt) } else { measure(text, h.font(look)) }
 }
 
 /// Draws `text` as Markdown, `width` wide. Its code can be copied when it has a `name`, and it can be selected
@@ -229,7 +220,7 @@ fn para(mut v: ui.View<Msg>, s: State, p: hermes.Para, name: str, width: f32, co
         .Table => table(mut v, s, p, width, k, here)
         .Picture => shown_picture(mut v, s, p.code, width, k)
         .Text | .Heading { .. } => {
-            let hand = hand_of(p, k.loud)
+            let hand = hand_of(p)
             let high = hand.high
             let lines = hermes.broken_to(p.words, width, p.leftward, |x, look| wide(mut v, x, look, hand))
             let marks: Vec<(u64, f32, f32)> = Vec.new()
@@ -245,7 +236,7 @@ fn para(mut v: ui.View<Msg>, s: State, p: hermes.Para, name: str, width: f32, co
                 if p.quoted { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-14.0, 0.0, 3.0, lines.len().to_f32() * high), fill: if p.callout.len() > 0 { callout_color(p.callout, k) } else { k.red.with_alpha(0.6) } }) }
                 let at: Option<(f32, f32)> = if here is .Some((false, block, n)) && s.hunt.is_some() {
                     let said = hermes.plain_words(p.words)
-                    light_words(mut v, s.lit_in(block, n, [said.clone()], 0), said, lines, 0.0, 0.0, hand, k.loud && color == k.on_picked, k)
+                    light_words(mut v, s.lit_in(block, n, [said.clone()], 0), said, lines, 0.0, 0.0, hand, k)
                 } else { .None }
                 for (i, x, z) in marks { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, i.to_f32() * high, z - x, high), fill: k.select }) }
                 for i in 0..lines.len() { spoken_line(mut v, lines[i], 0.0, i.to_f32() * high, high, hand, color, p.leftward, k) }
@@ -266,7 +257,7 @@ priv fn spoken_line(mut v: ui.View<Msg>, pieces: Vec<hermes.Piece>, left: f32, y
         if q.look.code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 4.0, y + 2.0, q.w + 8.0, high - 4.0), fill: if k.plain { if k.paper { k.well } else { k.hover } } else if k.paper { k.well } else { ui.Color.mix_srgb(k.bg, k.red, 0.12) } }) }
         let c = if q.look.link { k.glow } else if q.look.gone { k.faint } else if q.look.code { if k.plain { k.bright } else if k.paper { rgb(0x8a1020) } else { rgb(0xffc9c2) } } else if (q.look.bold || hand.strong) && color == k.text { k.bright } else { color }
         // Rounding must not cut the last letter.
-        line(mut v, if q.look.code { hand.shown(q.text, q.look) } else { hermes.steered(hand.shown(q.text, q.look), leftward != q.against) }, x, y, q.w + 4.0, high, f, c)
+        line(mut v, if q.look.code { q.text } else { hermes.steered(q.text, leftward != q.against) }, x, y, q.w + 4.0, high, f, c)
         if q.look.gone || q.look.link { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, if q.look.gone { y + high * 0.52 } else { y + high * 0.82 }, q.w, 1.0), fill: c.with_alpha(0.7) }) }
     }
 }
@@ -337,7 +328,7 @@ priv fn table(mut v: ui.View<Msg>, s: State, p: hermes.Para, width: f32, k: Ink,
     let n = p.right.len()
     if n == 0 { return }
     let gap: f32 = 26.0
-    let head = if k.loud { Hand { pt: TINY, high: 18.0, strong: true, caps: true } } else { Hand { pt: SMALL, high: 18.0, strong: true } }
+    let head = Hand { pt: SMALL, high: 18.0, strong: true }
     let widths: Vec<f32> = Vec.filled(n, 20.0)
     for r in 0..p.rows.len() { for c in 0..n {
         let w: f32 = 0.0
@@ -357,7 +348,7 @@ priv fn table(mut v: ui.View<Msg>, s: State, p: hermes.Para, width: f32, k: Ink,
             for c in 0..n { cells.push(cell(mut v, p.rows[r][c], widths[c], p.leftward, hand)) }
             let most: u64 = 1
             for c in cells { most = std.num.max(most, c.len()) }
-            if r > 0 { v.rect("l$r", ui.Box { h: .Fixed { pt: if r == 1 && k.loud { 2.0 } else { 1.0 } }, style: v.style(ui.Style { bg: .Some(if r == 1 { k.rule } else { k.line }) }) }) }
+            if r > 0 { v.rect("l$r", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(if r == 1 { k.rule } else { k.line }) }) }) }
             v.stack("r$r", ui.Box { h: .Fixed { pt: most.to_f32() * high + if r == 0 { 8.0 } else { 15.0 } } }) { mut v =>
                 let y: f32 = if r == 0 { 0.0 } else { 7.0 }
                 let at: Option<(f32, f32)> = .None
@@ -366,11 +357,11 @@ priv fn table(mut v: ui.View<Msg>, s: State, p: hermes.Para, width: f32, k: Ink,
                     for c in 0..n {
                         if !over && texts.len() > r * n + c && here is .Some((_, block, part)) {
                             let wide_ = widest_of(cells[c])
-                            if light_words(mut v, s.lit_in(block, part, texts, r * n + c), texts[r * n + c], cells[c], if p.right[c] { x + widths[c] - wide_ } else { x }, y, hand, false, k) is .Some(p) { at = .Some(p) }
+                            if light_words(mut v, s.lit_in(block, part, texts, r * n + c), texts[r * n + c], cells[c], if p.right[c] { x + widths[c] - wide_ } else { x }, y, hand, k) is .Some(p) { at = .Some(p) }
                         }
                         for i in 0..cells[c].len() {
                             let left = if p.right[c] { x + widths[c] - hermes.line_end_of(cells[c][i]) } else { x }
-                            if over { over_line(mut v, s, cells[c][i], "$c-$i", left, y + i.to_f32() * high, high, hand.pt, k) } else { spoken_line(mut v, cells[c][i], left, y + i.to_f32() * high, high, hand, if r > 0 { k.text } else if k.paper { k.bright } else if k.loud { k.red } else { k.faint }, p.leftward, k) }
+                            if over { over_line(mut v, s, cells[c][i], "$c-$i", left, y + i.to_f32() * high, high, hand.pt, k) } else { spoken_line(mut v, cells[c][i], left, y + i.to_f32() * high, high, hand, if r > 0 { k.text } else if k.paper { k.bright } else { k.faint }, p.leftward, k) }
                         }
                         x += widths[c] + gap
                     }

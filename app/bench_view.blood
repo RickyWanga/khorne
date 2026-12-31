@@ -8,12 +8,10 @@ fn leaf_field() -> ui.Id { bench_id().child("find").child("box").child("field") 
 
 /// The room left and right of what is written there.
 const PAGE_EDGE: f32 = 36.0
-/// How far its left edge leans in the loud look.
-const LEAN: f32 = 44.0
 
 fn bench(mut v: ui.View<Msg>, s: State, k: Ink) {
     let b = s.bench
-    v.col("bench", ui.Box { w: .Fixed { pt: s.beside() }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }), pad: side(if k.loud { LEAN - PAGE_EDGE + 22.0 } else { 0.0 }, 0.0, 0.0, 0.0) }) { mut v =>
+    v.col("bench", ui.Box { w: .Fixed { pt: s.beside() }, h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }) }) { mut v =>
         if s.library.open { whence(mut v, s, k) } else { tabs(mut v, s, k) }
         handle(mut v, s)
         if b.has_doc() { title_bar(mut v, s, k) } else if b.side is .Files { finder(mut v, s, k) } else if b.side is .Terminal && !s.library.open && b.reading.len() == 0 { term_tabs(mut v, s, k) }
@@ -35,7 +33,7 @@ priv fn kept_away(e: ui.InputEvent, s: State) -> ui.Reply<Msg> {
 }
 
 /// How wide a page of it is.
-fn State.page_w(s: State) -> f32 { s.beside() - if s.look.is_loud() { LEAN - PAGE_EDGE + 22.0 } else { 0.0 } }
+fn State.page_w(s: State) -> f32 { s.beside() }
 
 /// The wheel over what is beside the chat. Wide tables go sideways, too.
 fn browsed(e: ui.InputEvent) -> ui.Reply<Msg> {
@@ -44,40 +42,9 @@ fn browsed(e: ui.InputEvent) -> ui.Reply<Msg> {
     if std.f32.abs(dx) > std.f32.abs(dy) || e.mods.shift { .Send(.Pan { by: (if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }) * much }) } else { .Send(.Browse { by: dy * much, ease: !precise }) }
 }
 
-/// In the loud look the left edge of the paper leans. What is left of the edge still belongs to the chat, and
-/// at its foot to the slab that sends a message.
-priv fn leaning(mut v: ui.View<Msg>, s: State, k: Ink) {
-    let (h, foot) = (s.high(), std.num.min(s.foot_high, s.high()))
-    let paged = s.library.open || s.setup.is_some()
-    let x = s.inner() - s.beside()
-    placed(mut v, "print", x, s.cut().bar) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: s.beside() }, h: .Fixed { pt: h } }) { mut v => grain(mut v, s, s.beside(), h, 0.55) } }
-    placed(mut v, "lean", x, s.cut().bar) { mut v =>
-        v.canvas_static("edge", ui.Size { w: LEAN, h }) { mut c =>
-            shape(mut c, [pt(-1.0, 0.0), pt(LEAN, 0.0), pt(0.0, h), pt(-1.0, h)], k.bg)
-            // Only below a chat is there something that sends a message.
-            if !paged { shape(mut c, [pt(-1.0, h - foot), pt(LEAN * foot / h, h - foot), pt(0.0, h), pt(-1.0, h)], k.red) }
-        }
-    }
-    placed(mut v, "seam", x - 6.0, s.cut().bar) { mut v =>
-        v.canvas("grip", ui.Size { w: LEAN + 12.0, h }) { mut c, _t => if s.taken.is_some() || s.edges == 4 { c.line(pt(LEAN + 6.0, 0.0), pt(6.0, h), ui.canvas.StrokeStyle { width: if s.taken.is_some() { 3.0 } else { 2.0 }, ink: k.red }) } }
-        // Only near the edge itself; the wheel is for the page.
-        v.on_input { move e =>
-            let near = std.f32.abs(e.x - 6.0 - LEAN * (1.0 - e.y / h)) < 7.0
-            match e.kind {
-                .Down { button: .Left, .. } => if near { .Send(.Grasp { x: .Some(e.rect.x + e.x) }) } else { .Pass }
-                .Move => if s.taken.is_some() { .Send(.Widen { x: e.rect.x + e.x }) } else if near && s.edges != 4 { .Send(.Edge { edges: 4 }) } else if !near && s.edges == 4 { .Send(.Edge { edges: 0 }) } else { .Pass }
-                .Leave => if s.taken.is_none() && s.edges == 4 { .Send(.Edge { edges: 0 }) } else { .Pass }
-                .Up { .. } | .Cancel => .Send(.Grasp { x: .None })
-                _ => browsed(e)
-            }
-        }
-    }
-}
-
 /// The line between it and the chat, which can be moved.
 fn seam(mut v: ui.View<Msg>, s: State, k: Ink) {
     if !s.bench.open || s.at_home() || s.talk() <= 0.0 { return }
-    if k.loud { return leaning(mut v, s, k) }
     placed(mut v, "seam", s.inner() - s.beside() - 4.0, s.cut().bar) { mut v =>
         v.row("grip", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fill, justify: .Center }) { mut v =>
             v.rect("line", ui.Box { w: .Fixed { pt: if s.taken.is_some() { 2.0 } else { 1.0 } }, h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(if s.taken.is_some() { k.red } else { k.line }), hover_bg: .Some(k.red), inherit_hover: true }) })
@@ -144,7 +111,7 @@ priv fn title_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
     let told = path.starts_with(OF_HELPER)
     // Every skill is in a file of the same name, and its folder is called like the skill.
     let name = if told && b.doc is .Some(d) { hermes.first_line(d.title, 60) } else if path.ends_with("/SKILL.md") { hermes.leaf_name(hermes.above(path)) } else { hermes.leaf_name(path) }
-    let size: f32 = if told { 40.0 } else if k.loud { 82.0 } else { 58.0 }
+    let size: f32 = if told { 40.0 } else { 58.0 }
     let room = s.page_w() - 2.0 * PAGE_EDGE
     let two = b.doc is .Some(d) && (d.kind is .Markdown | .Table | .Web || (d.kind is .Picture && d.lang.len() > 0))
     let ways: [str; 2] = if b.diff.len() > 0 { ["Diff", "File"] } else { ["Page", "Source"] }

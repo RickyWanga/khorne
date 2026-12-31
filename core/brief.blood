@@ -1,4 +1,4 @@
-/// What the quiet first page tells, in the order in which it matters: who needs somebody, what came in and what it says, what is
+/// What the plain first page tells, in the order in which it matters: who needs somebody, what came in and what it says, what is
 /// being worked on, what comes next, and what could be gone on with. It is about all agents and groups together or, while a project
 /// is looked at, only about that. Decided here, drawn in app/brief_view.blood.
 namespace hermes

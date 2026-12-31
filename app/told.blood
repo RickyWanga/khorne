@@ -208,7 +208,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let (loud, plain) = (s.look.is_loud(), s.look.is_plain())
     let all: Vec<(str, ui.Id)> = [
         ("writer", s.writer_id()), ("search", s.search_id())
-        ("send", if s.at_home() { strip.child("end").child("send") } else if loud { box.child("slab").child("send") } else { box.child("column").child("line").child("send") })
+        ("send", if s.at_home() { strip.child("end").child("send") } else { box.child("column").child("line").child("send") })
         ("stop", box.child("column").child("line").child("stop")), ("to", strip.child("words").child("row").child("who"))
         ("home", bar.child("logo")), ("find", if plain { bar.child("side").child("line").child("find") } else { bar.child("find") }), ("close", bar.child("window").child("close")), ("bar", bar)
         ("more", main.child("header").child("line").child("more")), ("beside", main.child("header").child("line").child("beside"))
@@ -234,7 +234,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     }
     for t in ["text", "code"] { for which in ["own", "other"] { all.push(("letters:$t:$which", look.child("letters-$t").child("row").child(which))) } }
     all.push(("term:more", bench.child("terms").child("more")))
-    for t in ["quiet", "loud", "plain"] { for r in 0..3u64 { all.push(("look:$t", look.child("cards").child("r$r").child(t))) } }
+    for t in ["loud", "plain"] { for r in 0..3u64 { all.push(("look:$t", look.child("cards").child("r$r").child(t))) } }
     if s.small {
         for x in s.desk.book.shelves { all.push(("small:${x.agent.name}", bar.child("a-${x.agent.name}"))) }
         for t in ["big", "close", "name"] { all.push(("small:$t", bar.child(t))) }
@@ -243,6 +243,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         // What stands elsewhere there.
         let rest = bar.child("rest")
         for (name, key) in [("more", "title"), ("beside", "beside"), ("panel", "panel"), ("reads", "reads"), ("fact:memory", "memory"), ("fact:changes", "changes"), ("fact:out", "out")] { all.push((name.clone(), rest.child(key))) }
+        for (name, key) in [("unlens", "out"), ("lens", "name")] { all.push((name.clone(), rest.child("sight").child(key))) }
         for from in [bar.child("side").child("line"), s.shelf_at().child("top").child("side").child("line")] { for (name, key) in [("switch", "who"), ("find", "find"), ("new", "new")] { all.push((name.clone(), from.child(key))) } }
         all.push(("settings", s.shelf_at().child("ways").child("settings")))
         all.push(("usage", s.shelf_at().child("ways").child("usage")))
@@ -286,14 +287,12 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     for i in 0..b.agents() {
         let name = b.shelves[i].agent.name
         let words = window.child("wall").child("captions")
-        all.push(("agent:$name", if !s.at_home() { inside().child("rail").child(name).child("cell") } else if loud { words.child("hit$i").child("in") } else if s.has_cards() { window.child("home").child("ranks").child("cell$i").child("in") } else { window.child("home").child("ranks").child("rail").child(name).child("cell") }))
+        all.push(("agent:$name", if !s.at_home() { inside().child("rail").child(name).child("cell") } else if loud { words.child("hit$i").child("in") } else { window.child("home").child("ranks").child("cell$i").child("in") }))
         let foot = words.child("words$i").child("in").child("words").child("foot")
         for key in ["answer", "start"] {
-            all.push(("$key:$name", window.child("home").child("ranks").child("cell$i").child("in").child("words").child("answers").child(key)))
             if plain { all.push(("$key:$name", window.child("home").child("ranks").child("cell$i").child("in").child("words").child("about").child("answers").child(key))) }
             for at in [foot, foot.child("how")] { all.push(("$key:$name", at.child("answers").child("slabs").child(key))) }
         }
-        for key in ["begin", "arm"] { all.push(("$key:$name", window.child("home").child("ranks").child("cell$i").child("in").child("quick").child(key))) }
         for from in [look.child("f-$name").child("figures")] { for r in 0..hermes.CHAMPIONS.len() + 1 {
             for c in hermes.CHAMPIONS { all.push(("figure:$name/${c.file}", from.child("all").child("r$r").child("t-${c.file}"))) }
             all.push(("figure:$name/own", from.child("all").child("r$r").child("t-own")))
@@ -329,8 +328,9 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     all.push(("heir", bar.child("heir")))
     let shelf = s.shelf_at()
     let begin = shelf.child("top").child("begin")
-    let ways = if s.at_home() { if loud { bar } else if s.has_cards() { window.child("home").child("ranks").child("ways").child("in").child("row") } else { window.child("home").child("ranks").child("rail").child("end") } } else { inside().child("rail").child("end") }
+    let ways = if s.at_home() { if loud { bar } else { window.child("home").child("ranks").child("ways").child("in").child("row") } } else { inside().child("rail").child("end") }
     for x in ["groups", "projects", "library", "usage", "settings"] { all.push((x.clone(), ways.child(x))) }
+    if loud { all.push(("panel", ways.child("panel"))) }
     all.push(("finder", finder_id(s)))
     if s.desk.thread is .Some(t) { for q in t.questions { if q.secret.is_some() {
         let line = main.child("foot").child("above").child("in").child("q${q.id}").child("in").child("secret")

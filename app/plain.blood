@@ -1,5 +1,5 @@
 /// What is built in another way in the plain look: one bar for the list and the chat, the agents as lines of a list, or behind the
-/// name above the chats, and a message in a frame of its own. What it looks like is in theme.blood; what is not here it shares with the quiet look.
+/// name above the chats, and a message in a frame of its own. What it looks like is in theme.blood; what is not here it shares with the loud look.
 /// It began with a mockup by Christian Lutz, who wanted Hermes Desktop calmer.
 namespace khorne
 

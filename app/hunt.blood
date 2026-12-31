@@ -232,7 +232,7 @@ fn State.lit_in(s: State, entry: u64, part: u64, texts: Vec<str>, i: u64) -> Vec
 }
 
 /// Lights what was found in lines of words: `lines` are those `text` was broken into. It says where the one is that is looked at.
-fn light_words(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines: Vec<Vec<hermes.Piece>>, left: f32, y: f32, hand: Hand, on_red: bool, k: Ink) -> Option<(f32, f32)> {
+fn light_words(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines: Vec<Vec<hermes.Piece>>, left: f32, y: f32, hand: Hand, k: Ink) -> Option<(f32, f32)> {
     let out: Option<(f32, f32)> = .None
     let at: u64 = 0
     for i in 0..lines.len() {
@@ -244,7 +244,7 @@ fn light_words(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines
             if b <= from || a >= at { continue }
             let (m, z) = (std.num.max(a, from) - from, std.num.min(b, at) - from)
             for (x, to) in spans_of(lines[i], m, z, |t, look| wide(mut v, t, look, hand)) {
-                light(mut v, left + x, y + i.to_f32() * hand.high, to - x, hand.high, here, on_red, k)
+                light(mut v, left + x, y + i.to_f32() * hand.high, to - x, hand.high, here, k)
                 if here && out.is_none() { out = .Some((left + x, y + i.to_f32() * hand.high)) }
             }
         }
@@ -261,7 +261,7 @@ fn light_code(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines:
             if b <= from || a >= at { continue }
             let x = std.text.str_width(text[from..cut_in(text, std.num.max(a, from))]).to_f32() * advance
             let to = std.text.str_width(text[from..cut_in(text, std.num.min(b, at))]).to_f32() * advance
-            light(mut v, left + x, y + i.to_f32() * CODE_LINE, to - x, CODE_LINE, here, false, k)
+            light(mut v, left + x, y + i.to_f32() * CODE_LINE, to - x, CODE_LINE, here, k)
             if here && out.is_none() { out = .Some((left + x, y + i.to_f32() * CODE_LINE)) }
         }
     }
@@ -271,9 +271,8 @@ fn light_code(mut v: ui.View<Msg>, lit: Vec<(u64, u64, bool)>, text: str, lines:
 /// Marks where the one is that is looked at, for [[State.bring_near]]. Nothing can be painted after that, so it comes last.
 fn mark_lit(mut v: ui.View<Msg>, at: Option<(f32, f32)>) { if at is .Some((x, y)) { placed(mut v, "lit", x, y) { mut v => v.rect("here", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }), ..square(1.0) }) } } }
 
-priv fn light(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, here: bool, on_red: bool, k: Ink) {
-    // What is looked at is red, but for where everything is red already.
-    let fill = if here && !on_red { k.red.with_alpha(if k.paper { 0.42 } else { 0.85 }) } else { k.bone.with_alpha(if here { 0.55 } else { 0.16 }) }
+priv fn light(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, here: bool, k: Ink) {
+    let fill = if here { k.red.with_alpha(if k.paper { 0.42 } else { 0.85 }) } else { k.bone.with_alpha(0.16) }
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, y + 1.0, w + 2.0, h - 2.0), fill })
 }
 

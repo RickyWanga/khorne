@@ -119,6 +119,8 @@ test "a folder is chosen for the chat that is open, or on the first page for the
 
 test "a project is made of a folder, looked at once it is there, changed, and left" {
     let s = talking(false)
+    // The page that says what there is to do, and so the name of the project, is that of the plain look.
+    s.on(.Dress { look: .Plain })
     s.on(.Projects)
     s.on(.Finding { text: "other" })
     let p = s.palette ?? Palette {}
@@ -305,14 +307,14 @@ test "one of several files can go back alone" {
 
 test "khorne is as bright as it was told to be, or as the computer is" {
     let s = talking(false)
-    assert s.look is .Quiet
+    assert s.look is .Loud
     s.on(.Shine { as_it_is: false, light: true })
-    assert s.look is .Paper && s.habits().light == "light"
-    s.on(.Dress { look: .Loud })
-    assert s.look is .Sun && s.habits().look == "loud"
+    assert s.look is .Sun && s.habits().light == "light" && s.habits().look == "loud"
     // The plain one has a day as well, and is remembered like the others.
     s.on(.Dress { look: .Plain })
-    assert s.look is .Chalk && s.habits().look == "plain" && hermes.habits_of("{\"look\":\"plain\"}").look == "plain" && hermes.habits_of("{\"look\":\"shiny\"}").look == "quiet"
+    assert s.look is .Chalk && s.habits().look == "plain" && hermes.habits_of("{\"look\":\"plain\"}").look == "plain" && hermes.habits_of("{\"look\":\"shiny\"}").look == "loud"
+    // Whoever had the look between the two has the loud one now.
+    assert hermes.habits_of("{\"look\":\"quiet\"}").look == "loud" && manner_of("quiet") is .Loud
     s.on(.Dress { look: .Loud })
     s.on(.Shine { as_it_is: true, light: false })
     assert s.look is .Loud && s.bench.errands.any(|e| e is .Daylight) && s.habits().light == "along"

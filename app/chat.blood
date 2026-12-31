@@ -45,9 +45,9 @@ priv fn header(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(x) = s.desk.thread else { return }
     if s.in_group() { return table_header(mut v, s, x, k) }
     let edge = s.cut().gutter
-    let size: f32 = if k.loud { 62.0 } else { 46.0 }
+    let size: f32 = 46.0
     let room = s.talk() - 2.0 * edge - 70.0
-    v.col("header", ui.Box { pad: side(edge, if k.loud { 22.0 } else { 24.0 }, 14.0, 12.0) }) { mut v =>
+    v.col("header", ui.Box { pad: side(edge, 24.0, 14.0, 12.0) }) { mut v =>
         v.row("line", ui.Box { h: .Fixed { pt: head_high(size) }, align: .Center, gap: 4.0 }) { mut v =>
             headline(mut v, "title", x.title, std.num.max(fitting(mut v, x.title, size, room, k), size * 0.6), .Fill, k.bone, k)
             if s.desk.current() is .Some(at) {
@@ -160,14 +160,9 @@ priv fn welcome(mut v: ui.View<Msg>, s: State, k: Ink) {
     if host >= s.desk.book.shelves.len() { return }
     let h = s.high() - s.cut().foot
     let (w, edge) = (s.talk(), s.cut().gutter)
-    let size: f32 = std.num.clamp(h * if k.loud { 0.23 } else { 0.119 }, 46.0, if k.loud { 190.0 } else { 104.0 })
-    v.stack("welcome", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(if k.loud { k.red } else { k.bg }), fade_enter: true }) }) { mut v =>
-        if k.loud {
-            // Bone on blood, whatever its state is.
-            let at = s.at_fresh(host)
-            for (name, ink) in [("body", rgb(0xefe4d2)), ("ink", k.press)] { if s.print(s.print_of(host, "loud/fresh/$name")) is .Some(p) { seen_through(mut v, name, p, at, ink) } }
-            grain(mut v, s, w, h, 0.8)
-        } else if s.print(s.print_of(host, "fresh")) is .Some(p) {
+    let size: f32 = std.num.clamp(h * 0.119, 46.0, 104.0)
+    v.stack("welcome", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v =>
+        if s.print(s.print_of(host, "fresh")) is .Some(p) {
             let at = s.at_fresh(host)
             seen_through(mut v, "figure", p, at, light_of(if s.desk.book.scene(host).mood is .Asking { .Asking } else { .Working }, k.paper).0)
             let none = k.bg.with_alpha(0.0)
@@ -178,18 +173,9 @@ priv fn welcome(mut v: ui.View<Msg>, s: State, k: Ink) {
             let lines = k.say("What|should|be done?").split("|")
             let large = size
             for l in lines { large = std.num.min(large, fitting(mut v, l, size, w - 2.0 * edge, k)) }
-            for i in 0..lines.len() { headline(mut v, "l$i", lines[i], large, .Fill, if k.loud { k.press } else { k.bone }, k) }
-            v.spacer("gap", .Fill, .Fixed { pt: if k.loud { 30.0 } else { 26.0 } })
-            if k.loud {
-                let f = font(PLAINLY + 0.4, STRONG)
-                let widths = [v.measure_text(k.say(t), f) + 33.0 for t in TIPS]
-                flowing(mut v, "tips", widths, w - 2.0 * edge, 42.0) { mut v, i =>
-                    v.row("t$i", ui.Box { w: .Fixed { pt: widths[i] }, h: .Fill, align: .Center, pad: side(16.0, 0.0, 0.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(k.press), hover_bg: .Some(rgb(0xefe4d2)) }) }) { mut v =>
-                        v.on_click(.Try { text: k.say(TIPS[i]) })
-                        v.text("text", k.say(TIPS[i]), v.style(ui.Style { hover_color: .Some(k.press), inherit_hover: true, ..words(PLAINLY + 0.4, STRONG, rgb(0xefe4d2)) }))
-                    }
-                }
-            } else { v.col("tips", ui.Box { w: .Fixed { pt: std.num.min(330.0, w - 2.0 * edge) } }) { mut v =>
+            for i in 0..lines.len() { headline(mut v, "l$i", lines[i], large, .Fill, k.bone, k) }
+            v.spacer("gap", .Fill, .Fixed { pt: 26.0 })
+            v.col("tips", ui.Box { w: .Fixed { pt: std.num.min(330.0, w - 2.0 * edge) } }) { mut v =>
                 for i in 0..TIPS.len() {
                     v.col("t$i", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v =>
                         v.on_click(.Try { text: k.say(TIPS[i]) })
@@ -197,9 +183,9 @@ priv fn welcome(mut v: ui.View<Msg>, s: State, k: Ink) {
                         v.row("row", ui.Box { h: .Fill, align: .Center }) { mut v => label(mut v, "text", k.say(TIPS[i]), ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY + 0.4, PLAIN, k.muted) }) }
                     }
                 }
-            } }
+            }
         }
-        v.row("buttons", ui.Box { justify: .End, pad: side(0.0, 24.0, 14.0, 0.0) }) { mut v => plain_button(mut v, "beside", .Beside, 16.0, if k.loud { k.press } else if s.bench.open { k.glow } else { k.muted }, .Beside, if k.loud { Ink { hover: k.black.with_alpha(0.16), ..k } } else { Ink { ..k } }) }
+        v.row("buttons", ui.Box { justify: .End, pad: side(0.0, 24.0, 14.0, 0.0) }) { mut v => plain_button(mut v, "beside", .Beside, 16.0, if s.bench.open { k.glow } else { k.muted }, .Beside, k) }
     }
 }
 
@@ -354,7 +340,6 @@ priv fn entry(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, wi
             v.col("user", ui.Box { gap: if k.plain { 2.0 } else { 6.0 }, align: if k.plain { .End } else { .Start } }) { mut v =>
                 if said.len() > 0 { v.stack("bubble", ui.Box { w: .Fixed { pt: if s.has_aside() && width < 460.0 { width } else { w + 32.0 } }, style: v.style(ui.Style { radius: 2.0 * k.round, bg: .Some(if by.len() > 0 { k.card } else { k.picked }), border: .Some(if by.len() > 0 { k.rule } else { ui.Color.clear() }), border_w: if by.len() > 0 { 1.0 } else { 0.0 } }) }) { mut v =>
                     v.col("in", ui.Box { pad: ui.Insets.xy(16.0, 10.0) }) { mut v => prose(mut v, s, "text", name, text, w, if by.len() > 0 { k.text } else { k.on_picked }, k, .Some(Where { beside: false, block: at })) }
-                    if k.loud { corner(mut v, 13.0, true, k.bg) }
                 } }
                 if pictures.len() > 0 {
                     v.row("pictures", ui.Box { w: .Hug, gap: 8.0 }) { mut v => for i in 0..std.num.min(pictures.len(), 6) { sent_picture(mut v, s, i, pictures[i], k) } }
@@ -589,32 +574,30 @@ priv fn whisper(mut v: ui.View<Msg>, s: State, q: hermes.Question, x: hermes.Sec
 priv fn question(mut v: ui.View<Msg>, s: State, t: hermes.Thread, q: hermes.Question, k: Ink) {
     let width = s.column() - 40.0
     // On a slab of bone its text is black.
-    let i = if k.loud { k.on_bone() } else { Ink { ..k } }
-    v.stack("q${q.id}", ui.Box { style: v.style(ui.Style { radius: k.round, bg: .Some(if k.loud { k.bone } else { k.card }), border: .Some(if k.plain { k.bone.with_alpha(0.5) } else { k.bone }), border_w: if k.loud { 0.0 } else if k.plain { 1.0 } else { 1.5 }, fade_enter: true, enter_dy: 10.0 }) }) { mut v => v.col("in", ui.Box { gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
+    v.stack("q${q.id}", ui.Box { style: v.style(ui.Style { radius: k.round, bg: .Some(k.card), border: .Some(if k.plain { k.bone.with_alpha(0.5) } else { k.bone }), border_w: if k.plain { 1.0 } else { 1.5 }, fade_enter: true, enter_dy: 10.0 }) }) { mut v => v.col("in", ui.Box { gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
         let title: str = if q.secret is .Some(x) { match x { .Password => "Your password", .Key => "A key is missing", .Code => "The code", .Lock => "Unlock your passwords", .Login => "How to sign in" } } else if q.lost.is_some() { "It was cut off" } else if q.approval { "May I run this?" } else { "Your turn" }
         v.row("top", ui.Box { align: .Center, gap: 13.0 }) { mut v =>
             if t.circle is .Some(c) && c.seat(q.by) is .Some(n) { face(mut v, "face", s, c.seats[n], 38.0, 45.0, .Asking, k) }
-            headline(mut v, "title", k.say(title), if k.loud { 47.0 } else if k.plain { 38.0 } else { 35.0 }, .Fill, if k.loud { k.black } else { k.bone }, k)
-            if t.circle is .Some(c) && c.seat(q.by) is .Some(n) { v.text("who", k.say("${hermes.short_name(c.seats[n].title)} asks"), v.style(k.told(18.0, i.muted))) }
+            headline(mut v, "title", k.say(title), if k.plain { 38.0 } else { 35.0 }, .Fill, k.bone, k)
+            if t.circle is .Some(c) && c.seat(q.by) is .Some(n) { v.text("who", k.say("${hermes.short_name(c.seats[n].title)} asks"), v.style(k.told(18.0, k.muted))) }
         }
         let text = if q.secret is .Some(.Password) && q.text.len() == 0 { "Without it this cannot be done:" } else if q.approval { as_sentence(k.say_maybe(q.text), k.language) } else { q.text }
-        if text.len() > 0 { prose(mut v, s, "text", "", k.say_maybe(text), width, i.muted, i) }
-        if q.command.len() > 0 { code_block(mut v, s, "command", "", q.command, "sh", width, 12, i) }
+        if text.len() > 0 { prose(mut v, s, "text", "", k.say_maybe(text), width, k.muted, k) }
+        if q.command.len() > 0 { code_block(mut v, s, "command", "", q.command, "sh", width, 12, k) }
         v.spacer("gap", .Fill, .Fixed { pt: 0.0 })
-        if q.secret is .Some(x) { return whisper(mut v, s, q, x, width, i) }
+        if q.secret is .Some(x) { return whisper(mut v, s, q, x, width, k) }
         if q.several && q.choices.len() > 0 {
-            several(mut v, s, q, width, i)
-            return v.text("words", k.say("Or answer in your own words below"), v.style(k.told(17.0, i.faint)))
+            several(mut v, s, q, width, k)
+            return v.text("words", k.say("Or answer in your own words below"), v.style(k.told(17.0, k.faint)))
         }
         let names = [choice_name(c) for c in q.choices]
-        let widths = [if k.loud { v.measure_text(k.say(c).upper(), font(27.0, HEAD)) + 33.0 } else { v.measure_text(k.say(c), font(14.0, STRONG)) + 31.0 } for c in names]
-        flowing(mut v, "choices", widths, width, if k.loud { 44.0 } else { 36.0 }) { mut v, n =>
+        let widths = [v.measure_text(k.say(c), font(14.0, STRONG)) + 31.0 for c in names]
+        flowing(mut v, "choices", widths, width, 36.0) { mut v, n =>
             let m: Msg = .Choose { question: q.id.clone(), choice: q.choices[n].clone() }
-            if k.loud { slab(mut v, "c$n", k.say(names[n]), n == 0, m, k.black, k.bone) } else { act(mut v, "c$n", names[n], n == 0, m, i) }
+            act(mut v, "c$n", names[n], n == 0, m, k)
         }
-        if !q.approval && t.circle.is_none() { v.text("words", k.say(if q.lost.is_some() { "Or go on with something else below" } else { "Or answer in your own words below" }), v.style(k.told(17.0, i.faint))) }
+        if !q.approval && t.circle.is_none() { v.text("words", k.say(if q.lost.is_some() { "Or go on with something else below" } else { "Or answer in your own words below" }), v.style(k.told(17.0, k.faint))) }
     }
-        if k.loud { corner(mut v, 16.0, false, k.bg) }
     }
     v.spacer("after", .Fill, .Fixed { pt: 6.0 })
 }

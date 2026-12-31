@@ -28,8 +28,8 @@ fn State.deciding(s: State) -> Vec<(str, str, ui.Id)> {
             }
         }
     }
-    // On the quiet first page all choices are there, and an agent may ask for more than one thing.
-    if s.at_home() && !s.look.is_loud() { for p in s.brief.asks {
+    // On the plain first page all choices are there, and an agent may ask for more than one thing.
+    if s.at_home() && s.look.is_plain() { for p in s.brief.asks {
         let .Some(q) = p.q else { continue }
         let card = p.note.who
         let (events, first) = (brief_id(), !out.any(|o| p.note.shelf is .Some(n) && o.0 == "yes:${b.shelves[n].agent.name}"))

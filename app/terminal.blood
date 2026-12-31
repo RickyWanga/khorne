@@ -312,11 +312,11 @@ fn State.letter_terms(mut s: State) {
 /// Gives those that are there the colors of another look.
 fn State.dye_terms(mut s: State) { for i in 0..s.terms.len() { s.terms[i].pane.set_custom_theme(term_theme(s.look), if term_is_bright(s.look) { .Light } else { .Dark }) } }
 
-/// Whether it is bright: by day, but not in the loud look.
-fn term_is_bright(l: Look) -> bool { l is .Paper | .Chalk }
+/// Whether it is bright.
+fn term_is_bright(l: Look) -> bool { l.is_bright() }
 
 /// What it is written on.
-fn term_ground(l: Look) -> u32 { match l { .Paper => 0xf8f2e6, .Chalk => 0xfefdfb, .Plain => 0x141211, _ => 0x0a0607 } }
+fn term_ground(l: Look) -> u32 { match l { .Sun => 0xf8f2e6, .Chalk => 0xfefdfb, .Plain => 0x141211, .Loud => 0x0a0607 } }
 
 /// That, and the sixteen colors of a terminal so that they go with it.
 priv fn term_theme(l: Look) -> ui.terminal.Theme {

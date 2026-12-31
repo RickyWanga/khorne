@@ -1,13 +1,13 @@
 /// Colors, fonts and measures. Nothing else in the window names a color or a size of text.
 ///
-/// It has three looks. In the quiet one everything is dark, and an agent's state is the light that falls on its
-/// champion: embers at rest, blood at work, bone when it needs somebody. In the loud one the state fills whole
-/// posters. Red never means "broken"; that is orange, and says so in words.
+/// It has two looks. In the loud one an agent's state is its color: embers at rest, blood at work, bone when it needs somebody. It fills
+/// whole posters on the first page, and plates beside a chat. Whatever is read or written there is calm: everything is dark, and the
+/// state is the light that falls on a champion. Red never means "broken"; that is orange, and says so in words.
 ///
-/// In the plain one nothing is engraved and nothing shouts: greys, one kind of letters, round corners, and red only where something
-/// happens or can be done. The agents are lines of a list there, and the chat has all the room.
+/// In the plain one, which is called quiet on the window, nothing is engraved and nothing shouts: greys, one kind of letters, round
+/// corners, and red only where something happens or can be done. The agents are lines of a list there, and the chat has all the room.
 ///
-/// All of them can be bright. The quiet one is then ink on paper: what was light is drawn in sepia, in blood and in black. What a color is
+/// Both can be bright. The loud one is then ink on paper: what was light is drawn in sepia, in blood and in black. What a color is
 /// called says what it is for, not how light it is: `bone` is always what stands out most, and by day that is black.
 namespace khorne
 
@@ -32,25 +32,25 @@ const COLUMN: f32 = 720.0
 /// In the plain look they are kept to about eighty letters.
 const PLAIN_COLUMN: f32 = 640.0
 
-/// How loud it is, and how bright: ink on paper is the quiet look by day, a poster in the sun the loud one, and chalk the plain one.
+/// How loud it is, and how bright: a poster at night and in the sun, or slate and chalk.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Look { Quiet, Loud, Plain, Paper, Sun, Chalk }
+pub enum Look { Loud, Sun, Plain, Chalk }
 
-/// The same without how bright it is: what is chosen in the settings and remembered. On the window these are called Moderate, Loud and
-/// Quiet, by how loud they are. Until 0.6 the first one was called Quiet there and the last one did not exist, and that is what stands
-/// in the files of whoever has chosen one, so here they keep the names they were given first.
+/// The same without how bright it is: what is chosen in the settings and remembered. On the window `Plain` is called Quiet. There
+/// was a third one between the two, which is `quiet` in the files of whoever had it: they have the loud one now, which is as calm
+/// as that one was wherever something is read or written.
 @derive(std.Copy, std.Eq, std.Show)
-pub enum Manner { Quiet, Loud, Plain }
+pub enum Manner { Loud, Plain }
 
-pub fn manner_of(word: str) -> Manner { match word { "loud" => .Loud, "plain" => .Plain, _ => .Quiet } }
-pub fn Manner.word(m: Manner) -> str { match m { .Quiet => "quiet", .Loud => "loud", .Plain => "plain" } }
-pub fn Look.manner(l: Look) -> Manner { match l { .Quiet | .Paper => .Quiet, .Loud | .Sun => .Loud, .Plain | .Chalk => .Plain } }
+pub fn manner_of(word: str) -> Manner { if word == "plain" { .Plain } else { .Loud } }
+pub fn Manner.word(m: Manner) -> str { match m { .Loud => "loud", .Plain => "plain" } }
+pub fn Look.manner(l: Look) -> Manner { match l { .Loud | .Sun => .Loud, .Plain | .Chalk => .Plain } }
 
 pub fn Look.is_loud(l: Look) -> bool { l is .Loud | .Sun }
 pub fn Look.is_plain(l: Look) -> bool { l is .Plain | .Chalk }
-pub fn Look.is_bright(l: Look) -> bool { l is .Paper | .Sun | .Chalk }
+pub fn Look.is_bright(l: Look) -> bool { l is .Sun | .Chalk }
 
-pub fn look_of(m: Manner, bright: bool) -> Look { match m { .Quiet => if bright { .Paper } else { .Quiet }, .Loud => if bright { .Sun } else { .Loud }, .Plain => if bright { .Chalk } else { .Plain } } }
+pub fn look_of(m: Manner, bright: bool) -> Look { match m { .Loud => if bright { .Sun } else { .Loud }, .Plain => if bright { .Chalk } else { .Plain } } }
 
 /// The measures that differ between the looks.
 @derive(std.Copy)
@@ -71,8 +71,7 @@ struct Cut {
 
 fn Look.cut(l: Look) -> Cut {
     match l {
-        .Quiet | .Paper => Cut { bar: 40.0, rail: 88.0, shelf: 284.0, say: 108.0, foot: 88.0, aside: 138.0, gap: 18.0, gutter: 36.0 }
-        .Loud | .Sun => Cut { bar: 34.0, rail: 104.0, shelf: 280.0, say: 128.0, foot: 86.0, aside: 148.0, gap: 18.0, gutter: 34.0 }
+        .Loud | .Sun => Cut { bar: 34.0, rail: 104.0, shelf: 280.0, say: 128.0, foot: 88.0, aside: 138.0, gap: 18.0, gutter: 36.0 }
         // The agents are in the list, and what an agent has done is a line above its words.
         .Plain | .Chalk => Cut { bar: 48.0, rail: 0.0, shelf: 264.0, say: 108.0, foot: 76.0, aside: 0.0, gap: 0.0, gutter: 28.0 }
     }
@@ -153,19 +152,21 @@ fn Ink.say_note(k: Ink, text: str) -> str { k.language.say_note(text) }
 
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
-fn Look.ink(l: Look) -> Ink {
-    let quiet = Ink {
+/// The two halves of the loud look, and the plain one, which is the same everywhere: `loud` are the agents, the list and the first
+/// page. Everything else is read or written, and calm.
+priv fn Look.inks(l: Look) -> (Ink, Ink) {
+    let night = Ink {
         loud: false, paper: false
-        bg: rgb(0x0a0506), side: rgb(0x0a0506), raised: rgb(0x150b0d), hover: rgb(0x160b0e), picked: rgb(0x1e0d11), on_picked: rgb(0xfbf1e3), well: rgb(0x150a0d)
+        bg: rgb(0x070304), side: rgb(0x070304), raised: rgb(0x150b0d), hover: rgb(0x160b0e), picked: rgb(0x1e0d11), on_picked: rgb(0xfbf1e3), well: rgb(0x150a0d)
         line: rgb(0x2a171b), rule: rgb(0x54313a)
         text: rgb(0xe4d8c9), bright: rgb(0xfbf1e3), muted: rgb(0xb3a298), faint: rgb(0x917e77)
         red: rgb(0xda1530), glow: rgb(0xf0465d), bone: rgb(0xefe4d2), black: rgb(0x070304)
         trouble: rgb(0xff9466), good: rgb(0x9ccf8f), select: ui.Color.from_rgb(0xda1530, 0.34)
         tile: rgb(0x160a0d), card: rgb(0x120a0a), calm: rgb(0xd2c4b7), seam: rgb(0x2a171b), press: rgb(0x070304)
     }
-    let paper = Ink {
+    let day = Ink {
         loud: false, paper: true
-        bg: rgb(0xf3ebdc), side: rgb(0xf3ebdc), raised: rgb(0xfcf7ec), hover: rgb(0xe9dfcc), picked: rgb(0xe1d3ba), on_picked: rgb(0x140a0a), well: rgb(0xe9dfcc)
+        bg: rgb(0xefe4d2), side: rgb(0xefe4d2), raised: rgb(0xfcf7ec), hover: rgb(0xe9dfcc), picked: rgb(0xe1d3ba), on_picked: rgb(0x140a0a), well: rgb(0xe9dfcc)
         line: rgb(0xd6c7ae), rule: rgb(0xa38c74)
         text: rgb(0x2b1c1a), bright: rgb(0x0e0606), muted: rgb(0x5c4940), faint: rgb(0x77655a)
         red: rgb(0xc4122b), glow: rgb(0xb00f26), bone: rgb(0x120809), black: rgb(0xfaf4e8)
@@ -192,51 +193,37 @@ fn Look.ink(l: Look) -> Ink {
         tile: rgb(0xe9e6e3), card: rgb(0xffffff), calm: rgb(0x454240), seam: ui.Color.clear(), press: rgb(0x0e0d0c)
     }
     match l {
-        .Quiet => quiet
-        .Plain => plain
-        .Chalk => chalk
-        .Loud => Ink {
+        .Plain => (Ink { ..plain }, plain)
+        .Chalk => (Ink { ..chalk }, chalk)
+        .Loud => (Ink {
             loud: true
             bg: rgb(0x070304), side: rgb(0x0d0608), raised: rgb(0x16090c), hover: rgb(0x1a0c0f), picked: rgb(0xda1530), on_picked: rgb(0x070304), well: rgb(0x14080b)
             line: rgb(0x2b1317), rule: rgb(0xda1530)
             faint: rgb(0x8c7871), seam: rgb(0x3a1319)
-            ..quiet
-        }
-        .Paper => paper
-        .Sun => Ink {
+            ..night
+        }, night)
+        .Sun => (Ink {
             loud: true
             bg: rgb(0xefe4d2), side: rgb(0xe9dcc7), raised: rgb(0xf8f1e4), hover: rgb(0xe0d1b8), picked: rgb(0xda1530), on_picked: rgb(0xfaf4e8), well: rgb(0xe2d4bd)
             line: rgb(0xcfbd9f), rule: rgb(0xda1530), red: rgb(0xda1530), seam: rgb(0xc8b494)
-            ..paper
-        }
+            ..day
+        }, day)
     }
 }
 
-/// Text on a slab of `bone`, where everything is the other way round.
-fn Ink.on_bone(k: Ink) -> Ink {
-    if k.paper { Ink { text: rgb(0xe4d8c9), bright: k.black, muted: rgb(0xb3a298), faint: rgb(0x917e77), bone: k.black, black: k.bone, well: rgb(0x2a1a1c), bg: k.bone, line: rgb(0x4a3338), glow: rgb(0xf0465d), trouble: rgb(0xff9466), paper: false, ..k } } else {
-        Ink { text: rgb(0x1a0f10), bright: k.black, muted: rgb(0x54433d), faint: rgb(0x7b675e), bone: k.black, black: k.bone, well: rgb(0xddcfb9), bg: k.bone, paper: true, ..k }
-    }
-}
+/// The colors of the agents, of the list and of the first page.
+fn Look.ink(l: Look) -> Ink { l.inks().0 }
 
-/// The colors of what stands beside the chat: in the loud look that is a sheet of paper.
+/// The colors of whatever is read or written.
+fn Look.calm(l: Look) -> Ink { l.inks().1 }
+
+/// The colors of what stands beside the chat: in the loud look it is a little lighter than that.
 fn Look.sheet(l: Look) -> Ink {
-    let k = l.ink()
+    let k = l.calm()
     match l {
         .Plain | .Chalk => k
-        .Quiet => Ink { bg: rgb(0x0f0809), side: rgb(0x0f0809), ..k }
-        .Paper => Ink { bg: rgb(0xf8f2e6), side: rgb(0xf8f2e6), ..k }
-        // By day the sheet is the dark one.
-        .Sun => Ink { bg: rgb(0x120809), side: rgb(0x120809), ..Look.Loud.ink() }
-        .Loud => Ink {
-            loud: true, paper: true
-            bg: rgb(0xefe4d2), side: rgb(0xefe4d2), raised: rgb(0xe4d6c0), hover: rgb(0xe4d6c0), picked: rgb(0xdccbb0), on_picked: rgb(0x070304), well: rgb(0xe4d6c0)
-            line: rgb(0xcbbba4), rule: rgb(0x070304)
-            text: rgb(0x1a0f10), bright: rgb(0x070304), muted: rgb(0x54433d), faint: rgb(0x7b675e)
-            red: rgb(0xda1530), glow: rgb(0xb00f26), bone: rgb(0x070304), black: rgb(0xefe4d2)
-            trouble: rgb(0xa8430f), good: rgb(0x2f6b2a), select: ui.Color.from_rgb(0xda1530, 0.24)
-            tile: rgb(0xe4d6c0), card: rgb(0xe4d6c0), calm: rgb(0x40302c), seam: rgb(0xcbbba4), press: rgb(0x070304)
-        }
+        .Loud => Ink { bg: rgb(0x0f0809), side: rgb(0x0f0809), ..k }
+        .Sun => Ink { bg: rgb(0xf8f2e6), side: rgb(0xf8f2e6), ..k }
     }
 }
 
@@ -377,15 +364,6 @@ fn square(pt: f32) -> ui.Box { ui.Box { w: .Fixed { pt }, h: .Fixed { pt } } }
 fn slanted_end(mut v: ui.View<Msg>, w: f32, h: f32, ground: ui.Color) {
     v.row("end", ui.Box { h: .Fill, justify: .End }) { mut v =>
         v.canvas_static("cut", ui.Size { w, h }) { mut c => shape(mut c, [pt(w, 0.0), pt(w, h), pt(0.0, h)], ground) }
-    }
-}
-
-/// Cuts a lower corner off whatever it is laid over: the right one or the left one.
-fn corner(mut v: ui.View<Msg>, pt_: f32, right: bool, ground: ui.Color) {
-    v.col("corner", ui.Box { h: .Fill, justify: .End }) { mut v =>
-        v.row("cut", ui.Box { h: .Fixed { pt: pt_ }, justify: if right { .End } else { .Start } }) { mut v =>
-            v.canvas_static("cut", ui.Size { w: pt_, h: pt_ }) { mut c => shape(mut c, if right { [pt(pt_, 0.0), pt(pt_, pt_), pt(0.0, pt_)] } else { [pt(0.0, 0.0), pt(pt_, pt_), pt(0.0, pt_)] }, ground) }
-        }
     }
 }
 

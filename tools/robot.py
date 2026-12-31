@@ -5,7 +5,7 @@
     tools/sandbox.py start          first, for some of them: the disposable Hermes they are tried on
     tools/robot.py SCENARIO...      only these; pictures go to build/robot/
 
-A scenario with ":loud" or ":plain" behind its name is played in that look, and with ":ar" or another language in a khorne that speaks it; "all:ar"
+A scenario with ":plain" behind its name is played in that look, the one that is called quiet on the window, and with ":ar" or another language in a khorne that speaks it; "all:ar"
 are all of them. Some look for what khorne says in English, and only these may fail there. "talks#1 talks#2" plays the same one twice at once, to find
 out what happens only now and then.
 
@@ -73,7 +73,7 @@ app.run()
 class Screen:
     """The compositor: its picture, and a hand on its mouse and keyboard."""
 
-    def __init__(self, name, look="quiet", shell=False, language=""):
+    def __init__(self, name, look="loud", shell=False, language=""):
         import gi
         gi.require_version("Gst", "1.0")
         from gi.repository import Gio, GLib, Gst
@@ -254,7 +254,7 @@ center-new-windows=true
         out of sight or from under the pointer. A person sees that and tries again."""
         for n in range(9):
             # It is gone once it was pressed.
-            if n and name not in self.told().get("at", {}):
+            if n and (name not in self.told().get("at", {}) or self.told().get("floats")):
                 return
             self.place(name)
             for _ in range(40):
@@ -438,7 +438,7 @@ center-new-windows=true
         memory = OUT / f"{self.name}.state"
         if not more.pop("remember", False):
             shutil.rmtree(memory, ignore_errors=True)
-            if self.look_of_it != "quiet" or size or self.language:
+            if self.look_of_it != "loud" or size or self.language:
                 (memory / "khorne").mkdir(parents=True)
                 (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it} | ({"language": self.language} if self.language else {}) | ({"w": size[0], "h": size[1]} if size else {})))
         self.stay_there(memory)
@@ -453,7 +453,9 @@ center-new-windows=true
         try:
             # The bar is as good as black, dark grey in the plain look, or by day as paper, and nothing else on this screen is.
             began = time.time()
-            while not (sum(self.pixel(740, 97)) > 640 if by_day else sum(self.pixel(740, 97)) <= (60 if self.look_of_it == "plain" else 40)):
+            # It is further up when the window fills the screen.
+            there = lambda y: sum(self.pixel(740, y)) > 640 if by_day else sum(self.pixel(740, y)) <= (60 if self.look_of_it == "plain" else 40)
+            while not (there(97) or there(12)):
                 if time.time() - began > 15 or app.poll() is not None:
                     raise SystemExit(f"  NO  no window: {log.read_text()[-2000:]}")
             print(f"  ok  the window is there after {time.time() - began:.2f} s")
@@ -678,7 +680,7 @@ def play(name):
     """One scenario, on a screen of its own."""
     import robot_scenarios
     scenario, *how = name.partition("#")[0].split(":")
-    screen = Screen(name, next((x for x in how if x in ("loud", "plain")), "quiet"), scenario in robot_scenarios.SHELL, next((x for x in how if x not in ("loud", "plain")), ""))
+    screen = Screen(name, "plain" if "plain" in how else "loud", scenario in robot_scenarios.SHELL, next((x for x in how if x != "plain"), ""))
     os.environ["KHORNE_SCREEN"] = DISPLAY
     try:
         getattr(robot_scenarios, scenario)(screen)

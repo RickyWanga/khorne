@@ -22,7 +22,7 @@ fn picks(mut v: ui.View<Msg>, x: Setup, k: Ink) {
 fn tiles_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
     let across: u64 = if width < 560.0 { 2 } else { 4 }
     let each = width / across.to_f32()
-    let high: f32 = if k.loud { 112.0 } else { 102.0 }
+    let high: f32 = 102.0
     v.col("tiles", ui.Box { pad: side(0.0, 10.0, 0.0, 0.0) }) { mut v =>
         for r in 0..(y.tiles.len() + across - 1) / across {
             v.row("r$r", ui.Box { h: .Fixed { pt: high } }) { mut v => for i in r * across..std.num.min((r + 1) * across, y.tiles.len()) { tile(mut v, y.tiles[i], each, k) } }
@@ -31,16 +31,15 @@ fn tiles_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
 }
 
 priv fn tile(mut v: ui.View<Msg>, t: hermes.Tile, each: f32, k: Ink) {
-    let full = t.on && k.loud
-    let (name, much, about) = if full { (k.black, k.black, k.black) } else { (if t.on { k.bright } else { k.muted }, if t.on { k.bone } else { k.muted }, k.faint) }
-    let size: f32 = if k.loud { 62.0 } else { 46.0 }
+    let (name, much) = if t.on { (k.bright, k.bone) } else { (k.muted, k.muted) }
+    let size: f32 = 46.0
     v.stack("t-${t.name}", ui.Box { w: .Fixed { pt: each }, h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(if t.on { k.picked } else { ui.Color.clear() }), hover_bg: .Some(if t.on { k.picked } else { k.hover }) }) }) { mut v =>
         v.on_click(.Deed { deed: .Count { what: t.what } })
-        if t.on && !k.loud && !k.plain { v.rect("mark", ui.Box { h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
+        if t.on && !k.plain { v.rect("mark", ui.Box { h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(k.red) }) }) }
         v.col("in", ui.Box { h: .Fill, pad: side(14.0, 13.0, 8.0, 0.0) }) { mut v =>
             v.text("name", t.name, v.style(words(SMALL + 0.4, STRONG, name)))
             v.row("much", ui.Box { h: .Fixed { pt: head_high(size) + 4.0 }, align: .End }) { mut v => headline(mut v, "text", t.much, fitting(mut v, t.much, size, each - 24.0, k), .Fill, much, k) }
-            v.row("about", ui.Box { pad: side(0.0, 3.0, 0.0, 0.0) }) { mut v => label(mut v, "text", t.about, words(TINY + 0.6, if full { MEDIUM } else { PLAIN }, about)) }
+            v.row("about", ui.Box { pad: side(0.0, 3.0, 0.0, 0.0) }) { mut v => label(mut v, "text", t.about, words(TINY + 0.6, PLAIN, k.faint)) }
         }
     }
 }
@@ -86,7 +85,7 @@ fn bars_slat(mut v: ui.View<Msg>, x: Setup, y: hermes.Slat, width: f32, k: Ink) 
                 let part = v.spring("bar$i", (c.bars[i].1 / c.top).to_f32(), GROW)
                 if part <= 0.0 { continue }
                 let high = std.num.max(part * PLOT, 2.0)
-                let ink = if at.is_none() { k.red } else if at == .Some(i) { if k.loud { k.bone } else { k.glow } } else { ui.Color.mix_srgb(k.bg, k.red, 0.5) }
+                let ink = if at.is_none() { k.red } else if at == .Some(i) { k.glow } else { ui.Color.mix_srgb(k.bg, k.red, 0.5) }
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(i.to_f32() * slot + (slot - wide) / 2.0, PLOT - high, wide, high), fill: ink })
             }
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, PLOT, room, 1.0), fill: ui.Color.mix_srgb(k.bg, k.faint, 0.6) })
@@ -150,7 +149,7 @@ fn record_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
 // How things are
 
 fn banner_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
-    let size: f32 = if k.loud { 72.0 } else { 46.0 }
+    let size: f32 = 46.0
     v.col("banner", ui.Box { gap: 9.0, pad: side(0.0, 26.0, 0.0, 14.0) }) { mut v =>
         headline(mut v, "title", y.title, fitting(mut v, y.title, size, width, k), .Fill, k.bone, k)
         if y.about.len() > 0 { v.text_box("about", y.about, .Fill, .Hug, v.style(k.told(17.6, k.muted))) }
@@ -164,7 +163,7 @@ fn banner_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
 
 /// Something that is under way: what it is, how far, and what it said on the way there.
 fn going_slat(mut v: ui.View<Msg>, y: hermes.Slat, width: f32, k: Ink) {
-    let size: f32 = if k.loud { 72.0 } else { 46.0 }
+    let size: f32 = 46.0
     v.col("going", ui.Box { gap: 9.0, pad: side(0.0, 26.0, 0.0, 14.0) }) { mut v =>
         headline(mut v, "title", y.title, fitting(mut v, y.title, size, width, k), .Fill, k.bone, k)
         if y.about.len() > 0 { v.text_box("about", y.about, .Fill, .Hug, v.style(k.told(17.6, k.muted))) }

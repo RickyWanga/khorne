@@ -561,7 +561,7 @@ pub struct State {
     pub follow: bool = true
     /// Rows whose steps are shown.
     pub unfolded: Set<u64> = Set.new()
-    pub look: Look = .Quiet
+    pub look: Look = .Loud
     /// The language everything is said in, that of the computer, and what was chosen; see `hermes.Habits.language`.
     pub language: hermes.Language = .English
     pub system: hermes.Language = .English
@@ -579,7 +579,7 @@ pub struct State {
     pub lettered: Vec<str> = Vec.new()
     /// The poster the pointer is at.
     pub poised: Option<u64> = .None
-    /// What the quiet first page tells.
+    /// What the plain first page tells.
     pub brief: hermes.Brief = hermes.Brief {}
     /// How many pixels a point has.
     pub dots: f32 = 1.0
@@ -1015,7 +1015,7 @@ priv fn State.whisper_to(mut s: State, question: str) {
     s.whoami = ""
 }
 
-/// Dresses khorne: quiet, loud or plain, and as bright as it is to be.
+/// Dresses khorne: loud or plain, and as bright as it is to be.
 fn State.dress(mut s: State, m: Manner) {
     s.look = look_of(m, if s.shines_along { s.daylight } else { s.bright })
     // Everything has other heights now, and other colors.

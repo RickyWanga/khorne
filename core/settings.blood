@@ -39,7 +39,7 @@ const HINTS: [(Part, str); 95] = [
     (Part.Elsewhere, "Notifications, when an agent is done"), (Part.Elsewhere, "Notifications with a sound"), (Part.Elsewhere, "Tray, close the window, background"), (Part.Elsewhere, "Start with the computer, autostart")
     (Part.Elsewhere, "Keep the computer awake, sleep"), (Part.Elsewhere, "Key from anywhere, small window, always on top")
     (Part.Look, "Language, English, Italiano, Deutsch"), (Part.Look, "Language, Español, Français, Português")
-    (Part.Look, "Quiet, moderate or loud"), (Part.Look, "Size of the text, zoom"), (Part.Look, "Which champion stands for whom"), (Part.Look, "Theme, colors"), (Part.Look, "Branches as a tree, forks, nested chats")
+    (Part.Look, "Quiet or loud"), (Part.Look, "Size of the text, zoom"), (Part.Look, "Which champion stands for whom"), (Part.Look, "Theme, colors"), (Part.Look, "Branches as a tree, forks, nested chats")
     (Part.App, "This app, about khorne"), (Part.App, "Put khorne among your programs"), (Part.App, "Version, license, source"), (Part.Keys, "Shortcuts, keyboard")
     (Part.Skills, "Add a skill, or switch one off"), (Part.Plugins, "Add a plugin, or switch one off"), (Part.Tools, "Browser, search, files, terminal"), (Part.Tools, "Who draws pictures, who searches the web")
     (Part.Servers, "MCP servers"), (Part.Servers, "Sign in to a service"), (Part.Routines, "Schedule, cron, reminders"), (Part.Routines, "What it does by itself")

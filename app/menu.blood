@@ -156,13 +156,12 @@ fn menu(mut v: ui.View<Msg>, s: State, k: Ink) {
                     let c = all[i]
                     let color = if c.bad { k.trouble } else { k.text }
                     let lit = i == m.pick
-                    let ink = if lit && k.loud { k.black } else { color }
-                    v.row("c$i", ui.Box { h: .Fixed { pt: CHOICE }, align: .Center, gap: 11.0, style: v.style(ui.Style { radius: k.round, bg: .Some(if lit { k.picked } else { ui.Color.clear() }), hover_bg: .Some(if k.loud { k.hover } else { k.picked }), pad: side(14.0, 0.0, 14.0, 0.0) }) }) { mut v =>
+                    v.row("c$i", ui.Box { h: .Fixed { pt: CHOICE }, align: .Center, gap: 11.0, style: v.style(ui.Style { radius: k.round, bg: .Some(if lit { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked), pad: side(14.0, 0.0, 14.0, 0.0) }) }) { mut v =>
                         v.on_click(.Chosen { msg: i })
-                        if c.icon is .Some(i) { icon(mut v, "icon", i, 14.0, if c.bad { k.trouble } else if lit && k.loud { k.black } else { k.faint }) }
-                        label(mut v, "text", c.text, words(PLAINLY, if c.on { STRONG } else { PLAIN }, ink))
-                        if c.about.len() > 0 { v.text("about", c.about, v.style(words(TINY, PLAIN, if lit && k.loud { k.black } else { k.faint }))) }
-                        if c.on { icon(mut v, "on", .Done, 13.0, if lit && k.loud { k.black } else { k.glow }) }
+                        if c.icon is .Some(i) { icon(mut v, "icon", i, 14.0, if c.bad { k.trouble } else { k.faint }) }
+                        label(mut v, "text", c.text, words(PLAINLY, if c.on { STRONG } else { PLAIN }, color))
+                        if c.about.len() > 0 { v.text("about", c.about, v.style(words(TINY, PLAIN, k.faint))) }
+                        if c.on { icon(mut v, "on", .Done, 13.0, k.glow) }
                     }
                 }
             }
@@ -229,7 +228,7 @@ fn doubt(mut v: ui.View<Msg>, s: State, k: Ink) {
                             v.row(key, ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 12.0, pad: side(13.0, 0.0, 13.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(if on { k.picked } else { k.bg }), hover_bg: .Some(if on { k.picked } else { k.hover }), border: .Some(if on { k.bone } else { k.line }), border_w: 1.0 }) }) { mut v =>
                                 v.on_click(.Doubt { what: .Some(.Write { who: who.clone(), paper: one, clean }) })
                                 v.text("name", k.say(name), v.style(words(PLAINLY + 0.4, STRONG, if on { k.on_picked } else { k.text })))
-                                label(mut v, "about", k.say(about), words(SMALL, PLAIN, if on && k.loud { k.on_picked } else { k.faint }))
+                                label(mut v, "about", k.say(about), words(SMALL, PLAIN, k.faint))
                             }
                         }
                         v.row("clean", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 14.0 }) { mut v =>
@@ -367,8 +366,8 @@ fn hints(mut v: ui.View<Msg>, s: State, k: Ink) {
                 v.on_click(.Accept { n: i })
                 if x.path.len() > 0 { file_icon(mut v, "icon", x.path, 15.0, k) }
                 v.text("text", x.text, v.style(words(PLAINLY, STRONG, if i == h.pick { k.on_picked } else { k.text })))
-                label(mut v, "about", x.about, words(SMALL, PLAIN, if i == h.pick && k.loud { k.black } else { k.faint }))
-                if i == h.pick && !k.loud { keycap(mut v, "tab", "Tab", k) }
+                label(mut v, "about", x.about, words(SMALL, PLAIN, k.faint))
+                if i == h.pick { keycap(mut v, "tab", "Tab", k) }
             }
         }
     }
