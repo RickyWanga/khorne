@@ -5,7 +5,7 @@ more than one. Every agent is a champion, and you see at a glance who is at work
 
 ![The first page: Hermes is at work, Forge asks for leave, Scribe is at rest](assets/home.webp)
 
-*The pictures show made-up agents.*
+*This is the loud look; there is a [quiet one](#quiet-or-loud-by-night-or-by-day), too, with which khorne begins. The pictures show made-up agents.*
 
 It is written in [Blood](https://github.com/anomalyco/blood) and draws everything itself on the graphics card. There is
 no browser inside: [it is one file of 12 MB](#get-it). It works with the Hermes that is already on the computer, and shares
@@ -15,44 +15,41 @@ its agents, chats, skills and settings with every other way you use them.
 
 | | khorne | Hermes Desktop | |
 |---|--:|--:|--:|
-| Everything is on the screen after | 0.5 s | 3.3 s | 7 × |
-| Memory | 81 MB | 713 MB | 9 × |
+| Everything is on the screen after | 0.5 s | 1.3 s | 2.7 × |
+| Memory | 101 MB | 664 MB | 6.6 × |
 | Processes | 1 | 13 | |
-| Size on the disk | 27 MB | 337 MB | 13 × |
+| Size on the disk | 27 MB | 338 MB | 13 × |
 
 Both had the same Hermes and the same chats, and a window as large as the screen; the numbers are medians of five starts
-each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, Hermes Desktop 1.1.1 of 26 December 2026). Its
-loading screen ends with an animation: whoever has asked their computer for less motion waits 1.9 s instead of 3.3. Memory
-is that of all processes, without what is on the graphics card. What they share with other programs, such as its driver, is
-divided among all that use it, so both need less when more is open: when khorne 0.5 was measured it was 119 and 763 MB.
+each, in turn, on one computer (Core Ultra 9 275HX, GNOME on Wayland, khorne 0.6.3, Hermes Desktop built from
+its newest code of 30 December 2026, which is a little ahead of 1.1.2). It has become much faster: 1.1.1 still took 3.3 s. Since 1.1.2 it
+opens at once and no longer waits behind a loading screen. Memory is that of all processes, without what is on the graphics card.
+What they share with other programs, such as its driver, is divided among all that use it, so both need less when more is open.
 [`tools/compare.py`](tools/compare.py) measures all of it again on yours.
 
 Hermes Desktop also does more. What khorne lacks is [further down](#what-it-does-not-do-yet).
 
-## Quiet, moderate or loud, by night or by day
+## Quiet or loud, by night or by day
 
-These are three looks for the same thing, and it is mostly the volume that differs. The moderate one is the default, the others
-are in the settings (`Ctrl ,`). This is the loud one:
-
-![The first page in the loud look: a poster for each agent](assets/loud.webp)
-
-The quiet one has no engravings to speak of and nothing that shouts. The agents are behind one name, and the chat has all the
-room. It began with a mockup by [Christian Lutz](https://x.com/chrislutzxy):
+khorne begins with its quiet look. It has no engravings to speak of and nothing that shouts. The first page says in words what
+there is to do, the agents are behind one name, and the chat has all the room. It began with a mockup by
+[Christian Lutz](https://x.com/chrislutzxy):
 
 ![A chat in the quiet look: a list at the left, and the words in the middle](assets/plain.webp)
 
-Each can be dark or light, or as the computer is:
+The loud one is in the settings (`Ctrl ,`), under *Look*, and most pictures here show it. It is loud where you choose, on the
+first page and beside your chats, and calm where you read and write. Each can be dark or light, or as the computer is:
 
-![The moderate and the loud look in the light: a chat on paper, and the posters in print](assets/light.webp)
+![Both looks in the light: a quiet chat on white, and the posters in print](assets/light.webp)
 
 Whose champion is whose can be set there as well. An agent with a picture of its own can be engraved after that.
 
 ## What it does
 
 - **A first page for all agents.** Who needs you comes first, and gets an answer right there. Below that is what came in and
-  how it begins, what each agent is doing at this moment, down to the command, and what is planned next. A button that has
-  only just come to be under the pointer does not count, so nothing is allowed by accident. `Ctrl J` goes from one that
-  needs you to the next.
+  how it begins, what each agent is doing at this moment, down to the command, and what is planned next. In the loud look each
+  agent has a poster there instead, in the color of how it is. A button that has only just come to be under the pointer does not
+  count, so nothing is allowed by accident. `Ctrl J` goes from one that needs you to the next.
 - **Agents are places.** Step inside, and the others stay at your side, small. The list belongs to the agent you are
   with, so nothing is mixed up. Branch a chat to try it another way, and the branch stands below the chat it comes from, as in
   a tree.
@@ -68,7 +65,7 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   step. When an agent writes the same file meanwhile you are told, and say whose it is to be.
 - **Helpers are not out of sight.** When an agent sends some out, or leaves a command running, you see what each is doing at
   this moment. Look over its shoulder, tell it something, or call it back.
-- **Work has a name.** A project is a folder, or several, with everything that is said there. Look at one, and the first page
+- **Work has a name.** A project is a folder, or several, with everything that is said there. Look at one, and khorne
   is about nothing else: its chats, its routines and its folders. A chat begins in the folder you choose.
 - **Several at one table.** In a group your agents talk with you and with each other. Each one reads what the others have
   said, adds what is missing, and is silent when there is nothing to add. Name one with `@`, and only that one answers. Who
@@ -124,7 +121,7 @@ Whose champion is whose can be set there as well. An agent with a picture of its
 
 ![A chat, with the report it led to beside it](assets/chat.webp)
 
-![A project: what is new in it, who is at work, its folders and its routines](assets/project.webp)
+![A project, in the quiet look: what is new in it, who is at work, its folders and its routines](assets/project.webp)
 
 ![What an agent has changed, with a way back, and the same window in Italian](assets/undo.webp)
 
@@ -153,7 +150,7 @@ It is for x86-64, and for systems of 2022 or later: Ubuntu 22.04, Debian 12, Fed
 says something about FUSE, install `fuse3`. Where it was made can be checked with
 `gh attestation verify khorne-x86_64.AppImage -R RickyWanga/khorne`.
 
-To look at it without Hermes, there are made-up agents: `./khorne-x86_64.AppImage --demo home`, or `--demo home:loud`.
+To look at it without Hermes, there are made-up agents: `./khorne-x86_64.AppImage --demo home`, or `--demo home:loud` for the loud look.
 
 ### Or build it
 
@@ -254,7 +251,7 @@ tools/sandbox.py start         # a Hermes with made-up agents and a made-up mode
 tools/sandbox.py stop
 ```
 
-The robot clicks, types, speaks and scrolls through more than a hundred and seventy scenes, in all looks and in Arabic as well,
+The robot clicks, types, speaks and scrolls through more than a hundred and fifty scenes, in both looks and in Arabic as well,
 and compares what is on the window with what should be, in about five minutes, or ten when it is given only a few threads. It has such a Hermes of its own, and touches neither yours nor
 your microphone or loudspeaker: a sandbox has its own `hermes` command, an update of it is made up, and what the two say to each
 other are tones, one for each letter.

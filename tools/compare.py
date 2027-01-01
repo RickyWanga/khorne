@@ -14,7 +14,7 @@ hand. KHORNE_BIN names another khorne than build/khorne-release.
 Everything is there when the picture is as it stays, but for a hundredth of it: somewhere a caret blinks. Memory is what
 all processes of an app have together, and what they share counts once (PSS). Neither counts what a graphics card has.
 Hermes Desktop ends its loading screen with an animation. With --still it is told that you want less motion, and then
-leaves that out. With --loud khorne is in its loudest look.
+leaves that out. With --loud khorne is in its other look, and not in the one it begins with.
 
 What each looked like, in the start that took neither the longest nor the shortest, is kept as a film of sixty pictures a
 second: build/compare/{khorne,hermes}.mp4. Needs what tools/robot.py needs, NumPy and FFmpeg.
@@ -46,7 +46,7 @@ def bare():
 
 def khorne():
     (memory := OUT / "state" / "khorne").mkdir(parents=True, exist_ok=True)
-    (memory / "window.json").write_text(json.dumps({"full": True, "look": "loud" if LOUD else "quiet"}))
+    (memory / "window.json").write_text(json.dumps({"full": True, "look": "loud" if LOUD else "plain"}))
     return [os.environ.get("KHORNE_BIN", str(ROOT / "build" / "khorne-release"))], bare() | {"XDG_STATE_HOME": str(OUT / "state")}
 
 
