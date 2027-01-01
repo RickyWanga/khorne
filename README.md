@@ -54,9 +54,11 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   with, so nothing is mixed up. Branch a chat to try it another way, and the branch stands below the chat it comes from, as in
   a tree.
 - **What was done stands in the margin**, next to the words it led to. A click shows all of it. What is still to do stands
-  above the message, and how far it is; a goal or a loop can be paused, changed or ended there.
+  above the message, and how far it is; a goal or a loop can be paused, changed or ended there. What an agent thinks is seen
+  while it does, and can stay above its answer.
 - **What was done can be undone.** Beside the chat stands what each of your messages has changed in your files. Take
-  it back, all or a single file, and what was said since as well if you like.
+  it back, all or a single file, and what was said since as well if you like. Any file can be seen as it was before, with what
+  has become of it since, and one of its older versions can take its place again.
 - **Git, where the work is.** Next to that is what the whole folder has to commit. Have your agent find the line for it, commit,
   push, ask on GitHub for it to be taken over, or give a branch a folder of its own, in which another chat goes on. Nothing is
   pushed unless you press the button for it, a new file with keys in it is left out until you pick it, and what you take back
@@ -77,11 +79,13 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   nobody has to type until you have had enough. Who writes it down and whose voice it is can be chosen for each agent. Both
   can be this computer.
 - **A viewer beside the chat** for what an agent has made: changes line by line, Markdown, code, tables, pictures, PDF
-  and HTML. It follows along while the file changes. The files of the folder and terminals are there, too.
+  and HTML. It follows along while the file changes. Mark some lines of it, and ask about just these. The files of the folder and
+  terminals are there, too.
 - **On paper.** A report or a whole chat becomes a PDF or a Word document, set like something that was printed, or a page for
   any browser.
 - **Everything by its name.** `Ctrl K` finds chats, agents, things to do, and words in everything that was ever said,
-  and goes to that very message. `Ctrl F` finds them in the open chat.
+  and goes to that very message. `Ctrl F` finds them in the open chat, and marks at the edge of a long one lead to each thing you
+  have said in it.
 - **Chats go on anywhere.** What is said on the phone or in a terminal shows up as it happens. What you have begun with Claude
   Code or Codex on this computer can be read, and gone on with. Those that were put away come back.
 - **It is there when its window is not.** With a sign in the tray if you like, and with notes that can be answered right where
@@ -92,14 +96,15 @@ Whose champion is whose can be set there as well. An agent with a picture of its
   other, and who goes on when a model cannot be reached; what they may do without asking, and whether their commands run here,
   in a box or on another computer; what they remember, here and elsewhere, a map of what they have learned, and how they should
   be. And those of khorne, with its keys and its fonts. Whatever you look for is found there by its name, and a click goes from
-  one agent to the next.
+  one agent to the next. Or ask an agent to change one: its switch stands in the answer. An agent you seldom need can be out of
+  sight, and still tells you when it needs you.
 - **What is secret stays secret.** When an agent needs your password, a key or a code, it asks you, and you give it past the
   agent: the model does not get to read it, and it is not in the chat. Logins, cards and addresses are filled in on pages of
   the web the same way.
-- **And what keeps them going.** What each agent has used, day by day, what that costs, and how much is left of your plans. Its
-  log, which can be searched, and read even when Hermes does not start; with one click the agent is asked about what broke. How
-  Hermes is, and a button that starts it anew. Its updates, with what is new in them. Backups, which bring everything back to
-  how it was, and one file with all that a single agent is.
+- **And what keeps them going.** What each agent has used, day by day, what that costs, how much is left of your plans, and
+  what fills the memory of a chat. Its log, which can be searched, and read even when Hermes does not start; with one click the
+  agent is asked about what broke. How Hermes is, and a button that starts it anew. Its updates, with what is new in them.
+  Backups, which bring everything back to how it was, and one file with all that a single agent is.
 - **Commands, skills and files** with `/` and `@`, files dropped on the window, pictures from the clipboard, another model or
   a longer think for any chat. Models stand below whoever offers them, with what is left of your plan there. While an agent
   is at work `/steer` tells it something, `/btw` asks something beside the conversation, and `/bg` begins another chat. What
