@@ -52,7 +52,7 @@ fn State.look_at(mut s: State, project: Option<str>) {
     s.desk.book.lens = project.clone()
     let _ = s.shelf.scroll_to(0)
     // Where there is a first page it says how things are in it.
-    if s.desk.book.agents() > 1 { s.on(.Home) } else if s.is_fresh() { s.desk.begin() }
+    if s.desk.book.seen() > 1 { s.on(.Home) } else if s.is_fresh() { s.desk.begin() }
     s.aim = .Writer
 }
 

@@ -2,7 +2,7 @@
 /// thing says whether it is so short that others could say something like it.
 namespace hermes
 
-const FORMS: [(str, str, bool); 402] = [
+const FORMS: [(str, str, bool); 408] = [
     ("All agents get back the chats, memory, settings and keys they had then: {}. What has changed since is gone, but it is put into a backup of its own first. New skills and agents stay.", "@", false)
     ("When {} has to sign in somewhere, it can do that with what you put here. Hermes writes it into the page. {} only gets to know that it is there, and so does the model it thinks with.", "--", false)
     ("Each of them reads what the others are for, and asks them when that helps. What they write to {} arrives in that chat, and so do the answers to it. It is the same for all agents.", "-", false)
@@ -16,6 +16,7 @@ const FORMS: [(str, str, bool); 402] = [
     ("It is called {} again, as it was after the last commit. What is there now goes into the trash.", "-", false)
     ("{} is not in Hermes' catalog. A plugin can do whatever Hermes can, so add only what you trust.", "-", false)
     ("This stands in your log:\n\n```\n{}: {}\n```\n\nWhat does it mean, and is there something to be done?", "--", false)
+    ("It says again what it said {}. What is in it now is kept as well, so this can be taken back.", "-", false)
     ("On top of that {} tokens were read once more from what is kept of a chat, which is cheaper.", "#", false)
     ("{} is taken out of {}'s folder. Whoever gave it to you can show it again, khorne cannot.", "--", false)
     ("{} stay as they are: Hermes only keeps copies of what is in the folder of the chat.", "&", false)
@@ -54,6 +55,7 @@ const FORMS: [(str, str, bool); 402] = [
     ("It is the first in the list of {}, and it never ends", "-", false)
     ("It is {}. The desktop keeps it, whatever is in front", "~", false)
     ("{} thinks with it now, and needs another model then.", "-", false)
+    ("{} is out of sight, and tells you when it needs you", "-", false)
     ("{} it has written down about you are gone for good.", "~", false)
     ("It is by {}, whom Hermes' makers do not vouch for.", "-", false)
     ("It wants to sign in at {}, and does not know how.", "-", false)
@@ -161,6 +163,7 @@ const FORMS: [(str, str, bool); 402] = [
     ("It runs since {}, for {}.", "@~", false)
     ("khorne {} is on its way", "-", false)
     ("{} could not be fetched", "-", false)
+    ("Ask about lines {} to {}", "--", false)
     ("It has written down {}", "~", false)
     ("The next one is due {}", "@", false)
     ("{} files are committed", "#", false)
@@ -172,6 +175,7 @@ const FORMS: [(str, str, bool); 402] = [
     ("It has made use of {}", "~", false)
     ("It is being loaded{}.", "-", false)
     ("It says of itself: {}", "?", false)
+    ("It stays as it is: {}", "?", false)
     ("Nothing is left of {}", "-", false)
     ("That did not work: {}", "?", false)
     ("{} % less than before", "#", false)
@@ -202,6 +206,7 @@ const FORMS: [(str, str, bool); 402] = [
     ("{} is in the trash", "-", false)
     ("{} is put away in {}", "--", false)
     ("{} of {} switched on", "##", false)
+    ("Ask about line {}", "-", false)
     ("Branched off “{}”", "-", false)
     ("Find a file in {}", "-", false)
     ("It has {} in mind", "~", false)
@@ -250,6 +255,7 @@ const FORMS: [(str, str, bool); 402] = [
     ("{} times so far", "#", false)
     ("{} within a day", "~", false)
     ("“{}” is needed.", "-", true)
+    ("Bring back {}?", "-", false)
     ("It brings: {}.", "~", true)
     ("It takes {}. {}.", "-~", true)
     ("Its folder: {}", "?", false)

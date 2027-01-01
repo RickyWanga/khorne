@@ -1,0 +1,35 @@
+/// What a chat has in mind: all that its model reads before it answers, and how much of its room each part takes.
+namespace hermes
+
+/// `parts` are what Hermes calls them, and how many tokens each is, as it has guessed; the largest first. `used` is how many it all is, and
+/// `room` how many there is room for. `estimated` says that `used` is guessed as well.
+@derive(std.Eq, std.Show)
+pub struct Filling { pub parts: Vec<(str, u64)> = Vec.new(), pub used: u64 = 0, pub room: u64 = 0, pub estimated: bool = false }
+
+/// What they are, for people. Those that are not here are called what Hermes calls them.
+const PARTS_OF_MIND: [(str, str); 8] = [
+    ("conversation", "This chat"), ("tool_definitions", "The tools it can use"), ("system_prompt", "Its instructions"), ("skills", "The list of its skills"), ("mcp", "The tools of its connections")
+    ("rules", "The rules of the folder"), ("memory", "What it remembers"), ("subagent_definitions", "The helpers it can call")
+]
+
+/// What such a part is called.
+pub fn mind_part(id: str) -> str {
+    for (x, name) in PARTS_OF_MIND { if x == id { return name.clone() } }
+    let all = id.replace("_", " ").trim()
+    if all.len() == 0 { return "Something else" }
+    spoken(all)
+}
+
+/// How much of a hundred that is, and no less than one of anything that is there.
+pub fn hundredths(n: u64, of: u64) -> u64 { if of == 0 || n == 0 { 0 } else { std.num.clamp((n * 100 + of / 2) / of, 1, 100) } }
+
+fn filling_of(r: std.json.Cursor) -> Filling fails { std.json.Bad } {
+    let f = Filling { used: r.opt_u64("context_used")? ?? 0, room: r.opt_u64("context_max")? ?? 0, estimated: r.bool_or("context_estimated", false)? }
+    let rows = list_of(r, "categories")?
+    while rows.next_elem()? is .Some(x) {
+        let n = x.opt_u64("tokens")? ?? 0
+        if n > 0 { f.parts.push((x.str_or("id", "")?, n)) }
+    }
+    f.parts.sort_by { (x: (str, u64), y: (str, u64)) -> Ordering => y.1.cmp(x.1) }
+    f
+}

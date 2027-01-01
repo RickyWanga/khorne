@@ -70,9 +70,9 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         }
         // What needs somebody always stands there. The rest does as long as there is room for it, what is of most use first.
         let all = b.badge()
-        let n = b.agents()
+        let n = b.seen()
         let (new, need, at_work, champions) = (k.language.say_for(all.news, "new"), k.language.say_for(all.waiting, if all.waiting == 1 { "needs you" } else { "need you" }), k.language.say_for(all.working, "at work"), k.language.say_for(n, "champions"))
-        let room = s.inner() - (c.rail + 20.0) - 104.0 - if s.frame.own { 134.0 } else { 0.0 }
+        let room = s.inner() - (c.rail + 20.0) - 92.0 - if s.frame.own { 134.0 } else { 0.0 }
         room -= sight_wide(mut v, s)
         if all.news > 0 { room -= counted(mut v, all.news, new) }
         if all.waiting > 0 { room -= counted(mut v, all.waiting, need) + 4.0 }
@@ -81,14 +81,23 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         if told { room -= v.measure_text(next, font(SMALL, STRONG)) + 30.0 }
         // Beside a chat these are in the rail.
         let ways = if s.at_home() { s.ways(k) } else { Vec.new() }
+        // All of them are there. Where there is no room for every name, the first ones are only signs, as in the rail.
         let there: Vec<str> = Vec.new()
+        let named: Vec<str> = Vec.new()
         for i in 0..ways.len() {
             let x = ways[ways.len() - 1 - i]
-            let wide = v.measure_text(k.say(x.word), font(SMALL, PLAIN)) + if x.light.is_some() { 57.0 } else { 43.0 }
+            let wide: f32 = 39.0
             if room >= wide {
                 room -= wide
                 there.push(x.key.clone())
             }
+        }
+        for i in 0..ways.len() {
+            let x = ways[ways.len() - 1 - i]
+            let more = v.measure_text(k.say(x.word), font(SMALL, PLAIN)) + 6.0
+            if !there.contains(x.key) || room < more { break }
+            room -= more
+            named.push(x.key.clone())
         }
         let fits = [false, false, false, false]
         let spare = [v.measure_text(k.say("New agent"), font(SMALL, PLAIN)) + 42.0, v.measure_text(k.say("Find anything"), font(SMALL, PLAIN)) + 10.0, counted(mut v, all.working, at_work), counted(mut v, n, champions)]
@@ -117,10 +126,17 @@ priv fn bar(mut v: ui.View<Msg>, s: State, k: Ink) {
         } }
         for x in ways { if there.contains(x.key) { v.row(x.key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(x.to.clone())
-            icon(mut v, "icon", x.icon, 13.0, k.faint)
-            v.text("text", k.say(x.word), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) }))
-            if x.light is .Some(c) { v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) }
-        } } }
+            let name = named.contains(x.key)
+            let size: f32 = if name { 13.0 } else { 15.0 }
+            v.stack("sign", square(size)) { mut v =>
+                icon(mut v, "icon", x.icon, size, if name { k.faint } else { k.muted })
+                // The light is at its corner, as in the rail.
+                if x.light is .Some(c) { placed(mut v, "light", size - 2.0, -3.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(c) }), ..square(6.0) }) } }
+            }
+            if name { v.text("text", k.say(x.word), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, PLAIN, k.muted) })) }
+        }
+            if !named.contains(x.key) { tipped(mut v, s, x.word, s.keymap.now(x.keys)) }
+        } }
         if fits[0] { v.row("birth", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: side(14.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             v.on_click(.Birth)
             icon(mut v, "icon", .Plus, 11.0, k.faint)
@@ -173,8 +189,11 @@ priv fn keys(mut v: ui.View<Msg>, s: State) {
     v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
     v.key(.Down, ctrl, .Turn { by: 1 })
     v.key(.Up, ctrl, .Turn { by: -1 })
+    v.key(.Up, ui.Mods { cmd: true, shift: true }, .Mine { by: -1 })
+    v.key(.Down, ui.Mods { cmd: true, shift: true }, .Mine { by: 1 })
+    for ch in [0x61u32, 0x41] { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Quote) }
     v.key(.Char { ch: '0' }, ctrl, .Home)
-    for i in 0..std.num.min(s.desk.book.agents(), 9) { v.key(.Char { ch: '1' + i.to_u32() }, ctrl, .Enter { shelf: i }) }
+    for i in 0..std.num.min(s.desk.book.seen(), 9) { v.key(.Char { ch: '1' + i.to_u32() }, ctrl, .Enter { shelf: i }) }
     v.key(.PageUp, ui.Mods {}, s.leafed(-0.7))
     v.key(.PageDown, ui.Mods {}, s.leafed(0.7))
 }

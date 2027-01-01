@@ -85,21 +85,24 @@ fn home_writer(mut v: ui.View<Msg>, s: State, k: Ink) {
 fn writer(mut v: ui.View<Msg>, s: State, k: Ink) {
     if k.plain { return plain_writer(mut v, s, k) }
     let (host, hint_) = s.hint()
-    let hint = k.say(hint_)
     let c = s.cut()
     let running = if s.desk.thread is .Some(t) { t.running } else { false }
     let at = s.column_at()
     let send: f32 = 36.0
     let room = s.column()
+    let pen = Pen { pt: BODY, line: LINE, pad: 8.0, width: room - (send + 8.0) - if running { send + 8.0 } else { 0.0 } }
+    let hint = within_lines(mut v, k.say(hint_), font(BODY, PLAIN), pen.width - 8.0, 1)
     let mark = s.has_aside() && running && s.desk.thread is .Some(t) && t.questions.len() == 0 && t.circle.is_none()
     v.row("box", ui.Box {}) { mut v =>
         v.row("lead", ui.Box { w: .Fixed { pt: at }, h: .Fixed { pt: 50.0 }, justify: .End, align: .Center, pad: side(8.0, 10.0, c.gap, 0.0) }) { mut v =>
             if mark && s.desk.thread is .Some(t) { going_on(mut v, s, t, k) }
         }
         v.col("column", ui.Box { w: .Fixed { pt: room }, pad: side(0.0, 10.0, 0.0, 12.0) }) { mut v =>
+            // Where there is no margin it stands above the message.
+            if !s.has_aside() && !s.small && running && s.desk.thread is .Some(t) && t.questions.len() == 0 && t.circle.is_none() { going_on_above(mut v, s, t, k) }
             if s.enclosed.len() > 0 { v.col("pictures", ui.Box { pad: side(0.0, 4.0, 0.0, 4.0) }) { mut v => enclosures(mut v, s, k) } }
             v.row("line", ui.Box { align: .End, gap: 8.0 }) { mut v =>
-                paper(mut v, s, hint, running, Pen { pt: BODY, line: LINE, pad: 8.0, width: room - (send + 8.0) - if running { send + 8.0 } else { 0.0 } }, k)
+                paper(mut v, s, hint, running, pen, k)
                 if running {
                     v.row("stop", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), border: .Some(k.rule), hover_border: .Some(k.glow), border_w: 1.0 }), ..square(send) }) { mut v =>
                         v.on_click(.Stop)
@@ -160,9 +163,9 @@ fn State.levers(s: State, host: u64) -> Vec<Lever> {
     out
 }
 
-/// How much is said below the message: all of it, only how things are set, or not even what the pictures stand for.
+/// How much is said below the message: all of it, only how things are set, not even what the pictures stand for, or hardly anything.
 @derive(std.Copy, std.Eq, std.Show)
-enum Wordy { All, Less, Least }
+enum Wordy { All, Less, Least, Hardly }
 
 const LEVER_GAP: f32 = 20.0
 /// How wide one is that is only a picture, so that it can still be hit.
@@ -170,9 +173,10 @@ const BARE: f32 = 22.0
 
 /// What one of them says, and how it is set.
 fn Lever.says(x: Lever, how: Wordy) -> (str, str) {
-    if x.value.len() == 0 { return (if how is .Least && x.icon.is_some() { "" } else { x.word.clone() }, "") }
+    if x.value.len() == 0 { return (if how is .Least | .Hardly && x.icon.is_some() { "" } else { x.word.clone() }, "") }
     if how is .All { return (x.word.clone(), x.value.clone()) }
-    if x.own { (x.word.clone(), "") } else { ("", x.value.clone()) }
+    // What is not set says nothing without its name, and its name alone looks as if something was missing.
+    if x.own { (x.word.clone(), if how is .Hardly { "" } else { x.value.clone() }) } else { ("", x.value.clone()) }
 }
 
 /// How wide they are next to each other. `measure` says how wide words are, in bold or not.
@@ -192,8 +196,8 @@ fn levers_wide(all: Vec<Lever>, how: Wordy, measure: |str, bool| -> f32) -> f32 
 
 /// How much each of them may say for all of them to fit into `room`.
 fn how_wordy(all: Vec<Lever>, room: f32, measure: |str, bool| -> f32) -> Wordy {
-    for how in [Wordy.All, .Less] { if levers_wide(all, how, measure) <= room { return how } }
-    .Least
+    for how in [Wordy.All, .Less, .Least] { if levers_wide(all, how, measure) <= room { return how } }
+    .Hardly
 }
 
 fn tools(mut v: ui.View<Msg>, s: State, host: u64, room: f32, k: Ink) {

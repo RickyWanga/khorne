@@ -1,0 +1,126 @@
+/// The trail through a long chat: where somebody has said something themselves, as marks at its edge. What was said there comes out
+/// beside them while the pointer is at them.
+namespace khorne
+
+/// From how many messages on there is one, and how many marks there can be.
+const TRAIL_LEAST: u64 = 3
+const TRAIL_MARKS: u64 = 30
+const TRAIL_WIDE: f32 = 292.0
+const TRAIL_LINE: f32 = 30.0
+const TRAIL_MARK: f32 = 9.0
+
+/// A message of theirs: which row of the chat it is, and that row's key.
+@derive(std.Copy, std.Eq)
+struct Mine { row: u64, key: u64 }
+
+/// All of them, the first one first.
+fn mine_in(t: hermes.Thread) -> Vec<Mine> {
+    let out: Vec<Mine> = Vec.new()
+    let rows = t.rows()
+    for i in 0..rows.len() { if t.entries[rows[i].last].item is .User { by, .. } && by.len() == 0 { out.push(Mine { row: i, key: rows[i].key }) } }
+    out
+}
+
+/// Which of them one is at: the last one that begins above the middle of what is seen.
+fn State.at_mine(s: State, all: Vec<Mine>) -> u64 {
+    let out: u64 = 0
+    // Where one has just gone to one is, even when there is not enough below it to have it at the top.
+    if s.landed is .Some(key) && all.find_index(|x| x.key == key) is .Some(i) { return i }
+    // At its end it is the last one, however short what came after it is.
+    if all.len() > 0 && at_end(s.list) { return all.len() - 1 }
+    for i in 0..all.len() { if all[i].row < s.list.len() && s.list.rows.top(all[i].row) <= s.list.offset() + s.list.view / 3 { out = i } }
+    out
+}
+
+/// Goes to the one before or, with `by` above 0, to the next one. After the last one comes the end of the chat.
+fn State.next_mine(mut s: State, by: i64) {
+    let .Some(t) = s.desk.thread else { return }
+    let all = mine_in(t)
+    if all.len() == 0 { return }
+    let now = s.at_mine(all)
+    let n = all.len().to_i64()
+    // From the middle of an answer the way up leads to what it answers first.
+    let away = s.landed.is_none() && all[now].row < s.list.len() && s.list.offset() > s.list.rows.top(all[now].row) + ui.engine.units(40.0)
+    let to = now.to_i64() + if by < 0 && away { 0 } else { by }
+    if to >= n { return s.on(.Latest) }
+    s.go_to_mine(all[std.num.max(to, 0).to_u64()].key)
+}
+
+fn State.go_to_mine(mut s: State, key: u64) {
+    let .Some(t) = s.desk.thread else { return }
+    let was = s.list.offset()
+    s.follow = false
+    s.landed = .Some(key)
+    s.goal = .Some(Goal { who: hermes.Who { agent: t.agent.clone(), chat: t.chat.clone() }, row: 0, key: .Some(key), frames: 8 })
+    s.lit = .Some(key)
+    s.epoch += 1
+    s.later.push((1400, .Dim { key }))
+    s.pursue()
+    s.eased_list += std.num.clamp(points(s.list.offset() - was), -900.0, 900.0)
+}
+
+/// How many lines of it fit beside the marks, and which is the first of them.
+priv fn State.trail_fit(s: State, n: u64) -> u64 { std.num.min(n, std.num.max(((s.list.view.to_f32() / 64.0 - 60.0) / TRAIL_LINE).to_u64(), 1)) }
+fn State.trail_top(s: State, all: Vec<Mine>) -> u64 {
+    let fit = s.trail_fit(all.len())
+    let now = s.at_mine(all)
+    std.num.min(if now > fit / 2 { now - fit / 2 } else { 0 }, all.len() - fit)
+}
+
+/// Whether the pointer is still at it: that far from the edge, and from the middle of its height. Whoever is quick has left without a word.
+fn State.is_at_trail(s: State, from_edge: f32, from_middle: f32) -> bool {
+    let n = if s.desk.thread is .Some(t) { mine_in(t).len() } else { return false }
+    if n == 0 { return false }
+    from_edge < std.num.min(TRAIL_WIDE, s.talk() - 64.0) + 40.0 && std.f32.abs(from_middle) < s.trail_fit(n).to_f32() * TRAIL_LINE / 2.0 + 12.0
+}
+
+fn trail_id() -> ui.Id { inside().child("main").child("body").child("trail").child("over") }
+
+fn trail(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
+    let all = mine_in(t)
+    if all.len() < TRAIL_LEAST || s.list.rows.total() <= s.list.view * 2 || s.small { return }
+    let now = s.at_mine(all)
+    v.row("trail", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 9.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        v.row("over", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+            // What they say stands beside the marks, and not on them.
+            if s.trail is .Some(top) { trail_card(mut v, s, t, all, now, top, k) }
+            trail_marks(mut v, all.len(), now, k)
+            let (open, top, n, fit) = (s.trail.is_some(), s.trail ?? s.trail_top(all), all.len(), s.trail_fit(all.len()))
+            v.on_input { move e => match e.kind {
+                .Move => if open { .Take } else { .Send(.Trail { top: .Some(top) }) }
+                // On the way from the marks to what they say nobody has left. Where they were is told then, and not where they are with that beside them.
+                .Leave => if open && !s.is_at_trail(e.rect.w - e.x + 9.0, e.y - e.rect.h / 2.0) { .Send(.Trail { top: .None }) } else { .Pass }
+                .Wheel { dy, .. } => if open && n > fit && dy != 0.0 { .Send(.Trail { top: .Some(rolled_to(top, dy, n, fit)) }) } else { rolled(e) }
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+/// One mark for each; of very many only some, so that they stay marks.
+priv fn trail_marks(mut v: ui.View<Msg>, n: u64, now: u64, k: Ink) {
+    let shown = std.num.min(n, TRAIL_MARKS)
+    let lit = if n <= shown { now } else { now * (shown - 1) / (n - 1) }
+    v.col("marks", ui.Box { w: .Fixed { pt: 22.0 }, align: .End, pad: side(0.0, 8.0, 3.0, 8.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v => for i in 0..shown {
+        v.row("m$i", ui.Box { h: .Fixed { pt: TRAIL_MARK }, align: .Center, justify: .End }) { mut v => v.rect("mark", ui.Box { w: .Fixed { pt: if i == lit { 15.0 } else { 9.0 } }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { radius: 1.0, bg: .Some(if i == lit { k.glow } else { k.faint.with_alpha(0.5) }), animate: true }) }) }
+    } }
+}
+
+priv fn trail_card(mut v: ui.View<Msg>, s: State, t: hermes.Thread, all: Vec<Mine>, now: u64, top: u64, k: Ink) {
+    let fit = s.trail_fit(all.len())
+    let wide = std.num.min(TRAIL_WIDE, s.talk() - 64.0)
+    let first = std.num.min(top, all.len() - fit)
+    v.stack("card", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: fit.to_f32() * TRAIL_LINE + 12.0 }, style: v.style(ui.Style { radius: k.curve(10.0), clip_children: true, bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.6, fade_enter: true }) }) { mut v =>
+        v.col("lines", ui.Box { pad: side(6.0, 6.0, 6.0, 6.0) }) { mut v => for i in first..first + fit {
+            let e = t.entries[t.entries.find_index(|e| e.key == all[i].key) ?? continue]
+            let .User { text, at, pictures, .. } = e.item else { continue }
+            let said = hermes.first_line(hermes.bare(hermes.typed(text)), 120)
+            v.row("t-${all[i].key}", ui.Box { h: .Fixed { pt: TRAIL_LINE }, align: .Center, gap: 10.0, pad: side(10.0, 0.0, 10.0, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(if i == now { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.hover) }) }) { mut v =>
+                v.on_click(.ToMine { key: all[i].key })
+                label(mut v, "text", if said.len() > 0 { said } else if pictures.len() == 1 { k.say("A picture") } else { k.say("Pictures") }, ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL + 0.4, if i == now { STRONG } else { PLAIN }, if i == now { k.bright } else { k.muted }) })
+                if at > 0 { v.text("at", hermes.clock(at + s.desk.book.now - s.desk.time), v.style(words(TINY, PLAIN, k.faint))) }
+            }
+        } }
+        how_far(mut v, first, fit, all.len(), 6.0, fit.to_f32() * TRAIL_LINE, k)
+    }
+}

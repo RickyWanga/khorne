@@ -29,7 +29,7 @@ fn over_text(move e: ui.InputEvent, s: State, beside: bool) -> ui.Reply<Msg> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
     match e.kind {
         .Down { button: .Left, clicks } => .Send(.Touch { of: Touch { beside, x, y, clicks, extend: e.mods.shift } })
-        .Move => if s.pulling { .Send(.Touch { of: Touch { beside, x, y, clicks: 0, extend: true } }) } else if beside { .Pass } else {
+        .Move => if s.pulling { .Send(.Touch { of: Touch { beside, x, y, clicks: 0, extend: true } }) } else if beside { .Pass } else if s.trail.is_some() && !s.is_at_trail(e.rect.w - e.x, e.y - e.rect.h / 2.0) { .Send(.Trail { top: .None }) } else {
             let near = s.said_at(e.y)
             if near != s.near || std.f32.abs(e.y - s.near_y) > 6.0 { .Send(.Near { row: near, y: e.y }) } else { .Pass }
         }
@@ -215,7 +215,7 @@ priv fn timeline(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
     v.list("list", ui.Box { h: .Fill }, at) { mut v =>
         for n in at.first..std.num.min(at.end, rows.len()) {
             let r = rows[n]
-            let open = s.unfolded.contains(r.key)
+            let open = s.is_open(t, r)
             let last = n + 1 == rows.len()
             let more = n == 0 && t.older.is_some()
             // In a group it is not always the same one who goes on.
@@ -225,7 +225,11 @@ priv fn timeline(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
             // Everything a row looks like depends on.
             let stamp = (s.epoch << 44) | (r.rev << 17) | (width.to_u64() << 5) | (if more { if t.reading { 2 } else { 1 } } else { 0 }) | (if open { 4 } else { 0 }) | (if begins { 8 } else { 0 }) | (if ends { 16 } else { 0 })
             if v.begin_memo_prefixed("row", n, stamp ^ if last { 0x8000_0000_0000_0000u64 } else { 0u64 } ^ (left.to_u64() << 33) ^ (if s.near == .Some(r.key) { 0x4000_0000_0000_0000u64 } else { 0u64 }) ^ s.mark_stamp(false, text) ^ s.hunt_stamp()) is .Some(g) {
-                v.col_at("row", n, ui.Box { pad: side(0.0, if n == 0 { 14.0 } else if begins { 12.0 } else { 7.0 }, 0.0, if last { 24.0 } else if ends { 14.0 } else { 7.0 }) }) { mut v =>
+                v.col_at("row", n, ui.Box { pad: if aside { side(0.0, if n == 0 { 14.0 } else if begins { 12.0 } else { 7.0 }, 0.0, if last { 24.0 } else if ends { 14.0 } else { 7.0 }) } else {
+                    // What can be done with a message stands between it and the next, and that is room enough.
+                    let told = !is_agents(t, r) || ends
+                    side(0.0, if n == 0 { 14.0 } else if begins { 4.0 } else { 7.0 }, 0.0, if last { 24.0 } else if told { 0.0 } else { 7.0 })
+                } }) { mut v =>
                     if more { v.row("more", ui.Box { pad: side(left, 0.0, 0.0, 16.0) }) { mut v => v.button_styled("earlier", k.say(if t.reading { "Reading…" } else { "Show earlier messages" }), quiet(mut v, k), .Earlier) } }
                     v.row("said", ui.Box { style: if s.lit == .Some(r.key) { v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.bg, k.red, 0.14)) }) } else { ui.StyleId.none() } }) { mut v =>
                         v.col("aside", ui.Box { w: .Fixed { pt: left }, align: .End, pad: side(6.0, 3.0, s.cut().gap, 0.0) }) { mut v => if aside { margin(mut v, s, t, r, begins, open, left - 6.0 - s.cut().gap, k) } }
@@ -241,6 +245,7 @@ priv fn timeline(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
     v.rect("above", ui.Box { h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { gradient: fade(k.bg, none, true) }) })
     v.col("below", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("fade", ui.Box { h: .Fixed { pt: 22.0 }, style: v.style(ui.Style { gradient: fade(none, k.bg, true) }) }) }
     scrollbar(mut v, s.list, k)
+    trail(mut v, s, t, k)
     if !s.follow && !at_end(s.list) {
         v.col("latest", ui.Box { h: .Fill, justify: .End, align: if k.plain { .Center } else { .Start }, pad: side(if k.plain { 0.0 } else { left }, 0.0, 0.0, 12.0) }) { mut v =>
             v.row("button", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, align: .Center, gap: 8.0, style: v.style(ui.Style { radius: if k.plain { 16.0 } else { 0.0 }, bg: .Some(k.raised), hover_bg: .Some(k.red), border: .Some(k.rule), border_w: 1.0, pad: side(12.0, 0.0, 14.0, 0.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v =>
@@ -301,7 +306,8 @@ priv fn margin(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, b
     v.col("steps", ui.Box { pad: side(0.0, if begins { 1.0 } else { 0.0 }, 0.0, 0.0) }) { mut v =>
         v.on_click(.Fold { key: r.key })
         let skipped = if tools.len() > MOST_STEPS && !open { tools.len() - MOST_STEPS + 1 } else { 0 }
-        if tools.len() == 0 { label(mut v, "thought", k.say(if open { "hide the thought" } else { "after a thought" }), ui.Style { text_align: .Some(.Right), hover_color: .Some(k.bright), inherit_hover: true, ..k.told(15.0, k.faint) }) } else if open { label(mut v, "hide", k.say("hide the steps"), ui.Style { text_align: .Some(.Right), hover_color: .Some(k.bright), inherit_hover: true, ..k.told(15.0, k.faint) }) } else {
+        // As long as it thinks, what it thinks is there.
+        if tools.len() == 0 { if open || !is_thinking(t, r) { label(mut v, "thought", k.say(if open { "hide the thought" } else { "after a thought" }), ui.Style { text_align: .Some(.Right), hover_color: .Some(k.bright), inherit_hover: true, ..k.told(15.0, k.faint) }) } } else if open { label(mut v, "hide", k.say("hide the steps"), ui.Style { text_align: .Some(.Right), hover_color: .Some(k.bright), inherit_hover: true, ..k.told(15.0, k.faint) }) } else {
             if skipped > 0 { label(mut v, "skipped", k.say("$skipped steps, then"), ui.Style { text_align: .Some(.Right), ..k.told(15.0, k.faint) }) }
             for i in tools[skipped..tools.len()] {
                 let .Tool { name, about, state, .. } = t.entries[i].item else { continue }
@@ -317,18 +323,24 @@ priv fn margin(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, b
 
 priv fn entry(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, width: f32, open: bool, begins: bool, ends: bool, last: bool, k: Ink) {
     // Without a margin its contents stand above the words.
-    if !s.has_aside() && r.did > 0 {
+    if !s.has_aside() && r.did > 0 && (open || !is_thinking(t, r)) {
         v.row("did", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 8.0 }) { mut v =>
             v.on_click(.Fold { key: r.key })
             let x = t.summary(r)
+            let said = s.deeds_in_words(t, r, k)
             if x.running { pulse(mut v, "mark", 7.0, k.red) } else { v.rect("mark", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(k.bg, k.red, 0.3)) }), ..square(5.0) }) }
-            label(mut v, "text", "${k.language.say_steps(x.text)} ${nearer(x.about, t.folder, s.home)}", words(TINY, MONO, k.faint))
+            label(mut v, "text", if said.len() > 0 { said } else { k.language.say_steps(x.text) }, words(TINY, MONO, k.faint))
         }
     }
-    if open && r.did > 0 { steps(mut v, s, t, r, width, k) }
+    if open && r.did > 0 { steps(mut v, s, t, r, width, k) } else if s.thoughts && r.did > 0 { thoughts(mut v, s, t, r, width, k) }
     let .Some(at) = r.says() else {
         // In a group that stands above the message being written.
-        if last && t.running && t.circle.is_none() { v.row("doing", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }) { mut v => label(mut v, "text", "${k.say(if t.doing.len() > 0 { t.doing } else { "Writing" }).lower()}…", k.told(18.0, k.faint)) } }
+        if last && t.running && t.circle.is_none() {
+            let thinks = !open && !s.thoughts && t.entries[r.last].item is .Thought { .. }
+            // That it thinks is seen then, and stands beside the message as well.
+            if !thinks { v.row("doing", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }) { mut v => label(mut v, "text", "${k.say(if t.doing.len() > 0 { t.doing } else { "Writing" }).lower()}…", k.told(18.0, k.faint)) } }
+            if thinks && t.entries[r.last].item is .Thought { text } { thinking(mut v, text, width, k) }
+        }
         return
     }
     let e = t.entries[at]
@@ -389,7 +401,7 @@ priv fn reachable(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row
 
 /// What can be done with a message where there is no margin. It shows when the pointer is there.
 priv fn under(mut v: ui.View<Msg>, s: State, name: str, text: str, edit: Option<u64>, k: Ink) {
-    v.row("under", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 14.0 }) { mut v =>
+    v.row("under", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 14.0 }) { mut v =>
         v.on_click(.Nothing)
         if text.len() > 0 { soft_button(mut v, "copy", if s.copied == name { "Copied" } else { "Copy" }, s.copied == name, .CopyText { key: name.clone(), text: text.clone() }, k) }
         if text.len() > 0 && edit.is_none() { soft_button(mut v, "listen", if s.is_read(name) { "Hush" } else { "Listen" }, s.is_read(name), .Aloud { key: name.clone(), text: text.clone() }, k) }
@@ -451,6 +463,47 @@ priv fn steps(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, wi
     }
 }
 
+/// Whether all that was done for a row is shown. Where there is nothing but thoughts, and these stand there anyway, a click takes them away.
+fn State.is_open(s: State, t: hermes.Thread, r: hermes.Row) -> bool { s.unfolded.contains(r.key) != (s.thoughts && r.did > 0 && !t.entries[r.first..r.first + r.did].any(|e| e.item is .Tool { .. })) }
+
+fn State.turn_over(mut s: State, key: u64) { if !s.unfolded.remove(key) { let _ = s.unfolded.insert(key) } }
+
+/// Only what it has thought, and nothing of what it has done.
+priv fn thoughts(mut v: ui.View<Msg>, s: State, t: hermes.Thread, r: hermes.Row, width: f32, k: Ink) {
+    for i in r.first..r.first + r.did { if t.entries[i].item is .Thought { text } { v.col_at("thought", i, ui.Box { pad: side(0.0, 2.0, 0.0, 10.0) }) { mut v => prose(mut v, s, "text", "", text, width, k.faint, k) } } }
+}
+
+/// Whether it has done nothing but think so far, and still does.
+priv fn is_thinking(t: hermes.Thread, r: hermes.Row) -> bool { t.running && r.last + 1 == t.entries.len() && r.says().is_none() && !t.entries[r.first..r.last + 1].any(|e| e.item is .Tool { .. }) }
+
+/// What was done for an answer, in one line: each step by what it was about, and of many only the last ones.
+priv fn State.deeds_in_words(s: State, t: hermes.Thread, r: hermes.Row, k: Ink) -> str {
+    let all = [hermes.step_words(name, nearer(about, t.folder, s.home), k.language) for e in t.entries[r.first..r.first + r.did] if e.item is .Tool { name, about }]
+    let skipped = if all.len() > 4 { all.len() - 3 } else { 0 }
+    let said = std.text.join(all[skipped..all.len()].to_vec(), ", ")
+    if skipped > 0 { "${k.say("$skipped steps, then")} $said" } else { said }
+}
+
+/// How much of what it thinks is seen while it does.
+const THINKING: u64 = 3
+
+/// The end of what it thinks just now. Once it says something, that has made room for it.
+priv fn thinking(mut v: ui.View<Msg>, text: str, width: f32, k: Ink) {
+    let f = font(PLAINLY, PLAIN)
+    let all = last_lines(mut v, hermes.bare(hermes.last_part(text)), f, width - 16.0, THINKING + 1)
+    if all.len() == 0 { return }
+    // Of what came before only the lower half of a line is seen, which fades away.
+    let more = all.len() > THINKING
+    let none = k.bg.with_alpha(0.0)
+    v.row("thinking", ui.Box { gap: 14.0, pad: side(0.0, 4.0, 0.0, 6.0) }) { mut v =>
+        v.rect("edge", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 21.0 * all.len().to_f32() }, style: v.style(ui.Style { radius: 1.0, bg: .Some(k.rule) }) })
+        v.stack("said", ui.Box { h: .Fixed { pt: 21.0 * all.len().to_f32() } }) { mut v =>
+            v.col("lines", ui.Box {}) { mut v => for i in 0..all.len() { v.text_box("l$i", all[i], .Fill, .Fixed { pt: 21.0 }, v.style(ui.Style { color: .Some(k.faint), font: f })) } }
+            if more { v.rect("fade", ui.Box { h: .Fixed { pt: 30.0 }, style: v.style(ui.Style { gradient: fade(k.bg, none, true) }) }) }
+        }
+    }
+}
+
 /// `text` with the paths in it as short as they can be told here.
 fn nearer(text: str, folder: str, home: str) -> str {
     let t = if folder.len() > 1 && folder != home { text.replace("$folder/", "") } else { text.clone() }
@@ -507,6 +560,15 @@ fn going_on(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
         label(mut v, "what", k.say(if t.doing.len() > 0 { t.doing } else { "Writing" }), ui.Style { text_align: .Some(.Right), ..words(SMALL, MEDIUM, k.muted) })
         if t.since > 0 && s.desk.time - t.since >= 3 { v.text("since", hermes.ticking(s.desk.time - t.since), v.style(words(TINY, MONO, k.glow))) }
         pulse(mut v, "mark", 8.0, k.red)
+    }
+}
+
+/// The same in a line of its own.
+fn going_on_above(mut v: ui.View<Msg>, s: State, t: hermes.Thread, k: Ink) {
+    v.row("going", ui.Box { h: .Fixed { pt: 22.0 }, gap: 8.0, align: .Center }) { mut v =>
+        pulse(mut v, "mark", 8.0, k.red)
+        v.text("what", k.say(if t.doing.len() > 0 { t.doing } else { "Writing" }), v.style(words(SMALL, MEDIUM, k.muted)))
+        if t.since > 0 && s.desk.time - t.since >= 3 { v.text("since", hermes.ticking(s.desk.time - t.since), v.style(words(TINY, MONO, k.glow))) }
     }
 }
 

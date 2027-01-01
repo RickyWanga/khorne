@@ -73,7 +73,7 @@ priv fn weight(mood: hermes.Mood) -> f32 { match mood { .Asking => 1.42, .Workin
 
 /// All posters as they are to stand.
 fn State.boards(s: State) -> Vec<Board> {
-    let n = s.desk.book.agents()
+    let n = s.desk.book.seen()
     let per = std.num.clamp((s.inner() / 210.0).to_u64(), 1, std.num.max(n, 1))
     let rows = (n + per - 1) / per
     if rows > 1 { per = (n + rows - 1) / rows }
@@ -119,6 +119,7 @@ fn State.want_posters(mut s: State) {
         let f = s.figure(i)
         let key = s.print_of(i, "loud")
         if s.at_home() {
+            if i >= boards.len() { continue }
             let w = std.num.clamp((s.on_board(i, boards[i]).scale * 1000.0 * s.dots / 40.0).ceil().to_u64() * 40, 200, 1000)
             s.want_print(Want { name: "$key/body", figure: f.clone(), layer: .Body, w, h: w * 1064 / 1000 })
             s.want_print(Want { name: "$key/ink", figure: f.clone(), layer: .Ink, w, h: w * 1064 / 1000 })
@@ -146,7 +147,7 @@ fn State.want_posters(mut s: State) {
 /// Where agent `i` stands beside a chat in this look: a plate of the rail, as high as its share.
 fn State.at_plate(s: State, i: u64) -> Stand {
     let (fx, fy) = face_at(s.figure(i))
-    let n = std.num.max(s.desk.book.agents(), 1).to_f32()
+    let n = std.num.max(s.desk.book.seen(), 1).to_f32()
     let h = std.num.min((s.high() - PLATES_END) / n, 420.0)
     let (w, scale) = (s.cut().rail, 0.6f32)
     Stand { x: 0.0, y: s.cut().bar + i.to_f32() * h, w, h, scale, left: w / 2.0 - fx * scale, top: std.num.min(h * 0.4, 130.0) - fy * scale }
@@ -345,7 +346,7 @@ priv fn caption(mut v: ui.View<Msg>, s: State, i: u64, q: Board, x: hermes.Scene
                 v.col("how", ui.Box {}) { mut v =>
                     v.row("state", ui.Box { h: .Fixed { pt: head_high(size) + reach_of(word) * size }, align: .Start, gap: 14.0 }) { mut v =>
                         head_text(mut v, "word", word.upper(), size, .Hug, words(size, HEAD, p.text))
-                        if x.time.len() > 0 && w > 230.0 { v.text_box("time", x.time, .Hug, .Fixed { pt: head_high(size) }, v.style(words(size, HEAD, p.text.scale_alpha(0.42)))) }
+                        if x.time.len() > 0 && w > 230.0 { v.text_box("time", x.time, .Hug, .Fixed { pt: head_high(size) }, v.style(words(size, HEAD, if x.mood is .Working { rgb(0xefe4d2) } else { p.soft }))) }
                     }
                     v.row("about", ui.Box { h: .Fixed { pt: 28.0 }, align: .End, gap: 8.0 }) { mut v =>
                         if x.asks is .Some(q) && q.command.len() > 0 {
@@ -383,7 +384,7 @@ fn slab(mut v: ui.View<Msg>, key: str, text: str, first: bool, move m: Msg, dark
 /// Beside a chat the posters are plates, one below the other.
 priv fn plates(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.stack("plates", ui.Box { h: .Fill }) { mut v =>
-        let n = s.desk.book.agents()
+        let n = s.desk.book.seen()
         // The one that is looked at lies over the others and over the list.
         for i in 0..n { if !s.is_about(i) { plate(mut v, s, i, false, k) } }
         for i in 0..n { if s.is_about(i) { plate(mut v, s, i, true, k) } }

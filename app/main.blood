@@ -118,6 +118,12 @@ priv fn copy_marked(s: State, mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = sh.clipboard_write(text)
 }
 
+/// Puts it into the message.
+priv fn quote_marked(mut s: State, sh: ui.Window) needs { ui.WindowHost } {
+    let text = s.marked_text(|t, f| sh.measure_text(t, f.size_pt, f.face, ""))
+    s.on(.Quoted { text })
+}
+
 /// What is to be done for a figure that is wanted: which files it is made of, and where its light is.
 fn order(s: State, w: Want) -> Option<hermes.Print> needs { Shell } {
     if w.layer is .Grain { return .Some(hermes.Print { key: w.name.clone(), layer: .Grain, files: Vec.new(), w: w.w, h: w.h }) }
@@ -205,7 +211,7 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                 let text = without_front(p.text)
                 let tongue = tongue_for(text, p.name, s.language)
                 let fonts = fonts_for_a_page("${p.name}\n$text")
-                s.bench.errands.push(.Press { path: p.path.clone(), text: hermes.with_media(text), page: page_of(text, p.name, p.folder, s.home, s.language, fonts), folder: p.folder.clone(), style: packed(word_for(tongue)), titled: is_titled(text), tongue, leftward: is_leftward(text) })
+                s.bench.errands.push(.Press { path: p.path.clone(), text: hermes.with_media(hermes.without_settings(text)), page: page_of(hermes.without_settings(text), p.name, p.folder, s.home, s.language, fonts), folder: p.folder.clone(), style: packed(word_for(tongue)), titled: is_titled(text), tongue, leftward: is_leftward(text) })
             }
         }
         for e in move s.bench.take_errands() { let _ = if e is .Choose { .. } | .ChooseFolder { .. } | .ChoosePath { .. } | .SeekHeir { .. } | .Crown { .. } | .Merge { .. } { asked.send(move e) } else if e is .Draw { kind: .Paper | .Web, .. } | .Ping { .. } | .InRepo { .. } | .Press { .. } { slow.send(move e) } else if e is .Gather { .. } | .Glance { .. } { glances.send(move e) } else { errands.send(move e) } }
@@ -444,6 +450,11 @@ priv fn window(mut s: State, real: bool, requests: std.sync.Channel<hermes.Reque
                         let now = std.mem.replace(mut s.mark, .Some(m.clone()))
                         copy_marked(s, mut sh)
                         s.mark = now
+                    }
+                    .Quoted(m) => {
+                        let now = std.mem.replace(mut s.mark, .Some(m.clone()))
+                        quote_marked(mut s, sh)
+                        if now != .Some(m) { s.mark = now }
                     }
                     .Write(text) => { let _ = sh.clipboard_write(text) }
                     .Read => if sh.clipboard_read() is .Some(text) { if s.was is .Term { s.strike(.Paste(text), std.sync.wait_clock_ns()) } else if s.was is .Script && s.at_script() { s.scrawl(.Type { text }) } else { s.pen { mut d => d.insert(text) } } } else { s.bench.errands.push(.Paste) }

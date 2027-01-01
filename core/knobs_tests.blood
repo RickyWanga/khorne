@@ -1,0 +1,44 @@
+namespace hermes
+
+test "a setting stands in an answer where it was written" {
+    assert setting_in("::setting{key=\"voice.auto_tts\"}") == .Some("voice.auto_tts") && setting_in("  ::setting{ key='timezone' }  ") == .Some("timezone")
+    // While it is still being written, or when it is no name, there is nothing to be seen of it.
+    for l in ["::setting{", "::setting{key=", "::setting{key=\"volt", "::setting{key=\"rm -rf /\"}", "::setting{key=\"](x)\"}", "::setting{}"] { assert setting_in(l) == .Some("") }
+    assert setting_in("It says ::setting{key=\"a\"} there").is_none() && setting_in("").is_none()
+    assert with_media("Done.\n\n::setting{key=\"timezone\"}\nBye") == "Done.\n\n\n![timezone](<setting:timezone>)\n\nBye"
+    assert with_media("Done.\n::setting{key=\"tim") == "Done."
+    let p = paragraphs(with_media("Done.\n\n::setting{key=\"terminal.timeout\"}"))
+    assert p.len() == 2 && p[1].kind is .Picture && p[1].code == "setting:terminal.timeout"
+    // Nobody wants to have that read to them.
+    assert bare("Done.\n\n::setting{key=\"timezone\"}") == "Done." && aloud("Done.\n\n::setting{key=\"timezone\"}") == "Done."
+}
+
+test "only what does no harm can be changed in an answer" {
+    for p in ["approvals.mode", "security.redact_secrets", "model", "terminal.backend", "command_allowlist", "auxiliary.vision.provider", "mcp_servers", "stt.provider", "", "hooks"] { assert knob(p, "\"x\"").is_none() }
+    for p in knob_paths() { assert knob(p, "") is .Some(k) && k.path == p && k.title.len() > 0 && (k.turning is .Shown || k.value.len() > 0) }
+    // What cannot be changed there has a page, or is only named.
+    assert page_of_setting("approvals.mode") == .Some(.Rules) && page_of_setting("model") == .Some(.Minds) && page_of_setting("tts.provider") == .Some(.Voice) && page_of_setting("hooks.pre").is_none()
+}
+
+test "a setting says what it is, also when nobody has listed that" {
+    let .Some(k) = knob("terminal.timeout", "420") else { assert false; return }
+    let .Pick { all } = k.turning else { assert false; return }
+    assert k.value == "420" && all[all.len() - 1] == ("420", "7 min") && all[0] == ("60", "1 min")
+    let .Some(k) = knob("compression.threshold", "0.5") else { assert false; return }
+    let .Pick { all } = k.turning else { assert false; return }
+    assert k.value == "0.5" && all.len() == 5 && all[1] == ("0.5", "50 %")
+    assert knob("memory.memory_enabled", "false") is .Some(k) && k.value == "false" && k.turning is .Switch
+    assert knob("memory.memory_enabled", "\"no\"") is .Some(k) && k.value == "true"
+    assert knob("timezone", "\"Europe/Rome\"") is .Some(k) && k.value == "Europe/Rome" && k.turning is .Shown
+    assert knob("delegation.reasoning_effort", "") is .Some(k) && k.value == "\"\""
+    // Small models know only the half of a name.
+    assert meant_setting("show_reasoning") == "display.show_reasoning" && meant_setting("timeout") == "terminal.timeout" && meant_setting("nothing") == "nothing" && meant_setting("timezone") == "timezone"
+}
+
+test "what the settings say is kept for that, and what was changed as well" {
+    let .Rules(r) = Chore.Rules.understood("x", 200, "{\"terminal\":{\"timeout\":600},\"timezone\":\"Europe/Rome\",\"compression\":{\"threshold\":0.7},\"memory\":{\"memory_enabled\":false}}") else { assert false; return }
+    assert r.knob_of("terminal.timeout") == "600" && r.knob_of("timezone") == "\"Europe/Rome\"" && r.knob_of("compression.threshold") == "0.7" && r.knob_of("memory.memory_enabled") == "false" && r.knob_of("checkpoints.max_snapshots") == ""
+    let a = Armory { agent: "x", rules: r }
+    a.begin(.RuleSet { path: "terminal.timeout", value: "60" })
+    assert a.rules.knob_of("terminal.timeout") == "60" && !a.rules.remembers
+}

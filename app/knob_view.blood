@@ -1,0 +1,65 @@
+/// A setting in the middle of an answer: it can be changed right there, or there is the way to its page. See core/knobs.blood.
+namespace khorne
+
+/// Asks how these settings are once the open chat shows some: an agent may just have changed them.
+fn State.want_knobs(mut s: State) {
+    let .Some(t) = s.desk.thread else { return }
+    if t.rev == s.knobs_rev && t.chat == s.knobs_in { return }
+    s.knobs_rev = t.rev
+    s.knobs_in = t.chat.clone()
+    if t.agent == hermes.GROUPS { return }
+    let n: u64 = 0
+    for e in t.entries { if e.item is .Agent { text } && text.contains("::setting{") { n += 1 } }
+    let of = "${t.agent}/${t.chat}/$n"
+    if n == 0 || of == s.knobs_of { return }
+    s.knobs_of = of
+    s.chore(t.agent.clone(), .Rules)
+}
+
+/// Changes one of them, for the agent of the chat.
+fn State.tune(mut s: State, path: str, value: str) {
+    let .Some(t) = s.desk.thread else { return }
+    if hermes.knob(path, value).is_none() || t.agent == hermes.GROUPS { return }
+    s.chore(t.agent.clone(), .RuleSet { path: path.clone(), value: value.clone() })
+    s.epoch += 1
+}
+
+/// One of them, as it stands there.
+fn knob_card(mut v: ui.View<Msg>, s: State, name: str, width: f32, k: Ink) {
+    let path = hermes.meant_setting(name)
+    let agent = if s.desk.thread is .Some(t) && t.agent != hermes.GROUPS { t.agent.clone() } else { "" }
+    let a: Option<u64> = if agent.len() > 0 { s.armory(agent) } else { .None }
+    let now = if a is .Some(i) { s.armories[i].rules.knob_of(path) } else { "" }
+    let x = if agent.len() > 0 { hermes.knob(path, now) } else { Option<hermes.Knob>.None }
+    let .Some(x) = x else { return knob_way(mut v, path, agent, k) }
+    let known = a is .Some(i) && s.armories[i].is_known(.Rules)
+    let inner = width - 32.0
+    v.col("knob", ui.Box { w: .Fixed { pt: width }, style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), border: .Some(k.line), border_w: 1.0, pad: side(15.0, 12.0, 15.0, 12.0) }), gap: 10.0 }) { mut v =>
+        v.row("line", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
+            v.text_box("title", k.say(x.title), .Fill, .Hug, v.style(words(PLAINLY + 0.4, MEDIUM, k.bright)))
+            if !known { spinner(mut v, "wait", 12.0, k.faint) } else if x.turning is .Switch { switch_(mut v, "switch", "knob:${x.path}", x.value == "true", .Tune { path: x.path.clone(), value: if x.value == "true" { "false" } else { "true" } }, k) } else if x.turning is .Shown { v.text("value", k.say(x.value), v.style(words(PLAINLY, STRONG, k.muted))) }
+        }
+        if x.turning is .Pick { all } && known {
+            let wide = [v.measure_text(k.say(y.1), font(PLAINLY - 0.4, MEDIUM)) + 28.0 for y in all]
+            flowing(mut v, "all", wide, inner, 30.0) { mut v, i =>
+                let on = all[i].0 == x.value
+                v.row("p$i", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(if on { k.bone } else { ui.Color.clear() }), border: .Some(if on { k.bone } else { k.rule }), hover_border: .Some(k.bone), border_w: 1.0, pad: side(13.0, 0.0, 13.0, 0.0) }) }) { mut v =>
+                    v.on_click(.Tune { path: x.path.clone(), value: all[i].0.clone() })
+                    v.text("text", k.say(all[i].1), v.style(words(PLAINLY - 0.4, MEDIUM, if on { k.black } else { k.muted })))
+                }
+            }
+        }
+        if a is .Some(i) { let why = s.armories[i].trouble("rule:${x.path}"); if why.len() > 0 { v.text_box("why", k.say_maybe(why), .Fill, .Hug, v.style(words(SMALL, PLAIN, k.trouble))) } }
+    }
+}
+
+/// The way to the page on which it is; for one that is nowhere only its name.
+priv fn knob_way(mut v: ui.View<Msg>, path: str, agent: str, k: Ink) {
+    let .Some(part) = hermes.page_of_setting(path) else { return v.text("name", path, v.style(words(CODE, MONO, k.muted))) }
+    v.row("way", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, gap: 10.0, style: v.style(ui.Style { radius: k.round, bg: .Some(k.well), border: .Some(k.line), hover_border: .Some(k.bone), border_w: 1.0, pad: side(13.0, 0.0, 14.0, 0.0) }) }) { mut v =>
+        v.on_click(.PageOf { agent: agent.clone(), part })
+        icon(mut v, "icon", if k.plain { .Cog } else { .Gear }, 13.0, k.muted)
+        v.text("text", "${k.say("Settings")}: ${k.say(part.title())}", v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(PLAINLY, MEDIUM, k.text) }))
+        icon(mut v, "go", .Go, 12.0, k.faint)
+    }
+}

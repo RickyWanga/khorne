@@ -152,6 +152,12 @@ fn Ink.say_note(k: Ink, text: str) -> str { k.language.say_note(text) }
 
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
+/// A corner that is round only where corners are: the loud look has none.
+fn Ink.curve(k: Ink, pt: f32) -> f32 { if k.plain { pt } else { 0.0 } }
+
+/// The ground of a line of a file that is new, or is gone. It is mixed the way the eye sees it, so that it is as clear by day as by night.
+fn Ink.ground_of(k: Ink, new: bool) -> ui.Color { if new { ui.Color.mix_srgb(k.bg, k.good, if k.paper { 0.16 } else { 0.15 }) } else { ui.Color.mix_srgb(k.bg, k.red, if k.paper { 0.12 } else { 0.19 }) } }
+
 /// The two halves of the loud look, and the plain one, which is the same everywhere: `loud` are the agents, the list and the first
 /// page. Everything else is read or written, and calm. `side` lies apart from `bg` so far that one sees without a line where the list ends
 /// and the chat begins, in each of them: by about four or five steps of a hundred from black to white.
@@ -265,6 +271,28 @@ fn label(mut v: ui.View<Msg>, key: str, text: str, st: ui.Style) {
 /// A few words in the slanted font, with the room it leans into.
 fn slanted_words(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color, k: Ink) {
     v.text_box(key, text, .Fixed { pt: v.measure_text(text, k.told_font(size)) + size * 0.24 }, .Fixed { pt: size * 1.45 }, v.style(k.told(size, color)))
+}
+
+/// The last `lines` lines of `text`, as it breaks where it is `w` wide. It breaks in the same places while more of it comes.
+fn last_lines(mut v: ui.View<Msg>, text: str, f: ui.Font, w: f32, lines: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let space = v.measure_text(" ", f)
+    let line: Vec<str> = Vec.new()
+    let x: f32 = 0.0
+    for word in hermes.without_emoji(text).split(" ") {
+        if word.len() == 0 { continue }
+        let wide = v.measure_text(word, f)
+        if line.len() > 0 && x + space + wide > w {
+            out.push(std.text.join(line, " "))
+            line.clear()
+            x = 0.0
+        }
+        x += if line.len() > 0 { space + wide } else { wide }
+        line.push(word.clone())
+    }
+    if line.len() > 0 { out.push(std.text.join(line, " ")) }
+    while out.len() > lines { let _ = (try out.remove(0)).ok() }
+    out
 }
 
 /// As much of `text` as fits into `lines` lines that are `w` wide, and "…" when that is not all of it.

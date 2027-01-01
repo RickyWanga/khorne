@@ -3,7 +3,7 @@
 namespace khorne
 
 /// The keys as they are from the start, and what they do. Where there are fewer, the last are empty.
-const KEYS: [(str, [(str, str); 17]); 3] = [
+const KEYS: [(str, [(str, str); 18]); 3] = [
     ("Go somewhere", [
         ("Ctrl K", "Find a chat, a message, a command")
         ("Ctrl F", "Find in the open chat")
@@ -13,6 +13,7 @@ const KEYS: [(str, [(str, str); 17]); 3] = [
         ("Ctrl ↑ ↓", "The agent above or below")
         ("Alt ↑ ↓", "The chat above or below")
         ("PgUp PgDn", "Move through the chat")
+        ("Ctrl Shift ↑ ↓", "What you have said before, or after")
         ("Ctrl G", "Groups, where several agents talk")
         ("Ctrl L", "The library of what they made")
         ("Ctrl P", "Projects, to look at one of them only")
@@ -38,7 +39,7 @@ const KEYS: [(str, [(str, str); 17]); 3] = [
         ("Ctrl A", "Select all of it")
         ("Tab", "Take what could be said next")
         ("Esc", "Stop the agent, or leave what is open")
-        ("", ""), ("", ""), ("", "")
+        ("", ""), ("", ""), ("", ""), ("", "")
     ])
     ("Everything else", [
         ("Ctrl C", "Copy what is selected")
@@ -54,7 +55,7 @@ const KEYS: [(str, [(str, str); 17]); 3] = [
         ("Hold Ctrl", "See which number an agent has")
         ("F1", "This sheet")
         ("Ctrl Q", "Quit")
-        ("", ""), ("", ""), ("", ""), ("", "")
+        ("", ""), ("", ""), ("", ""), ("", ""), ("", "")
     ])
 ]
 /// Those that only a terminal beside the chat has.

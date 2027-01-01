@@ -136,6 +136,19 @@ fn State.open_page(mut s: State, agent: str, part: hermes.Part) {
     s.aim = .Sieve
 }
 
+/// Keeps an agent out of sight, or has it seen again.
+fn State.hide(mut s: State, name: str, on: bool) {
+    let shelf = s.desk.book.shelf(name) ?? return
+    let here = s.desk.book.spot == .One { shelf }
+    let title = hermes.short_name(s.desk.book.shelves[shelf].agent.title)
+    s.desk.book.hide(name, on)
+    // Hermes knows in which order they belong.
+    s.desk.recount()
+    s.epoch += 1
+    if on && here && !s.in_settings() { s.on(if s.desk.book.seen() > 1 { .Home } else { .Enter { shelf: 0 } }) }
+    if on { s.say_and_offer("$title is out of sight, and tells you when it needs you", "Undo", .Hide { agent: name.clone(), on: false }) } else { s.toast = "" }
+}
+
 /// Looks for something among all that can be set.
 fn State.find_setting(mut s: State, text: str) {
     s.with_setup { mut x => x.find = text.clone() }
@@ -423,6 +436,7 @@ fn State.deed(mut s: State, d: hermes.Deed) {
             let model = what == "model"
             s.bench.errands.push(.Choose { folder: s.home.clone(), title: s.language.say(if model { "A model, a file that ends with .gguf" } else { "The file with the agent" }), many: false, what: if model { .Model { agent: agent.clone() } } else { .Agent } })
         }
+        .Veil { on } => s.on(.Hide { agent, on })
         .Store { .. } => s.bench.errands.push(.ChoosePath { path: "${s.home}/${if agent is "" | "default" { "hermes" } else { agent }}.tar.gz", title: s.language.say("Where the agent is to be"), ending: "tar.gz", what: .Pack { agent: agent.clone() } })
         .Discuss { text } => {
             let shelf = s.whose()
@@ -538,6 +552,7 @@ fn State.arrange_setup(mut s: State) {
     if s.desk.book.shelf(s.armories[i].agent) is .Some(n) {
         s.armories[i].supplies = s.desk.book.shelves[n].supplies.clone()
         s.armories[i].alone = s.desk.book.agents() < 2
+        s.armories[i].hidden = s.desk.book.is_hidden(s.desk.book.shelves[n].agent)
         if s.armories[i].names.len() == 0 { s.armories[i].names = s.desk.names() }
         if s.desk.book.shelves.any(|x| x.agent.managed) { s.armories[i].managed = true }
         s.armories[i].east = s.desk.book.now - s.desk.time
@@ -609,6 +624,8 @@ fn State.hear_squire(mut s: State, b: hermes.Brought) {
     let .Some(i) = s.armory(b.agent) else { return }
     let used = s.armories[i].hearth.used.clone()
     let next = s.armories[i].end(b.chore, b.outcome, b.over)
+    // One of them may stand in the chat.
+    if b.chore is .Rules | .RuleSet { .. } { s.epoch += 1 }
     // It thinks with another one of those on this computer: that is so from the next chat on.
     if s.armories[i].hearth.used != used && b.chore is .HearthJobs { s.desk.relearn(b.agent, true) }
     // An agent that was made is somebody from now on.

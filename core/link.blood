@@ -85,6 +85,9 @@ priv enum Ask {
     /// A message that waits says something else now. It may have had its turn meanwhile.
     Requeue { chat: str, text: str }
     Copies { chat: str }
+    Weigh { chat: str }
+    Versions { chat: str, path: str, id: str }
+    Revive { chat: str, path: str }
     /// What the chat goes on with by itself, before and after it was changed.
     Course { chat: str }
     Steer { chat: str, what: str }
@@ -226,6 +229,8 @@ priv struct Frame<P> { jsonrpc: str = "2.0", id: u64, method: str, params: P }
 priv struct Empty {}
 @derive(std.Json)
 priv struct OfChat { session_id: str }
+@derive(std.Json)
+priv struct RecallParams { session_id: str, path: str, @std.Json(omit_empty) hash: Option<str>, @std.Json(omit_empty) current_hash: Option<str> = .None }
 @derive(std.Json)
 priv struct ManageParams { action: str = "list" }
 @derive(std.Json)
@@ -536,7 +541,7 @@ pub fn Link.tell(mut l: Link, o: Order) {
             l.ask_company(chat)
         }
         // One that was only read is not loaded, and these are about one that is.
-        .Copies { chat } | .Write { chat, .. } => l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .First { order: o.clone() })
+        .Copies { chat } | .Weigh { chat } | .Versions { chat, .. } | .Revive { chat, .. } | .Write { chat, .. } => l.send("session.resume", ResumeParams { session_id: chat.clone(), omit_messages: true }, .First { order: o.clone() })
         .TakeBack { chat, copy, files, row } => {
             l.backs.push(GoingBack { chat: chat.clone(), copy: copy.clone(), left: if files.len() > 0 { files.clone() } else { [""] }, row })
             if l.backs.len() == 1 { l.begin_back() }
@@ -836,11 +841,27 @@ priv fn Link.refused(mut l: Link, ask: Ask, e: std.json.Cursor, mut said: Vec<Ev
         .Requeue { chat, text } => said.push(.Unsaid { chat: chat.clone(), text: text.clone(), again: true, why: if why == "admission_started" { "It had its turn already. What you have written is below." } else { "That did not work: ${meaning(why)}" } })
         .First { order } => match order {
             .Copies { chat } => said.push(.Kept { chat: chat.clone(), copies: .Off })
+            .Weigh { chat } => said.push(.Weighed { chat: chat.clone(), filling: Filling {} })
+            .Versions { path, .. } => said.push(.Recalled { past: Past { path: path.clone(), known: true, why: meaning(why) } })
+            .Revive { path, .. } => said.push(.Revived(Revived { path: path.clone(), why: meaning(why) }))
             _ => said.push(.Problem { chat: "", text: "That did not work: ${meaning(why)}" })
         }
         .Copies { chat } => {
             l.let_go(chat)
             said.push(.Kept { chat: chat.clone(), copies: .Off })
+        }
+        .Versions { chat, path, .. } => {
+            l.let_go(chat)
+            said.push(.Recalled { past: Past { path: path.clone(), known: true, why: meaning(why) } })
+        }
+        .Revive { chat, path } => {
+            l.let_go(chat)
+            said.push(.Revived(Revived { path: path.clone(), why: meaning(why) }))
+        }
+        // An older Hermes does not know, and then nothing is known.
+        .Weigh { chat } => {
+            l.let_go(chat)
+            said.push(.Weighed { chat: chat.clone(), filling: Filling {} })
         }
         .Turn { .. } | .TakeBack => if l.backs.len() > 0 {
             for f in std.mem.take(mut l.backs[0].left) { if f.len() > 0 { l.backs[0].taken.stuck.push(f.clone()) } }
@@ -1287,6 +1308,18 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
                 let id = l.seated(chat, r, mut said)?
                 l.send("rollback.list", OfChat { session_id: id.clone() }, .Copies { chat: id })
             }
+            .Weigh { chat } => {
+                let id = l.seated(chat, r, mut said)?
+                l.send("session.context_breakdown", OfChat { session_id: id.clone() }, .Weigh { chat: id })
+            }
+            .Versions { chat, path, id: of } => {
+                let id = l.seated(chat, r, mut said)?
+                l.send("rollback.file_history", RecallParams { session_id: id.clone(), path: path.clone(), hash: filled(of) }, .Versions { chat: id, path: path.clone(), id: of.clone() })
+            }
+            .Revive { chat, path, id: of, now } => {
+                let id = l.seated(chat, r, mut said)?
+                l.send("rollback.file_restore", RecallParams { session_id: id.clone(), path: path.clone(), hash: filled(of), current_hash: filled(now) }, .Revive { chat: id, path: path.clone() })
+            }
             .Write { chat, paper, clean, path } => {
                 let id = l.seated(chat, r, mut said)?
                 l.send("session.export", WriteParams { session_id: id.clone(), format: match paper { .Page => "html", .Text | .Print | .Word => "md", .Data => "json" }, redact: clean }, .Write { chat: id, path: path.clone() })
@@ -1365,6 +1398,21 @@ priv fn Link.answer(mut l: Link, ask: Ask, r: std.json.Cursor, now: u64, mut sai
                 _ => {}
             } }
             if text.trim().len() > 0 { said.push(.Turn { chat: chat.clone(), generation: 0, step: .Suggests { text } }) }
+        }
+        .Weigh { chat } => {
+            l.let_go(chat)
+            said.push(.Weighed { chat: chat.clone(), filling: filling_of(r)? })
+        }
+        .Versions { chat, path, id } => {
+            l.let_go(chat)
+            let past = past_of(path, r)?
+            past.shown = older_of(past, id, r)?
+            said.push(.Recalled { past })
+        }
+        .Revive { chat, path } => {
+            l.let_go(chat)
+            let why = first_line(printable(r.str_or("error", "")?), 220)
+            said.push(.Revived(Revived { path: path.clone(), why: if r.bool_or("ok", false)? { "" } else if why.len() > 0 { why } else { meaning("") } }))
         }
         .Copies { chat } => {
             l.let_go(chat)

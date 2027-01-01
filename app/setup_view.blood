@@ -459,9 +459,9 @@ priv fn nav_row(mut v: ui.View<Msg>, key: str, title_: str, about_: str, n: str,
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: side(k.lead(), 0.0, if on && k.loud { 28.0 } else { k.lead() }, 0.0) }) { mut v =>
             v.col("words", ui.Box { justify: .Center }) { mut v =>
                 label(mut v, "title", title, ui.Style { hover_color: .Some(if on && k.loud { k.black } else { k.bright }), inherit_hover: true, ..words(if high < 27.0 { 13.2 } else { 14.2 }, if on { STRONG } else { PLAIN }, if on { if k.loud { k.black } else { k.bright } } else { k.calm }) })
-                if about.len() > 0 { label(mut v, "about", about, words(SMALL, PLAIN, if on && k.loud { k.black.with_alpha(0.75) } else { k.faint })) }
+                if about.len() > 0 { label(mut v, "about", about, words(SMALL, PLAIN, if on && k.loud { k.black } else { k.faint })) }
             }
-            if n.len() > 0 { v.text("n", n, v.style(words(SMALL, if bad { STRONG } else { PLAIN }, if on && k.loud { k.black.with_alpha(0.7) } else if bad { k.trouble } else { k.faint }))) }
+            if n.len() > 0 { v.text("n", n, v.style(words(SMALL, if bad { STRONG } else { PLAIN }, if on && k.loud { k.black } else if bad { k.trouble } else { k.faint }))) }
         }
         if on && k.loud { slanted_end(mut v, 17.0, high, k.side) }
     }

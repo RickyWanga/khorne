@@ -157,6 +157,10 @@ def make(name, done):
     return ["I'll measure first.", "Now the report.", "One more disk to check."][min(done, 2)] if done != 2 else "", steps[{0: 0, 1: 1, 3: 2}.get(done, 1)]
 
 
+# What it thinks before it answers.
+THOUGHT = "**What could it be**\n\nThe disk fills by night, so it is something that runs by night. " + "The log is the first thing to look at, as nobody looks at it. " * 4 + "I will say so."
+
+
 # What each says in a group when nothing else is asked for. Forge has a question for Hermes, who has spoken before, so they go
 # round once more.
 SAYS = {"hermes": "The cellar: it is dry, and the boxes are down there already.",
@@ -263,6 +267,9 @@ def reply(messages):
             return "There it is, on the right.", []
         # Hermes may have added something of its own to what was written.
         return "", [("desktop_preview", {"action": "open", "url": asked.split("show ", 1)[-1].split()[0]})]
+    # Somebody wants another setting, and gets it in the answer.
+    if (wanted := re.search(r"\bsetting ([\w.]+)", asked)):
+        return f'It is here.\n\n::setting{{key="{wanted[1]}"}}', []
     if "mend" in asked:
         # What is there already is only changed by whoever knows it, so this is a patch.
         work = BOX / "work" / asked.split(" in ", 1)[-1].split()[0]
@@ -331,6 +338,9 @@ class Model(BaseHTTPRequestHandler):
                   "function": {"name": n, "arguments": json.dumps(a)}} for i, (n, a) in enumerate(calls)]
         # What was read before is remembered: only then Hermes asks what could be said next.
         usage = {"prompt_tokens": 1200, "completion_tokens": 80, "total_tokens": 1280, "prompt_tokens_details": {"cached_tokens": 1000}}
+        # It has read a lot.
+        if "weigh" in str(asked["messages"][-1].get("content", "")):
+            usage |= {"prompt_tokens": 42000, "total_tokens": 42080}
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if asked.get("stream") else "application/json")
         self.end_headers()
@@ -341,7 +351,11 @@ class Model(BaseHTTPRequestHandler):
                                          "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage}).encode())
             return
         slow = 0.1 if text is STORY else 0.03
-        parts = [{"role": "assistant", "content": text[i:i + 12]} for i in range(0, len(text), 12)]
+        # It thinks first when it is asked to.
+        ponders = text.startswith("Here is what I found") and "ponder" in str(asked["messages"][-1].get("content", ""))
+        parts = [{"role": "assistant", "reasoning_content": THOUGHT[i:i + 12]} for i in range(0, len(THOUGHT), 12)] if ponders else []
+        slow = 0.06 if ponders else slow
+        parts += [{"role": "assistant", "content": text[i:i + 12]} for i in range(0, len(text), 12)]
         if tools:
             parts.append({"tool_calls": tools})
         for delta, end in [(p, None) for p in parts] + [({}, finish)]:

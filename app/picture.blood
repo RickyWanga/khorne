@@ -40,6 +40,22 @@ fn demo(scene: str) -> State {
             s.desk.begin()
         }
         "project/list" => s.on(.Side { to: .Files })
+        "long/open" => s.trail = .Some(0)
+        "asked" => s.armories.push(hermes.Armory { agent: "default", known: [hermes.Chore.Rules], rules: hermes.Rules { knobs: [("terminal.timeout", "1800"), ("memory.user_profile_enabled", "false")] } })
+        "then" | "then/whole" | "then/all" | "lines" => {
+            let text = "# Report\n\nThe nightly backup took almost four hours.\nIt read 1.3 million thumbnails.\n\n- Nothing is missing.\n- 212 GB of photos, 88 GB of thumbnails.\n- From tonight on the thumbnails are left out.\n"
+            s.bench.open = true
+            s.bench.source = true
+            s.bench.doc = .Some(hermes.Doc { path: "/home/me/server/backup/report.md", kind: .Markdown, text, size: 210, modified: 1 })
+            s.desk.past = .Some(hermes.demo_past())
+            if name == "lines" { s.mark = .Some(Mark { beside: true, from: Place { block: 2, at: 4 }, to: Place { block: 3, at: 31 } }) } else if name != "then/all" {
+                s.back_then = true
+                s.since = name == "then"
+            }
+        }
+        "thinking/whole" => s.thoughts = true
+        // Scribe is out of sight.
+        "veiled" => s.desk.book.hide("scribe", true)
         "save" => if s.desk.current() is .Some(at) { s.on(.WriteDown { who: s.desk.book.who(at) }) }
         _ => {}
     }

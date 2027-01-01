@@ -33,11 +33,13 @@ fn strip_height(x: Strip) -> f32 { match x { .Head { .. } => 42.0, .Wrote { .. }
 fn State.prepare(mut s: State) {
     if !s.bench.open { return }
     if s.bench.doc is .Some(d) {
+        // What it was before takes the place of what it is.
+        if s.older() is .Some(o) { return s.prepare_then(d, o) }
         let differs = s.bench.differs && s.bench.diff.len() > 0
         let of = "${d.path}|${d.modified}|${d.pages}|${s.bench.source}|$differs ${if differs { s.bench.diff.len() } else { 0 }}"
         if of == s.sheet.of { return s.want_pages(d) }
         let same = s.sheet.of.starts_with("${d.path}|")
-        if s.mark is .Some(m) && m.beside { s.mark = .None }
+        if s.sheet.of.len() > 0 && s.mark is .Some(m) && m.beside { s.mark = .None }
         let at = s.page.offset()
         s.sheet = if differs { of_diff(s.bench.diff, d.lang) } else { of_file(d, s.bench.source) }
         s.sheet.of = of
@@ -58,6 +60,22 @@ fn State.prepare(mut s: State) {
     s.strips = strips
     s.page = ui.VList.from(s.strips.len() + 8, 0, [ui.engine.units(strip_height(x)) for x in s.strips], [false for _ in s.strips], 600.0, 200.0)
     let _ = s.page.scroll_to(at)
+}
+
+/// The same for an older version of it.
+priv fn State.prepare_then(mut s: State, d: hermes.Doc, o: hermes.Older) {
+    let differs = s.since && o.diff.len() > 0
+    let of = "${d.path}|${o.id}|${o.diff.len()}|${s.bench.source}|$differs|-"
+    if of == s.sheet.of { return }
+    let same = s.sheet.of.starts_with("${d.path}|")
+    if s.mark is .Some(m) && m.beside { s.mark = .None }
+    let at = s.page.offset()
+    s.sheet = if differs { of_diff(o.diff, d.lang) } else { of_file(hermes.Doc { text: o.text.clone(), ..d.clone() }, s.bench.source) }
+    s.sheet.of = of
+    s.strips.clear()
+    let n = s.sheet.rows(d)
+    s.page = ui.VList.from(n + 8, 0, Vec.filled(n, ui.engine.units(s.sheet.guess())), Vec.filled(n, false), 600.0, 300.0)
+    if same && !differs { let _ = s.page.scroll_to(at) }
 }
 
 /// What there is to pick from.
@@ -134,7 +152,12 @@ priv fn of_file(d: hermes.Doc, source: bool) -> Sheet {
     // A file ends with a line break, which begins no line.
     if x.lines.len() > 1 && x.lines[x.lines.len() - 1].len() == 0 { let _ = (try x.lines.pop()).ok() }
     x.numbers = [n + 1 for n in 0..x.lines.len()]
-    let lang = if d.lang.len() == 0 && d.kind is .Markdown { "generic" } else { d.lang }
+    if d.lang.len() == 0 && d.kind is .Markdown && x.lines.len() <= MOST_COLORED {
+        let fenced = false
+        for l in x.lines { x.tones.push(tones_of_markdown(l, mut fenced)) }
+        return x
+    }
+    let lang = d.lang
     if lang.len() > 0 && x.lines.len() <= MOST_COLORED {
         let lexer = syntax.start(lang)
         for l in x.lines {
@@ -144,6 +167,39 @@ priv fn of_file(d: hermes.Doc, source: bool) -> Sheet {
         }
     }
     x
+}
+
+/// Of Markdown only its signs are colored, and what it sets as code. The rest are words, and no keywords of anything.
+fn tones_of_markdown(l: str, mut fenced: bool) -> Vec<syntax.Span> {
+    let out: Vec<syntax.Span> = Vec.new()
+    let n = l.len()
+    let i: u64 = 0
+    while i < n && l.byte(i) == ' ' { i += 1 }
+    let rest = l[i..n]
+    if rest.starts_with("```") || rest.starts_with("~~~") {
+        fenced = !fenced
+        return [syntax.Span { start: 0, end: n, tone: .Comment }]
+    }
+    if fenced { return if n > 0 { [syntax.Span { start: 0, end: n, tone: .StringLit }] } else { out } }
+    // What a line begins with says what it is.
+    let mark: u64 = 0
+    while mark < rest.len() && rest.byte(mark) == '#' { mark += 1 }
+    let digits: u64 = 0
+    while digits < rest.len() && rest.byte(digits) >= '0' && rest.byte(digits) <= '9' { digits += 1 }
+    let end = if mark > 0 && mark < 7 && mark < rest.len() && rest.byte(mark) == ' ' { i + mark } else if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") || rest.starts_with("> ") || rest == ">" { i + 1 } else if digits > 0 && digits < 4 && rest[digits..rest.len()].starts_with(". ") { i + digits + 1 } else { 0 }
+    if end > 0 { out.push(syntax.Span { start: 0, end, tone: .Keyword }) }
+    let from = end
+    let at = end
+    while at < n {
+        if l.byte(at) == '`' && (try l.find_from("`", at + 1)).ok() is .Some(to) {
+            if at > from { out.push(syntax.Span { start: from, end: at, tone: .Plain }) }
+            out.push(syntax.Span { start: at, end: to + 1, tone: .StringLit })
+            at = to + 1
+            from = at
+        } else { at += 1 }
+    }
+    if from < n { out.push(syntax.Span { start: from, end: n, tone: .Plain }) }
+    out
 }
 
 /// Lines of a diff, colored as the code they are. Their sign is kept apart.

@@ -5,21 +5,24 @@ fn palette_field() -> ui.Id { ui.key("root").child("frame").child("window").chil
 
 const PALETTE: f32 = 840.0
 const FIND: f32 = 38.0
+/// How far what is in it is from the edges of the card.
+const CARD_EDGE: f32 = 22.0
 const SAID: f32 = 57.0
 /// How many lines are shown at once.
 const FINDS: u64 = 10
 
-/// It takes the whole window below the bar, so that what is found can be read.
+/// It takes the whole window below the bar, so that what is found can be read. In the plain look it is a card above everything, as the settings are.
 fn palette(mut v: ui.View<Msg>, s: State, k: Ink) {
     let .Some(p) = s.palette else { return }
     let bar = s.cut().bar
     let large: f32 = 66.0
-    v.stack("palette", ui.Box { h: .Fill, pad: side(0.0, bar, 0.0, 0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
-        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), fade_enter: true }) }) { mut v => v.on_click(.Leave) }
-        let wide = std.num.min(PALETTE, s.inner() - 80.0)
-        let x = (s.inner() - wide) / 2.0
-        v.col("card", ui.Box { w: .Fixed { pt: wide + x }, pad: side(x, std.num.clamp(s.h * 0.1, 20.0, 92.0), 0.0, 0.0) }) { mut v =>
-            v.col("box", ui.Box {}) { mut v =>
+    let card = k.plain && !s.small
+    v.stack("palette", ui.Box { h: .Fill, pad: side(0.0, if card { 0.0 } else { bar }, 0.0, 0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(if card { k.veil() } else { k.bg }), fade_enter: true }) }) { mut v => v.on_click(.Leave) }
+        let wide = std.num.min(if card { PALETTE - 120.0 } else { PALETTE }, s.inner() - if card { 2.0 * CARD_EDGE + 48.0 } else { 80.0 })
+        let x = (s.inner() - wide) / 2.0 - if card { CARD_EDGE } else { 0.0 }
+        v.col("card", ui.Box { w: .Fixed { pt: wide + x + if card { 2.0 * CARD_EDGE } else { 0.0 } }, pad: side(x, std.num.clamp(s.h * 0.1, 20.0, 92.0), 0.0, 0.0) }) { mut v =>
+            v.col("box", ui.Box { pad: if card { side(CARD_EDGE, 8.0, CARD_EDGE, 14.0) } else { ui.Insets.all(0.0) }, style: if card { v.style(ui.Style { bg: .Some(k.raised), radius: FLOAT_ROUND, border: .Some(k.rule), border_w: 1.0, shadow_blur: 60.0, shadow_dy: 18.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 10.0 }) } else { ui.StyleId.none() } }) { mut v =>
                 // A click on the card is not one beside it.
                 v.on_click(.Nothing)
                 let hint = k.say(match p.what { .Models => "Choose a model", .Places => "In which folder?", .Projects => "Which project?", .Fonts => "Which font?", .Anything => "Find anything" })

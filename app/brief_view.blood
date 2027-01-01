@@ -27,7 +27,7 @@ fn briefing(mut v: ui.View<Msg>, s: State, k: Ink) {
     let edge = brief_edge(w)
     let room = w - 2.0 * edge
     let two = room > 700.0
-    v.col("brief", ui.Box { h: .Fill, pad: side(left, top, 0.0, s.cut().say) }) { mut v =>
+    v.stack("brief", ui.Box { h: .Fill, pad: side(left, top, 0.0, s.cut().say) }) { mut v =>
         v.scroll("page", ui.Box { h: .Fill }) { mut v =>
             v.col("in", ui.Box { pad: side(edge, std.num.clamp(s.h * 0.038, 14.0, 32.0), edge, 34.0) }) { mut v =>
                 // Of a project it is the name that is said there.
@@ -59,6 +59,8 @@ fn briefing(mut v: ui.View<Msg>, s: State, k: Ink) {
                 }
             }
         }
+        // What goes on behind the message ends softly.
+        v.col("below", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { blocks_input: false }) }) { mut v => v.rect("fade", ui.Box { h: .Fixed { pt: 34.0 }, style: v.style(ui.Style { gradient: fade(k.bg.with_alpha(0.0), k.bg, true) }) }) }
     }
 }
 

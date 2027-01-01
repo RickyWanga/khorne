@@ -255,7 +255,8 @@ priv fn they_are(names: Vec<str>, one: str, many: str) -> str { "${all_named(nam
 
 /// Says all of it in one line, and what that leaves out in a second one.
 priv fn Book.sum_up(b: Book, mut x: Brief) {
-    let agents = b.agents()
+    // Whoever is hidden is not missed.
+    let agents = b.seen()
     if !b.shelves.any(|a| a.read && !a.is_groups()) {
         let down = b.shelves.find_index(|a| a.reach is .Down { .. } && !a.is_groups())
         x.head = if down.is_some() { "Hermes is not there" } else { "" }

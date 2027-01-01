@@ -1,0 +1,171 @@
+namespace khorne
+
+/// A chat in which somebody has said `n` things, each with an answer that is `high` points high.
+priv fn long_chat(n: u64, high: f32) -> State {
+    let s = State {}
+    s.desk.time = 1000
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }]), .Chats([hermes.Chat { id: "a", title: "A", source: "gui", at: 1, local: 1 }])] })
+    let items: Vec<hermes.Item> = Vec.new()
+    for i in 0..n {
+        items.push(.User { text: "number $i", at: 10, row: i * 2 + 1 })
+        items.push(.Agent { text: "answer $i" })
+    }
+    s.desk.look(s.desk.book.find("default", "a") ?? hermes.At { shelf: 0, chat: 0 })
+    s.desk.with { mut t => t.open(hermes.Opening { chat: "a", items: items.clone(), attached: true, folder: "/w" }, 1000) }
+    s.arrange()
+    for i in 0..s.list.len() { let _ = s.list.rows.set(i, ui.engine.units(if i % 2 == 0 { 40.0 } else { high })) }
+    s.list.view = ui.engine.units(400.0)
+    let _ = s.list.scroll_to(s.list.rows.total())
+    s
+}
+
+test "one goes from one of their messages to the one before, and back to the end" {
+    let s = long_chat(5, 500.0)
+    let five = s.desk.thread is .Some(t) && mine_in(t).len() == 5
+    assert five
+    let at: fn(State) -> u64 = { s => if s.desk.thread is .Some(t) { s.at_mine(mine_in(t)) } else { 99 } }
+    assert at(s) == 4
+    // In the middle of the last answer the way up leads to what it answers.
+    s.on(.Mine { by: -1 })
+    assert at(s) == 4 && !s.follow
+    s.on(.Mine { by: -1 })
+    assert at(s) == 3
+    for _ in 0..9u64 { s.on(.Mine { by: -1 }) }
+    assert at(s) == 0 && s.list.offset() == 0
+    s.on(.Mine { by: 1 })
+    assert at(s) == 1
+    for _ in 0..9u64 { s.on(.Mine { by: 1 }) }
+    assert at(s) == 4 && s.follow && at_end(s.list)
+}
+
+test "one that cannot be at the top is gone to all the same" {
+    // All that comes after the third one fits on the window.
+    let s = long_chat(5, 60.0)
+    let at: fn(State) -> u64 = { s => if s.desk.thread is .Some(t) { s.at_mine(mine_in(t)) } else { 99 } }
+    s.on(.Mine { by: -1 })
+    s.on(.Mine { by: -1 })
+    s.on(.Mine { by: -1 })
+    assert at(s) <= 2
+}
+
+test "marked lines go into the message by their numbers, and everything else word for word" {
+    let s = long_chat(1, 60.0)
+    s.bench.open = true
+    s.bench.source = true
+    s.bench.doc = .Some(hermes.Doc { path: "/w/my notes.md", kind: .Markdown, text: "one\ntwo\nthree\nfour\n" })
+    s.prepare()
+    s.mark = .Some(Mark { beside: true, from: Place { block: 2, at: 3 }, to: Place { block: 1, at: 1 } })
+    assert s.lines_marked() == .Some(("/w/my notes.md", 2, 3))
+    s.draft.set("Look at")
+    s.on(.Quoted { text: "wo\nthr" })
+    assert s.draft.text == "Look at @file:\"/w/my notes.md\":2-3 " && s.mark.is_none() && s.aim is .Writer
+    // Where the mark ends before a line has begun, that line is not meant.
+    s.mark = .Some(Mark { beside: true, from: Place { block: 0 }, to: Place { block: 2, at: 0 } })
+    assert s.lines_marked() is .Some((_, 1, 2))
+    // What it was before has other numbers, so it is told what stood there.
+    s.desk.past = .Some(hermes.Past { path: "/w/my notes.md", known: true, all: [hermes.Version { id: "v", at: 5 }], shown: .Some(hermes.Older { id: "v", at: 5, text: "old one\nold two\n" }) })
+    s.on(.Then { id: "v" })
+    s.prepare()
+    s.draft.set("")
+    s.mark = .Some(Mark { beside: true, from: Place { block: 0 }, to: Place { block: 1, at: 7 } })
+    s.on(.Quoted { text: "old one\nold two" })
+    assert s.draft.text == "> old one\n> old two\n\n"
+}
+
+test "a file is looked at as it was, and is what it is once one goes on" {
+    let s = long_chat(1, 60.0)
+    s.bench.open = true
+    s.bench.source = true
+    s.bench.doc = .Some(hermes.Doc { path: "/w/a.txt", text: "now\n" })
+    s.prepare()
+    assert s.has_past() && s.sheet.lines == ["now"] && s.thens()[0].text == "One moment"
+    s.desk.past = .Some(hermes.Past { path: "/w/a.txt", known: true, now: "n", same: "b", all: [hermes.Version { id: "b", at: 900 }, hermes.Version { id: "a", at: 500 }] })
+    assert [c.about.clone() for c in s.thens()] == ["as it is now", ""]
+    let _ = s.desk.take_requests()
+    s.on(.Then { id: "a" })
+    assert s.desk.take_requests().any(|r| r is .Tell { order: .Versions { path, id, .. }, .. } && path == "/w/a.txt" && id == "a")
+    // Until it is there, what is there stays.
+    s.prepare()
+    assert s.sheet.lines == ["now"] && s.older().is_none()
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Recalled { past: hermes.Past { path: "/w/a.txt", known: true, now: "n", all: [hermes.Version { id: "a", at: 500 }], shown: .Some(hermes.Older { id: "a", at: 500, text: "then\n", diff: "@@ -1 +1 @@\n-then\n+now" }) } }] })
+    s.prepare()
+    assert s.sheet.lines.contains("then") && s.sheet.lines.contains("now")
+    s.on(.Since { on: false })
+    s.prepare()
+    assert s.sheet.lines == ["then"]
+    // Somebody asks for it back. It names what it was compared with.
+    s.on(s.revival())
+    s.on(.Sure)
+    assert s.desk.take_requests().any(|r| r is .Tell { order: .Revive { id, now, .. }, .. } && id == "a" && now == "n")
+    s.on(.Show { path: "/w/b.txt", diff: "" })
+    assert s.older().is_none()
+    // What is somewhere else is in no copy.
+    s.bench.doc = .Some(hermes.Doc { path: "/etc/hosts", text: "x" })
+    assert !s.has_past()
+}
+
+test "what it has thought stands there when somebody wants that, and a click is the other way round" {
+    let s = long_chat(1, 60.0)
+    s.desk.with { mut t => t.open(hermes.Opening { chat: "a", items: [.User { text: "why", at: 1 }, .Thought { text: "because" }, .Agent { text: "So." }], attached: true }, 1000) }
+    let open: fn(State) -> bool = { s => if s.desk.thread is .Some(t) { s.is_open(t, t.rows()[1]) } else { false } }
+    let key = if s.desk.thread is .Some(t) { t.rows()[1].key } else { 0 }
+    assert !open(s)
+    s.on(.Fold { key })
+    assert open(s)
+    s.on(.Fold { key })
+    s.on(.Thoughts { on: true })
+    assert open(s) && s.habits().thoughts
+    s.on(.Fold { key })
+    assert !open(s)
+}
+
+test "an agent is put out of sight, and is there again" {
+    let s = State {}
+    s.desk.time = 1000
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }, hermes.Agent { name: "atlas", title: "Atlas", home: "/a" }, hermes.Agent { name: "forge", title: "Forge", home: "/f" }])] })
+    s.arrange()
+    s.on(.Enter { shelf: 1 })
+    s.on(.Hide { agent: "atlas", on: true })
+    assert s.desk.book.seen() == 2 && s.at_home() && s.toast.starts_with("Atlas is out of sight") && s.toast_does.is_some() && s.habits().hidden == ["atlas"]
+    // The keys go around among those that are to be seen, and to the groups.
+    s.on(.Turn { by: 1 })
+    assert s.desk.host() == 0
+    s.on(.Turn { by: 1 })
+    assert s.desk.book.shelves[s.desk.host()].agent.name == "forge"
+    s.on(.Turn { by: 1 })
+    assert s.desk.book.at_groups()
+    s.on(.Turn { by: 1 })
+    assert s.at_home()
+    if s.toast_does is .Some((_, m)) { s.on(m.clone()) }
+    assert s.desk.book.seen() == 3 && s.habits().hidden.len() == 0
+}
+
+test "of Markdown only the signs are colored" {
+    let fenced = false
+    let tones: fn(str, mut bool) -> str = { l, mut on => std.text.join(["${l[t.start..t.end]}=${t.tone}".replace("Tone.", "") for t in tones_of_markdown(l, mut on)], "|") }
+    assert tones("Nothing is missing, and 212 GB of photos", mut fenced) == "Nothing is missing, and 212 GB of photos=Plain"
+    assert tones("## What is new", mut fenced) == "##=Keyword| What is new=Plain"
+    assert tones("  - From `here` on", mut fenced) == "  -=Keyword| From =Plain|`here`=StringLit| on=Plain"
+    assert tones("12. twelve", mut fenced) == "12.=Keyword| twelve=Plain" && tones("2026. was", mut fenced) == "2026. was=Plain" && tones("", mut fenced) == ""
+    assert tones("#no heading `open", mut fenced) == "#no heading `open=Plain"
+    assert tones("```sh", mut fenced) == "```sh=Comment" && fenced && tones("# not one", mut fenced) == "# not one=StringLit"
+    assert tones("```", mut fenced) == "```=Comment" && !fenced
+}
+
+test "the sign of the routines says that one went wrong, and leads there" {
+    let s = State {}
+    s.desk.time = 1000
+    s.desk.start("/h")
+    s.desk.hear(hermes.Heard { agent: "default", events: [.Up, .Agents([hermes.Agent { name: "default", title: "Hermes", home: "/h", is_default: true }, hermes.Agent { name: "forge", title: "Forge", home: "/f" }])] })
+    s.arrange()
+    assert s.at_home() && !s.failed_routines() && s.to_routines() == Msg.Routine { shelf: 0 }
+    s.desk.book.shelves[1].jobs.push(hermes.Job { id: "j", name: "Nightly", at: 5, local: 5, trouble: "no answer" })
+    // From the first page it is a matter of all of them, and beside a chat of its own agent.
+    assert s.failed_routines() && s.to_routines() == Msg.Routine { shelf: 1 }
+    s.on(.Enter { shelf: 0 })
+    assert !s.failed_routines() && s.to_routines() == Msg.Routine { shelf: 0 }
+    s.on(s.to_routines())
+    assert s.at_routines() && s.to_routines() == Msg.Setup { part: .None }
+}

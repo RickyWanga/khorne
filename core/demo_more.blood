@@ -89,3 +89,67 @@ pub fn Desk.demo_branches(mut d: Desk) {
     d.book.shelves[0].news = ["chat-305", "chat-308"]
     d.book.folded = [Who { agent: "default", chat: "chat-7" }]
 }
+
+/// A chat in which somebody has asked for one thing after the other.
+fn Desk.demo_long(mut d: Desk) {
+    d.look(d.book.find("default", "chat-5") ?? At { shelf: 0, chat: 0 })
+    let all: [(str, str); 14] = [
+        ("The guest network is gone every evening. Where do I begin to look?", "With the log of the router, as it says when it was gone:\n\n1. Open its page and look for *wireless*.\n2. Write down three times at which it dropped.\n3. Compare them with when the radio changes its channel.")
+        ("It was 19:02, 19:31 and 20:04.", "Each of these is two minutes after the channel was changed. The router looks for a better one every half hour once many others are at it, and the guest network does not come along.")
+        ("Can I tell it to stay on one channel?", "Yes. In the settings of the radio, *automatic* becomes a number. Of 1, 6 and 11, take the one that the fewest of your neighbors have.")
+        ("Which one is that?", "I have listened for a minute:\n\n| Channel | Others |\n|---|---:|\n| 1 | 7 |\n| 6 | 11 |\n| 11 | 2 |\n\nSo it is 11.")
+        ("Set it to 11 then.", "Done. Both networks were away for eight seconds, and are back.")
+        ("And how do I know tomorrow whether that helped?", "I look at the log every evening at nine, and write to you only if it has dropped.")
+        ("While you are at it: who is on the guest network now?", "Two phones and a speaker. The speaker is yours, and it should rather be in the other network.")
+        ("Why does that matter?", "Guests cannot reach anything else in the house. So your phone finds the speaker only while it is a guest as well.")
+        ("Move it over, please.", "That has to be done on the speaker itself. Hold its two buttons until it blinks, and tell me when it does.")
+        ("It blinks.", "It is in the network of the house now, and your phone finds it.")
+        ("What is the password for the guests again?", "It is on the note at the fridge. I can make a new one that is easier to read out.")
+        ("Yes, three short words.", "**lamp river monday**. It holds from tonight on.")
+        ("Can you draw me a code for the door, so that nobody has to type it?", "It is in the library, as large as a postcard. Whoever points a phone at it is in.")
+        ("Good. Anything else I should look after?", "The router runs on something from two years ago. An update would close three holes, and takes about four minutes.")
+    ]
+    let items: Vec<Item> = Vec.new()
+    for i in 0..all.len {
+        items.push(.User { text: all[i].0.clone(), at: DEMO_NOW - 9000 + i.to_i64() * 420, row: i * 2 + 1 })
+        items.push(.Agent { text: all[i].1.clone() })
+    }
+    d.with { mut t => t.open(Opening { chat: "chat-5", items: items.clone(), attached: true, model: "made-up-1", folder: "/home/me/server" }, DEMO_NOW) }
+}
+
+/// Somebody who thinks before they answer.
+fn Desk.demo_thinking(mut d: Desk) {
+    d.look(d.book.find("default", "chat-4") ?? At { shelf: 0, chat: 0 })
+    d.with { mut t =>
+        t.open(Opening { chat: "chat-4", items: [
+            .User { text: "Is the second heat pump worth its price?", at: DEMO_NOW - 900, row: 1 }
+            .Thought { text: "Two offers, one is 2 400 € cheaper. What matters is what they take over ten years, so I need how much the house uses, and what a kilowatt hour costs here." }
+            tool("1", "read_file", "offers/second.pdf", 12, "")
+            .Agent { text: "Over ten years it is **1 900 € cheaper**, but it is louder at night. I would ask for a night mode before signing." }
+            .User { text: "And if electricity gets a third dearer?", at: DEMO_NOW - 14, row: 4 }
+            .Thought { text: "**What changes**\n\nOnly what they use changes, not what they cost to buy. The first one uses 3 100 kWh a year, and the second one 2 750. At 30 cents that is 105 € a year between them, at 40 cents it is 140 €. So whatever makes electricity dearer makes the second one the better of the two, and after ten years that is another 350 € in its favor. I should still say that the night mode" }
+        ], attached: true, running: true, since: DEMO_NOW - 14, generation: 2, model: "made-up-1", folder: "/home/me/documents/flat" }, DEMO_NOW)
+        t.doing = "Thinking"
+    }
+}
+
+/// Somebody has asked for other settings, and they stand in the answers.
+fn Desk.demo_asked(mut d: Desk) {
+    d.look(d.book.find("default", "chat-9") ?? At { shelf: 0, chat: 0 })
+    d.with { mut t => t.open(Opening { chat: "chat-9", items: [
+        .User { text: "You stop my long builds after three minutes. Give them more time.", at: DEMO_NOW - 600, row: 1 }
+        .Agent { text: "From now on a command may take half an hour before I stop it.\n\n::setting{key=\"terminal.timeout\"}" }
+        .User { text: "And do not write down what I like, please.", at: DEMO_NOW - 300, row: 3 }
+        .Agent { text: "I have switched that off. What I know already stays until you delete it.\n\n::setting{key=\"memory.user_profile_enabled\"}" }
+        .User { text: "Where do I choose another model?", at: DEMO_NOW - 60, row: 5 }
+        .Agent { text: "On this page, for all new chats. In this one you can do it below the message.\n\n::setting{key=\"model\"}" }
+    ], attached: true, model: "made-up-1", folder: "/home/me/code/parser" }, DEMO_NOW) }
+}
+
+/// What a file was before, with the changes since.
+pub fn demo_past() -> Past {
+    Past { path: "/home/me/server/backup/report.md", known: true, now: "n", all: [Version { id: "c", at: DEMO_NOW - 2400 }, Version { id: "b", at: DEMO_NOW - 26 * 3600 }, Version { id: "a", at: DEMO_NOW - 4 * DAY }], shown: .Some(Older {
+        id: "b", at: DEMO_NOW - 26 * 3600, text: "# Report\n\nThe nightly backup took 24 minutes.\n\n- Nothing is missing.\n- 212 GB of photos."
+        diff: "@@ -1,6 +1,8 @@\n # Report\n \n-The nightly backup took 24 minutes.\n+The nightly backup took almost four hours.\n+It read 1.3 million thumbnails.\n \n - Nothing is missing.\n-- 212 GB of photos.\n+- 212 GB of photos, 88 GB of thumbnails.\n+- From tonight on the thumbnails are left out."
+    }) }
+}

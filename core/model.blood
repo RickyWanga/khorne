@@ -600,6 +600,11 @@ pub enum Event {
     Overheard { helper: str, items: Vec<Item> }
     /// How often the files of a chat were kept, the newest first.
     Kept { chat: str, copies: Copies }
+    /// What a file was before, and whether it is that again.
+    Recalled { past: Past }
+    Revived(Revived)
+    /// What a chat has in mind.
+    Weighed { chat: str, filling: Filling }
     /// What came of taking something back. See [[Taken]].
     TakenBack { chat: str, taken: Taken }
     /// What was said since then is gone as well.
@@ -663,6 +668,11 @@ pub enum Order {
     Quell { chat: str, process: str }
     /// Asks how often the files of a chat were kept.
     Copies { chat: str }
+    /// Asks what a file of a chat was before, and what it says in version `id`; and has it be that one again, when it is still `now`.
+    Versions { chat: str, path: str, id: str }
+    Revive { chat: str, path: str, id: str, now: str }
+    /// Asks what a chat has in mind, and how much of its room each part takes.
+    Weigh { chat: str }
     /// Has files be as they were in a copy or, when none are named, all that the agent has changed since, and then what was said
     /// last is forgotten as well.
     TakeBack { chat: str, copy: str, files: Vec<str>, row: u64 = 0 }

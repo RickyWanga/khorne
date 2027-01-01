@@ -261,7 +261,7 @@ test "who an agent is" {
         a.soul = "You write."
         let w = View_ { part: .Person, fields: a.filled(.Person, "") }
         // Nothing can be saved as long as nothing was changed.
-        assert shown_on(a, w) == "Field: Its name\nField: What it is for\nPad: How it should be\nFigures: Who stands for it\nRow: Take it along [Save it as a file…]\nButtons:  [Delete Scribe…]"
+        assert shown_on(a, w) == "Field: Its name\nField: What it is for\nPad: How it should be\nFigures: Who stands for it\nRow: Out of sight -\nRow: Take it along [Save it as a file…]\nButtons:  [Delete Scribe…]"
         w.fill("form:name", "Über Schreiber 2")
         assert shown_on(a, w).starts_with("Field: Its name [Rename]")
         assert a.handed("name", w) == .Ok(.Rename { to: "uber-schreiber-2" })

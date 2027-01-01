@@ -10,6 +10,9 @@ const FLOAT_ROUND: f32 = 14.0
 /// In a window that is narrower than this they take all of it.
 const FLOAT_LEAST: f32 = 760.0
 
+/// What lies between a card and all that is behind it.
+fn Ink.veil(k: Ink) -> ui.Color { rgb(0x000000).with_alpha(if k.paper { 0.3 } else { 0.58 }) }
+
 /// Whether the settings would be a window of their own.
 fn State.can_float(s: State) -> bool { s.look.is_plain() && !s.small && s.inner() >= FLOAT_LEAST }
 
@@ -51,7 +54,7 @@ fn float(mut v: ui.View<Msg>, s: State, k: Ink) {
     // The file has all of the window then, and the way back from it.
     if w < FLOAT_NAV + 300.0 { return }
     v.stack("float", ui.Box { w: .Fixed { pt: room }, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
-        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x000000).with_alpha(if s.look.is_bright() { 0.3 } else { 0.58 })), fade_enter: true }) }) { mut v => v.on_click(.Settings) }
+        v.row("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.veil()), fade_enter: true }) }) { mut v => v.on_click(.Settings) }
         // The window can still be moved and closed.
         if room >= s.inner() { v.row("bar", ui.Box { h: .Fixed { pt: s.cut().bar }, align: .Center }) { mut v =>
             v.space()

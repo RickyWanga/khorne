@@ -42,6 +42,8 @@ pub enum Deed {
     /// Has a file be chosen for this, or a place where one is to be: `agent`.
     Fetch { what: str }
     Store { what: str }
+    /// Keeps the agent out of sight, or has it seen again.
+    Veil { on: bool }
 }
 
 @derive(std.Eq)
@@ -262,6 +264,8 @@ pub struct Armory {
     /// What people call the models, by what Hermes calls them.
     pub names: Vec<(str, str)> = Vec.new()
     pub alone: bool = false
+    /// It is kept out of sight.
+    pub hidden: bool = false
     pub managed: bool = false
     pub east: i64 = 0
 }
@@ -506,6 +510,10 @@ priv fn Chore.undone(c: Chore) -> Vec<Chore> {
 priv fn Rules.set(mut r: Rules, path: str, value: str) {
     let c = std.json.Cursor.new(value)
     let on = (try c.as_bool()).ok() ?? false
+    if knob(path, value).is_some() {
+        r.knobs.retain(|x| x.0 != path)
+        r.knobs.push((path.clone(), value.clone()))
+    }
     match path {
         "approvals.mode" => r.asks = (try c.as_str()).ok() ?? r.asks.clone()
         "approvals.timeout" => r.patience = (try c.as_u64()).ok() ?? r.patience
@@ -1154,6 +1162,8 @@ priv fn Armory.self_rows(a: Armory, w: View_) -> Vec<Slat> {
         a.dressed(Slat { kind: .Pad, key: "form:soul", title: "How it should be", about: "You are …", note: "It reads this before every chat: who it is, how it talks, what it cares about.", buttons: if w.field("form:soul").trim() != a.soul.trim() { [first("Save", .Hand { form: "soul" })] } else { Vec.new() } })
         Slat { kind: .Figures, key: "figures", title: "Who stands for it" }
     ]
+    // The others come from Hermes itself, which is always there.
+    if !a.is_first { out.push(Slat { key: "veil", title: "Out of sight", about: "It is not among your agents anymore, and goes on with what it does by itself. When it needs you, you are told all the same.", on: .Some(a.hidden), flip: .Some(.Veil { on: !a.hidden }) }) }
     out.push(a.dressed(Slat { key: "pack", title: "Take it along", about: if a.is_first { "Its character, its skills, its memory and its settings in one file. Its chats, keys and passwords are not in it." } else { "Its character, its skills, its memory, its settings and its chats in one file. Keys and passwords are not in it." }, buttons: [button("Save it as a file…", .Store { what: "agent" })] }))
     if !a.is_first { out.push(a.dressed(Slat { kind: .Buttons, key: "delete", buttons: [Button { bad: true, ..button("Delete ${a.title}…", .Ask { title: "Delete ${a.title}?", text: "Its chats, its skills, its memory and its keys are gone for good. This cannot be undone.", yes: "Delete all of it", chore: .Delete }) }] })) }
     out

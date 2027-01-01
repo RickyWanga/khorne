@@ -162,9 +162,13 @@ pub fn gist(text: str, most: u64) -> str {
 /// Turns Hermes' own ways to hand over a file into Markdown, a picture or a link: `MEDIA:/path/to/it`, and
 /// `::preview{file="page.html"}` for a small page within the chat.
 pub fn with_media(text: str) -> str {
-    if !text.contains("MEDIA:") && !text.contains("::preview{") { return text.clone() }
+    if !text.contains("MEDIA:") && !text.contains("::preview{") && !text.contains("::setting{") { return text.clone() }
     let out: Vec<str> = Vec.new()
     for l in text.split("\n") {
+        if setting_in(l) is .Some(name) {
+            if name.len() > 0 { out.push("\n![$name](<$SETTING_AT$name>)\n") }
+            continue
+        }
         if l.trim().starts_with("::preview{") && l.contains("file=\"") {
             let from = ((try l.find("file=\"")).ok() ?? 0) + 6
             let path = l[from..(try l.find_from("\"", from)).ok() ?? l.len()].clone()
@@ -199,7 +203,7 @@ pub fn with_media(text: str) -> str {
 /// `text` without its Markdown, in one line, for where there is room for a glance only.
 pub fn bare(text: str) -> str {
     let out: Vec<str> = Vec.new()
-    for p in paragraphs(text) {
+    for p in paragraphs(without_settings(text)) {
         let words = [w.text.clone() for w in p.words]
         for r in p.rows { for c in r { for w in c { words.push("${w.text} ") } } }
         let line = "${if p.mark == "•" { "" } else { p.mark }} ${std.text.join(words, "")}${if p.kind is .Code { p.code } else { "" }}".replace("\n", " ").trim()

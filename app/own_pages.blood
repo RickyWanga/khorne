@@ -96,6 +96,9 @@ priv fn look_page(mut v: ui.View<Msg>, s: State, w: f32, k: Ink) {
     part(mut v, "list", "The list of chats", "", k)
     wish_line(mut v, "nests", "Branches as a tree", "What was branched off a chat stands below it. Without this every chat stands under its own day", nests, .Nest { on: !nests }, k)
     v.spacer("after-list", .Fill, .Fixed { pt: 26.0 })
+    part(mut v, "said", "In a chat", "", k)
+    wish_line(mut v, "thoughts", "What it thinks", "What an agent has thought stands above its answer. Without this one sees it only while it thinks, and later with a click", s.thoughts, .Thoughts { on: !s.thoughts }, k)
+    v.spacer("after-said", .Fill, .Fixed { pt: 26.0 })
     part(mut v, "figures", "Who stands for whom", if s.faces.len() > 0 { "The last one is engraved after the agent's own picture" } else { "" }, k)
     for i in 0..s.desk.book.agents() {
         let a = s.desk.book.shelves[i].agent
@@ -250,8 +253,9 @@ priv fn look_card(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str
     let loud = look.is_loud()
     v.col(key, ui.Box { w: .Fixed { pt: wide }, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(if on { k.bone } else { k.line }), hover_border: .Some(if on { k.bone } else { k.faint }), border_w: if on { 2.0 } else { 1.0 } }) }) { mut v =>
         v.on_click(.Dress { look })
-        v.row("stage", ui.Box { h: .Fixed { pt: 108.0 }, style: v.style(ui.Style { bg: .Some(k.bg), clip_children: true }), pad: ui.Insets.all(2.0) }) { mut v =>
-            if look.is_plain() { return plain_sample(mut v, look, wide, 104.0) }
+        // It lies within the frame, which goes around all of it.
+        v.row("edge", ui.Box { h: .Fixed { pt: 110.0 }, pad: side(6.0, 6.0, 6.0, 0.0) }) { mut v => v.row("stage", ui.Box { h: .Fixed { pt: 104.0 }, style: v.style(ui.Style { radius: k.curve(4.0), clip_children: true }) }) { mut v =>
+            if look.is_plain() { return plain_sample(mut v, look, wide - 12.0, 104.0) }
             for i in 0..3u64 {
                 let mood: hermes.Mood = [hermes.Mood.Working, .Asking, .Resting][i]
                 let ground = if loud { paint_of(mood, look.is_bright()).ground } else { look.ink().bg }
@@ -264,7 +268,7 @@ priv fn look_card(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str
                     } else if s.print("$file/thumb${if look.is_bright() { BY_DAY } else { "" }}") is .Some(p) { v.image_inked("figure", ui.Size { w: 85.0, h: 104.0 }, p.id, ui.Inked { mirrors: true, ink: light_of(mood, look.is_bright()).0 }) }
                 }
             }
-        }
+        } }
         v.col("words", ui.Box { h: .Fixed { pt: 76.0 }, gap: 1.0, pad: side(16.0, 11.0, 12.0, 0.0) }) { mut v =>
             v.row("line", ui.Box { h: .Fixed { pt: 21.0 }, align: .Center }) { mut v =>
                 label(mut v, "name", k.say(name), words(PLAINLY + 0.6, STRONG, if on { k.bright } else { k.muted }))

@@ -53,8 +53,9 @@ pub struct Thread {
     pub wish: Fit = Fit {}
     pub place: str = ""
     pub folder: str = ""
-    /// How full the model's memory is, in percent.
+    /// How full the model's memory is, in percent, and with what, once somebody has asked.
     pub filled: u64 = 0
+    pub filling: Option<Filling> = .None
     /// What is going on, in a few words.
     pub doing: str = ""
     pub problem: str = ""
@@ -93,7 +94,7 @@ pub fn Thread.pictures(t: Thread) -> Vec<str> {
     for e in t.entries {
         if e.item is .User { pictures, .. } { for p in pictures { if !out.contains(p) { out.push(p.clone()) } } }
         if e.item is .Agent { text } && (text.contains("![") || text.contains("MEDIA:") || text.contains("::preview{")) {
-            for p in paragraphs(with_media(text)) { if p.kind is .Picture && !out.contains(p.code) { out.push(p.code.clone()) } }
+            for p in paragraphs(with_media(text)) { if p.kind is .Picture && !p.code.starts_with(SETTING_AT) && !out.contains(p.code) { out.push(p.code.clone()) } }
         }
     }
     out
@@ -541,6 +542,17 @@ pub fn Thread.summary(t: Thread, r: Row) -> Summary {
     }
     s.text = std.text.join(words, ", ")
     s
+}
+
+/// The paragraph somebody is at, and of a very long one not all of it. It begins at the same place for as long as it can.
+pub fn last_part(text: str) -> str {
+    let parts = [p.trim() for p in text.split("\n\n") if p.trim().len() > 0]
+    if parts.len() == 0 { return "" }
+    let p = parts[parts.len() - 1].replace("\n", " ")
+    if p.len() <= 1600 { return p }
+    let from = (p.len() - 800) / 800 * 800
+    while from < p.len() && p.byte(from) != ' ' { from += 1 }
+    if from >= p.len() { p } else { p[from..p.len()].trim() }
 }
 
 /// `240 ms`, `4.2 s`, `3 min`; nothing for nothing.

@@ -85,7 +85,7 @@ priv fn State.go_to_trace(mut s: State, x: Trace) {
     let entry = t.entries.find_index(|e| e.key == x.key) ?? return
     let i = rows.find_index(|r| entry >= r.first && entry <= r.last) ?? return
     // What an agent has done on the way to an answer is folded.
-    if t.entries[entry].item is .Tool { .. } | .Thought { .. } && !s.unfolded.contains(rows[i].key) { let _ = s.unfolded.insert(rows[i].key) }
+    if t.entries[entry].item is .Tool { .. } | .Thought { .. } && !s.is_open(t, rows[i]) { s.turn_over(rows[i].key) }
     if i < s.list.len() {
         let top = s.list.rows.top(i)
         // One that can be seen already stays where it is.

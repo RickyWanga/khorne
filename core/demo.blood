@@ -178,6 +178,9 @@ pub fn demo(scene: str) -> Desk {
             d.go(.One { shelf: 2 })
             d.begin()
         }
+        "long" | "long/open" => d.demo_long()
+        "thinking" | "thinking/whole" => d.demo_thinking()
+        "asked" => d.demo_asked()
         _ => {
             d.look(d.book.find("default", "chat-1") ?? At { shelf: 0, chat: 0 })
             d.demo_talk(99)
@@ -210,6 +213,7 @@ pub fn Desk.demo_talk(mut d: Desk, first: u64) {
     d.with { mut t =>
         t.open(Opening { chat: "chat-1", items: items[0..std.num.min(first, items.len())].to_vec(), attached: true, running: true, since: DEMO_NOW - 163, generation: 2, model: "made-up-1", folder: "/home/me/server/backup" }, DEMO_NOW)
         t.filled = 24
+        t.filling = .Some(Filling { used: 48_310, room: 200_000, parts: [("conversation", 24_900), ("tool_definitions", 13_240), ("system_prompt", 4_120), ("skills", 2_960), ("mcp", 1_870), ("rules", 740), ("memory", 480)] })
         t.doing = "Counting"
     }
 }

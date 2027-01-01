@@ -145,6 +145,8 @@ pub struct Book {
     pub nests: bool = true
     /// The chats below which nothing is listed of what was branched off them.
     pub folded: Vec<Who> = Vec.new()
+    /// The agents that are kept out of sight. They stand behind the others, and go on as before.
+    pub hidden: Vec<str> = Vec.new()
     /// The project whose chats are listed, and no others.
     pub lens: Option<str> = .None
     /// The time on the wall, in seconds since 1970.
@@ -171,6 +173,20 @@ pub fn Book.groups(b: Book) -> Option<u64> { let n = b.shelves.len(); if n > 0 &
 
 /// How many agents there are. They come first.
 pub fn Book.agents(b: Book) -> u64 { b.groups() ?? b.shelves.len() }
+
+/// How many of them are to be seen. They come before those that are hidden.
+pub fn Book.seen(b: Book) -> u64 { b.agents() - b.shelves.count(|s| b.is_hidden(s.agent)) }
+
+/// Hermes itself cannot be hidden, as the others come from it.
+pub fn Book.is_hidden(b: Book, a: Agent) -> bool { !a.is_default && b.hidden.contains(a.name) }
+
+/// Hides an agent, or has it seen again.
+pub fn Book.hide(mut b: Book, name: str, on: bool) {
+    b.hidden.retain(|h| h != name)
+    if on { b.hidden.push(name.clone()) }
+    let all = [s.agent.clone() for s in b.shelves if !s.is_groups()]
+    let _ = b.meet(all)
+}
 
 pub fn Shelf.is_groups(s: Shelf) -> bool { s.agent.name == GROUPS }
 
@@ -210,7 +226,10 @@ pub fn Book.find(b: Book, agent: str, chat: str) -> Option<At> {
 }
 
 /// Takes the agents there are, and says which are new. What is known of the others stays.
-pub fn Book.meet(mut b: Book, all: Vec<Agent>) -> Vec<Agent> {
+pub fn Book.meet(mut b: Book, all_: Vec<Agent>) -> Vec<Agent> {
+    // In the order Hermes has them in, those that are hidden last.
+    let all = [a.clone() for a in all_ if !b.is_hidden(a)]
+    for a in all_ { if b.is_hidden(a) { all.push(a.clone()) } }
     let new: Vec<Agent> = Vec.new()
     let was: Option<str> = if b.spot is .One { shelf } { .Some(b.shelves[shelf].agent.name.clone()) } else { .None }
     let old = std.mem.take(mut b.shelves)

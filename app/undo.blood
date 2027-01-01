@@ -26,6 +26,7 @@ const LONGEST_STEP_BACK: i64 = 2
 /// Asks for the copies of the open chat when there may be another one.
 fn State.take_note(mut s: State) {
     if s.desk.taken.is_some() { s.told_of_taking() }
+    if s.desk.revived.is_some() { s.told_of_then() }
     // Hermes was restarted meanwhile, and nobody will say what became of it. The files do.
     if s.going_back is .Some(g) && s.desk.book.shelves.any(|x| x.is_away() && g.chat.starts_with("${x.agent.name}/")) {
         s.going_back = .None

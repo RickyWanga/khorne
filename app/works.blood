@@ -298,7 +298,7 @@ fn works_panel(mut v: ui.View<Msg>, s: State, m: Menu, k: Ink) {
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.on_click(.Menu { menu: .None })
         placed(mut v, "at", x, y) { mut v =>
-            v.col("card", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { radius: k.curve(12.0), clip_children: true, bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
                 // Between two lines of it is still in it.
                 v.on_click(.Nothing)
                 effort_scale(mut v, s, wide, k)
@@ -345,7 +345,7 @@ priv fn effort_scale(mut v: ui.View<Msg>, s: State, wide: f32, k: Ink) {
             // All of its height can be pressed, not only the line.
             v.col("e-${EFFORTS[i].0}", ui.Box { w: .Fixed { pt: each }, h: .Fill, pad: side(3.0, 0.0, 3.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.on_click(.Fit { fit: hermes.Fit { effort: EFFORTS[i].0.clone() } })
-                v.row("line", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.rect("part", ui.Box { h: .Fixed { pt: if on { 12.0 } else { 6.0 } }, style: v.style(ui.Style { radius: if on { 6.0 } else { 3.0 }, bg: .Some(ink), hover_bg: .Some(if lit { ink } else { k.faint }), inherit_hover: true, animate: true }) }) }
+                v.row("line", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.rect("part", ui.Box { h: .Fixed { pt: if on { 12.0 } else { 6.0 } }, style: v.style(ui.Style { radius: k.curve(if on { 6.0 } else { 3.0 }), bg: .Some(ink), hover_bg: .Some(if lit { ink } else { k.faint }), inherit_hover: true, animate: true }) }) }
                 label(mut v, "name", k.say(EFFORTS[i].1), ui.Style { text_align: .Some(.Center), hover_color: .Some(k.bright), inherit_hover: true, ..words(std.num.max(size, 9.4), if on { STRONG } else { PLAIN }, if on { k.bright } else { k.faint }) })
             }
         } }
@@ -392,7 +392,7 @@ priv fn sellers_list(mut v: ui.View<Msg>, s: State, all: Vec<Seller>, k: Ink) {
 }
 
 /// Says at the edge of a list that there is more of it, and where one is.
-priv fn how_far(mut v: ui.View<Msg>, first: u64, fit: u64, n: u64, above: f32, high: f32, k: Ink) {
+fn how_far(mut v: ui.View<Msg>, first: u64, fit: u64, n: u64, above: f32, high: f32, k: Ink) {
     if n <= fit { return }
     let long = std.num.max(high * fit.to_f32() / n.to_f32(), 24.0)
     let y = above + (high - long) * first.to_f32() / (n - fit).to_f32()
@@ -400,7 +400,7 @@ priv fn how_far(mut v: ui.View<Msg>, first: u64, fit: u64, n: u64, above: f32, h
 }
 
 /// From which line on `n` of them are seen after a turn of the wheel, when `fit` have room.
-priv fn rolled_to(now: u64, dy: f32, n: u64, fit: u64) -> u64 {
+fn rolled_to(now: u64, dy: f32, n: u64, fit: u64) -> u64 {
     let last = if n > fit { n - fit } else { 0 }
     if dy > 0.0 { std.num.min(now + 1, last) } else if now > 0 { now - 1 } else { 0 }
 }
@@ -489,12 +489,12 @@ priv fn good(mut v: ui.View<Msg>, s: State, x: Good, n: u64, lit: bool, first: u
 
 /// The sizes of one that comes in several, next to each other. That in use is lit, and otherwise the one a click on its line takes a little.
 priv fn sizes(mut v: ui.View<Msg>, x: Good, first: u64, k: Ink) {
-    v.row("of", ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, pad: side(2.0, 0.0, 2.0, 0.0), style: v.style(ui.Style { radius: 11.5, bg: .Some(k.text.with_alpha(if k.paper { 0.07 } else { 0.022 })) }) }) { mut v => for i in 0..x.sizes.len() {
+    v.row("of", ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, pad: side(2.0, 0.0, 2.0, 0.0), style: v.style(ui.Style { radius: k.curve(11.5), bg: .Some(k.text.with_alpha(if k.paper { 0.07 } else { 0.022 })) }) }) { mut v => for i in 0..x.sizes.len() {
         let z = x.sizes[i]
         let on = z.model == x.model
         // What stands on red is light, on paper as well.
         let above = if k.paper { k.black } else { k.bright }
-        v.row("z$i", ui.Box { w: .Fixed { pt: SIZE - 3.0 }, h: .Fixed { pt: 19.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.5, bg: .Some(if on && x.used { k.red } else { ui.Color.clear() }), hover_bg: .Some(if on && x.used { k.red } else { k.rule }) }) }) { mut v =>
+        v.row("z$i", ui.Box { w: .Fixed { pt: SIZE - 3.0 }, h: .Fixed { pt: 19.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.curve(9.5), bg: .Some(if on && x.used { k.red } else { ui.Color.clear() }), hover_bg: .Some(if on && x.used { k.red } else { k.rule }) }) }) { mut v =>
             v.on_click(.Chosen { msg: first + i })
             v.text("room", z.room, v.style(ui.Style { hover_color: .Some(if on && x.used { above } else { k.bright }), inherit_hover: true, ..words(SMALL, if on && x.used { STRONG } else { PLAIN }, if on && x.used { above } else if on { k.text } else { k.muted }) }))
         }

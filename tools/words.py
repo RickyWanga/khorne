@@ -224,7 +224,7 @@ narrow group group/new group/table help birth heir/out heir/coming heir/ready he
 library library/text library/picture library/find library/none library/chat carried composing peek palette projects places plan project project/list
 jump beside undo undo/ask helpers overhear waits waits/changing held out save menu/chat menu/group menu/memory menu/effort menu/agents
 menu/agent menu/thing menu/answers menu/switch menu/works menu/works/find menu/works/best menu/works/many models doubt/rename doubt/delete doubt/end pursuit rests picks git git/ask write hunt small small/answer menu/boughs menu/doc
-doubt/bough doubt/restore doubt/fell doubt/unsaved doubt/save""".split() + [f"setup-{x}" for x in """elsewhere chats chats/strays memory/map
+doubt/bough doubt/restore doubt/fell doubt/unsaved doubt/save long/open thinking then then/whole lines asked""".split() + [f"setup-{x}" for x in """elsewhere chats chats/strays memory/map
 memory/annexes memory/annex=honcho models/local models/local=somebody/larkspur-9b routines/plans routines/plan=brief routines/form=bell
 routines/form=routine skills/form=skill safety/form=ssh models/form=purse skills skills+ plugins
 plugins+ tools connections connections+ routines routines+ models models+ voice safety passwords passwords+ memory self usage

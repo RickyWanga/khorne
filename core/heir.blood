@@ -4,7 +4,7 @@
 namespace hermes
 
 /// Which khorne this is. A release has the same number, with a `v` before it.
-pub const VERSION: str = "0.6.3"
+pub const VERSION: str = "0.7"
 
 /// Where the newest one is told of. Nobody is asked while this is empty.
 pub const HEIR_URL: str = "https://api.github.com/repos/RickyWanga/khorne/releases/latest"

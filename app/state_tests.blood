@@ -1315,6 +1315,9 @@ test "what is said below a message is said whole, or not at all" {
         assert word.len() + value.len() > 0 || x.icon.is_some()
     } }
     assert long(all, .All) > long(all, .Less) && long(all, .Less) > long(all, .Least)
+    // A name that stands for nothing looks as if something was missing, so it only does where there is hardly any room.
+    assert below(all, long(all, .Least) - 1.0) is .Hardly && long(all, .Least) > long(all, .Hardly)
+    assert all[4].says(.Least) == ("Effort", "its own") && all[4].says(.Hardly) == ("Effort", "")
 }
 
 test "whatever covers the whole window takes the keys" {

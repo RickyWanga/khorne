@@ -13,7 +13,7 @@ fn Ink.lead(k: Ink) -> f32 { if k.plain { 14.0 } else { 20.0 } }
 fn State.plain_top(s: State) -> f32 { (if s.is_slim() { 48.0 } else { 2.0 }) + s.plain_lines().to_f32() * 32.0 + 2.0 }
 
 /// How many lines lead elsewhere from above the chats: to all agents, to the groups, to what this one can do, and to what they have made.
-priv fn State.plain_lines(s: State) -> u64 { 1 + (if s.desk.book.agents() > 1 { 1 } else { 0 }) + (if s.desk.book.groups().is_some() { 1 } else { 0 }) + if s.desk.book.at_groups() { 0 } else { 1 } }
+priv fn State.plain_lines(s: State) -> u64 { 1 + (if s.desk.book.seen() > 1 { 1 } else { 0 }) + (if s.desk.book.groups().is_some() { 1 } else { 0 }) + if s.desk.book.at_groups() { 0 } else { 1 } }
 
 /// Whether nothing can be begun with an agent before Hermes runs again.
 priv fn State.can_start(s: State, host: u64) -> bool { s.desk.book.shelves[host].is_lost(s.desk.time) && s.renewal().len() == 0 }
@@ -163,7 +163,7 @@ fn plain_head_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
     if host >= s.desk.book.shelves.len() { return }
     if s.is_slim() { v.row("side", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center }) { mut v => switcher(mut v, s, s.cut().shelf, k) } } else { v.spacer("above", .Fill, .Fixed { pt: 2.0 }) }
     v.col("in", ui.Box { pad: side(INSET, 0.0, INSET, 0.0) }) { mut v =>
-        if s.desk.book.agents() > 1 {
+        if s.desk.book.seen() > 1 {
             let (note, color) = up_to(s.desk.book.badge(), k)
             way_line(mut v, "all", .Inbox, k.say("All agents"), note, color, k)
             v.on_click(.Home)
@@ -193,7 +193,7 @@ priv fn State.left_over(s: State, k: Ink) -> Option<(str, u64, ui.Color)> {
     .Some((name, r.left(), if r.left() < hermes.SCARCE { k.trouble } else { k.muted }))
 }
 
-/// The settings and the usage, and beside them what is wrong with the agent, or whether there is a newer khorne.
+/// The settings, the routines and the usage, and beside them what is wrong with the agent, or whether there is a newer khorne.
 fn plain_foot_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
     v.row("ways", ui.Box { h: .Fixed { pt: FOOT_WAY }, align: .Center, gap: 6.0, pad: side(INSET + 5.0, 0.0, INSET, 0.0) }) { mut v =>
         v.row("settings", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), ..square(32.0) }) { mut v =>
@@ -209,6 +209,15 @@ fn plain_foot_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
             if s.can_start(host) { small_button(mut v, "start", .Again, "Start Hermes", .Reach { shelf: host }, k) } else { label(mut v, "away", k.say(if renewal.len() > 0 { renewal } else { "Not connected, trying again" }), words(SMALL, PLAIN, if renewal.len() > 0 { k.muted } else { k.trouble })) }
             return
         }
+        v.row("routines", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }), ..square(32.0) }) { mut v =>
+            v.on_click(s.to_routines())
+            v.stack("sign", square(17.0)) { mut v =>
+                icon(mut v, "icon", .Clock, 17.0, k.muted)
+                // One of them went wrong the last time.
+                if s.failed_routines() { placed(mut v, "light", 12.0, -3.0) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { radius: 3.5, bg: .Some(k.trouble) }), ..square(7.0) }) } }
+            }
+        }
+        tipped(mut v, s, "Routines", "")
         let left = s.left_over(k)
         v.row("usage", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, align: .Center, gap: 7.0, pad: side(7.5, 0.0, 7.5, 0.0), style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
             v.on_click(.Setup { part: .Some(.Usage) })
@@ -227,8 +236,8 @@ fn plain_foot_of_list(mut v: ui.View<Msg>, s: State, k: Ink) {
 /// Whom one can go to from the name above the list, and what else is about more than one chat.
 fn State.whom_else(s: State) -> Vec<Choice> {
     let (home, host) = (s.at_home(), s.desk.host())
-    let all = [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), about: s.desk.book.scene(i).word, on: !home && i == host, msg: .Enter { shelf: i } } for i in 0..s.desk.book.agents()]
-    if s.desk.book.agents() > 1 { all.push(Choice { text: "All agents", icon: .Some(.Inbox), on: home, msg: .Home }) }
+    let all = [Choice { text: hermes.short_name(s.desk.book.shelves[i].agent.title), about: s.desk.book.scene(i).word, on: !home && i == host, msg: .Enter { shelf: i } } for i in 0..s.desk.book.seen()]
+    if s.desk.book.seen() > 1 { all.push(Choice { text: "All agents", icon: .Some(.Inbox), on: home, msg: .Home }) }
     if s.desk.book.groups() is .Some(g) { all.push(Choice { text: "Groups", icon: .Some(.Table), on: !home && g == host, msg: .Groups }) }
     all.push(Choice { text: "Projects", icon: .Some(.Folder), msg: .Projects })
     all.push(Choice { text: "New agent…", icon: .Some(.Plus), msg: .Birth })
@@ -238,7 +247,7 @@ fn State.whom_else(s: State) -> Vec<Choice> {
 // The first page
 
 /// How high the line of an agent is there.
-fn State.plain_card(s: State) -> f32 { std.num.clamp((s.high() - s.plain_ways()) / std.num.max(s.desk.book.agents(), 1).to_f32(), 40.0, 60.0) }
+fn State.plain_card(s: State) -> f32 { std.num.clamp((s.high() - s.plain_ways()) / std.num.max(s.desk.book.seen(), 1).to_f32(), 40.0, 60.0) }
 
 /// How much room the ways take below them.
 fn State.plain_ways(s: State) -> f32 { s.ways(Look.Plain.ink()).len().to_f32() * 32.0 + 14.0 }
@@ -248,7 +257,7 @@ fn plain_ranks(mut v: ui.View<Msg>, s: State, k: Ink) {
     let (w, h, top) = (s.ranks_w(), s.plain_card(), s.cut().bar)
     v.stack("ranks", ui.Box { h: .Fill }) { mut v =>
         sized(mut v, "ground", 0.0, top, w, s.high()) { mut v => v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.side) }) }) }
-        for i in 0..s.desk.book.agents() {
+        for i in 0..s.desk.book.seen() {
             placed(mut v, "cell$i", INSET, top + 2.0 + i.to_f32() * h) { mut v =>
                 v.stack("in", ui.Box { w: .Fixed { pt: w - 2.0 * INSET }, h: .Fixed { pt: h - 2.0 }, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover) }) }) { mut v =>
                     v.on_click(.Enter { shelf: i })

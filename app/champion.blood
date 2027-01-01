@@ -71,7 +71,7 @@ const TILE_W: f32 = 64.0
 const TILE_H: f32 = 76.0
 const TILE_SCALE: f32 = 0.375
 /// How high the ways at the foot of the rail are, with the button that hides the list.
-const PLATES_END: f32 = 5.0 * WAY_HIGH
+const PLATES_END: f32 = 6.0 * WAY_HIGH
 
 // Which prints that takes
 

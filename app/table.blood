@@ -42,7 +42,7 @@ const SEATED_BY_THEMSELVES: u64 = 4
 
 fn State.seat_everybody(mut s: State) {
     if !s.is_convening() { return }
-    let n = s.desk.book.agents()
+    let n = s.desk.book.seen()
     if n > SEATED_BY_THEMSELVES || s.group() is .Some(c) && c.seats.len() > 0 { return }
     let seats = [s.seat_for(i) for i in 0..n if s.desk.book.can_sit(i)]
     s.desk.arrange(hermes.Circle { seats })
@@ -326,7 +326,9 @@ priv fn State.seated_here(s: State) -> Vec<str> { [x.agent.clone() for x in s.at
 
 /// All agents as large as that is of use. Those who are `chosen` are in the light; `pick` is what a click on one means.
 fn chairs(mut v: ui.View<Msg>, s: State, w: f32, chosen: Vec<str>, k: Ink, most: f32, pick: |str| -> Msg) {
-    let n = s.desk.book.agents()
+    // Somebody who is hidden is only there when they are at the table already.
+    let (seen, all) = (s.desk.book.seen(), s.desk.book.agents())
+    let n = if s.desk.book.shelves[seen..all].any(|x| chosen.contains(x.agent.name)) { all } else { seen }
     let gap: f32 = 14.0
     // Many of them are smaller, but not so small that one could not tell them apart.
     let per = std.num.max((n.to_f32() / 2.0).ceil(), std.num.min(n.to_f32(), 4.0))

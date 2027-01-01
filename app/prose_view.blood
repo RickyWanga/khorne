@@ -76,7 +76,7 @@ fn code_block(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str, lan
                     syntax.lex_line(mut lexer, text[a..end].clone(), mut spans)
                 }
                 if lang == "diff" && b > a && (text.byte(a) == '+' || text.byte(a) == '-') {
-                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, width, CODE_LINE), fill: tone(if text.byte(a) == '+' { .Addition } else { .Deletion }, k).with_alpha(0.05) })
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, width, CODE_LINE), fill: k.ground_of(text.byte(a) == '+') })
                 }
                 for p in spans {
                     let (x, z) = (std.num.max(start + p.start, a), std.num.min(start + p.end, b))
@@ -218,7 +218,7 @@ fn para(mut v: ui.View<Msg>, s: State, p: hermes.Para, name: str, width: f32, co
         .Rule => v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.line) }) })
         .Code => code_block(mut v, s, "code", name, p.code, p.lang, width, MOST_LINES, k, here)
         .Table => table(mut v, s, p, width, k, here)
-        .Picture => shown_picture(mut v, s, p.code, width, k)
+        .Picture => if p.code.starts_with(hermes.SETTING_AT) { knob_card(mut v, s, p.code[hermes.SETTING_AT.len()..p.code.len()].clone(), width, k) } else { shown_picture(mut v, s, p.code, width, k) }
         .Text | .Heading { .. } => {
             let hand = hand_of(p)
             let high = hand.high

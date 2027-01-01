@@ -22,7 +22,7 @@ was a look of its own, called moderate, with a first page and a rail of its own.
 |---|---|
 | Idea | posters: the whole plate takes the state's color |
 | First page | slanted plates, the one who needs you gets the most room, the name stands behind the figure |
-| Agents beside the chat | plates over the full height, 104 wide; below them signs for the groups, the projects, the library and the settings, and one that hides the list, all on one line down the middle. The pointer lays bone under a sign, which goes on over the list with its name and its keys |
+| Agents beside the chat | plates over the full height, 104 wide; below them signs for the groups, the projects, the library, the routines and the settings, and one that hides the list, all on one line down the middle. The pointer lays bone under a sign, which goes on over the list with its name and its keys |
 | List | 280 wide, or as wide as somebody makes it; chosen row and "New chat" are slabs of blood |
 | Your messages | a shade lighter than the ground |
 | Asking for permission | black on bone on a poster, a bone outline in a chat |
@@ -55,6 +55,18 @@ What both of them keep:
   are counted.
 - A thing in the library looks like what is in it: a paper by its first lines, a sound by its waves, a page of the web by
   whose it is. What is alike and from one chat lies on a pile.
+- What an agent thinks is pale, three lines of it at most while it does, with a fourth that fades away above them, and gone into the margin
+  once it says something.
+- On red everything is black, or bone: what matters less is lighter in weight, and not in color, as black that is half seen through is no longer
+  read there.
+- What is mixed with a ground, such as the lines of a file that are new or gone, is mixed the way the eye sees it. Seen through, the same color
+  is far too strong by night and next to nothing by day.
+- At the edge of a long chat each message of one's own is a short mark, the one that is looked at longer and red. What they say
+  comes out beside them while the pointer is there.
+- A file as it was is shown as what has become of it since: what is red is gone, what is green has come.
+- A setting in an answer looks like one on its page. Only what does no harm can be changed there, as it was a model that wrote it down;
+  for all else there is a button that leads to its page.
+- An agent that is out of sight is behind the others everywhere, and is told of when it needs somebody.
 - The microphone is open only while waves are seen.
 - Digits that count do not dance: they all have the same width.
 - Charts have one color, blood, and few lines. What the pointer is on is said in words above the chart, in a line that is
@@ -69,8 +81,8 @@ This one is for whoever wants none of that. It began with a mockup for a calmer 
 
 - Two columns: the list and the chat. There is no rail. Whom one is with stands above the list, and a click on that leads to
   the others, each with how it is. The line below it says whether another one needs somebody.
-  Below that are the groups, the skills of the agent and the library, and at the foot a gear for the settings and a dial for the
-  usage, with how much is left of the plan the next message goes on. The projects are
+  Below that are the groups, the skills of the agent and the library, and at the foot a gear for the settings, a clock for the
+  routines and a dial for the usage, with how much is left of the plan the next message goes on. The projects are
   behind the name as well. Nothing above the chats comes and goes: what is wrong with an agent stands beside the gear.
 - The list is always there, beside the library as well. It is gone only when somebody puts it away.
 - The settings are a window of their own over whatever is looked at, with a list of their pages. What is behind it stays as it is, and
@@ -92,7 +104,9 @@ This one is for whoever wants none of that. It began with a mockup for a calmer 
   somebody is bright, as in the other looks, and orange is what broke.
 - One family of letters, few sizes. Nothing is in capitals, slanted for the looks of it, or engraved larger than a face.
 - The words are at most 640 wide and stand in the middle. What an agent has done is one line above them.
-- Corners are round. The one of the message and the buttons in it share a center.
+- Corners are round. The one of the message and the buttons in it share a center. In the loud look nothing is round, menus and cards neither.
+- What is looked for with `Ctrl K` is a card over whatever is looked at, as the settings are.
+- From one message to the next it is about 30, whoever speaks. What can be done with a message comes out in that gap.
 
 `champions.html` holds the structure and the loud look, `quiet.css` everything that is different in the moderate one.
 

@@ -1,0 +1,68 @@
+namespace hermes
+
+test "what has become of a file is told the way it happened" {
+    // Hermes says how the file of today becomes the old one.
+    let theirs = "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,4 +1,3 @@\n first\n-new one\n-new two\n+old one\n last\n"
+    assert turned_diff(theirs) == "@@ -1,3 +1,4 @@\n first\n-old one\n+new one\n+new two\n last\n"
+    assert turned_diff("") == ""
+    // Without a line break at the end, as people leave files.
+    assert turned_diff("@@ -1 +1 @@\n-now\n\\ No newline at end of file\n+before\n") == "@@ -1 +1 @@\n-before\n+now\n\\ No newline at end of file\n"
+}
+
+test "what a file was before is asked for in a chat that is loaded for that" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Versions { chat: "a", path: "/w/notes.txt", id: "" })
+    l.hear(reply(1, "\"session_id\":\"a\",\"subscription_id\":\"s\""), 1, mut said)
+    assert l.out[1].contains("rollback.file_history") && l.out[1].contains("/w/notes.txt") && !l.out[1].contains("hash")
+    l.hear(reply(2, "\"enabled\":true,\"current_hash\":\"n\",\"matches\":\"h2\",\"versions\":[{\"hash\":\"h2\",\"timestamp\":60.0,\"reason\":\"before patch\"},{\"hash\":\"h1\",\"timestamp\":40.5,\"reason\":\"auto\"}]"), 1, mut said)
+    let past = Past { path: "/w/notes.txt", known: true, now: "n", same: "h2", all: [Version { id: "h2", at: 60 }, Version { id: "h1", at: 40 }] }
+    assert said[said.len() - 1] == Event.Recalled { past: past.clone() }
+    // One of them, with what was changed since.
+    l.tell(.Versions { chat: "a", path: "/w/notes.txt", id: "h1" })
+    l.hear(reply(l.next, "\"session_id\":\"a\""), 1, mut said)
+    assert l.out[l.out.len() - 1].contains("\"hash\":\"h1\"")
+    l.hear(reply(l.next, "\"enabled\":true,\"current_hash\":\"n\",\"versions\":[{\"hash\":\"h1\",\"timestamp\":40.5,\"reason\":\"auto\"}],\"preview\":{\"text\":\"old\\n\",\"diff\":\"@@ -1 +1 @@\\n-new\\n+old\\n\"}"), 1, mut said)
+    assert said[said.len() - 1] is .Recalled { past: p } && p.shown == .Some(Older { id: "h1", at: 40, text: "old\n", diff: "@@ -1 +1 @@\n-old\n+new\n" })
+    // And back with it, as long as the file is still the one that was compared.
+    l.tell(.Revive { chat: "a", path: "/w/notes.txt", id: "h1", now: "n" })
+    l.hear(reply(l.next, "\"session_id\":\"a\""), 1, mut said)
+    assert l.out[l.out.len() - 1].contains("rollback.file_restore") && l.out[l.out.len() - 1].contains("\"current_hash\":\"n\"")
+    l.hear(reply(l.next, "\"ok\":false,\"error\":\"The file changed on disk.\""), 1, mut said)
+    assert said[said.len() - 1] == .Revived(Revived { path: "/w/notes.txt", why: "The file changed on disk." })
+}
+
+test "a Hermes that does not know of versions says so" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Versions { chat: "a", path: "/w/x", id: "" })
+    l.hear(reply(1, "\"session_id\":\"a\""), 1, mut said)
+    l.hear("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"unknown method\"}}", 1, mut said)
+    assert said[said.len() - 1] is .Recalled { past: p } && p.known && p.why == "unknown method" && p.all.len() == 0
+}
+
+test "what fills a chat is the largest first" {
+    let l = Link.new("test", false)
+    let said: Vec<Event> = Vec.new()
+    l.tell(.Weigh { chat: "a" })
+    l.hear(reply(1, "\"session_id\":\"a\""), 1, mut said)
+    assert l.out[1].contains("session.context_breakdown")
+    l.hear(reply(2, "\"context_used\":3000,\"context_max\":200000,\"categories\":[{\"id\":\"rules\",\"label\":\"Rules\",\"tokens\":500},{\"id\":\"mcp\",\"label\":\"MCP\",\"tokens\":0},{\"id\":\"conversation\",\"label\":\"Conversation\",\"tokens\":2500}]"), 1, mut said)
+    assert said[said.len() - 1] == Event.Weighed { chat: "a", filling: Filling { used: 3000, room: 200_000, parts: [("conversation", 2500), ("rules", 500)] } }
+    assert mind_part("conversation") == "This chat" && mind_part("new_things") == "New things" && mind_part("") == "Something else"
+    assert hundredths(1, 1000) == 1 && hundredths(0, 10) == 0 && hundredths(5, 0) == 0 && hundredths(999, 1000) == 100 && hundredths(5000, 1000) == 100
+}
+
+test "some lines of a file are named so that Hermes reads only these" {
+    assert reference_to_lines("/w/a.txt", 3, 9) == "@file:/w/a.txt:3-9" && reference_to_lines("/w/my notes.txt", 4, 4) == "@file:\"/w/my notes.txt\":4"
+    assert gist("what is @file:\"/w/my notes.txt\":4-6 about", 80) == "what is my notes.txt:4-6 about"
+}
+
+test "of a long thought the end is enough, and it does not jump" {
+    assert last_part("**One**\n\nfirst\n\nsecond\nline\n\n") == "second line" && last_part("") == "" && last_part(" \n\n ") == ""
+    let long = ""
+    for i in 0..400u64 { long.push("word$i ") }
+    let a = last_part(long)
+    let b = last_part("${long}more")
+    assert a.len() < 1700 && b == "$a more" && a.starts_with("word")
+}

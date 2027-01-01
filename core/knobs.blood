@@ -1,0 +1,147 @@
+/// Settings in the middle of a chat. Whoever asks an agent to change one gets it in the answer, as a line that says `::setting{key="…"}`. What is
+/// written there is written by a model, and something it has read may have talked it into it. So only what does no harm can be changed right there;
+/// for everything else there is the way to the page of the settings on which it is.
+namespace hermes
+
+/// How one of them is changed: switched, or picked from a few. Of one that is only shown the value stands there.
+@derive(std.Eq, std.Show)
+pub enum Turning { Switch, Pick { all: Vec<(str, str)> }, Shown }
+
+@derive(std.Eq, std.Show)
+pub struct Knob { pub path: str, pub title: str, pub turning: Turning, pub value: str }
+
+/// Those that are switched: what each is called here, and what it is as long as nobody has said anything.
+const SWITCHES: [(str, str, bool); 5] = [
+    ("display.show_reasoning", "It tells what it thinks", true), ("memory.memory_enabled", "It writes down what matters", true), ("memory.user_profile_enabled", "It writes down what you like", true)
+    ("compression.enabled", "It summarizes a chat that gets too long", true), ("stt.echo_transcripts", "It repeats what it has heard", true)
+]
+
+/// Those that are a number, and what each can be: so many seconds, of a hundred, or simply as many.
+@derive(std.Copy)
+priv enum Unit { Seconds, Hundredths, Letters, Plain }
+const NUMBERS: [(str, str, Unit, [f64; 5], f64); 12] = [
+    ("terminal.timeout", "How long a command may take", Unit.Seconds, [60.0, 180.0, 600.0, 1800.0, 3600.0], 180.0)
+    ("delegation.child_timeout_seconds", "How long a helper may take", Unit.Seconds, [0.0, 300.0, 600.0, 1800.0, 3600.0], 0.0)
+    ("delegation.max_concurrent_children", "How many helpers at once", Unit.Plain, [2.0, 3.0, 5.0, 10.0, 20.0], 10.0)
+    ("compression.threshold", "How full its memory gets before it summarizes", Unit.Hundredths, [0.3, 0.5, 0.7, 0.8, 0.9], 0.5)
+    ("compression.protect_last_n", "How many of the last messages stay word for word", Unit.Plain, [5.0, 10.0, 20.0, 40.0, 80.0], 20.0)
+    ("memory.memory_char_limit", "How much it may write down", Unit.Letters, [1000.0, 2200.0, 4000.0, 8000.0, 16000.0], 2200.0)
+    ("memory.user_char_limit", "How much it may write down about you", Unit.Letters, [500.0, 1375.0, 3000.0, 6000.0, 12000.0], 1375.0)
+    ("file_read_max_chars", "How much of a file it reads at once", Unit.Letters, [20000.0, 50000.0, 100000.0, 200000.0, 400000.0], 100000.0)
+    ("tool_output.max_bytes", "How much it reads of what a command says", Unit.Letters, [10000.0, 25000.0, 50000.0, 100000.0, 200000.0], 50000.0)
+    ("tool_output.max_lines", "How many lines it reads of what a command says", Unit.Plain, [500.0, 1000.0, 2000.0, 5000.0, 10000.0], 2000.0)
+    ("checkpoints.max_snapshots", "How many copies of your files are kept", Unit.Plain, [5.0, 10.0, 20.0, 50.0, 100.0], 20.0)
+    ("voice.max_recording_seconds", "How long you can speak without a break", Unit.Seconds, [60.0, 120.0, 300.0, 600.0, 1800.0], 120.0)
+]
+
+/// How long its helpers think, in Hermes' words and in ours; with nothing as long as their agent.
+const HELPERS_THINK: [(str, str); 7] = [("", "Like their agent"), ("none", "Off"), ("minimal", "Minimal"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Very high")]
+
+/// All that is asked for in the settings of an agent because of this.
+pub fn knob_paths() -> Vec<str> {
+    let out: Vec<str> = [x.0.clone() for x in SWITCHES]
+    for x in NUMBERS { out.push(x.0.clone()) }
+    for p in ["delegation.reasoning_effort", "timezone"] { out.push(p.clone()) }
+    out
+}
+
+/// What is meant by a name in an answer. Small models leave out to what it belongs, and that is fine as long as only one is called so.
+pub fn meant_setting(name: str) -> str {
+    let n = name.trim()
+    if n.contains(".") { return n }
+    let all = [p.clone() for p in knob_paths() if p.ends_with(".$n")]
+    if all.len() == 1 { all[0].clone() } else { n }
+}
+
+/// The setting `path` as it is, if it may be changed from within a chat. `now` is what the settings say, as JSON; empty for nothing.
+pub fn knob(path: str, now: str) -> Option<Knob> {
+    for (p, title, on) in SWITCHES { if p == path { return .Some(Knob { path: p.clone(), title: title.clone(), turning: .Switch, value: if now is "true" | "false" { now.clone() } else { "$on" } }) } }
+    for (p, title, unit, ways, first) in NUMBERS { if p == path {
+        let value = (try std.json.Cursor.new(if now.len() > 0 { now } else { "null" }).as_f64()).ok() ?? first
+        let all = [(as_number(x), in_words(x, unit)) for x in ways]
+        if !all.any(|x| x.0 == as_number(value)) { all.push((as_number(value), in_words(value, unit))) }
+        return .Some(Knob { path: p.clone(), title: title.clone(), turning: .Pick { all }, value: as_number(value) })
+    } }
+    let said = (try std.json.Cursor.new(if now.len() > 0 { now } else { "\"\"" }).as_str()).ok() ?? ""
+    match path {
+        "delegation.reasoning_effort" => .Some(Knob { path: path.clone(), title: "How long its helpers think", turning: .Pick { all: [(std.json.encode(x.0.clone()), x.1.clone()) for x in HELPERS_THINK] }, value: std.json.encode(said) })
+        "timezone" => .Some(Knob { path: path.clone(), title: "Where it takes the time from", turning: .Shown, value: if said.len() > 0 { said } else { "The clock of this computer" } })
+        _ => .None
+    }
+}
+
+priv fn as_number(x: f64) -> str { if x == x.floor() { "${x.to_i64()}" } else { "$x" } }
+
+priv fn in_words(x: f64, unit: Unit) -> str {
+    let n = x.round().to_u64()
+    match unit {
+        .Seconds => if n == 0 { "As long as it takes" } else if n < 60 || n % 60 != 0 { "$n s" } else if n < 3600 { "${n / 60} min" } else if n == 3600 { "1 hour" } else { "${n / 60} min" }
+        .Hundredths => "${(x * 100.0).round().to_u64()} %"
+        .Letters => short_count(n)
+        .Plain => "$n"
+    }
+}
+
+/// The page on which a setting is, if there is one for it.
+pub fn page_of_setting(path: str) -> Option<Part> {
+    match path { "model" | "providers" => return .Some(.Minds), "appearance" | "display.skin" | "display.language" => return .Some(.Look), _ => {} }
+    let group = path.split(".")[0]
+    match group {
+        "model" | "providers" | "fallback" | "fallback_providers" | "auxiliary" | "delegation" | "local_models" => .Some(.Minds)
+        "approvals" | "security" | "checkpoints" | "command_allowlist" | "terminal" => .Some(.Rules)
+        "voice" | "stt" | "tts" | "wake_word" => .Some(.Voice)
+        "memory" => .Some(.Memory)
+        "compression" | "sessions" | "display" => .Some(.Chats)
+        "updates" => .Some(.Updates)
+        "mcp" | "mcp_servers" => .Some(.Servers)
+        "cron" => .Some(.Routines)
+        "skills" => .Some(.Skills)
+        "plugins" => .Some(.Plugins)
+        "web" | "browser" | "toolsets" => .Some(.Tools)
+        _ => .None
+    }
+}
+
+/// How a setting stands among the words of an answer, for whoever draws these: like a picture from nowhere.
+pub const SETTING_AT: str = "setting:"
+
+/// The name in such a line; none when it is another line, and empty while it is still being written.
+pub fn setting_in(line: str) -> Option<str> {
+    let l = line.trim()
+    if !l.starts_with("::setting{") { return .None }
+    let at = (try l.find("key=")).ok() ?? return .Some("")
+    let quote: u8 = if at + 4 < l.len() { l.byte(at + 4) } else { return .Some("") }
+    if quote != '"' && quote != '\'' { return .Some("") }
+    let end = at + 5
+    while end < l.len() && l.byte(end) != quote { end += 1 }
+    if end >= l.len() { return .Some("") }
+    // It is a word with dots in it, or it is nothing.
+    let name = l[at + 5..end].trim()
+    for i in 0..name.len() { let c = name.byte(i); if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.') { return .Some("") } }
+    .Some(name)
+}
+
+/// `text` without such lines, for where there is nothing to be changed.
+pub fn without_settings(text: str) -> str { if text.contains("::setting{") { std.text.join([l.clone() for l in text.split("\n") if setting_in(l).is_none()], "\n") } else { text.clone() } }
+
+/// The value of `key` as JSON; empty when it is not there, or no value of its own.
+priv fn said_at(c: std.json.Cursor, key: str) -> str {
+    let .Some(.Some(x)) = (try c.opt_field(key)).ok() else { return "" }
+    match (try x.kind()).ok() ?? return "" {
+        .Bool => if (try x.as_bool()).ok() is .Some(y) { "$y" } else { "" }
+        .Number => if (try x.as_f64()).ok() is .Some(y) { as_number(y) } else { "" }
+        .Str => if (try x.as_str()).ok() is .Some(y) { std.json.encode(y) } else { "" }
+        _ => ""
+    }
+}
+
+/// What the settings say about each of these.
+fn knobs_of(j: std.json.Cursor) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new()
+    for p in knob_paths() {
+        let parts = p.split(".")
+        let said = if parts.len() == 1 { said_at(j, p) } else if (try j.opt_field(parts[0])).ok() is .Some(.Some(x)) { said_at(x, parts[1]) } else { "" }
+        if said.len() > 0 { out.push((p.clone(), said)) }
+    }
+    out
+}

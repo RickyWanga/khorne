@@ -19,7 +19,7 @@ fn State.deciding(s: State) -> Vec<(str, str, ui.Id)> {
     let window = ui.key("root").child("frame").child("window")
     for (name, key, there) in [("seat", "seat", s.offers_a_seat()), ("count", "counting", s.asks_to_count())] { if there { for x in ["yes", "no"] { out.push(("$name:$x", ITSELF.clone(), window.child(key).child("box").child(x))) } } }
     if s.at_home() && s.look.is_loud() {
-        for i in 0..b.agents() {
+        for i in 0..b.seen() {
             let .Some(q) = b.scene(i).asks else { continue }
             let foot = window.child("wall").child("captions").child("words$i").child("in").child("words").child("foot")
             for key in ["yes", "no"] {

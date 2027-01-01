@@ -1,0 +1,80 @@
+/// A file as it was before: what Hermes has kept of it in its copies, one version for each time it was another one.
+namespace hermes
+
+/// One of them: its name among the copies, and when it was kept, in seconds since 1970.
+@derive(std.Eq, std.Show)
+pub struct Version { pub id: str, pub at: i64 }
+
+/// What one of them says, and what was changed since; `why` says why one of these is not there.
+@derive(std.Eq, std.Show)
+pub struct Older { pub id: str, pub at: i64, pub text: str = "", pub diff: str = "", pub why: str = "", pub empty: bool = false }
+
+/// All that is known of a file before now: the newest version first. `now` stands for what is in it at present, and `same` is the version
+/// that says the same.
+@derive(std.Eq, std.Show)
+pub struct Past { pub path: str, pub all: Vec<Version> = Vec.new(), pub now: str = "", pub same: str = "", pub shown: Option<Older> = .None, pub off: bool = false, pub why: str = "", pub known: bool = false }
+
+/// What came of bringing one of them back.
+@derive(std.Eq, std.Show)
+pub struct Revived { pub path: str, pub why: str = "" }
+
+fn past_of(path: str, r: std.json.Cursor) -> Past fails { std.json.Bad } {
+    let p = Past { path: path.clone(), known: true, off: !r.bool_or("enabled", false)?, now: r.str_or("current_hash", "")?, same: r.opt_str("matches")? ?? "" }
+    let rows = list_of(r, "versions")?
+    while rows.next_elem()? is .Some(x) { p.all.push(Version { id: x.str_or("hash", "")?, at: (x.opt_f64("timestamp")? ?? 0.0).to_i64() }) }
+    p
+}
+
+/// The one of them that was asked for, with what has become of it.
+fn older_of(p: Past, id: str, r: std.json.Cursor) -> Option<Older> fails { std.json.Bad } {
+    let x = r.opt_field("preview")? ?? return .None
+    let at = p.all.find_index(|v| v.id == id) ?? return .None
+    let o = Older { id: id.clone(), at: p.all[at].at, text: x.opt_str("text")? ?? "", diff: turned_diff(x.opt_str("diff")? ?? "") }
+    if x.opt_str("image")?.is_some() { o.why = "A picture is seen again once it is brought back" } else if o.text.len() == 0 {
+        o.why = x.opt_str("unavailable")? ?? ""
+        o.empty = o.why.len() == 0
+    }
+    .Some(o)
+}
+
+/// The same changes the other way round: Hermes says what would become of a file, and people want to know what has become of it.
+pub fn turned_diff(diff: str) -> str {
+    let out: Vec<str> = Vec.new()
+    // What is new stands below what it has taken the place of.
+    let (old, new): (Vec<str>, Vec<str>) = (Vec.new(), Vec.new())
+    let begun = false
+    for l in diff.split("\n") {
+        if l.starts_with("@@ ") { begun = true }
+        // Above the first place are only names.
+        if !begun { continue }
+        if l.starts_with("-") { new.push("+${l[1..l.len()]}"); continue }
+        if l.starts_with("+") { old.push("-${l[1..l.len()]}"); continue }
+        // That there is no line break at the end goes with the line above it.
+        if l.starts_with("\\") { if new.len() > 0 && old.len() == 0 { new.push(l.clone()) } else if old.len() > 0 { old.push(l.clone()) } else { out.push(l.clone()) }; continue }
+        for x in move std.mem.take(mut old) { out.push(move x) }
+        for x in move std.mem.take(mut new) { out.push(move x) }
+        let parts = l.split(" ")
+        out.push(if l.starts_with("@@ ") && parts.len() > 2 && parts[1].len() > 1 && parts[2].len() > 1 { "@@ -${parts[2][1..parts[2].len()]} +${parts[1][1..parts[1].len()]} @@" } else { l.clone() })
+    }
+    for x in old { out.push(x.clone()) }
+    for x in new { out.push(x.clone()) }
+    std.text.join(out, "\n")
+}
+
+/// When that was, for people.
+pub fn Book.said_when(b: Book, at: i64, time: i64) -> str { day_of(at + b.now - time, b.now, true) }
+
+/// Asks for what is known of a file, and for one version of it.
+pub fn Desk.recall_file(mut d: Desk, path: str, id: str = "") {
+    let .Some(t) = d.thread else { return }
+    if t.chat.len() == 0 || t.agent == GROUPS { return }
+    if !(d.past is .Some(p) && p.path == path) { d.past = .Some(Past { path: path.clone() }) }
+    d.ask(t.agent.clone(), .Versions { chat: t.chat.clone(), path: path.clone(), id: id.clone() })
+}
+
+/// Has a file be what it was in that version, as long as nobody has changed it since it was compared.
+pub fn Desk.revive_file(mut d: Desk, path: str, id: str) {
+    let .Some(t) = d.thread else { return }
+    let .Some(p) = d.past else { return }
+    if p.path == path && p.now.len() > 0 { d.ask(t.agent.clone(), .Revive { chat: t.chat.clone(), path: path.clone(), id: id.clone(), now: p.now.clone() }) }
+}

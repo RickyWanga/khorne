@@ -1,0 +1,113 @@
+/// A file as it was before, beside the chat: which versions of it there are, what was changed since one of them, and the way back to it.
+namespace khorne
+
+/// How many of them are offered.
+const MOST_THEN: u64 = 14
+
+/// Whether it can be asked what the file that is looked at was before: Hermes keeps copies of what is in the folder of a chat.
+fn State.has_past(s: State) -> bool {
+    let .Some(t) = s.desk.thread else { return false }
+    let .Some(d) = s.bench.doc else { return false }
+    t.chat.len() > 0 && t.agent != hermes.GROUPS && !s.library.open && s.setup.is_none() && d.path.starts_with("/") && !d.path.starts_with(OF_HELPER) && !s.at_script() && !s.is_unsaved() && t.in_its_folder(d.path).is_some()
+}
+
+/// What is known of it, when that was asked for.
+fn State.past(s: State) -> Option<hermes.Past> { if s.desk.past is .Some(p) && p.path == s.bench.path() { .Some(p.clone()) } else { .None } }
+
+/// The version that is looked at in place of what is in it now.
+fn State.older(s: State) -> Option<hermes.Older> { if !s.back_then { return .None }; (s.past() ?? return .None).shown }
+
+/// The lines of its menu: one for each version, or why there are none.
+fn State.thens(s: State) -> Vec<Choice> {
+    let p = s.past() ?? hermes.Past { path: "" }
+    if !p.known { return [Choice { text: "One moment", msg: .Nothing }] }
+    if p.why.len() > 0 { return [Choice { text: p.why.clone(), msg: .Nothing }] }
+    if p.off { return [Choice { text: "Keep copies from now on", about: "Hermes keeps none so far", icon: .Some(.Done), msg: .KeepCopies }] }
+    if p.all.len() == 0 { return [Choice { text: "It was not changed since copies are kept", msg: .Nothing }] }
+    let on = if s.older() is .Some(o) { o.id.clone() } else { "" }
+    let out = [Choice { text: s.desk.book.said_when(v.at, s.desk.time), about: if v.id == p.same { "as it is now" } else { "" }, on: v.id == on, msg: .Then { id: v.id.clone() } } for v in p.all[0..std.num.min(p.all.len(), MOST_THEN)]]
+    out
+}
+
+/// What is asked before one of them is brought back.
+fn State.revival(s: State) -> Msg {
+    let o = s.older() ?? return .Nothing
+    .Doubt { what: .Some(.Revive { path: s.bench.path(), id: o.id.clone(), at: o.at }) }
+}
+
+/// Says what came of it.
+fn State.told_of_then(mut s: State) {
+    let .Some(r) = std.mem.take(mut s.desk.revived) else { return }
+    if r.why.len() > 0 {
+        s.desk.notice = "It stays as it is: ${r.why}"
+        // What is in it now has to be compared anew.
+        if s.older() is .Some(o) { s.desk.recall_file(r.path, o.id) }
+        return
+    }
+    s.back_then = false
+    s.bench.refresh()
+    s.copies_of = ""
+    s.say_shortly("${hermes.leaf_name(r.path)} is as it was")
+}
+
+/// The line below its name while an older version is looked at: which one it is, what of it is shown, and the way back to it.
+fn then_bar(mut v: ui.View<Msg>, s: State, o: hermes.Older, spare: f32, k: Ink) {
+    v.row("now", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.on_click(.Then { id: "" })
+        icon(mut v, "icon", .Back, 12.0, k.muted)
+        v.text("text", k.say("Now"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.muted) }))
+    }
+    label(mut v, "when", k.say(s.desk.book.said_when(o.at, s.desk.time)), words(SMALL, STRONG, k.glow))
+    if o.diff.len() > 0 { choice(mut v, "since", ["Since then", "As it was"], if s.since { 0 } else { 1 }, [.Since { on: true }, .Since { on: false }], k) }
+    if s.past() is .Some(p) && p.same == o.id { v.text("same", k.say("as it is now"), v.style(words(SMALL, PLAIN, k.faint))) } else if spare > 90.0 { small_button(mut v, "revive", .Undo, "Bring it back", s.revival(), k) } else { plain_button(mut v, "revive", .Undo, 13.0, k.muted, s.revival(), k) }
+}
+
+/// What can be seen of it where there are neither lines nor pages.
+fn then_nothing(mut v: ui.View<Msg>, o: hermes.Older, k: Ink) {
+    v.text_box("nothing", k.say(if o.why.len() > 0 { o.why } else { "There was nothing in it" }), .Fill, .Hug, v.style(ui.Style { pad: side(PAGE_EDGE, 30.0, PAGE_EDGE, 0.0), ..k.told(18.0, k.muted) }))
+}
+
+// What is marked
+
+/// Puts what is marked into the message: lines of a file by their numbers, so that the agent reads them itself, and anything else word for word.
+fn State.quote(mut s: State, text: str) {
+    let .Some(m) = s.mark else { return }
+    let said = text.trim()
+    if said.len() == 0 { return }
+    s.keep_composing()
+    let lines: Option<(str, u64, u64)> = if m.beside { s.lines_marked() } else { .None }
+    let before = s.draft.text.clone()
+    s.draft.go(.End, false)
+    if lines is .Some((path, a, b)) {
+        let gap = if before.len() > 0 && before.byte(before.len() - 1) > ' ' { " " } else { "" }
+        s.draft.insert("$gap${hermes.reference_to_lines(path, a, b)} ")
+    } else { s.draft.insert("${if before.trim().len() > 0 { "\n\n" } else { "" }}${std.text.join(["> $l".trim_end() for l in said.split("\n")], "\n")}\n\n") }
+    s.mark = .None
+    s.hints = .None
+    s.aim = .Writer
+}
+
+/// Which lines of which file are marked, where what is seen is what is in it now.
+fn State.lines_marked(s: State) -> Option<(str, u64, u64)> {
+    let (a, z) = s.ends(true) ?? return .None
+    let x = s.sheet
+    if s.older().is_some() || x.lines.len() == 0 || z.block >= x.numbers.len() || !s.bench.path().starts_with("/") { return .None }
+    // Where the mark ends before the first letter of a line, that line is not meant.
+    let last = if z.block > a.block && z.at == 0 && z.line == 0 { z.block - 1 } else { z.block }
+    let all = [x.numbers[n] for n in a.block..last + 1 if x.numbers[n] > 0]
+    if all.len() == 0 { return .None }
+    .Some((s.bench.path(), all[0], all[all.len() - 1]))
+}
+
+/// Below what is marked beside the chat: what can be done with it.
+fn about_marked(mut v: ui.View<Msg>, s: State, k: Ink) {
+    if s.pulling || s.ends(true).is_none() || s.library.open || s.setup.is_some() || s.desk.thread.is_none() && !s.is_fresh() { return }
+    v.col("marked", ui.Box { h: .Fill, justify: .End, align: .Center, pad: side(0.0, 0.0, 0.0, 16.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        v.row("ask", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, gap: 9.0, style: v.style(ui.Style { radius: if k.plain { 17.0 } else { 0.0 }, bg: .Some(k.raised), hover_bg: .Some(k.picked), border: .Some(k.rule), border_w: 1.0, pad: side(14.0, 0.0, 12.0, 0.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.6, fade_enter: true, enter_dy: 6.0 }) }) { mut v =>
+            v.on_click(.Quote)
+            icon(mut v, "icon", .Pen, 13.0, k.glow)
+            v.text("text", k.say(if s.lines_marked() is .Some((_, a, b)) { if a == b { "Ask about line $a" } else { "Ask about lines $a to $b" } } else { "Ask about it" }), v.style(words(SMALL, STRONG, k.bright)))
+            keycap(mut v, "keys", "Ctrl Shift A", k)
+        }
+    }
+}

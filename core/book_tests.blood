@@ -123,3 +123,24 @@ test "what came in says in the list how it begins, until it is opened" {
     d.look(At { shelf: 0, chat: 0 })
     assert shapes(d) == [Shape.Plain, Shape.Plain]
 }
+
+test "an agent that is out of sight stands behind the others, and is known all the same" {
+    let b = Book { now: NOW }
+    let all: Vec<Agent> = [Agent { is_default: true, ..agent("default") }, agent("atlas"), agent("forge"), agent("scribe")]
+    let _ = b.meet(all)
+    b.shelves.push(Shelf { agent: Agent { name: GROUPS, title: "Groups", home: "" } })
+    b.spot = .One { shelf: 3 }
+    b.hide("atlas", true)
+    assert [s.agent.name.clone() for s in b.shelves] == ["default", "forge", "scribe", "atlas", GROUPS] && b.seen() == 3 && b.agents() == 4 && b.groups() == .Some(4)
+    // Whoever was looked at still is.
+    assert b.spot == .One { shelf: 2 }
+    // Hermes lists them in its own order, and that it is as before when nobody is hidden anymore.
+    let _ = b.meet(all)
+    assert b.shelves[3].agent.name == "atlas" && b.seen() == 3
+    b.hide("atlas", false)
+    let _ = b.meet(all)
+    assert [s.agent.name.clone() for s in b.shelves] == ["default", "atlas", "forge", "scribe", GROUPS] && b.seen() == 4
+    // The others come from Hermes itself.
+    b.hide("default", true)
+    assert b.seen() == 4 && b.shelves[0].agent.name == "default"
+}

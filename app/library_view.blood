@@ -187,7 +187,7 @@ priv fn wall_of_things(mut v: ui.View<Msg>, s: State, k: Ink) {
                     let text = k.say_note(day)
                     let size: f32 = 27.0
                     headline(mut v, "text", text, size, .Fixed { pt: head_wide(mut v, text, size, k) }, k.bone, k)
-                    v.text("n", k.say(if much == 1 { "one" } else { hermes.thousands(much) }), v.style(k.told(15.6, k.faint)))
+                    v.text("n", k.say(if much == 1 { "one" } else { hermes.thousands(much) }), v.style(words(SMALL + 0.6, PLAIN, k.faint)))
                 }
                 .Row { all } => v.row_at("plank", n, ui.Box { h: .Fixed { pt: HUNG }, gap: hermes.HUNG_GAP, pad: side(WALL_EDGE, 0.0, 0.0, 0.0) }) { mut v =>
                     for h in all { if h.at < l.things.len() { hung(mut v, s, l.things[h.at], h, k) } }
@@ -255,7 +255,7 @@ priv fn State.made_when(s: State, t: hermes.Thing, w: f32, k: Ink) -> str {
 
 /// The edge of a thing: thin, bright under the pointer, and red around the one that was picked.
 priv fn rim(mut v: ui.View<Msg>, w: f32, h: f32, on: bool, k: Ink) {
-    v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(if on { k.red } else { k.bone.with_alpha(if k.paper { 0.14 } else { 0.075 }) }), hover_border: .Some(if on { k.red } else { k.bone.with_alpha(0.75) }), inherit_hover: true, border_w: if on { 3.0 } else { 1.0 } }) })
+    v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.round, bg: .Some(ui.Color.clear()), border: .Some(if on { k.red } else { if k.paper { k.line } else { k.bone.with_alpha(0.075) } }), hover_border: .Some(if on { k.red } else { k.bone.with_alpha(0.75) }), inherit_hover: true, border_w: if on { 3.0 } else { 1.0 } }) })
 }
 
 // What each kind of thing looks like

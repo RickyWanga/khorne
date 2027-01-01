@@ -57,6 +57,10 @@ fn State.told(s: State) -> str {
         "hunt ${quoted(if s.hunt is .Some(h) { "${h.query}: ${if h.at is .Some(x) { (h.all.find_index(|y| y == x) ?? 0) + 1 } else { 0 }} of ${h.all.len()}${if h.reads { ", reads" } else { "" }}" } else { "" })}"
         "menu ${s.menu.is_some()}"
         "effort ${quoted(s.effort())}"
+        "thens ${quoted(if s.past() is .Some(p) { "${if p.off { "off" } else if p.why.len() > 0 { p.why } else { "${p.all.len()}" }} ${if s.older() is .Some(o) { "${o.text} since: ${o.diff}" } else { "" }}" } else { "" })}"
+        "thoughts ${s.thoughts}"
+        "trail ${if s.trail is .Some(n) { "$n" } else { "" }}"
+        "seen_agents ${s.desk.book.seen()}"
         "goods ${quoted(if s.menu is .Some(m) && m.about is .Works { std.text.join(["${g.model}: ${g.name}, ${std.text.join([z.room.clone() for z in g.sizes], "/")}" for g in s.goods()], " | ") } else { "" })}"
         "market ${quoted(if s.menu is .Some(m) && m.about is .Works { "${s.market.at} ${s.market.query} ${s.goods().len()}" } else { "" })}"
         "tip ${quoted(if s.tip_seen && s.tip is .Some(t) { t.text } else { "" })}"
@@ -143,6 +147,11 @@ fn State.told(s: State) -> str {
     if s.desk.thread is .Some(t) {
         lines.push("waits ${quoted(std.text.join([q.text.clone() for q in t.waiting], " | "))}")
         lines.push("held ${t.held}")
+        lines.push("fills ${quoted(if t.filling is .Some(f) { "${f.used} of ${f.room}: ${std.text.join([p.0.clone() for p in f.parts], " ")}" } else { "" })}")
+        lines.push("mine ${mine_in(t).len()}")
+        lines.push("at_mine ${s.at_mine(mine_in(t))}")
+        lines.push("thought ${quoted(std.text.join([text.clone() for e in t.entries if e.item is .Thought { text }], " | "))}")
+        lines.push("knobs ${quoted(if s.armory(t.agent) is .Some(i) { std.text.join(["${x.0}=${x.1}" for x in s.armories[i].rules.knobs], " ") } else { "" })}")
         lines.push("helpers ${quoted(std.text.join(["${h.goal}: ${match h.end { .None => "out, ${h.step} ${h.about}", .Some(.Done { text }) => "done, ${hermes.first_line(text, 80)}", .Some(.Failed { why }) => "failed, $why", .Some(.Stopped) => "called back" }}" for h in t.helpers], "\n"))}")
         lines.push("commands ${quoted(std.text.join(["${hermes.first_line(p.command, 60)}: ${if p.until == 0 { "on" } else if p.ended { "ended" } else { "over" }}, ${p.says.split("\n").len()} lines" for p in t.processes], "\n"))}")
         lines.push("todo ${quoted(if done_of(t.todos).1 > 0 { "${done_of(t.todos).0} of ${done_of(t.todos).1}: ${if now_of(t.todos) is .Some(i) { t.todos[i].text } else { "" }}" } else { "" })}")
@@ -246,7 +255,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
         for (name, key) in [("unlens", "out"), ("lens", "name")] { all.push((name.clone(), rest.child("sight").child(key))) }
         for from in [bar.child("side").child("line"), s.shelf_at().child("top").child("side").child("line")] { for (name, key) in [("switch", "who"), ("find", "find"), ("new", "new")] { all.push((name.clone(), from.child(key))) } }
         all.push(("settings", s.shelf_at().child("ways").child("settings")))
-        all.push(("usage", s.shelf_at().child("ways").child("usage")))
+        for x in ["routines", "usage"] { all.push((x.clone(), s.shelf_at().child("ways").child(x))) }
         all.push(("start", s.shelf_at().child("ways").child("start")))
         let row = if s.at_home() { strip.child("words").child("tools") } else { box.child("column").child("tools") }
         all.push(("works", row.child("works")))
@@ -267,7 +276,13 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let away = own_id(s, .Elsewhere)
     for t in ["needs", "done", "alone", "words", "sound", "stay", "begins", "ask", "heeds"] { all.push(("wish:$t", away.child(t).child("switch"))) }
     for r in 0..3u64 { for t in ["work", "always", "never"] { all.push(("awake:$t", away.child("ways").child("all").child("r$r").child(t))) } }
-    all.push(("nests", own_id(s, .Look).child("nests").child("switch")))
+    for x in ["nests", "thoughts"] { all.push((x.clone(), own_id(s, .Look).child(x).child("switch"))) }
+    all.push(("smaller", menu_id().child("smaller")))
+    for x in ["then", "now", "revive"] { all.push((x.clone(), bench_id().child("title").child("about").child(x))) }
+    all.push(("ask-marked", body_id().child("marked").child("ask")))
+    all.push(("trail", trail_id()))
+    if s.bench.has_doc() { let at = s.page.shown(); for n in at.first..std.num.min(at.end, s.sheet.lines.len()) { all.push(("line:$n", page_id().child("row").index(n).child("line"))) } }
+    if s.trail.is_some() && s.desk.thread is .Some(t) { let mine = mine_in(t); for i in 0..mine.len() { all.push(("mine:$i", trail_id().child("card").child("lines").child("t-${mine[i].key}"))) } }
     let page = own_id(s, .Keys)
     for (g, (_, rows)) in [(0u64, KEYS[0]), (1, KEYS[1]), (2, KEYS[2])] { for i in 0..rows.len() { if hermes.meant_by(rows[i].0) is .Some(id) {
         for c in 0..3u64 { all.push(("key:$id", page.child("columns").child("c$c").child("g$g/$i").child("row").child("keys").child("cap"))) }
@@ -329,7 +344,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     let shelf = s.shelf_at()
     let begin = shelf.child("top").child("begin")
     let ways = if s.at_home() { if loud { bar } else { window.child("home").child("ranks").child("ways").child("in").child("row") } } else { inside().child("rail").child("end") }
-    for x in ["groups", "projects", "library", "usage", "settings"] { all.push((x.clone(), ways.child(x))) }
+    for x in ["groups", "projects", "library", "routines", "usage", "settings"] { all.push((x.clone(), ways.child(x))) }
     if loud { all.push(("panel", ways.child("panel"))) }
     all.push(("finder", finder_id(s)))
     if s.desk.thread is .Some(t) { for q in t.questions { if q.secret.is_some() {
@@ -440,7 +455,7 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
     for x in ["page", "print", "word", "text", "data"] { all.push(("as:$x", doubt_box().child(x))) }
     for r in 0..3u64 { for code in ["like", "en", "it", "de", "es", "fr", "pt"] { all.push(("speak:$code", look.child("languages").child("all").child("r$r").child("l-$code"))) } }
     for x in ["dark", "light", "along"] { all.push(("bright:$x", look.child("both").child("bright").child("shine").child(x))) }
-    for key in ["source", "differs"] { for i in 0..2u64 { all.push(("$key:$i", bench.child("title").child("about").child(key).child("c$i"))) } }
+    for key in ["source", "differs", "since"] { for i in 0..2u64 { all.push(("$key:$i", bench.child("title").child("about").child(key).child("c$i"))) } }
     if s.desk.thread is .Some(t) {
         let rows = t.rows()
         let at = s.list.shown()
@@ -454,6 +469,9 @@ fn State.places(s: State, scene: ui.Scene<Msg>) -> str {
                 for x in 0..ps.len() {
                     let para = said.child("column").child("agent").child("text").index(x)
                     all.push(("said:$n/$x", para.child("text")))
+                    all.push(("knob:$n", para.child("knob").child("line").child("switch")))
+                    for i in 0..6u64 { all.push(("knob:$n/$i", para.child("knob").child("all").child("r0").child("p$i"))) }
+                    all.push(("way-to:$n", para.child("way")))
                     // What can be opened in its first lines.
                     for l in 0..4u64 { for i in 0..12u64 { all.push(("door:$n/$x", para.child("text").child("door$l-$i").child("door"))) } }
                     all.push(("code:$n/$x", para.child("code").child("code")))

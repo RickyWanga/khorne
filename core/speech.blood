@@ -183,7 +183,7 @@ pub fn fitted_in(before: str, text: str, after: str) -> str {
 /// are taken out by Hermes.
 pub fn aloud(text: str, l: Language = .English) -> str {
     let out: Vec<str> = Vec.new()
-    for p in paragraphs(text) {
+    for p in paragraphs(without_settings(text)) {
         let words = std.text.join([if w.look.code && w.text.len() > 40 { "" } else if w.text.starts_with("https://") || w.text.starts_with("http://") { l.say("a link") } else { w.text.clone() } for w in p.words], "")
         let said = match p.kind {
             .Code => if p.code.trim_view().len() == 0 { "" } else { l.say("Here is some code.") }

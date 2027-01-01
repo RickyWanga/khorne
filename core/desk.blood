@@ -71,6 +71,9 @@ pub struct Desk {
     pub overheard: Option<(str, Vec<Item>)> = .None
     /// What came of taking files back, until it was told.
     pub taken: Option<Taken> = .None
+    /// What a file was before, as far as somebody has asked; and what came of bringing that back.
+    pub past: Option<Past> = .None
+    pub revived: Option<Revived> = .None
     /// Chats that are to be put into files: where, and what is to be in there.
     pub papers: Vec<(str, str)> = Vec.new()
     /// The answers to calls of others: which, whether it went wrong, and what was said.
@@ -116,6 +119,7 @@ pub fn Desk.recall_habits(mut d: Desk, h: Habits) {
     d.left = h.left
     for x in h.marked { if who_of(x) is .Some(who) { d.marked.push(who) } }
     d.book.nests = h.nests
+    d.book.hidden = h.hidden.clone()
     for x in h.folded { if who_of(x) is .Some(who) { d.book.folded.push(who) } }
     for x in h.undone { if who_of(x) is .Some(who) { d.undone.push(who) } }
 }
@@ -128,7 +132,7 @@ pub fn Desk.start(mut d: Desk, root: str) {
 
 pub fn Desk.take_requests(mut d: Desk) -> Vec<Request> { std.mem.take(mut d.requests) }
 
-priv fn Desk.ask(mut d: Desk, agent: str, move order: Order) { d.requests.push(.Tell { agent: agent.clone(), order }) }
+fn Desk.ask(mut d: Desk, agent: str, move order: Order) { d.requests.push(.Tell { agent: agent.clone(), order }) }
 
 /// Changes the open chat, if there is one.
 fn Desk.with(mut d: Desk, change: |mut Thread| -> ()) {
@@ -577,6 +581,12 @@ pub fn Desk.look_for_copies(mut d: Desk) {
     if t.chat.len() > 0 && t.agent != GROUPS { d.ask(t.agent.clone(), .Copies { chat: t.chat.clone() }) }
 }
 
+/// Asks what the open chat has in mind.
+pub fn Desk.weigh(mut d: Desk) {
+    let .Some(t) = d.thread else { return }
+    if t.chat.len() > 0 && t.agent != GROUPS { d.ask(t.agent.clone(), .Weigh { chat: t.chat.clone() }) }
+}
+
 /// Has these files be as they were or, when none are named, all that the agent has changed since; then what was said from message
 /// `row` on is forgotten as well.
 pub fn Desk.take_back(mut d: Desk, copy: str, files: Vec<str>, row: u64 = 0) {
@@ -975,6 +985,10 @@ priv fn Desk.take(mut d: Desk, agent: str, e: Event) {
         .Busy(all) => d.book.shelves[shelf].busy = all.clone()
         .Overheard { helper, items } => if d.overheard is .Some((id, _)) && id == helper { d.overheard = .Some((helper.clone(), items.clone())) }
         .Kept { chat, copies } => d.with_chat(agent, chat) { mut t => t.copies = copies.clone() }
+        // Somebody may look at another file by now.
+        .Recalled { past } => if d.past is .Some(p) && p.path == past.path { d.past = .Some(past.clone()) }
+        .Revived(r) => d.revived = .Some(r.clone())
+        .Weighed { chat, filling } => d.with_chat(agent, chat) { mut t => t.filling = .Some(filling.clone()) }
         .TakenBack { chat, taken } => {
             d.taken = .Some(taken.clone())
             d.with_chat(agent, chat) { mut t => if taken.said > 0 { t.stale = true } }

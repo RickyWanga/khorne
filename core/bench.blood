@@ -707,6 +707,9 @@ pub fn reference_to(path: str) -> str {
     "@${if folder { "folder" } else { "file" }}:$q$p$q"
 }
 
+/// Some lines of it, by their numbers.
+pub fn reference_to_lines(path: str, from: u64, to: u64) -> str { "${reference_to(path)}:$from${if to > from { "-$to" } else { "" }}" }
+
 /// A path as a shell reads it as one word.
 pub fn for_shell(path: str) -> str {
     for i in 0..path.len() {

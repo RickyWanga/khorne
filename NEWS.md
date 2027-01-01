@@ -2,6 +2,25 @@
 
 <!-- khorne shows these items before it updates. Each has to be on one line: 0.3 leaves out what comes after the first. -->
 
+## 0.7
+
+See what fills a chat, what a file was before and what an agent thinks. Ask about the very lines you mean, and for a setting
+instead of looking for it.
+
+- A click on how full the memory of a chat is says what fills it: the chat, the tools, the instructions, the skills, and how much each of them takes.
+- A file beside the chat can be seen as it was before: the sign with the clock lists its older versions, with what has become of it since, and brings one back. What is in it now is kept as well.
+- Mark some lines of a file, and *Ask about lines 3 to 9* puts them into the message. `Ctrl Shift A` does so as well, also with what is marked in an answer.
+- What an agent thinks is seen while it does, in three pale lines. Whoever wants all of it above each answer turns on *What it thinks*, on the page *Look*.
+- In a long chat marks at its edge stand for what you have said. The pointer brings out the words, a click leads there, and `Ctrl Shift ↑` and `↓` go from one to the next.
+- Ask an agent to change a setting, and its switch stands in the answer, to be turned right there. Until now khorne showed a line of code instead.
+- An agent you seldom need can be put out of sight, with the other button of the mouse or on its page *Name and character*. It goes on with what it does, and tells you when it needs you.
+- The routines have a sign of their own at the foot of the sidebar. It has an orange dot when one of them went wrong the last time.
+- What has changed in a file is as clear by day as by night, with a `+` or a `−` before each line. By day new lines were hardly to be told from the others.
+- `Ctrl K` is a card over the chat in the quiet look, like the settings. An answer stands nearer to what it answers there, and the line above it says what was done: *read exclude.txt*, and no longer *Read File*.
+- In a small window the loud look says what an agent is doing and for how long, and on its first page whatever has no room for its name is still there as a sign.
+- Times and numbers on a red line can be read, and so can how long an agent is at it on its poster.
+- In a text with Markdown only its signs are colored, and not each *is* and *of* as if it was code.
+
 ## 0.6.3
 
 There are two looks instead of three. The models have names, and it says how much each of them can keep in mind.

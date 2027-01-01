@@ -1,0 +1,69 @@
+/// What a chat has in mind: how full its memory is, with what, and the way to make room in it.
+namespace khorne
+
+const MIND: f32 = 344.0
+const MIND_TOP: f32 = 66.0
+const MIND_LINE: f32 = 27.0
+const MIND_ROOM: f32 = 47.0
+
+/// What is said of it while there is nothing to be counted.
+priv fn unweighed(t: hermes.Thread) -> str { if t.filling.is_none() { "Counting…" } else { "What fills it is known once it has answered something." } }
+
+/// How many lines there are for what fills it: one for each part, or one or two that say why there are none.
+priv fn mind_lines(t: hermes.Thread) -> u64 { if t.filling is .Some(f) { if f.parts.len() == 0 { 2 } else { f.parts.len() } } else { 1 } }
+
+fn mind_panel(mut v: ui.View<Msg>, s: State, m: Menu, k: Ink) {
+    let .Memory { who } = m.about else { return }
+    let .Some(t) = s.desk.thread else { return }
+    let margin = s.frame.margin()
+    let tall = s.h - 2.0 * margin
+    // As wide as its longest name needs it.
+    let wide = MIND
+    if t.filling is .Some(f) { for (id, _) in f.parts { wide = std.num.max(wide, v.measure_text(k.say(hermes.mind_part(id)), font(SMALL, PLAIN)) + 196.0) } }
+    wide = std.num.min(wide, s.inner() - 16.0)
+    let high = MIND_TOP + mind_lines(t).to_f32() * MIND_LINE + 12.0 + MIND_ROOM
+    let x = std.num.clamp(m.x - margin, 8.0, std.num.max(s.inner() - wide - 8.0, 8.0))
+    // Above what it belongs to when there is no room below.
+    let y = if m.y - margin + high > tall - 8.0 { std.num.max(m.y - margin - high - 32.0, 8.0) } else { m.y - margin }
+    let filling = t.filling ?? hermes.Filling {}
+    let share = if filling.room > 0 && filling.used > 0 { hermes.hundredths(filling.used, filling.room) } else { t.filled }
+    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.on_click(.Menu { menu: .None })
+        placed(mut v, "at", x, y) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { radius: k.curve(12.0), clip_children: true, bg: .Some(k.raised), border: .Some(k.rule), border_w: 1.0, shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.75, fade_enter: true, enter_dy: 4.0 }) }) { mut v =>
+                v.on_click(.Nothing)
+                v.col("top", ui.Box { h: .Fixed { pt: MIND_TOP }, gap: 11.0, pad: side(18.0, 16.0, 18.0, 0.0) }) { mut v =>
+                    v.row("says", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center, gap: 10.0 }) { mut v =>
+                        label(mut v, "full", k.say("$share % of memory used"), words(PLAINLY, STRONG, if share >= 80 { k.trouble } else { k.bright }))
+                        if filling.room > 0 { v.text("room", k.say("${hermes.short_count(filling.used)} of ${hermes.short_count(filling.room)}"), v.style(words(SMALL, PLAIN, k.faint))) }
+                    }
+                    measure(mut v, "bar", share.to_f32() / 100.0, wide - 36.0, 6.0, if share >= 80 { k.trouble } else { k.glow }, k)
+                }
+                v.col("parts", ui.Box { h: .Fill, pad: side(18.0, 0.0, 18.0, 0.0) }) { mut v => if filling.parts.len() == 0 { v.text_box("none", k.say(unweighed(t)), .Fill, .Hug, v.style(ui.Style { pad: side(0.0, 4.0, 0.0, 0.0), ..words(SMALL, PLAIN, k.muted) })) } else {
+                    let most = filling.parts[0].1
+                    for (id, n) in filling.parts { v.row("p-$id", ui.Box { h: .Fixed { pt: MIND_LINE }, align: .Center, gap: 12.0 }) { mut v =>
+                        label(mut v, "name", k.say(hermes.mind_part(id)), words(SMALL, PLAIN, k.text))
+                        measure(mut v, "bar", n.to_f32() / most.to_f32(), 84.0, 4.0, k.muted, k)
+                        v.text_box("n", hermes.short_count(n), .Fixed { pt: 46.0 }, .Fixed { pt: 18.0 }, v.style(ui.Style { text_align: .Some(.Right), ..words(SMALL, PLAIN, k.faint) }))
+                    } }
+                } }
+                hair(mut v, "line", k.line)
+                v.row("smaller", ui.Box { h: .Fixed { pt: MIND_ROOM - 1.0 }, align: .Center, gap: 11.0, pad: side(18.0, 0.0, 18.0, 0.0), style: v.style(ui.Style { bg: .Some(if m.pick == 0 { k.picked } else { ui.Color.clear() }), hover_bg: .Some(k.picked) }) }) { mut v =>
+                    v.on_click(.Chosen { msg: 0 })
+                    icon(mut v, "icon", .Smaller, 14.0, k.faint)
+                    label(mut v, "text", k.say("Summarize it now"), words(PLAINLY, PLAIN, k.bright))
+                    v.text("about", k.say("makes room"), v.style(words(TINY, PLAIN, k.faint)))
+                }
+            }
+            v.on_input { move e => menu_key(e, m, 1) }
+        }
+    }
+}
+
+/// How much of it that is, as a line on a line. What is there at all can be seen.
+priv fn measure(mut v: ui.View<Msg>, key: str, part: f32, wide: f32, high: f32, ink: ui.Color, k: Ink) {
+    v.stack(key, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+        v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { radius: k.curve(high / 2.0), bg: .Some(k.rule) }) })
+        if part > 0.0 { v.rect("part", ui.Box { w: .Fixed { pt: std.num.clamp(wide * part, high, wide) }, h: .Fill, style: v.style(ui.Style { radius: k.curve(high / 2.0), bg: .Some(ink) }) }) }
+    }
+}

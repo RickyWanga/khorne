@@ -200,6 +200,13 @@ pub struct Rules {
     pub helpers_most: u64 = 10
     pub helpers_turns: u64 = 0
     pub helpers_deep: u64 = 1
+    /// What can be changed from within a chat, as JSON; see knobs.blood.
+    pub knobs: Vec<(str, str)> = Vec.new()
+}
+
+pub fn Rules.knob_of(r: Rules, path: str) -> str {
+    for (p, value) in r.knobs { if p == path { return value.clone() } }
+    ""
 }
 
 /// Something the agent would like to remember, and is not sure whether it may.
@@ -1072,7 +1079,7 @@ priv fn Chore.read(c: Chore, agent: str, text: str) -> Outcome fails { std.json.
                 suggests: part_of(j, "display")?.bool_or("prompt_suggestions", true)?, tidies: part_of(j, "sessions")?.bool_or("auto_archive", false)?, tidy_days: std.num.max(part_of(j, "sessions")?.u64_or("auto_archive_days", 3)?, 1)
                 mingles: part_of(j, "agent")?.bool_or("bot_mode_protocol", true)?, helper: Fit { model: d.str_or("model", "")?, provider: d.str_or("provider", "")? }
                 helpers_most: d.u64_or("max_concurrent_children", 10)?, helpers_turns: if d.opt_field("max_iterations")? is .Some(n) && n.kind()? is .Number { d.u64_or("max_iterations", 0)? } else { 0 }, helpers_deep: d.u64_or("max_spawn_depth", 1)?
-                hears: ears.str_or("provider", "")?, tongue: ears.str_or("language", "en")?, streams: ears.bool_or("streaming", false)?, speaks: mouth.str_or("provider", "")?
+                knobs: knobs_of(j), hears: ears.str_or("provider", "")?, tongue: ears.str_or("language", "en")?, streams: ears.bool_or("streaming", false)?, speaks: mouth.str_or("provider", "")?
             })
         }
         .Memory => .Memory { work: Vec.new(), you: Vec.new(), wishes: all_of<Wishful>(j, "items") { x => {

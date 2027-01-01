@@ -18,8 +18,9 @@ fn bench(mut v: ui.View<Msg>, s: State, k: Ink) {
         if s.at_git() { repo_bar(mut v, s, k) }
         if s.at_script() { script_head(mut v, s, k) } else if s.is_unsaved() { unsaved_strip(mut v, s, k) }
         v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if s.at_script() { script_view(mut v, s, k) } else if b.doc is .Some(d) { document(mut v, s, d, k) } else if b.reading.len() > 0 { waiting(mut v, k) } else if b.side is .Terminal { terminal_view(mut v, s, k) } else { strips(mut v, s, k) }
+            if s.at_script() { script_view(mut v, s, k) } else if s.older() is .Some(o) && o.text.len() == 0 && o.diff.len() == 0 { then_nothing(mut v, o, k) } else if b.doc is .Some(d) { document(mut v, s, d, k) } else if b.reading.len() > 0 { waiting(mut v, k) } else if b.side is .Terminal { terminal_view(mut v, s, k) } else { strips(mut v, s, k) }
             if !s.at_script() && (!(b.side is .Terminal) || b.has_doc()) { scrollbar(mut v, s.page, k) }
+            if b.has_doc() && !s.at_script() { about_marked(mut v, s, k) }
         }
         v.on_input { move e => if s.is_covered() && e.kind is .Key { .. } { kept_away(e, s) } else if s.bench.has_doc() { over_text(move e, s, true) } else { browsed(e) } }
         if s.at_git() { commit_box(mut v, s, k) }
@@ -117,28 +118,36 @@ priv fn title_bar(mut v: ui.View<Msg>, s: State, k: Ink) {
     let ways: [str; 2] = if b.diff.len() > 0 { ["Diff", "File"] } else { ["Page", "Source"] }
     // Where all of it has no room, what is known by its picture goes without a word, and what one is looking at keeps its own.
     let wide: Vec<f32> = [v.measure_text(k.say(t), font(SMALL, STRONG)) for t in [ways[0].clone(), ways[1].clone(), "Back", "Change it"]]
-    let must = 16.0 + (if b.diff.len() > 0 || two { wide[0] + wide[1] + 24.0 } else { 0.0 }) + 4.0 * 42.0
+    let must = 16.0 + (if b.diff.len() > 0 || two { wide[0] + wide[1] + 24.0 } else { 0.0 }) + (if s.has_past() { 5.0 } else { 4.0 }) * 42.0
     let (back, change) = (wide[2], wide[3] + 6.0)
     let spare = room + 8.0 - must
     v.col("title", ui.Box { pad: side(PAGE_EDGE, 8.0, PAGE_EDGE - 8.0, 12.0) }) { mut v =>
         headline(mut v, "name", name, std.num.max(fitting(mut v, name, size, room, k), 24.0), .Fill, k.bright, k)
         v.row("about", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: if spare < 0.0 { 3.0 } else { 12.0 } }) { mut v =>
-            v.row("back", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            if s.older().is_none() { v.row("back", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.on_click(.Back)
                 icon(mut v, "icon", .Back, 12.0, k.muted)
                 if told || s.at_script() || back <= spare { v.text("text", k.say("Back"), v.style(ui.Style { hover_color: .Some(k.bright), inherit_hover: true, ..words(SMALL, STRONG, k.muted) })) }
-            }
+            } }
+            if s.older() is .Some(o) { return then_bar(mut v, s, o, room - 300.0, k) }
             if told { return helper_bar(mut v, s, path[OF_HELPER.len()..path.len()].clone(), k) }
             if s.at_script() {
                 v.space()
                 return script_tools(mut v, s, k)
             }
-            if spare < 0.0 { v.space() } else { label(mut v, "folder", short_folder(home_as_tilde(hermes.above(path), s.home)), words(TINY, MONO, k.faint)) }
+            // A folder of which only half can be read is none.
+            let left = spare - (if back <= spare { back } else { 0.0 }) - if b.doc is .Some(d) && s.can_change(d) && back + change <= spare { change } else { 0.0 }
+            if left < 104.0 { v.space() } else { label(mut v, "folder", short_folder(home_as_tilde(hermes.above(path), s.home)), words(TINY, MONO, k.faint)) }
             if b.doc is .Some(d) {
                 if b.diff.len() > 0 { choice(mut v, "differs", ways, if b.differs { 0 } else { 1 }, [.Differs { on: true }, .Differs { on: false }], k) } else if two {
                     choice(mut v, "source", ways, if b.source { 1 } else { 0 }, [.Source { on: false }, .Source { on: true }], k)
                 }
                 if d.text.len() > 0 { copy_icon(mut v, s, "doc:$path", if b.differs && b.diff.len() > 0 { b.diff } else { d.text }, k) }
+            }
+            // What it was before.
+            if s.has_past() {
+                plain_button(mut v, "then", .Then, 14.0, k.muted, .Nothing, k)
+                v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.Menu { menu: .Some(Menu { about: .Then { path: s.bench.path() }, x: e.rect.x, y: e.rect.y + e.rect.h + 6.0 }) }) } else { .Pass } }
             }
             // A text can be handed on to somebody who has no khorne.
             if b.doc is .Some(d) && d.kind is .Markdown && d.why.len() == 0 {
@@ -315,8 +324,11 @@ priv fn document(mut v: ui.View<Msg>, s: State, d: hermes.Doc, k: Ink) {
 /// How much room the numbers of its lines take.
 fn Sheet.gutter(x: Sheet, advance: f32) -> f32 {
     let last = std.num.max(if x.numbers.len() > 0 { x.numbers[x.numbers.len() - 1] } else { 0 }, 99)
-    "$last".len().to_f32() * advance + 30.0
+    "$last".len().to_f32() * advance + 30.0 + if x.signs.len() > 0 { SIGNED - 6.0 } else { 0.0 }
 }
+
+/// How far before the text the sign of a line stands that is new, or is gone.
+const SIGNED: f32 = 16.0
 
 /// One line of code or of a diff, broken where it is too long.
 fn code_line(mut v: ui.View<Msg>, s: State, x: Sheet, n: u64, width: f32, k: Ink, can_mark: bool) {
@@ -340,11 +352,13 @@ fn code_line(mut v: ui.View<Msg>, s: State, x: Sheet, n: u64, width: f32, k: Ink
     v.col_at("row", n, ui.Box { pad: side(0.0, top, 0.0, bottom), style: facing_style(mut v, false) }) { mut v => v.stack("line", ui.Box { h: .Fixed { pt: parts.len().to_f32() * CODE_LINE } }) { mut v =>
         if sign == '+' || sign == '-' {
             let tint = if sign == '+' { k.good } else { k.red }
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, width, parts.len().to_f32() * CODE_LINE), fill: tint.with_alpha(if k.paper { 0.12 } else if sign == '+' { 0.05 } else { 0.07 }) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, width, parts.len().to_f32() * CODE_LINE), fill: k.ground_of(sign == '+') })
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 3.0, parts.len().to_f32() * CODE_LINE), fill: tint })
         }
+        // Many a line begins with a sign of its own, so this one stands before it.
+        if sign == '+' || sign == '-' { line(mut v, if sign == '+' { "+" } else { "−" }, gutter - SIGNED, 0.0, 12.0, CODE_LINE, f, if sign == '+' { k.good } else { k.glow }) }
         let number = if x.numbers.len() > n && x.numbers[n] > 0 { "${x.numbers[n]}" } else { "" }
-        if number.len() > 0 { line(mut v, number, gutter - 14.0 - number.len().to_f32() * advance, 0.0, gutter, CODE_LINE, f, k.faint.with_alpha(0.65)) }
+        if number.len() > 0 { line(mut v, number, gutter - 14.0 - (if x.signs.len() > 0 { SIGNED - 6.0 } else { 0.0 }) - number.len().to_f32() * advance, 0.0, gutter, CODE_LINE, f, k.faint.with_alpha(0.65)) }
         for i in 0..parts.len() {
             let (a, b) = parts[i]
             let y = i.to_f32() * CODE_LINE
