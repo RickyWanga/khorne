@@ -18,7 +18,7 @@ pub struct Habits {
     pub left: i64 = 0
     pub undone: Vec<str> = Vec.new()
     /// How it looks: `loud` or `plain`; and `dark`, `light`, or `along` with the computer.
-    pub look: str = "loud"
+    pub look: str = "plain"
     pub light: str = "dark"
     /// The language it speaks, as a computer calls it: `it`. `like` is that of the computer, and nothing the same, as long as nobody
     /// has been told so.
@@ -96,8 +96,8 @@ pub fn habits_of(text: str) -> Habits {
     let known = false
     for z in ZOOMS { if z == h.zoom { known = true } }
     if !known { h.zoom = 100 }
-    // Until 0.6.2 there was `quiet` as well, which the loud one has taken over.
-    if h.look != "plain" { h.look = "loud" }
+    // Until 0.6.2 it began with another one, `quiet`, which is not there anymore.
+    if h.look != "loud" { h.look = "plain" }
     if !(h.light is "light" | "along") { h.light = "dark" }
     if !(h.awake is "always" | "never") { h.awake = "work" }
     h

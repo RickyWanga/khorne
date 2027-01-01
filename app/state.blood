@@ -561,7 +561,7 @@ pub struct State {
     pub follow: bool = true
     /// Rows whose steps are shown.
     pub unfolded: Set<u64> = Set.new()
-    pub look: Look = .Loud
+    pub look: Look = .Plain
     /// The language everything is said in, that of the computer, and what was chosen; see `hermes.Habits.language`.
     pub language: hermes.Language = .English
     pub system: hermes.Language = .English

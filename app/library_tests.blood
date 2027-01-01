@@ -7,7 +7,8 @@ priv fn found(agent: str, name: str, stuff: hermes.Stuff, ago: i64, chat: str) -
 
 /// A window with two agents, and what they have made.
 priv fn in_the_library() -> State {
-    let s = State {}
+    // How much hangs side by side depends on the room, and there it has all of the window.
+    let s = State { look: .Loud }
     s.desk.time = NOW
     s.desk.book.now = NOW
     s.desk.start("/h")

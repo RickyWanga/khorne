@@ -36,13 +36,13 @@ const PLAIN_COLUMN: f32 = 640.0
 @derive(std.Copy, std.Eq, std.Show)
 pub enum Look { Loud, Sun, Plain, Chalk }
 
-/// The same without how bright it is: what is chosen in the settings and remembered. On the window `Plain` is called Quiet. There
-/// was a third one between the two, which is `quiet` in the files of whoever had it: they have the loud one now, which is as calm
-/// as that one was wherever something is read or written.
+/// The same without how bright it is: what is chosen in the settings and remembered. On the window `Plain` is called Quiet, and
+/// khorne begins with it. Until 0.6.2 it began with a third one between the two, which is `quiet` in the files of whoever has not chosen
+/// another. They have this one now, whose first page tells what there is to do as that one did.
 @derive(std.Copy, std.Eq, std.Show)
 pub enum Manner { Loud, Plain }
 
-pub fn manner_of(word: str) -> Manner { if word == "plain" { .Plain } else { .Loud } }
+pub fn manner_of(word: str) -> Manner { if word == "loud" { .Loud } else { .Plain } }
 pub fn Manner.word(m: Manner) -> str { match m { .Loud => "loud", .Plain => "plain" } }
 pub fn Look.manner(l: Look) -> Manner { match l { .Loud | .Sun => .Loud, .Plain | .Chalk => .Plain } }
 

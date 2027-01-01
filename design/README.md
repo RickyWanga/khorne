@@ -8,8 +8,8 @@ is in `app/`; where the two differ, the app is right. `banner.html` makes the ba
 Every agent is a champion from an engraving, and its **state is its color**: dark at rest, blood at work, bone
 when it needs you. You can tell from across the room who is waiting.
 
-It comes in two looks, loud and quiet. They share the rooms, the keys and the words; only the volume differs. The loud one is what
-khorne begins with. The quiet one goes further than turning it down and has a part of its own below. Each can be dark or light. In
+It comes in two looks, loud and quiet. They share the rooms, the keys and the words; only the volume differs. The quiet one is what
+khorne begins with. It goes further than turning the loud one down, and has a part of its own below. Each can be dark or light. In
 the light the ground is paper, the figures are printed in black and in blood, and nothing is grey that says what there is to do.
 
 ### Loud

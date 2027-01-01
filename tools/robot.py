@@ -5,7 +5,7 @@
     tools/sandbox.py start          first, for some of them: the disposable Hermes they are tried on
     tools/robot.py SCENARIO...      only these; pictures go to build/robot/
 
-A scenario with ":plain" behind its name is played in that look, the one that is called quiet on the window, and with ":ar" or another language in a khorne that speaks it; "all:ar"
+A scenario is played in the loud look, with ":plain" behind its name in the one that is called quiet on the window, and with ":ar" or another language in a khorne that speaks it; "all:ar"
 are all of them. Some look for what khorne says in English, and only these may fail there. "talks#1 talks#2" plays the same one twice at once, to find
 out what happens only now and then.
 
@@ -438,9 +438,8 @@ center-new-windows=true
         memory = OUT / f"{self.name}.state"
         if not more.pop("remember", False):
             shutil.rmtree(memory, ignore_errors=True)
-            if self.look_of_it != "loud" or size or self.language:
-                (memory / "khorne").mkdir(parents=True)
-                (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it} | ({"language": self.language} if self.language else {}) | ({"w": size[0], "h": size[1]} if size else {})))
+            (memory / "khorne").mkdir(parents=True)
+            (memory / "khorne" / "window.json").write_text(json.dumps({"look": self.look_of_it} | ({"language": self.language} if self.language else {}) | ({"w": size[0], "h": size[1]} if size else {})))
         self.stay_there(memory)
         env["XDG_STATE_HOME"] = str(memory)
         env["TMPDIR"] = self.scratch()
@@ -491,6 +490,9 @@ center-new-windows=true
         memory = OUT / f"{self.name}.state"
         env.update({"WAYLAND_DISPLAY": DISPLAY, "HERMES_HOME": str(HOME), "HOME": str(HOME.parent), "KHORNE_NO_PING": "1", "KHORNE_NO_UPDATE": "1", "LC_ALL": "C.UTF-8", "XDG_STATE_HOME": str(memory), "KHORNE_TELL": str(OUT / f"{self.name}.told"),
                     "KHORNE_PULSE": str(OUT / "libpulse.so")} | more)
+        if not (kept := memory / "khorne" / "window.json").exists():
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(json.dumps({"look": self.look_of_it}))
         self.stay_there(memory)
         env.setdefault("TMPDIR", self.scratch())
         return [program(), *args], env

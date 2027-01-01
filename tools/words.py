@@ -259,7 +259,7 @@ def fits(code, only):
     if "," in code:
         return any([fits(c, only) for c in code.split(",")])
     made_up = "\n".join(s for f in [*ROOT.glob("core/demo*.blood"), ROOT / "app/picture.blood"] for _, s in strings(f.read_text())).lower()
-    pages = [page + look for page in (only or PAGES) for look in ("", ":loud", ":plain")]
+    pages = [page + look for page in (only or PAGES) for look in ("", ":loud")]
     found = {}
     with tempfile.TemporaryDirectory() as box, ThreadPoolExecutor(16) as many:
         there = many.map(lambda page: written(f"{page}:{code}", box), pages)

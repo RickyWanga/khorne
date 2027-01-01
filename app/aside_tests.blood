@@ -307,14 +307,13 @@ test "one of several files can go back alone" {
 
 test "khorne is as bright as it was told to be, or as the computer is" {
     let s = talking(false)
-    assert s.look is .Loud
+    // It begins with the quiet one, which is called plain here, and so does whoever had the look between the two.
+    assert s.look is .Plain && hermes.habits_of("{}").look == "plain" && hermes.habits_of("{\"look\":\"quiet\"}").look == "plain" && manner_of("quiet") is .Plain
     s.on(.Shine { as_it_is: false, light: true })
-    assert s.look is .Sun && s.habits().light == "light" && s.habits().look == "loud"
-    // The plain one has a day as well, and is remembered like the others.
-    s.on(.Dress { look: .Plain })
-    assert s.look is .Chalk && s.habits().look == "plain" && hermes.habits_of("{\"look\":\"plain\"}").look == "plain" && hermes.habits_of("{\"look\":\"shiny\"}").look == "loud"
-    // Whoever had the look between the two has the loud one now.
-    assert hermes.habits_of("{\"look\":\"quiet\"}").look == "loud" && manner_of("quiet") is .Loud
+    assert s.look is .Chalk && s.habits().light == "light" && s.habits().look == "plain"
+    // The loud one has a day as well, and is remembered like the other.
+    s.on(.Dress { look: .Loud })
+    assert s.look is .Sun && s.habits().look == "loud" && hermes.habits_of("{\"look\":\"loud\"}").look == "loud" && hermes.habits_of("{\"look\":\"shiny\"}").look == "plain"
     s.on(.Dress { look: .Loud })
     s.on(.Shine { as_it_is: true, light: false })
     assert s.look is .Loud && s.bench.errands.any(|e| e is .Daylight) && s.habits().light == "along"

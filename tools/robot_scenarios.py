@@ -69,7 +69,7 @@ def said_in(chat, agent=""):
 
 def opens(screen):
     """The window comes up with its own frame, and closes by its own button."""
-    with screen.khorne("--demo", "chat") as app:
+    with screen.khorne("--demo", f"chat:{screen.look_of_it}") as app:
         screen.shot("1")
         screen.press("close")
         until("the button closes it", lambda: app.poll() is not None, 5)
@@ -510,7 +510,7 @@ def peeks(screen):
 
 def frames(screen):
     """Moves, resizes and maximizes the window."""
-    with screen.khorne("--demo", "chat"):
+    with screen.khorne("--demo", f"chat:{screen.look_of_it}"):
         screen.drag(900, 95, 780, 55)
         screen.shot("1-moved")
         # Its corner is at 1250, 850 now.
@@ -533,7 +533,7 @@ def frames(screen):
 def fills(screen):
     """Is as large as the screen from the start when it was so at the end, and gets its old size back."""
     (memory := OUT / f"{screen.name}.state" / "khorne").mkdir(parents=True, exist_ok=True)
-    (memory / "window.json").write_text(json.dumps({"w": 1100, "h": 700, "full": True}))
+    (memory / "window.json").write_text(json.dumps({"look": screen.look_of_it, "w": 1100, "h": 700, "full": True}))
     # Below the posters it is as good as black.
     is_there = lambda: sum(screen.pixel(SIZE[0] // 2, SIZE[1] - 14)) < 50
     # Where nothing else is in the bar, which in a mirror is on the other side.
@@ -648,8 +648,7 @@ def points(screen):
 
 def stars(screen):
     """Likes a model best, comes back to a chat later, and finds both as they were after khorne was closed."""
-    shutil.rmtree(OUT / f"{screen.name}.state", ignore_errors=True)
-    with screen.khorne(remember=True):
+    with screen.khorne():
         screen.press("agent:default")
         chat = begun(screen, f"remember this one, {unique()}")
         until("it is over", lambda: busy(chat) == "idle")
@@ -1713,6 +1712,7 @@ def lingers(screen):
     small = f"{NAME}.small"
     for old in OUT.glob(f"{screen.name}.told*"):
         old.unlink()
+    shutil.rmtree(OUT / f"{screen.name}.state", ignore_errors=True)
     line, env = screen.around("--small")
     first = subprocess.Popen(line, env=env, stdout=open(OUT / f"{screen.name}.log", "wb"), stderr=subprocess.STDOUT)
     try:
@@ -4843,7 +4843,7 @@ def misses(screen):
     runs(name, "peace")
     until("the other is done as well", lambda: busy(made, "scribe") == "idle")
     with screen.khorne(remember=True):
-        screen.sees("what the routine has brought is new", home=True, news=lambda t: "default" in t, came=lambda t: screen.look_of_it != "plain" or any(name in x and "The log grew" in x for x in t.split("\n")), seconds=10)
+        screen.sees("what the routine has brought is new", home=True, news=lambda t: "scribe" in t, came=lambda t: screen.look_of_it != "plain" or any(name in x and "The log grew" in x for x in t.split("\n")), seconds=10)
         screen.shot("1-new", 0.6)
         assert typed not in screen.told()["came"]
 

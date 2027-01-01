@@ -1,5 +1,5 @@
 # The loud look is changed for the quiet one, in the settings. settings:loud
-900 move 900 look:quiet
+900 move 900 look:plain
 2000 click
 3900 settings
 7000 cut
